@@ -1,0 +1,36 @@
+import semver;
+import sys;
+import test;
+
+class SemverTest extends test.Test {
+    @test
+    func ordersVersionsByNumber(): void {
+        list<string> versions = ["1.10.0", "1.9", "v2.0.0-rc.1", "2.0.0", "1.9.1"];
+        versions.sort((string a, string b) => semver.compare(a, b));
+        this.assertEquals(["1.9", "1.9.1", "1.10.0", "v2.0.0-rc.1", "2.0.0"], versions);
+    }
+
+    @test
+    func matchesARange(): void {
+        this.assertTrue(semver.satisfies("1.54.0", ">=1.50 <2.0"));
+        this.assertFalse(semver.satisfies("1.49.3", ">=1.50 <2.0"));
+        this.assertTrue(semver.satisfies("1.54", "1.54.0"));
+    }
+
+    @test
+    func rejectsWhatIsNotAVersion(): void {
+        this.assertFalse(semver.isValid("latest"));
+        this.assertThrows(func(): void {
+            semver.compare("latest", "1.0");
+        });
+        this.assertThrows(func(): void {
+            semver.satisfies("1.0", "^1.0");
+        });
+    }
+
+    @test
+    func runningVersionIsComparable(): void {
+        this.assertTrue(semver.satisfies(sys.version(), ">=1.54"));
+        this.assertEquals(sys.appInfo()["runtime"], sys.version());
+    }
+}

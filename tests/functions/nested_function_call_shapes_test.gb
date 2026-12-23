@@ -1,0 +1,48 @@
+/**
+ * @title Valid calls to nested functions
+ * @summary Calls to block-local functions with defaults, named arguments,
+ * overloads, generics, variadics and forward siblings pass the static
+ * argument check and run on both runtimes.
+ */
+import test;
+
+class NestedFunctionCallShapesTest extends test.Test {
+    @test
+    func validShapes(): void {
+        func two(int a, int b = 2): int {
+            return a + b;
+        }
+        func over(int a): string {
+            return "int";
+        }
+        func over(string a): string {
+            return "string";
+        }
+        func ident<T>(T x): T {
+            return x;
+        }
+        func count(string label, int ... xs): int {
+            return xs.length();
+        }
+        func scale(decimal d): decimal {
+            return d * 2;
+        }
+        func first(): int {
+            return later(4);
+        }
+        func later(int n): int {
+            return n + 1;
+        }
+        this.assertEquals(3, two(1));
+        this.assertEquals(4, two(1, b: 3));
+        this.assertEquals(5, two(b: 4, a: 1));
+        this.assertEquals("int", over(1));
+        this.assertEquals("string", over("a"));
+        this.assertEquals("x", ident("x"));
+        this.assertEquals(3, count("n", 1, 2, 3));
+        this.assertEquals(0, count("n"));
+        this.assertEquals(4, scale(2));
+        this.assertEquals(5, first());
+        this.assertEquals(7, two(...[3, 4]));
+    }
+}

@@ -8,7 +8,6 @@ import lrucache;
 import time;
 
 class LruCacheTest extends test.Test {
-
     @test
     func basicPutGet(): void {
         let c = lrucache.LruCache<string, int>(3);
@@ -72,7 +71,8 @@ class LruCacheTest extends test.Test {
     @test
     func deleteRemovesAndReportsAccurately(): void {
         let c = lrucache.LruCache<string, int>(3);
-        c.put("a", 1); c.put("b", 2);
+        c.put("a", 1);
+        c.put("b", 2);
         this.assertTrue(c.delete("a"));
         this.assertFalse(c.delete("missing"));
         this.assertEquals(1, c.length());
@@ -115,8 +115,10 @@ class LruCacheTest extends test.Test {
     @test
     func statsTrackHitsMissesEvictionsExpirations(): void {
         let c = lrucache.LruCache<string, int>(2);
-        c.put("a", 1); c.put("b", 2);
-        c.get("a"); c.get("a");                /* 2 hits */
+        c.put("a", 1);
+        c.put("b", 2);
+        c.get("a");
+        c.get("a");                /* 2 hits */
         c.get("missing");                       /* 1 miss */
         c.put("c", 3);                          /* 1 eviction */
         let s = c.stats();

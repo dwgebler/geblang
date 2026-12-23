@@ -1,0 +1,10 @@
+# A Type value passed to a module's own exported function from inside another function.
+module type_value_own_module;
+
+export func take(string s): string {
+    return s;
+}
+
+export func run(): void {
+    take(typeof(1));
+}

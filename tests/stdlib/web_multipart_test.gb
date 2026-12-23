@@ -10,17 +10,25 @@ import web;
 
 const BOUNDARY = "----testB";
 
-func multipartBody(string fieldName, string fieldValue,
-        string fileField, string filename, string contentType, string fileBody): string {
-    return "------testB\r\n" +
-        "Content-Disposition: form-data; name=\"" + fieldName + "\"\r\n\r\n" +
-        fieldValue + "\r\n" +
-        "------testB\r\n" +
-        "Content-Disposition: form-data; name=\"" + fileField +
-        "\"; filename=\"" + filename + "\"\r\n" +
-        "Content-Type: " + contentType + "\r\n\r\n" +
-        fileBody + "\r\n" +
-        "------testB--\r\n";
+func multipartBody(string fieldName, string fieldValue, string fileField, string filename, string contentType, string fileBody): string {
+    return "------testB\r\n"
+        + "Content-Disposition: form-data; name=\""
+        + fieldName
+        + "\"\r\n\r\n"
+        + fieldValue
+        + "\r\n"
+        + "------testB\r\n"
+        + "Content-Disposition: form-data; name=\""
+        + fileField
+        + "\"; filename=\""
+        + filename
+        + "\"\r\n"
+        + "Content-Type: "
+        + contentType
+        + "\r\n\r\n"
+        + fileBody
+        + "\r\n"
+        + "------testB--\r\n";
 }
 
 class WebMultipartTest extends test.Test {

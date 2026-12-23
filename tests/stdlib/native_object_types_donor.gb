@@ -1,5 +1,4 @@
 module native_object_types_donor;
-
 import io;
 import log;
 

@@ -1,0 +1,17 @@
+/* doctest:region file */
+import db;
+import sys;
+
+let pool = db.Connection("sqlite", sys.getenv("NOTES_DB") ?? "notes.sqlite");
+pool.exec(
+    "create table if not exists notes (id integer primary key, title text not null, body text not null)"
+);
+
+export func conn(): db.Connection {
+    return pool;
+}
+
+export func close(): void {
+    pool.close();
+}
+/* doctest:endregion */

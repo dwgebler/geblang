@@ -103,10 +103,13 @@ class BinaryPackTest extends test.Test {
     @test
     func unpackNamedReturnsDict(): void {
         let buf = binary.pack(">IH", 42, 7);
-        let header = binary.unpackNamed([
-            {"name": "id",  "type": ">I"},
-            {"name": "seq", "type": "H"}
-        ], buf);
+        let header = binary.unpackNamed(
+            [
+                {"name": "id", "type": ">I"},
+                {"name": "seq", "type": "H"},
+            ],
+            buf
+        );
         this.assertEquals(42, header["id"]);
         this.assertEquals(7, header["seq"]);
     }

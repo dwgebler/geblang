@@ -27,7 +27,9 @@ class HttpClientLimitsTest extends test.Test {
     func responsesAreCappedAtSixtyFourMebibytesByDefault(): void {
         let s = http.listen("127.0.0.1:0", clientLimitsHandler);
         let base = "http://${http.serverAddr(s)}";
-        this.assertThrows(func(): void { http.get(base + "/huge"); }, "exceeds 67108864 bytes");
+        this.assertThrows(func(): void {
+            http.get(base + "/huge");
+        }, "exceeds 67108864 bytes");
         let lifted = http.requestWithOptions({"url": base + "/huge", "maxResponseBytes": 0});
         http.close(s);
         this.assertEquals(64 * 1024 * 1024 + 1, (lifted["body"] as string).length());
@@ -38,9 +40,13 @@ class HttpClientLimitsTest extends test.Test {
     func capsApplyPerRequestAndPerClient(): void {
         let s = http.listen("127.0.0.1:0", clientLimitsHandler);
         let base = "http://${http.serverAddr(s)}";
-        this.assertThrows(func(): void { http.requestWithOptions({"url": base + "/", "maxResponseBytes": 100}); }, "exceeds 100 bytes");
+        this.assertThrows(func(): void {
+            http.requestWithOptions({"url": base + "/", "maxResponseBytes": 100});
+        }, "exceeds 100 bytes");
         let c = http.newClient({"maxResponseBytes": 100});
-        this.assertThrows(func(): void { c.get(base + "/"); }, "exceeds 100 bytes");
+        this.assertThrows(func(): void {
+            c.get(base + "/");
+        }, "exceeds 100 bytes");
         let overridden = c.request({"url": base + "/", "maxResponseBytes": 1000});
         http.close(s);
         this.assertEquals(200, (overridden["body"] as string).length());

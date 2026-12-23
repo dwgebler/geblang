@@ -1,0 +1,60 @@
+/**
+ * @title ssh.connect wrong-typed options raise ValueError (1.53.3)
+ * @summary Every ssh.connect option of the wrong type raises ValueError
+ * before any connection is attempted.
+ */
+import test;
+import ssh;
+
+class SshOptionTypesTest extends test.Test {
+    func opts(string key, any value): dict<string, any> {
+        dict<string, any> o = {"port": 9, "password": "x", "insecureSkipHostKey": true};
+        o[key] = value;
+        return o;
+    }
+
+    func rejects(dict<string, any> o, string message): void {
+        this.assertThrowsOf(func(): void {
+            ssh.connect("u@127.0.0.1", o);
+        }, "ValueError", message);
+    }
+
+    @test
+    func connectionOptions(): void {
+        this.rejects(this.opts("port", "22"), "ssh.connect options.port must be int");
+        this.rejects(this.opts("port", true), "ssh.connect options.port must be int");
+    }
+
+    @test
+    func authOptions(): void {
+        this.rejects(this.opts("password", 1), "ssh: options.password must be string");
+        this.rejects(
+            {"privateKey": 1, "insecureSkipHostKey": true},
+            "ssh: options.privateKey must be string"
+        );
+        this.rejects(
+            {"privateKey": "k", "passphrase": 1, "insecureSkipHostKey": true},
+            "ssh: options.passphrase must be string"
+        );
+        this.rejects(
+            {"privateKeyFile": 1, "insecureSkipHostKey": true},
+            "ssh: options.privateKeyFile must be string"
+        );
+        this.rejects(
+            {"agent": "yes", "insecureSkipHostKey": true},
+            "ssh: options.agent must be bool"
+        );
+    }
+
+    @test
+    func hostKeyOptions(): void {
+        this.rejects(
+            this.opts("insecureSkipHostKey", "yes"),
+            "ssh: options.insecureSkipHostKey must be bool"
+        );
+        this.rejects(
+            {"password": "x", "knownHostsFile": 1},
+            "ssh: options.knownHostsFile must be string"
+        );
+    }
+}

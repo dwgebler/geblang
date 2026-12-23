@@ -179,6 +179,7 @@ func init() {
 
 	registerCatalogAudit(map[string]catalogAuditEntry{
 		"fn:sys.appInfo":     {probes: []string{`sys.appInfo()`}},
+		"fn:sys.version":     {probes: []string{`sys.version()`}},
 		"fn:sys.arch":        {probes: []string{`sys.arch()`}},
 		"fn:sys.args":        {probes: []string{`sys.args()`}},
 		"fn:sys.bundleDir":   {probes: []string{`sys.bundleDir()`}},
@@ -367,15 +368,18 @@ func init() {
 		"fn:trace.start":      {setup: `    let root = trace.start("audit");`, probes: []string{`trace.start("a")`, `trace.start("b", {"k": 1}, {"parent": root})`}},
 		"fn:trace.toOtlpJson": {probes: []string{`trace.toOtlpJson()`, `trace.toOtlpJson({"serviceName": "audit"})`}},
 
-		"fn:profile.elapsed":   {probes: []string{`profile.elapsed(profile.now())`}},
-		"fn:profile.gc":        {probes: []string{`profile.gc()`}},
-		"fn:profile.memStats":  {probes: []string{`profile.memStats()`}},
-		"fn:profile.now":       {probes: []string{`profile.now()`}},
-		"fn:profiler.cpu":      {probes: []string{`profiler.cpu()`}},
-		"fn:profiler.delta":    {probes: []string{`profiler.delta(profiler.snapshot())`}},
-		"fn:profiler.memory":   {probes: []string{`profiler.memory()`}},
-		"fn:profiler.peak":     {probes: []string{`profiler.peak()`}},
-		"fn:profiler.snapshot": {probes: []string{`profiler.snapshot()`}},
+		"fn:profile.elapsed":       {probes: []string{`profile.elapsed(profile.now())`}},
+		"fn:profile.gc":            {probes: []string{`profile.gc()`}},
+		"fn:profile.memStats":      {probes: []string{`profile.memStats()`}},
+		"fn:profile.now":           {probes: []string{`profile.now()`}},
+		"fn:profiler.beginCapture": {reviewed: "returns null and leaves a capture open on the calling task, which a probe cannot close afterwards (internal/native/profiler_capture.go beginCapture; pinned by profiler_capture_parity_test.go)"},
+		"fn:profiler.endCapture":   {setup: "profiler.beginCapture();", probes: []string{`profiler.endCapture()`}},
+		"fn:profiler.captureDepth": {probes: []string{`profiler.captureDepth()`}},
+		"fn:profiler.cpu":          {probes: []string{`profiler.cpu()`}},
+		"fn:profiler.delta":        {probes: []string{`profiler.delta(profiler.snapshot())`}},
+		"fn:profiler.memory":       {probes: []string{`profiler.memory()`}},
+		"fn:profiler.peak":         {probes: []string{`profiler.peak()`}},
+		"fn:profiler.snapshot":     {probes: []string{`profiler.snapshot()`}},
 
 		"fn:watch.snapshot": {setup: auditDFiles, probes: []string{`watch.snapshot(d)`, `watch.snapshot(p)`, `watch.snapshot(d + "/missing")`}},
 		"fn:watch.start": {setup: auditDFiles + `

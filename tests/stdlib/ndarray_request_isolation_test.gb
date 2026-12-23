@@ -35,7 +35,7 @@ class NdarrayRequestIsolationTest extends test.Test {
         let read = http.get(base + "/read").text();
         let concurrent = async.all([
             async.run(() => http.get(base + "/write").text()),
-            async.run(() => http.get(base + "/write").text())
+            async.run(() => http.get(base + "/write").text()),
         ]).await();
         http.close(server);
         this.assertEquals("[[1, 20], [30, 4]] [[1, 30], [20, 4]]", written);

@@ -1,0 +1,3 @@
+# A method called on the Type a .type selector gives.
+any v = 1;
+v.type.toString();

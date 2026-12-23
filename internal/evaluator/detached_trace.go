@@ -27,11 +27,11 @@ func (e *Evaluator) withConsumerFrames(err error, thrown runtime.Error) runtime.
 	if !errors.As(err, &d) || len(thrown.TraceFrames) == 0 || thrown.TraceSealed() {
 		return thrown
 	}
-	outer, _, topLevel := e.captureFrames()
+	outer, _, topLevel, topSource := e.captureFrames()
 	if len(outer) > 0 {
 		outer[0].CallLine = e.currentLine
 	}
 	thrown.AppendOuterFrames(outer)
-	thrown.TopLevelLine = topLevel
+	thrown.TopLevelLine, thrown.TopLevelSource = topLevel, topSource
 	return thrown
 }

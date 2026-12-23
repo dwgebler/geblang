@@ -109,6 +109,8 @@ type manifestFile struct {
 type moduleRoot struct {
 	path     string
 	manifest *Manifest
+	// confine is the fetched package root that every module file must really lie inside, or "".
+	confine string
 }
 
 func NewResolver(modulePaths []string) *Resolver {
@@ -243,6 +245,9 @@ func (r *Resolver) searchPaths() []string {
 	if !r.DisableStdlib {
 		paths = append(paths, r.StdlibPaths...)
 	}
+	if root := bundleRoot.Load(); root != nil {
+		return withinBundle(cleanExistingSearchPaths(paths), *root)
+	}
 	if env := os.Getenv("GEBLANG_PATH"); env != "" {
 		paths = append(paths, filepath.SplitList(env)...)
 	}
@@ -257,6 +262,27 @@ var bundledStdlib atomic.Pointer[string]
 
 // UseBundledStdlib makes dir (the extracted bundle's stdlib) the sole stdlib root for this process.
 func UseBundledStdlib(dir string) { bundledStdlib.Store(&dir) }
+
+// bundleRoot, once set by a running bundle, is the only tree modules resolve from.
+var bundleRoot atomic.Pointer[string]
+
+// ConfineToBundle makes dir (the extracted bundle) the only place this process loads source modules from.
+func ConfineToBundle(dir string) {
+	abs := absOrClean(dir)
+	bundleRoot.Store(&abs)
+}
+
+func confinedToBundle() bool { return bundleRoot.Load() != nil }
+
+func withinBundle(paths []string, root string) []string {
+	kept := paths[:0]
+	for _, p := range paths {
+		if pathWithin(absOrClean(p), root) {
+			kept = append(kept, p)
+		}
+	}
+	return kept
+}
 
 func DefaultStdlibPaths() []string {
 	if processCacheEnabled.Load() {
@@ -451,14 +477,14 @@ func (r *Resolver) collectRoots(searchPaths []string) ([]moduleRoot, error) {
 		if manifest == nil {
 			continue
 		}
-		if err := r.collectPackageModuleRoots(manifest, seenManifests, seenRoots, &roots); err != nil {
+		if err := r.collectPackageModuleRoots(manifest, false, seenManifests, seenRoots, &roots); err != nil {
 			return nil, err
 		}
 	}
 	return roots, nil
 }
 
-func (r *Resolver) collectPackageModuleRoots(manifest *Manifest, seenManifests map[string]bool, seenRoots map[string]bool, roots *[]moduleRoot) error {
+func (r *Resolver) collectPackageModuleRoots(manifest *Manifest, vendored bool, seenManifests map[string]bool, seenRoots map[string]bool, roots *[]moduleRoot) error {
 	if manifest == nil {
 		return nil
 	}
@@ -466,35 +492,57 @@ func (r *Resolver) collectPackageModuleRoots(manifest *Manifest, seenManifests m
 		return nil
 	}
 	seenManifests[manifest.Path] = true
+	confine := ""
+	if vendored {
+		confine = manifest.Root
+	}
 	for _, rootPath := range manifest.ModuleRoots() {
+		if vendored && !existingPathWithin(rootPath, manifest.Root) {
+			return fmt.Errorf("vendored package %s: module root %s is outside the package", manifestName(manifest), rootPath)
+		}
 		if seenRoots[rootPath] {
 			continue
 		}
 		seenRoots[rootPath] = true
-		*roots = append(*roots, moduleRoot{path: rootPath, manifest: manifest})
+		*roots = append(*roots, moduleRoot{path: rootPath, manifest: manifest, confine: confine})
 	}
 	for _, name := range dependencyNames(manifest.Dependencies) {
 		dependency := manifest.Dependencies[name]
 		var dependencyRoot string
+		dependencyVendored := vendored
 		if dependency.Workspace {
 			member, err := r.workspaceDependency(manifest, name, dependency)
 			if err != nil {
 				return err
 			}
-			if err := r.collectPackageModuleRoots(member, seenManifests, seenRoots, roots); err != nil {
+			if vendored {
+				if err := r.checkVendoredMember(manifest, name, member); err != nil {
+					return err
+				}
+			}
+			if err := r.collectPackageModuleRoots(member, vendored, seenManifests, seenRoots, roots); err != nil {
 				return err
 			}
 			continue
 		} else if dependency.Git != "" && dependency.Path == "" {
-			// Git dependency: resolved from vendor/<name> adjacent to this manifest.
+			if err := validateGitDependency(name, dependency.Git); err != nil {
+				return fmt.Errorf("package %s: %w", manifestName(manifest), err)
+			}
 			vendorPath := filepath.Join(manifest.Root, "vendor", name)
 			if _, err := os.Stat(vendorPath); err != nil {
 				// Not yet installed; skip (user must run geblang install).
 				continue
 			}
+			if vendored && !realPathWithin(vendorPath, manifest.Root) {
+				return fmt.Errorf("vendored package %s: git dependency %s (%s) is outside the package", manifestName(manifest), name, vendorPath)
+			}
 			dependencyRoot = vendorPath
+			dependencyVendored = true
 		} else if dependency.Path != "" {
 			dependencyRoot = resolveDependencyPath(manifest.Root, dependency.Path)
+			if vendored && !realPathWithin(dependencyRoot, manifest.Root) {
+				return fmt.Errorf("vendored package %s: path dependency %s (%s) is outside the package", manifestName(manifest), name, dependency.Path)
+			}
 		} else {
 			return fmt.Errorf("package %s dependency %s has no path or git URL", manifestName(manifest), name)
 		}
@@ -510,7 +558,7 @@ func (r *Resolver) collectPackageModuleRoots(manifest *Manifest, seenManifests m
 				Dependencies: map[string]Dependency{},
 			}
 		}
-		if err := r.collectPackageModuleRoots(dependencyManifest, seenManifests, seenRoots, roots); err != nil {
+		if err := r.collectPackageModuleRoots(dependencyManifest, dependencyVendored, seenManifests, seenRoots, roots); err != nil {
 			return err
 		}
 	}

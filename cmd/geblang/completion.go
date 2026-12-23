@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 
 	"geblang/internal/profiling"
@@ -12,7 +13,7 @@ import (
 // single source for shell completion. A guard test keeps it in sync
 // with the documented command set so completion cannot lag the CLI.
 var topLevelCommands = []string{
-	"run", "build", "install", "resolve", "fmt", "check", "test", "doc", "bind",
+	"run", "serve", "build", "install", "resolve", "fmt", "check", "test", "doc", "bind",
 	"lsp", "dap", "doctor", "cache", "init", "completion", "licenses",
 	"help", "version",
 }
@@ -44,10 +45,24 @@ _geblang_complete() {
     cur="${COMP_WORDS[COMP_CWORD]}"
     if [ "${COMP_CWORD}" -eq 1 ]; then
         COMPREPLY=( $(compgen -W %q -- "${cur}") )
+    elif [ "${COMP_WORDS[1]}" = "serve" ] && [[ "${cur}" == -* ]]; then
+        COMPREPLY=( $(compgen -W %q -- "${cur}") )
     else
         COMPREPLY=( $(compgen -f -- "${cur}") )
     fi
 }
 complete -o filenames -F _geblang_complete geblang
-`, strings.Join(topLevelCommands, " "))
+`, strings.Join(topLevelCommands, " "), strings.Join(serveCompletionFlags(), " "))
+}
+
+func serveCompletionFlags() []string {
+	var flags []string
+	for name := range serveValueFlags {
+		flags = append(flags, name)
+	}
+	for name := range serveBoolFlags {
+		flags = append(flags, name)
+	}
+	sort.Strings(flags)
+	return flags
 }

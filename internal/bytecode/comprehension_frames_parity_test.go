@@ -57,7 +57,7 @@ func TestComprehensionFramesCaughtParity(t *testing.T) {
 	if strings.Contains(vm, "<closure>") || strings.Contains(vm, "<inline>") {
 		t.Fatalf("synthesized frame leaked into trace:\n%s", vm)
 	}
-	if !strings.Contains(vm, `{"function": "Box.doubled", "line": 14}`) {
+	if !strings.Contains(vm, `{"function": "Box.doubled", "line": 14, "module": "", "file": null}`) {
 		t.Fatalf("enclosing frame lost its call line:\n%s", vm)
 	}
 }

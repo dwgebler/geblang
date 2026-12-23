@@ -159,7 +159,7 @@ func (c *ModuleCache) entry(path string) (moduleCacheEntry, error) {
 // look up their export set in opts.NativeSymbols; source modules load
 // their AST via opts.Resolver and ModuleCache.
 func checkCrossModuleSymbols(file string, program *ast.Program, opts Options) []Diagnostic {
-	aliases := collectImportAliases(program)
+	aliases := withAmbientNamespaces(collectImportAliases(program))
 	// A local binding whose name matches an imported module shadows it
 	// (lexical scope wins), so `name.member` resolves to the local, not
 	// the module. Drop shadowed aliases to avoid false positives.
@@ -279,6 +279,7 @@ func diagsWithFile(diags []Diagnostic, file string) []Diagnostic {
 type importAlias struct {
 	canonical string
 	native    bool
+	ambient   bool
 }
 
 func collectImportAliases(program *ast.Program) map[string]importAlias {
@@ -291,6 +292,16 @@ func collectImportAliases(program *ast.Program) map[string]importAlias {
 		}
 	}
 	return out
+}
+
+// withAmbientNamespaces adds string and bytes, whose statics resolve without an import.
+func withAmbientNamespaces(aliases map[string]importAlias) map[string]importAlias {
+	for _, ambient := range []string{"string", "bytes"} {
+		if _, imported := aliases[ambient]; !imported {
+			aliases[ambient] = importAlias{canonical: ambient, native: true, ambient: true}
+		}
+	}
+	return aliases
 }
 
 // collectDeclaredNames gathers every name a binding construct introduces anywhere in the program.
@@ -316,12 +327,19 @@ type crossModuleCollector struct {
 	opts    Options
 	cache   *ModuleCache
 	diags   []Diagnostic
+	typeOf  map[*ast.SelectorExpression]bool
 }
 
 func (c *crossModuleCollector) visit(expr ast.Expression) {
 	sel, ok := expr.(*ast.SelectorExpression)
 	if !ok {
 		return
+	}
+	if inner, isSelector := sel.Object.(*ast.SelectorExpression); isSelector && sel.Name != nil && sel.Name.Value == "type" && !sel.Optional {
+		if c.typeOf == nil {
+			c.typeOf = map[*ast.SelectorExpression]bool{}
+		}
+		c.typeOf[inner] = true
 	}
 	ident, ok := sel.Object.(*ast.Identifier)
 	if !ok {
@@ -335,11 +353,16 @@ func (c *crossModuleCollector) visit(expr ast.Expression) {
 		return
 	}
 	name := sel.Name.Value
-	if name == "" {
+	if name == "" || alias.ambient && name == "type" {
 		return
 	}
 	if c.symbolExists(alias, name) {
 		return
+	}
+	if c.typeOf[sel] && !alias.native {
+		if _, isAlias := (&crossTypeCollector{opts: c.opts, cache: c.cache}).typeAliasNames(alias)[name]; isAlias {
+			return
+		}
 	}
 	c.diags = append(c.diags, Diagnostic{
 		Line:     sel.Name.Token.Line,

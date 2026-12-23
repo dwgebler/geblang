@@ -311,7 +311,7 @@ func (e *Evaluator) declareMetric(call *ast.CallExpression, args []runtime.Value
 	if len(args) == 2 {
 		opts, ok := args[1].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s opts must be dict", call.Callee.String())
+			return nil, native.OptionValueError("%s opts must be dict", call.Callee.String())
 		}
 		if helpEnt, ok := opts.GetEntry(native.DictKey(runtime.String{Value: "help"})); ok {
 			if s, ok := helpEnt.Value.(runtime.String); ok {
@@ -595,7 +595,7 @@ func (e *Evaluator) traceStart(call *ast.CallExpression, args []runtime.Value) (
 	if len(args) == 3 {
 		opts, ok := args[2].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s opts must be dict", call.Callee.String())
+			return nil, native.OptionValueError("%s opts must be dict", call.Callee.String())
 		}
 		if parentEnt, ok := opts.GetEntry(native.DictKey(runtime.String{Value: "parent"})); ok {
 			parentID, err := traceHandleID(parentEnt.Value)
@@ -796,7 +796,7 @@ type otlpExportOpts struct {
 func (o *otlpExportOpts) applyDict(call *ast.CallExpression, value runtime.Value) error {
 	dict, ok := value.(runtime.Dict)
 	if !ok {
-		return fmt.Errorf("%s opts must be dict", call.Callee.String())
+		return native.OptionValueError("%s opts must be dict", call.Callee.String())
 	}
 	if ent, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "serviceName"})); ok {
 		s, ok := ent.Value.(runtime.String)
@@ -835,8 +835,8 @@ func (o *otlpExportOpts) applyDict(call *ast.CallExpression, value runtime.Value
 	}
 	if ent, ok := dict.GetEntry(native.DictKey(runtime.String{Value: "timeoutMs"})); ok {
 		n, ok := native.AsInt64(ent.Value)
-		if !ok {
-			return fmt.Errorf("%s opts.timeoutMs must be int", call.Callee.String())
+		if !ok || n < 0 {
+			return native.OptionValueError("%s opts.timeoutMs must be a non-negative int", call.Callee.String())
 		}
 		o.timeoutMs = int(n)
 	}

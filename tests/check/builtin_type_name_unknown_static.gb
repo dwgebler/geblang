@@ -1,0 +1,4 @@
+# An unknown static read from a built-in type name written directly.
+import io;
+
+io.println(int.nosuch);

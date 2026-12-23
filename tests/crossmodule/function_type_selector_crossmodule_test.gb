@@ -1,0 +1,22 @@
+/**
+ * @title .type on imported functions
+ * @summary `.type` on a function from another module is `func`, read
+ * through the module, from-imported, or inside the donor.
+ */
+import test;
+import function_type_selector_donor as ft;
+from function_type_selector_donor import mf;
+
+class FunctionTypeSelectorCrossmoduleTest extends test.Test {
+    @test
+    func importedFunctionsGiveFunc(): void {
+        this.assertEquals("func", "${ft.mf.type}");
+        this.assertEquals("func", "${mf.type}");
+        this.assertEquals("func", "${ft.Q.s.type}");
+    }
+
+    @test
+    func donorTopLevelFunctionGivesFunc(): void {
+        this.assertEquals("func", ft.own());
+    }
+}

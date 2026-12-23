@@ -5,8 +5,12 @@ class JsonSafetyTest extends test.Test {
     @test
     func rejectsMixedKeysAfterUnsortedKeys(): void {
         dict<any, any> value = {"z": 1, "a": 2, 3: "bad"};
-        this.assertThrows(func(): void { json.stringify(value); });
-        this.assertThrows(func(): void { json.stringify(value, {"sortKeys": true}); });
+        this.assertThrows(func(): void {
+            json.stringify(value);
+        });
+        this.assertThrows(func(): void {
+            json.stringify(value, {"sortKeys": true});
+        });
         this.assertEquals('{"z":1,"a":2}', json.stringify({"z": 1, "a": 2}));
         this.assertEquals('{"a":2,"z":1}', json.stringify({"z": 1, "a": 2}, {"sortKeys": true}));
     }
@@ -15,10 +19,14 @@ class JsonSafetyTest extends test.Test {
     func rejectsCyclesAndAllowsRepeatedChildren(): void {
         list<any> cyclic = [];
         cyclic.push(cyclic);
-        this.assertThrows(func(): void { json.stringify(cyclic); });
+        this.assertThrows(func(): void {
+            json.stringify(cyclic);
+        });
         dict<string, any> self = {};
         self["self"] = self;
-        this.assertThrows(func(): void { json.stringify(self); });
+        this.assertThrows(func(): void {
+            json.stringify(self);
+        });
         let child = [1];
         this.assertEquals('[[1],[1]]', json.stringify([child, child]));
     }
@@ -33,7 +41,9 @@ class JsonSafetyTest extends test.Test {
         let source = "[".repeat(600) + "0" + "]".repeat(600);
         this.assertFalse(json.validate(source));
         this.assertFalse(json.validateDetailed(source)["valid"]);
-        this.assertThrows(func(): void { json.parse(source); });
+        this.assertThrows(func(): void {
+            json.parse(source);
+        });
     }
 }
 
@@ -42,14 +52,19 @@ class CapturedFrameTest extends test.Test {
     func captureSurvivesDiscardedAndUnwoundFrames(): void {
         let next = makeCounter();
         this.assertEquals(1, next());
-        this.assertThrows(func(): void { discardAndThrow(); });
+        this.assertThrows(func(): void {
+            discardAndThrow();
+        });
         this.assertEquals(2, next());
     }
 }
 
 func makeCounter(): callable {
     int count = 0;
-    return func(): int { count = count + 1; return count; };
+    return func(): int {
+        count = count + 1;
+        return count;
+    };
 }
 
 func discardAndThrow(): void {

@@ -1,11 +1,15 @@
 package modules
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"geblang/internal/native"
 )
 
 type Workspace struct {
@@ -141,18 +145,24 @@ func InstallWorkspace(start string) error {
 	}
 	visited := map[string]bool{}
 	for _, manifest := range packages {
-		if err := r.installWorkspacePackage(manifest, visited); err != nil {
+		if err := r.installWorkspacePackage(manifest, visited, false); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (r *Resolver) installWorkspacePackage(manifest *Manifest, visited map[string]bool) error {
+// vendored marks a package fetched into vendor/, whose path dependencies must stay inside it.
+func (r *Resolver) installWorkspacePackage(manifest *Manifest, visited map[string]bool, vendored bool) error {
 	if visited[manifest.Path] {
 		return nil
 	}
 	visited[manifest.Path] = true
+	if vendored {
+		if err := checkVendoredWriteTargets(manifest); err != nil {
+			return err
+		}
+	}
 	if err := Install(manifest.Path, filepath.Join(manifest.Root, "geblang.lock"), false); err != nil {
 		return fmt.Errorf("workspace package %s: %w", manifestName(manifest), err)
 	}
@@ -160,23 +170,88 @@ func (r *Resolver) installWorkspacePackage(manifest *Manifest, visited map[strin
 		dependency := manifest.Dependencies[name]
 		var member *Manifest
 		var err error
+		memberVendored := vendored
 		if dependency.Workspace {
 			member, err = r.workspaceDependency(manifest, name, dependency)
-		} else {
-			root := filepath.Join(manifest.Root, "vendor", name)
-			if dependency.Path != "" {
-				root = resolveDependencyPath(manifest.Root, dependency.Path)
+			if err == nil && vendored {
+				err = r.checkVendoredMember(manifest, name, member)
+			}
+		} else if dependency.Path != "" {
+			root := resolveDependencyPath(manifest.Root, dependency.Path)
+			if vendored && !realPathWithin(root, manifest.Root) {
+				return fmt.Errorf("vendored package %s: path dependency %s (%s) is outside the package", manifestName(manifest), name, dependency.Path)
 			}
 			member, err = r.manifestIn(root)
+		} else {
+			if err := validateGitDependency(name, dependency.Git); err != nil {
+				return fmt.Errorf("package %s: %w", manifestName(manifest), err)
+			}
+			memberVendored = true
+			member, err = r.manifestIn(filepath.Join(manifest.Root, "vendor", name))
 		}
 		if err != nil {
 			return err
 		}
 		if member != nil {
-			if err := r.installWorkspacePackage(member, visited); err != nil {
+			if err := r.installWorkspacePackage(member, visited, memberVendored); err != nil {
 				return err
 			}
 		}
+	}
+	return nil
+}
+
+// checkVendoredWriteTargets refuses a fetched package whose lockfile or vendor paths are links, since install writes and deletes through them.
+func checkVendoredWriteTargets(manifest *Manifest) error {
+	targets := []string{filepath.Join(manifest.Root, "geblang.lock"), filepath.Join(manifest.Root, "vendor")}
+	for _, name := range dependencyNames(manifest.Dependencies) {
+		if manifest.Dependencies[name].Git != "" {
+			targets = append(targets, filepath.Join(manifest.Root, "vendor", name))
+		}
+	}
+	for _, target := range targets {
+		info, err := os.Lstat(target)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("vendored package %s: %w", manifestName(manifest), err)
+		}
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return fmt.Errorf("vendored package %s: %s is a link", manifestName(manifest), target)
+		}
+	}
+	return nil
+}
+
+func realPathWithin(path, dir string) bool {
+	realPath, err := native.RealPath(path)
+	if err != nil {
+		return false
+	}
+	realDir, err := native.RealPath(dir)
+	if err != nil {
+		return false
+	}
+	return pathWithin(realPath, realDir)
+}
+
+// existingPathWithin is realPathWithin for a path that may not exist yet, which can load nothing.
+func existingPathWithin(path, dir string) bool {
+	if _, err := os.Lstat(path); errors.Is(err, fs.ErrNotExist) {
+		return pathWithin(absOrClean(path), absOrClean(dir))
+	}
+	return realPathWithin(path, dir)
+}
+
+// checkVendoredMember refuses a fetched package's workspace member whose real location is outside the workspace.
+func (r *Resolver) checkVendoredMember(owner *Manifest, name string, member *Manifest) error {
+	workspace, err := r.FindWorkspace(owner.Root)
+	if err != nil {
+		return err
+	}
+	if workspace == nil || !realPathWithin(member.Root, workspace.Root) {
+		return fmt.Errorf("vendored package %s: workspace dependency %s (%s) is outside the package", manifestName(owner), name, member.Root)
 	}
 	return nil
 }

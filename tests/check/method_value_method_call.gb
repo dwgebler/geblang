@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method called on an uncalled method:
+ * `box.addr` is a func value, which has no `split` method.
+ */
+class Box {
+    string v = "a:b";
+    func addr(): string {
+        return this.v;
+    }
+}
+
+let box = Box();
+let parts = box.addr.split(":");

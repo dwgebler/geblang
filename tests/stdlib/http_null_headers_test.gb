@@ -1,0 +1,97 @@
+/**
+ * @title Null or wrong-typed request headers raise ValueError (1.53.3)
+ * @summary A headers value that is not a dict or http.Headers, null
+ * included, raises ValueError from every client request method and batch
+ * request spec.
+ */
+import test;
+import http;
+import http_option_callers;
+
+class SubRequester extends http_option_callers.RemoteRequester {
+    func SubRequester(http.Client client) {
+        parent(client);
+    }
+}
+
+class NullHeadersTest extends test.Test {
+    string url = "http://127.0.0.1:9/";
+
+    func callRequest(http.Client client, any headers): any {
+        return client.request({"url": this.url, "headers": headers});
+    }
+
+    @test
+    func clientMethodsRejectNullHeaders(): void {
+        let client = http.newClient({});
+
+        this.assertThrowsOf(func(): void {
+            client.get(this.url, null);
+        }, "ValueError", "Client.get headers must be dict or http.Headers");
+        this.assertThrowsOf(func(): void {
+            client.post(this.url, "b", 5);
+        }, "ValueError", "Client.post headers must be");
+        this.assertThrowsOf(func(): void {
+            client.getAsync(this.url, null);
+        }, "ValueError", "Client.getAsync headers must be");
+        this.assertThrowsOf(func(): void {
+            client.postAsync(this.url, "b", "x");
+        }, "ValueError", "Client.postAsync headers must be");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "headers": null});
+        }, "ValueError", "Client.request headers must be");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync({"url": this.url, "headers": null});
+        }, "ValueError", "Client.requestAsync headers must be");
+    }
+
+    @test
+    func batchSpecsRejectNullHeadersBeforeAnyRequest(): void {
+        let client = http.newClient({});
+
+        this.assertThrowsOf(func(): void {
+            client.fetchAll([{"url": this.url, "headers": null}]);
+        }, "ValueError", "Client.fetchAll request spec headers must be");
+        this.assertThrowsOf(func(): void {
+            client.fetchStream([{"url": this.url, "headers": 1}]);
+        }, "ValueError", "Client.fetchStream request spec headers must be");
+        this.assertThrowsOf(func(): void {
+            http.fetchAll([{"url": this.url, "headers": null}]);
+        }, "ValueError", "http.fetchAll request spec headers must be");
+        this.assertThrowsOf(func(): void {
+            http.fetchStream([{"url": this.url, "headers": null}]);
+        }, "ValueError", "http.fetchStream request spec headers must be");
+    }
+
+    @test
+    func functionValueAndMethodCallersRejectNullHeaders(): void {
+        let client = http.newClient({});
+        let request = client.request;
+
+        this.assertThrowsOf(func(): void {
+            request({"url": this.url, "headers": null});
+        }, "ValueError", "headers must be");
+        this.assertThrowsOf(func(): void {
+            this.callRequest(client, null);
+        }, "ValueError", "Client.request headers must be");
+        this.assertThrowsOf(func(): void {
+            http.get(this.url, null);
+        }, "ValueError", "http.get headers must be");
+    }
+
+    @test
+    func crossModuleClassAndSubclassRejectNullHeaders(): void {
+        let base = http_option_callers.RemoteRequester(http.newClient({}));
+        let sub = SubRequester(http.newClient({}));
+
+        this.assertThrowsOf(func(): void {
+            base.request({"url": this.url, "headers": null});
+        }, "ValueError", "Client.request headers must be");
+        this.assertThrowsOf(func(): void {
+            sub.requestAsync({"url": this.url, "headers": null});
+        }, "ValueError", "Client.requestAsync headers must be");
+        this.assertThrowsOf(func(): void {
+            sub.fetchAll([{"url": this.url, "headers": null}]);
+        }, "ValueError", "Client.fetchAll request spec headers must be");
+    }
+}

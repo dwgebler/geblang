@@ -1,0 +1,43 @@
+/**
+ * @title instanceof with a union or intersection
+ * @summary Each class named in a union or intersection means that module's
+ *          class, not any class of the same name.
+ */
+import instanceof_arms_donor as donor;
+import test;
+from instanceof_arms_donor import Token as DonorToken;
+
+class Token {}
+
+class DonorChild extends donor.Token {}
+
+class InstanceofArmsTest extends test.Test {
+    @test
+    func unionTellsSameNamedClassesApart(): void {
+        any mine = Token();
+        any theirs = donor.Token();
+        this.assertFalse(mine instanceof donor.Token | int);
+        this.assertTrue(theirs instanceof donor.Token | int);
+        this.assertFalse(theirs instanceof Token | int);
+        this.assertTrue(theirs instanceof DonorToken | int);
+    }
+
+    @test
+    func intersectionAndSubclass(): void {
+        any child = DonorChild();
+        this.assertTrue(child instanceof donor.Token & DonorChild);
+        this.assertFalse(child instanceof Token & DonorChild);
+    }
+
+    @test
+    func matchCaseUsesTheSameRule(): void {
+        func kind(any v): string {
+            return match (v) {
+                case donor.Token | int x => "donor";
+                default => "other";
+            };
+        }
+        this.assertEquals("other", kind(Token()));
+        this.assertEquals("donor", kind(donor.Token()));
+    }
+}

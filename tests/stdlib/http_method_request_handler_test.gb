@@ -1,0 +1,94 @@
+/**
+ * @title Method handlers typed Request get a Request (1.53.3)
+ * @summary A bound method, static method, decorated method or function from
+ * another module whose first parameter is Request or ?Request receives an
+ * http.Request object as an http.listen handler, as a closure does.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import http_request_handler_callers as callers;
+
+func passThrough(callable f): callable {
+    return f;
+}
+
+class Handlers {
+    func ok(Request req): any {
+        return "Handlers.ok ${typeof(req)} ${req.path}";
+    }
+
+    func nullable(?Request req): any {
+        return "Handlers.nullable ${typeof(req)}";
+    }
+
+    @passThrough
+    func decorated(Request req): any {
+        return "Handlers.decorated ${typeof(req)}";
+    }
+
+    static func st(Request req): any {
+        return "Handlers.st ${typeof(req)}";
+    }
+
+    func own(): callable {
+        return this.ok;
+    }
+}
+
+class SubHandlers extends Handlers {}
+
+class LocalSubOfRemote extends callers.RemoteHandlers {}
+
+class HttpMethodRequestHandlerTest extends test.Test {
+    func served(callable handler): string {
+        let server = http.listen("127.0.0.1:0", handler);
+        defer http.shutdown(server, 2000);
+        return http.get("http://" + http.serverAddr(server) + "/p").text();
+    }
+
+    @tag("integration")
+    @test
+    func sameModuleMethodValues(): void {
+        let h = Handlers();
+
+        let viaThis = this.served(h.own());
+        let bound = this.served(h.ok);
+        let inherited = this.served(SubHandlers().ok);
+        let nullable = this.served(h.nullable);
+        let decorated = this.served(h.decorated);
+        let staticMethod = this.served(Handlers.st);
+
+        this.assertEquals("Handlers.ok Request /p", viaThis);
+        this.assertEquals("Handlers.ok Request /p", bound);
+        this.assertEquals("Handlers.ok Request /p", inherited);
+        this.assertEquals("Handlers.nullable Request", nullable);
+        this.assertEquals("Handlers.decorated Request", decorated);
+        this.assertEquals("Handlers.st Request", staticMethod);
+    }
+
+    @tag("integration")
+    @test
+    func crossModuleMethodValues(): void {
+        let fn = this.served(callers.remoteFn);
+        let bound = this.served(callers.RemoteHandlers().ok);
+        let inherited = this.served(callers.RemoteSubHandlers().ok);
+        let localSub = this.served(LocalSubOfRemote().ok);
+        let staticMethod = this.served(callers.RemoteHandlers.st);
+
+        this.assertEquals("remoteFn Request", fn);
+        this.assertEquals("RemoteHandlers.ok Request /p", bound);
+        this.assertEquals("RemoteHandlers.ok Request /p", inherited);
+        this.assertEquals("RemoteHandlers.ok Request /p", localSub);
+        this.assertEquals("RemoteHandlers.st Request", staticMethod);
+    }
+
+    @tag("integration")
+    @test
+    func dictHandlersStillGetADict(): void {
+        let text = this.served(func(dict<string, any> req): any { return "dict ${typeof(req)}"; });
+
+        this.assertEquals("dict dict", text);
+    }
+}

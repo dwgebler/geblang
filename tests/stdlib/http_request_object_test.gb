@@ -25,7 +25,7 @@ class HttpRequestObjectTest extends test.Test {
                 "page": req.queryInt("page"),
                 "debug": req.queryBool("debug"),
                 "tagCount": req.queryAll("tag").length(),
-                "cookie": req.cookie("sid")
+                "cookie": req.cookie("sid"),
             });
         }, {"trustedProxies": ["private"]});
         let url = "http://" + http.serverAddr(server) + "/s?page=7&debug=true&tag=a&tag=b";
@@ -72,12 +72,15 @@ class HttpRequestObjectTest extends test.Test {
         /* A func(dict) handler also receives proxy-aware
          * scheme/host/clientIp + clientIp gated by trustedProxies. */
         let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "headers": {"Content-Type": "application/json"},
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
                 "body": json.stringify({
                     "scheme": req["scheme"],
                     "host": req["host"],
-                    "clientIp": req["clientIp"]
-                })};
+                    "clientIp": req["clientIp"],
+                }),
+            };
         }, {"trustedProxies": ["private"]});
         let url = "http://" + http.serverAddr(server) + "/";
         let body = http.request(url)

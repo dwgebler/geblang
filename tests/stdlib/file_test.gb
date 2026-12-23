@@ -9,7 +9,6 @@ import io;
 import path;
 
 class FileObjectTest extends test.Test {
-
     func workDir(): string {
         return io.tempDir("geb-file-obj-*");
     }

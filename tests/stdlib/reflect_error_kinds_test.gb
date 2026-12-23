@@ -32,9 +32,18 @@ class ReflectErrorKindsTest extends test.Test {
 
     @test
     func classOnlyCallsRejectFunctions(): void {
-        this.assertThrows(func(): any { return reflect.isBuiltin(plain); }, "expects class, got func");
-        this.assertThrows(func(): any { return reflect.constructors(plain); }, "expects class or instance, got func");
-        this.assertThrows(func(): any { return reflect.isBuiltin(reflect.method(Box, "m")); }, "got func");
+        this.assertThrows(
+            func(): any { return reflect.isBuiltin(plain); },
+            "expects class, got func"
+        );
+        this.assertThrows(
+            func(): any { return reflect.constructors(plain); },
+            "expects class or instance, got func"
+        );
+        this.assertThrows(
+            func(): any { return reflect.isBuiltin(reflect.method(Box, "m")); },
+            "got func"
+        );
         this.assertFalse(reflect.isBuiltin(Box));
     }
 

@@ -33,7 +33,10 @@ class DbUrlTest extends test.Test {
         this.assertEquals(42, this.roundTrip(db.connect("sqlite://" + file)));
         this.assertEquals(42, this.roundTrip(db.connect("sqlite:///" + file.substring(1))));
         this.assertEquals(42, this.roundTrip(db.Connection({"url": "sqlite:" + file})));
-        this.assertEquals(42, this.roundTrip(db.Connection({"driver": "sqlite", "url": "sqlite:" + file})));
+        this.assertEquals(
+            42,
+            this.roundTrip(db.Connection({"driver": "sqlite", "url": "sqlite:" + file}))
+        );
         this.assertEquals(42, this.roundTrip(db.Connection({"driver": "sqlite", "url": file})));
         let check = db.connect("sqlite", file);
         this.assertEquals(41, check.queryOne("select n from t")["n"]);
@@ -47,9 +50,15 @@ class DbUrlTest extends test.Test {
         let rel = dir.substring(1);
         this.assertEquals(42, this.roundTrip(db.connect("sqlite:////" + rel + "/four.db")));
         this.assertEquals(42, this.roundTrip(db.connect("sqlite", "//" + rel + "/raw.db")));
-        this.assertEquals(42, this.roundTrip(db.connect("sqlite:" + dir + "/my db#1%41.db?foreignKeys=1")));
+        this.assertEquals(
+            42,
+            this.roundTrip(db.connect("sqlite:" + dir + "/my db#1%41.db?foreignKeys=1"))
+        );
         this.assertEquals(42, this.roundTrip(db.connect("sqlite", dir + "/raw db#2%42.db")));
-        this.assertEquals(["four.db", "my db#1%41.db", "raw db#2%42.db", "raw.db"], io.listDir(dir).filter((string n) => n.endsWith(".db")).sorted());
+        this.assertEquals(
+            ["four.db", "my db#1%41.db", "raw db#2%42.db", "raw.db"],
+            io.listDir(dir).filter((string n) => n.endsWith(".db")).sorted()
+        );
     }
 
     @test
@@ -57,7 +66,9 @@ class DbUrlTest extends test.Test {
         let dir = io.tempDir("geb-db-url-");
         defer io.remove(dir);
         let file = path.join(dir, "opts.db");
-        let conn = db.connect("sqlite:${file}?wal=0&foreignKeys=true&busyTimeoutMs=750&synchronous=FULL&txLock=immediate&maxOpenConns=3");
+        let conn = db.connect(
+            "sqlite:${file}?wal=0&foreignKeys=true&busyTimeoutMs=750&synchronous=FULL&txLock=immediate&maxOpenConns=3"
+        );
         this.assertEquals("delete", conn.queryOne("pragma journal_mode")["journal_mode"]);
         this.assertEquals(1, conn.queryOne("pragma foreign_keys")["foreign_keys"]);
         this.assertEquals(750, conn.queryOne("pragma busy_timeout")["timeout"]);
@@ -98,9 +109,20 @@ class DbUrlTest extends test.Test {
                 this.assertFalse(e.message.contains("hunter"));
             }
         }
-        this.assertThrowsOf(() => db.Connection({"driver": "mysql", "url": "postgres://app:hunter2@h/db"}), "ValueError", "does not match the postgres database URL");
-        this.assertThrowsOf(() => db.Connection({"url": "sqlite::memory:", "dsn": ":memory:"}), "ValueError", "cannot be combined");
-        this.assertThrows(() => db.connect("sqlite::memory:?maxOpenConns=-2"), "maxOpenConns out of range");
+        this.assertThrowsOf(
+            () => db.Connection({"driver": "mysql", "url": "postgres://app:hunter2@h/db"}),
+            "ValueError",
+            "does not match the postgres database URL"
+        );
+        this.assertThrowsOf(
+            () => db.Connection({"url": "sqlite::memory:", "dsn": ":memory:"}),
+            "ValueError",
+            "cannot be combined"
+        );
+        this.assertThrows(
+            () => db.connect("sqlite::memory:?maxOpenConns=-2"),
+            "maxOpenConns out of range"
+        );
     }
 
     @test
@@ -130,9 +152,18 @@ class DbUrlTest extends test.Test {
                 this.assertFalse((failure ?? "").contains("ter2"));
             }
         }
-        this.assertThrows(() => db.connect("postgres://app:hun?ter2@127.0.0.1:1/db"), "malformed database URL (invalid host or port)");
-        this.assertThrows(() => db.connect("postgres", "postgres://127.0.0.1:1/db?password=hunter2&sslmode=bogus"), "password=xxxxx");
-        this.assertThrows(() => db.connect("postgres", "host=127.0.0.1 port=1 password=hunter2 sslmode=bogus"), "password=xxxxx");
+        this.assertThrows(
+            () => db.connect("postgres://app:hun?ter2@127.0.0.1:1/db"),
+            "malformed database URL (invalid host or port)"
+        );
+        this.assertThrows(
+            () => db.connect("postgres", "postgres://127.0.0.1:1/db?password=hunter2&sslmode=bogus"),
+            "password=xxxxx"
+        );
+        this.assertThrows(
+            () => db.connect("postgres", "host=127.0.0.1 port=1 password=hunter2 sslmode=bogus"),
+            "password=xxxxx"
+        );
     }
 
     @test
@@ -150,6 +181,10 @@ class DbUrlTest extends test.Test {
                 this.assertFalse(e.message.contains("hunter"));
             }
         }
-        this.assertThrowsOf(() => db.connect("postgresql", "postgres://app@127.0.0.1:1/db?sslmode=disable"), "IOError", "refused");
+        this.assertThrowsOf(
+            () => db.connect("postgresql", "postgres://app@127.0.0.1:1/db?sslmode=disable"),
+            "IOError",
+            "refused"
+        );
     }
 }

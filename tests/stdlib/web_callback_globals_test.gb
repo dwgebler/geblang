@@ -1,0 +1,112 @@
+/**
+ * @title Router callbacks and module globals
+ * @summary A web.before, web.after or route callback writes the module
+ *          globals of the request that runs it: an isolated request keeps its
+ *          own copy, while a shared handler or a direct web.handle call
+ *          updates the program's globals.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import web;
+import web_callback_globals_donor as donor;
+
+let int localHits = 0;
+
+class WebCallbackGlobalsTest extends test.Test {
+    func serve(any app, bool share, list<string> paths): list<string> {
+        let s = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return web.handle(app, req);
+        }, {"shareHandler": share});
+        list<string> out = [];
+        for (path in paths) {
+            let r = http.get("http://" + http.serverAddr(s) + (path as string));
+            out.push("${r.status()}:${r.text()}");
+        }
+        http.close(s);
+        return out;
+    }
+
+    func direct(any app, string path): string {
+        return web.handle(app, {"method": "GET", "path": path, "headers": {}, "query": {}})["body"] as string;
+    }
+
+    @test
+    @tag("integration")
+    func isolatedRequestsKeepTheirOwnGlobals(): void {
+        donor.reset();
+        let app = donor.makeApp("closure");
+        this.assertEquals(["200:1001", "200:1001"], this.serve(app, false, ["/x", "/x"]));
+        this.assertEquals(0, donor.hitCount());
+    }
+
+    @test
+    @tag("integration")
+    func sharedAndDirectCallsUpdateTheProgram(): void {
+        donor.reset();
+        let app = donor.makeApp("closure");
+        this.assertEquals(["200:1001", "200:2002"], this.serve(app, true, ["/x", "/x"]));
+        this.assertEquals(2002, donor.hitCount());
+        this.assertEquals("3003", this.direct(app, "/x"));
+        this.assertEquals(3003, donor.hitCount());
+    }
+
+    @test
+    @tag("integration")
+    func namedFunctionCallbacks(): void {
+        donor.reset();
+        let app = donor.makeApp("func");
+        this.assertEquals(["200:1001"], this.serve(app, false, ["/x"]));
+        this.assertEquals(0, donor.hitCount());
+        this.assertEquals(["200:1001"], this.serve(app, true, ["/x"]));
+        this.assertEquals(1001, donor.hitCount());
+    }
+
+    @test
+    @tag("integration")
+    func inheritedAndOwnMethodCallbacks(): void {
+        donor.reset();
+        let app = donor.makeApp("method");
+        this.assertEquals(["200:1010"], this.serve(app, false, ["/x"]));
+        this.assertEquals(0, donor.hitCount());
+        this.assertEquals(["200:1010", "500:"], this.serve(app, true, ["/x", "/boom"]).map(func(string s): string {
+            return s.startsWith("500:") ? "500:" : s;
+        }));
+        this.assertEquals(1220, donor.hitCount());
+    }
+
+    @test
+    @tag("integration")
+    func throwingCallbackRethrowsFromADirectCall(): void {
+        donor.reset();
+        let app = donor.makeApp("method");
+        string thrown = "none";
+        try {
+            this.direct(app, "/boom");
+        } catch (ValueError e) {
+            thrown = e.message;
+        }
+        this.assertEquals("after boom", thrown);
+        this.assertEquals(110, donor.hitCount());
+    }
+
+    @test
+    @tag("integration")
+    func entryModuleCallbacks(): void {
+        localHits = 0;
+        let app = web.new();
+        web.get(app, "/x", func(dict<string, any> req): any {
+            localHits = localHits + 1;
+            return {"status": 200, "body": "${localHits}", "headers": {}};
+        });
+        web.before(app, func(dict<string, any> req): any {
+            localHits = localHits + 10;
+            return null;
+        });
+        this.assertEquals(["200:11", "200:11"], this.serve(app, false, ["/x", "/x"]));
+        this.assertEquals(0, localHits);
+        this.assertEquals("11", this.direct(app, "/x"));
+        this.assertEquals(11, localHits);
+    }
+}

@@ -11,7 +11,7 @@ import (
 )
 
 var stackFramePattern = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`^\s*at\s+(.+?)(?:\s+\(line\s+([0-9]+)\))?\s*$`)
+	return regexp.MustCompile(`^\s*at\s+(.+?)(?:\s+\((?:line\s+([0-9]+)|(.+):([0-9]+))\))?(?:\s+\[x[0-9]+\])?\s*$`)
 })
 
 // UnknownMethodError is the canonical unknown-method text on both backends.
@@ -191,11 +191,13 @@ func ParseErrorStackTrace(raw string) runtime.ErrorStackTrace {
 		if matches == nil {
 			continue
 		}
-		frame := runtime.ErrorStackFrame{Function: strings.TrimSpace(matches[1])}
-		if len(matches) > 2 && matches[2] != "" {
-			if n, err := strconv.ParseInt(matches[2], 10, 64); err == nil {
-				frame.Line = n
-			}
+		frame := runtime.ErrorStackFrame{Function: strings.TrimSpace(matches[1]), File: matches[3]}
+		line := matches[2]
+		if line == "" {
+			line = matches[4]
+		}
+		if n, err := strconv.ParseInt(line, 10, 64); err == nil {
+			frame.Line = n
 		}
 		trace.Frames = append(trace.Frames, frame)
 	}
@@ -210,7 +212,7 @@ func buildErrorStackTrace(err runtime.Error) runtime.ErrorStackTrace {
 	raw := err.ResolvedStackTrace()
 	if len(err.TraceFrames) == 0 {
 		if err.TopLevelLine > 0 {
-			return runtime.ErrorStackTrace{Raw: raw, Frames: []runtime.ErrorStackFrame{{Function: "<top level>", Line: int64(err.TopLevelLine)}}}
+			return runtime.ErrorStackTrace{Raw: raw, Frames: []runtime.ErrorStackFrame{topLevelFrame(err)}}
 		}
 		return ParseErrorStackTrace(raw)
 	}
@@ -218,16 +220,9 @@ func buildErrorStackTrace(err runtime.Error) runtime.ErrorStackTrace {
 	err.TraceFrames = runtime.CollapseFrames(err.TraceFrames)
 	var frames []runtime.ErrorStackFrame
 	// innermost frame uses ErrorLine (not CallLine)
-	firstName := err.TraceFrames[0].Name
-	if firstName == "" {
-		firstName = "<closure>"
-	}
-	frames = append(frames, runtime.ErrorStackFrame{Function: firstName, Line: int64(err.ErrorLine)})
+	frames = append(frames, errorStackFrameOf(err.TraceFrames[0], err.ErrorLine))
 	for _, sf := range err.TraceFrames[1:] {
-		name := sf.Name
-		if name == "" {
-			name = "<closure>"
-		}
+		frame := errorStackFrameOf(sf, sf.CallLine)
 		repeat := sf.Repeat
 		if repeat < 1 {
 			repeat = 1
@@ -236,11 +231,23 @@ func buildErrorStackTrace(err runtime.Error) runtime.ErrorStackTrace {
 			repeat = maxFrameExpansion
 		}
 		for i := 0; i < repeat; i++ {
-			frames = append(frames, runtime.ErrorStackFrame{Function: name, Line: int64(sf.CallLine)})
+			frames = append(frames, frame)
 		}
 	}
-	frames = append(frames, runtime.ErrorStackFrame{Function: "<top level>", Line: int64(err.TopLevelLine)})
+	frames = append(frames, topLevelFrame(err))
 	return runtime.ErrorStackTrace{Raw: raw, Frames: frames}
+}
+
+func topLevelFrame(err runtime.Error) runtime.ErrorStackFrame {
+	return errorStackFrameOf(runtime.StackFrame{Name: "<top level>", FrameSource: err.TopLevelSource}, err.TopLevelLine)
+}
+
+func errorStackFrameOf(sf runtime.StackFrame, line int) runtime.ErrorStackFrame {
+	name := sf.Name
+	if name == "" {
+		name = "<closure>"
+	}
+	return runtime.ErrorStackFrame{Function: name, Line: int64(line), Module: sf.Module, File: sf.File, Entry: sf.Entry}
 }
 
 func ErrorStackTraceMethod(trace runtime.ErrorStackTrace, name string, args []runtime.Value) (runtime.Value, error) {
@@ -345,6 +352,16 @@ func ErrorStackFrameMethod(frame runtime.ErrorStackFrame, name string, args []ru
 			return nil, fmt.Errorf("errors.Frame.line expects no arguments")
 		}
 		return runtime.NewInt64(frame.Line), nil
+	case "module":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("errors.Frame.module expects no arguments")
+		}
+		return frameModuleValue(frame), nil
+	case "file":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("errors.Frame.file expects no arguments")
+		}
+		return frameFileValue(frame), nil
 	case "toDict":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("errors.Frame.toDict expects no arguments")
@@ -354,10 +371,11 @@ func ErrorStackFrameMethod(frame runtime.ErrorStackFrame, name string, args []ru
 		if len(args) != 0 {
 			return nil, fmt.Errorf("errors.Frame.toString expects no arguments")
 		}
-		if frame.Line > 0 {
-			return runtime.String{Value: fmt.Sprintf("at %s (line %d)", frame.Function, frame.Line)}, nil
+		file := frame.File
+		if frame.Entry {
+			file = ""
 		}
-		return runtime.String{Value: "at " + frame.Function}, nil
+		return runtime.String{Value: runtime.FormatFrame(frame.Function, file, int(frame.Line))}, nil
 	default:
 		return nil, fmt.Errorf("errors.Frame has no method %s", name)
 	}
@@ -371,13 +389,33 @@ func errorStackFrameList(frames []runtime.ErrorStackFrame) *runtime.List {
 	return &runtime.List{Elements: values}
 }
 
+// frameModuleValue is null when the frame records no module; the entry script without a module declaration reports "".
+func frameModuleValue(frame runtime.ErrorStackFrame) runtime.Value {
+	if frame.Module == "" && !frame.Entry {
+		return runtime.Null{}
+	}
+	return runtime.String{Value: frame.Module}
+}
+
+func frameFileValue(frame runtime.ErrorStackFrame) runtime.Value {
+	if frame.File == "" {
+		return runtime.Null{}
+	}
+	return runtime.String{Value: frame.File}
+}
+
 func errorStackFrameDict(frame runtime.ErrorStackFrame) runtime.Dict {
 	functionKey := runtime.String{Value: "function"}
 	lineKey := runtime.String{Value: "line"}
+	moduleKey := runtime.String{Value: "module"}
+	fileKey := runtime.String{Value: "file"}
+	order := []string{DictKey(functionKey), DictKey(lineKey), DictKey(moduleKey), DictKey(fileKey)}
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
 		DictKey(functionKey): {Key: functionKey, Value: runtime.String{Value: frame.Function}},
 		DictKey(lineKey):     {Key: lineKey, Value: runtime.NewInt64(frame.Line)},
-	}, nil)
+		DictKey(moduleKey):   {Key: moduleKey, Value: frameModuleValue(frame)},
+		DictKey(fileKey):     {Key: fileKey, Value: frameFileValue(frame)},
+	}, &order)
 }
 
 func builtinErrorParent(class string) string {

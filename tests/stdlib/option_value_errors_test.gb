@@ -1,0 +1,139 @@
+/**
+ * @title Wrong option values raise ValueError (1.53.3)
+ * @summary A wrong-typed value for an option of the HTTP request functions,
+ * HTTP clients, JWT signing and verification, or a tls dict raises
+ * ValueError, the class an unknown option key gets.
+ */
+import test;
+import http;
+import crypt;
+import net;
+import smtp;
+import async.http as ahttp;
+
+class OptionValueErrorsTest extends test.Test {
+    string url = "https://127.0.0.1:9/";
+
+    func ok(Request req): any {
+        return "ok";
+    }
+
+    @test
+    func jwtOptionsOfTheWrongTypeRaiseValueError(): void {
+        string token = crypt.jwtSign({"sub": "x"}, "secret");
+
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(token, "secret", {"issuer": null});
+        }, "ValueError", "opts.issuer must be a string");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(token, "secret", {"audience": 5});
+        }, "ValueError", "opts.audience must be a string");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerifyDetailed(token, "secret", {"leewaySeconds": "30"});
+        }, "ValueError", "opts.leewaySeconds");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerifyDetailed(token, "secret", {"now": "1"});
+        }, "ValueError", "opts.now");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(token, "secret", {"allowedAlgs": "HS256"});
+        }, "ValueError", "opts.allowedAlgs must be a list");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({}, "secret", {"alg": 5});
+        }, "ValueError", "opts.alg must be a string");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({}, "secret", {"allowedAlgs": [1]});
+        }, "ValueError", "opts.allowedAlgs[0]");
+    }
+
+    @test
+    func requestOptionsOfTheWrongTypeRaiseValueError(): void {
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "blockPrivateNetworks": "true"});
+        }, "ValueError", "blockPrivateNetworks must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "timeoutMs": "5"});
+        }, "ValueError", "options.timeoutMs");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": 5});
+        }, "ValueError", "options.url must be a string");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "body": 5});
+        }, "ValueError", "body must be");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "headers": 5});
+        }, "ValueError", "headers must be");
+        this.assertThrowsOf(func(): void {
+            http.get(this.url, {}, {"followRedirects": "no"});
+        }, "ValueError", "options.followRedirects must be bool");
+        this.assertThrowsOf(func(): void {
+            http.post(this.url, "x", {}, {"maxResponseBytes": "1"});
+        }, "ValueError", "options.maxResponseBytes");
+        this.assertThrowsOf(func(): void {
+            http.postJson(this.url, {}, {}, {"connectTimeoutMs": "1"});
+        }, "ValueError", "options.connectTimeoutMs");
+        this.assertThrowsOf(func(): void {
+            http.request("GET", this.url, "", {}, {"readTimeoutMs": "1"});
+        }, "ValueError", "options.readTimeoutMs");
+        this.assertThrowsOf(func(): void {
+            http.requestStream({"url": this.url, "idleTimeoutMs": "1"});
+        }, "ValueError", "options.idleTimeoutMs");
+        this.assertThrowsOf(func(): void {
+            await ahttp.requestWithOptions({"url": this.url, "followRedirects": 1});
+        }, "ValueError", "options.followRedirects must be bool");
+    }
+
+    @test
+    func clientOptionsOfTheWrongTypeRaiseValueError(): void {
+        let client = http.newClient({});
+
+        this.assertThrowsOf(func(): void {
+            http.newClient({"blockPrivateNetworks": "true"});
+        }, "ValueError", "blockPrivateNetworks must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"cookieJar": "yes"});
+        }, "ValueError", "cookieJar must be");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "retryStatuses": "500"});
+        }, "ValueError", "retryStatuses must be list<int>");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": 5});
+        }, "ValueError", "options.url must be a string");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync({"url": this.url, "readTimeoutMs": "x"});
+        }, "ValueError", "options.readTimeoutMs");
+    }
+
+    @test
+    func tlsValuesOfTheWrongTypeRaiseValueError(): void {
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": "yes"});
+        }, "ValueError", "tls must be a dict");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": {"caCerts": 5}});
+        }, "ValueError", "tls.caCerts must be a PEM string or bytes");
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {"tls": {"selfSigned": "yes"}});
+        }, "ValueError", "tls.selfSigned must be true or a list of hosts");
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {"tls": {"selfSigned": [1]}});
+        }, "ValueError", "tls.selfSigned[0] must be a string host");
+        this.assertThrowsOf(func(): void {
+            net.connectTcp("127.0.0.1:9", {"tls": {"serverName": 5}});
+        }, "ValueError", "tls.serverName must be string");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "h", "tls": "yes"}, {
+                "from": "a@example.com",
+                "to": "b@example.com",
+                "subject": "s",
+                "text": "t",
+            });
+        }, "ValueError", "config.tls must be bool or dict");
+    }
+
+    @test
+    func aMissingUrlIsStillARuntimeError(): void {
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({});
+        }, "RuntimeError", "options.url is required");
+    }
+}

@@ -1,0 +1,90 @@
+/**
+ * @title Remaining option values raise ValueError (1.53.3)
+ * @summary A stomp port, host, login, passcode or ackMode of the wrong type or
+ * value, an unknown certificate keyType or bad notBefore, a jwtSign alg not
+ * spelled exactly, a bcrypt cost below 4, and a client tls caCertsOnly without
+ * caCerts raise ValueError naming the option, before any connection or work.
+ */
+import test;
+import messaging;
+import crypt;
+import http;
+import net;
+import sockets;
+
+func stomp(string key, any value): dict<string, any> {
+    dict<string, any> opts = {"driver": "stomp", "host": "127.0.0.1", "port": 9, "destination": "/queue/q", "timeoutMs": 200};
+    opts[key] = value;
+    return opts;
+}
+
+class RemainingOptionValuesTest extends test.Test {
+    @test
+    func stompValuesAreChecked(): void {
+        let connect = messaging.connect;
+
+        this.assertThrowsOf(func(): void { messaging.connect(stomp("port", true)); }, "ValueError", "messaging.stomp: opts.port must be an int from 1 to 65535");
+        this.assertThrowsOf(func(): void { connect(stomp("port", 70000)); }, "ValueError", "messaging.stomp: opts.port must be an int from 1 to 65535");
+        this.assertThrowsOf(func(): void { messaging.connect(stomp("login", 5)); }, "ValueError", "messaging.stomp: opts.login must be a string");
+        this.assertThrowsOf(func(): void { messaging.connect(stomp("passcode", false)); }, "ValueError", "messaging.stomp: opts.passcode must be a string");
+        this.assertThrowsOf(func(): void { messaging.connect(stomp("host", 1)); }, "ValueError", "messaging.stomp: opts.host must be a string");
+        this.assertThrowsOf(func(): void { messaging.connect(stomp("ackMode", "client_individual")); }, "ValueError", "messaging.stomp: opts.ackMode must be \"auto\", \"client\" or \"client-individual\"");
+        this.assertThrowsOf(func(): void { messaging.topic(stomp("destination", 3)); }, "ValueError", "messaging.stomp: opts.destination must be a string");
+    }
+
+    @test
+    func stompMissingRequiredOptionStaysRuntimeError(): void {
+        this.assertThrowsOf(func(): void {
+            messaging.connect({"driver": "stomp", "port": 9, "destination": "/q"});
+        }, "RuntimeError", "messaging.stomp: opts.host is required");
+    }
+
+    @test
+    func stompAcceptsEachAckMode(): void {
+        list<string> reached = [];
+        for (mode in ["auto", "client", "client-individual"]) {
+            try {
+                messaging.connect(stomp("ackMode", mode));
+            } catch (ValueError e) {
+                reached.push("ValueError");
+            } catch (Error e) {
+                reached.push("dialled");
+            }
+        }
+
+        this.assertEquals(["dialled", "dialled", "dialled"], reached);
+    }
+
+    @test
+    func certificateOptionsAreChecked(): void {
+        this.assertThrowsOf(func(): void { crypt.generateSelfSignedCert({"keyType": "dsa"}); }, "ValueError", "unsupported keyType \"dsa\"");
+        this.assertThrowsOf(func(): void { crypt.generateSelfSignedCert({"notBefore": "yesterday"}); }, "ValueError", "notBefore must be an RFC 3339 time");
+        this.assertThrowsOf(func(): void { crypt.generateSelfSignedCert({"notBefore": "2999-01-01T00:00:00Z"}); }, "ValueError", "notBefore must be before the end of the validity period");
+    }
+
+    @test
+    func jwtAlgMustBeSpelledExactly(): void {
+        let token = crypt.jwtSign({"a": 1}, "secret", {"alg": "HS384"});
+
+        this.assertThrowsOf(func(): void { crypt.jwtSign({"a": 1}, "secret", {"alg": "hs256"}); }, "ValueError", "crypt.jwtSign opts.alg \"hs256\" is not supported");
+        this.assertThrowsOf(func(): void { crypt.jwtSign({"a": 1}, "secret", {"alg": "HS1024"}); }, "ValueError", "crypt.jwtSign opts.alg \"HS1024\" is not supported");
+        this.assertEquals(3, token.split(".").length());
+    }
+
+    @test
+    func bcryptCostBelowFourIsRefused(): void {
+        let hash = crypt.bcryptHash("pw", 4);
+
+        this.assertThrowsOf(func(): void { crypt.passwordHash("pw", {"algorithm": "bcrypt", "cost": 3}); }, "ValueError", "crypt.passwordHash: bcrypt cost must be at least 4");
+        this.assertThrowsOf(func(): void { crypt.bcryptHash("pw", 0); }, "ValueError", "crypt.bcryptHash: bcrypt cost must be at least 4");
+        this.assertTrue(crypt.passwordVerify("pw", hash));
+    }
+
+    @test
+    func caCertsOnlyNeedsCaCerts(): void {
+        this.assertThrowsOf(func(): void { http.newClient({"tls": {"caCertsOnly": true}}); }, "ValueError", "http.newClient tls.caCertsOnly needs tls.caCerts");
+        this.assertThrowsOf(func(): void { http.get("https://127.0.0.1:9/", {}, {"tls": {"caCertsOnly": true}}); }, "ValueError", "http.get tls.caCertsOnly needs tls.caCerts");
+        this.assertThrowsOf(func(): void { net.connectTcp("127.0.0.1:9", {"tls": {"caCertsOnly": true}}); }, "ValueError", "net.connectTcp tls.caCertsOnly needs tls.caCerts");
+        this.assertThrowsOf(func(): void { sockets.dial("127.0.0.1", 9, {"tls": {"caCertsOnly": true}}); }, "ValueError", "tls.caCertsOnly needs tls.caCerts");
+    }
+}

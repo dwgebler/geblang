@@ -72,7 +72,8 @@ would never fire (the dict itself is never `null`), so failures would
 pass silently.
 
 Whole-value JSON parsing, validation and encoding are limited to 512 nesting
-levels. Cyclic values and dictionary
+levels. A `json.reader` stream allows 10000 levels and ends with an `error`
+event beyond that. Cyclic values and dictionary
 keys other than strings raise a catchable error when serialized; a shared child
 used in two sibling positions is valid. A failed encode does not affect later
 calls. Decimal output is rounded to at most ten fractional places. When exact
@@ -143,7 +144,13 @@ Numbers follow RFC 8259 strictly (1.49.0): a leading zero (`01`, `-01`), a
 bare `-`, and a missing fraction or exponent digit (`1.`, `1e`) are parse
 errors, and `validate` agrees with `parse`. A number with an exponent outside
 -10000..10000 or more than 10000 digits is a parse error (an `error` event in
-`json.reader`).
+`json.reader`). Exponents between -50 and 50 are unlimited, but the larger
+exponents in one document may total at most 100000 (ten values of `1e9999`,
+for example); past that the document is a parse error. The same budget applies
+to each `json.reader` stream and to each `xml.parseAs` document. In
+`json.parseAs`, `yaml.parseAs` and `toml.parseAs`, a quoted string such as
+`"1e9999"` that is converted into a `decimal` counts toward the same document
+budget as the numbers; text kept in a `string` field is not counted.
 
 <!-- doctest:run -->
 ```gb
@@ -341,17 +348,57 @@ float
 
 Import `yaml`:
 
-- `parse(text)`, `parseAs(text, ClassRef)`, `tryParse(text)` (returns a
-  `{"ok", "value", "error"}` result dict; see JSON above),
-  `stringify(value, opts = {})` (`opts.sortKeys`; see
+- `parse(text, opts = {})`, `parseAs(text, ClassRef, opts = {})`,
+  `tryParse(text, opts = {})` (returns a `{"ok", "value", "error"}` result
+  dict; see JSON above), `stringify(value, opts = {})` (`opts.sortKeys`; see
   [Key order and formatting](#key-order-and-formatting))
-- `validate(text)` - returns `bool`; `validateDetailed(text)` - returns
-  `{"valid": bool, "error": ?dict}` as for JSON
-- `reader(source)`, `stream(source, handler)`
+- `validate(text, opts = {})` - returns `bool`; `validateDetailed(text, opts
+  = {})` - returns `{"valid": bool, "error": ?dict}` as for JSON
+- `reader(source, opts = {})`, `stream(source, handler, opts = {})`
+
+A key repeated within one mapping is a `ParseError` naming the key and its
+line (`yaml: line 3: duplicate mapping key "a"`); `reader` ends with an `error`
+event instead. Keys are compared as text, so `1` and `'1'` are the same key.
+The same key in different mappings is fine. Pass `{"allowDuplicateKeys":
+true}` as the options dict to accept repeated keys; the last value wins. The
+options dict accepts only `allowDuplicateKeys` (a `bool`); any other key or a
+wrongly typed value is an error. `config` files and `config.parse` always
+reject repeated keys.
+
+A `<<` merge key merges a mapping, or a sequence of mappings, usually given
+through aliases, into the mapping that holds it. An alias to a sequence of
+mappings merges like the sequence written inline. A key the mapping writes
+itself always wins over a merged one, before or after the `<<`; in a sequence,
+an earlier mapping wins over a later one. A merged key that the mapping also
+writes is not a duplicate. Merged keys take the position of the `<<` key, and
+`reader` emits them there. A merge value that is not a mapping or a sequence
+of mappings, a second `<<` in one mapping, or a mapping that merges itself
+(directly or through another anchor) is a `ParseError`; a quoted
+`"<<"` is an ordinary key, and `stringify` writes a `<<` dict key quoted.
+
+<!-- doctest:run -->
+```gb
+import io;
+import yaml;
+
+let doc = yaml.parse("base: &base {host: db, port: 5432}\ndev:\n  <<: *base\n  host: localhost\n");
+io.println(doc["dev"]);
+io.println(yaml.parse("a: 1\na: 2\n", {"allowDuplicateKeys": true}));
+```
+
+```text
+{"port": 5432, "host": "localhost"}
+{"a": 2}
+```
 
 Anchors and aliases are expanded into copies. One document may produce at most
-100,000 values through aliases; beyond that `parse` throws and `reader` ends
+100,000 values through aliases, merge keys included; beyond that `parse` throws and `reader` ends
 with an `error` event, so a small document cannot exhaust memory.
+
+Nesting deeper than 10000 levels is a `ParseError` (an `error` event in
+`reader`). Tags never construct objects: a tagged value such as
+`!!python/object:os.system ls` or `!custom {x: 1}` is read as the plain
+string, mapping or sequence it holds.
 
 ```gb
 import yaml;
@@ -373,7 +420,10 @@ Import `toml`:
   `{"valid": bool, "error": ?dict}` as for JSON
 
 TOML is typically configuration-sized and does not expose a streaming reader.
-Key paths and nested tables or arrays deeper than 128 levels are a `ParseError`.
+A value deeper than 128 levels is a `ParseError`. Each key part (of a dotted
+key, a table header or an inline table) and each array around the value counts
+as one level: a 128-part dotted key parses and a 129-part one does not, and
+`a = ` followed by 127 nested arrays parses and 128 do not.
 
 `toml.parse` and `toml.parseAs` build dicts in document order (1.49.0): keys
 keep the order they appear in, a table created implicitly by a dotted key or a
@@ -407,6 +457,13 @@ and `stringify` accepts one back. `parse`, `tryParse`, `parseAs` and `validate`
 reject nesting deeper than 512 levels and documents with more than
 `opts.maxNodes` elements (default 1000000) with `ParseError`; `reader` and
 `stream` have no such limits.
+
+The parser never expands entities declared in a document type definition and
+never fetches external ones: a reference to a declared entity, such as `&x;`
+after `<!ENTITY x "...">`, is a `ParseError` (`invalid character entity
+&x;`). The five predefined entities (`&lt;`, `&gt;`, `&amp;`, `&apos;`,
+`&quot;`) and character references such as `&#65;` are decoded, and a
+document type declaration that is not referenced is ignored.
 
 ### Classes and XML (1.41.3)
 

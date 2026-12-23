@@ -1,0 +1,5 @@
+# A string method called on a reflect.typeOf result.
+import io;
+import reflect;
+
+io.println(reflect.typeOf("x").upper());

@@ -21,7 +21,9 @@ class AsyncTasksTest extends test.Test {
     func mapFailsFast(): void {
         this.assertThrows(func(): void {
             task.map([1, 2, 3], func(int x): int {
-                if (x == 2) { throw RuntimeError("boom"); }
+                if (x == 2) {
+                    throw RuntimeError("boom");
+                }
                 return x;
             });
         });
@@ -30,7 +32,9 @@ class AsyncTasksTest extends test.Test {
     @test
     func forEachRunsEveryItem(): void {
         let total = atomic.AtomicInt(0);
-        task.forEach([1, 2, 3, 4], func(int x): void { total.add(x); });
+        task.forEach([1, 2, 3, 4], func(int x): void {
+            total.add(x);
+        });
         this.assertEquals(10, total.load());
     }
 
@@ -41,7 +45,9 @@ class AsyncTasksTest extends test.Test {
         let started = time.monotonic();
         let result = task.retry(func(): string {
             calls[0] = calls[0] + 1;
-            if (calls[0] < 3) { throw RuntimeError("transient ${calls[0]}"); }
+            if (calls[0] < 3) {
+                throw RuntimeError("transient ${calls[0]}");
+            }
             return "ok";
         }, {"attempts": 3, "delayMs": 80, "factor": 2.0});
         this.assertEquals("ok", result);
@@ -53,7 +59,9 @@ class AsyncTasksTest extends test.Test {
         let calls = [0];
         let result = task.retry(func(): string {
             calls[0] = calls[0] + 1;
-            if (calls[0] < 3) { throw RuntimeError("transient ${calls[0]}"); }
+            if (calls[0] < 3) {
+                throw RuntimeError("transient ${calls[0]}");
+            }
             return "ok";
         }, {"attempts": 5, "delayMs": 1});
         this.assertEquals("ok", result);
@@ -88,7 +96,9 @@ class AsyncTasksTest extends test.Test {
     @test
     func settleCollectsSuccessAndFailure(): void {
         let t1 = async.run(func(): int { return 7; });
-        let t2 = async.run(func(): int { throw RuntimeError("nope"); });
+        let t2 = async.run(func(): int {
+            throw RuntimeError("nope");
+        });
         let r = task.settle([t1, t2]);
         this.assertEquals(2, r.length());
         this.assertTrue(r[0]["ok"] as bool);
@@ -98,14 +108,20 @@ class AsyncTasksTest extends test.Test {
 
     @test
     func anyReturnsFirstSuccess(): void {
-        let t1 = async.run(func(): int { throw RuntimeError("fail"); });
+        let t1 = async.run(func(): int {
+            throw RuntimeError("fail");
+        });
         let t2 = async.run(func(): int { return 42; });
         this.assertEquals(42, task.any([t1, t2]));
     }
 
     @test
     func parallelListPreservesOrder(): void {
-        let r = task.parallel([func(): int { return 1; }, func(): int { return 2; }, func(): int { return 3; }]);
+        let r = task.parallel([
+            func(): int { return 1; },
+            func(): int { return 2; },
+            func(): int { return 3; },
+        ]);
         this.assertEquals([1, 2, 3], r);
     }
 

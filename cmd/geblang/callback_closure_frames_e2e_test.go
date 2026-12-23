@@ -33,5 +33,5 @@ func TestCallbackClosureFramesAcrossLanes(t *testing.T) {
 	dir, app := buildExitApp(t, bin, callbackClosureFramesProgram, map[string]string{"cbdonor.gb": callbackClosureFramesDonorModule})
 	main := filepath.Join(dir, "main.gb")
 	exitLanes(t, bin, dir, app, main, []string{"local"}, 1, "uncaught ValueError: bottom\n  at viaMap (line 6)\n  at <closure> (line 7)\n  at viaMap (line 7)\n  at main (line 11)\n  at <top level> (line 10)")
-	exitLanes(t, bin, dir, app, main, []string{"lazy"}, 1, "uncaught ValueError: cb\n  at <closure> (line 12)\n  at lazyEach (line 4)\n  at main (line 12)\n  at <top level> (line 10)")
+	exitLanes(t, bin, dir, app, main, []string{"lazy"}, 1, "uncaught ValueError: cb\n  at <closure> (line 12)\n  at lazyEach (cbdonor.gb:4)\n  at main (line 12)\n  at <top level> (line 10)")
 }

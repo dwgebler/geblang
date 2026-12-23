@@ -44,8 +44,9 @@ Parses, type-checks and lints without running anything.
 
 It also catches wrong argument counts to built-in methods, undeclared field
 assignments, arguments of the wrong type to known signatures, unawaited
-`async.sleep`/`all`/`race`/`timeout` (`discarded-task`), unused imports, and a
-`match` over an enum that misses a variant. A file's leading doc block may
+`async.sleep`/`all`/`race`/`timeout` (`discarded-task`), unused imports, a
+built-in type used without its import (`ambient-type`), and a `match` over an
+enum that misses a variant. A file's leading doc block may
 carry `@allowUnusedImports`.
 
 ## geblang fmt

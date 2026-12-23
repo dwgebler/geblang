@@ -77,13 +77,13 @@ func resourceLookup(args []runtime.Value) (string, bool, error) {
 		return "", false, nil
 	}
 	candidate := filepath.Join(root, filepath.FromSlash(name))
-	resolved, err := filepath.EvalSymlinks(candidate)
+	resolved, err := RealPath(candidate)
 	if err != nil {
 		if !os.IsNotExist(err) {
 			return "", false, fmt.Errorf("resources: %q: %w", name, err)
 		}
 		for parent := filepath.Dir(candidate); resourceWithin(root, parent); parent = filepath.Dir(parent) {
-			resolvedParent, parentErr := filepath.EvalSymlinks(parent)
+			resolvedParent, parentErr := RealPath(parent)
 			if parentErr == nil {
 				if !resourceWithin(root, resolvedParent) {
 					return "", false, fmt.Errorf("resources: %q escapes the resource root", name)
@@ -145,7 +145,7 @@ func resourceRoot(root string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resources: root %q: %w", root, err)
 	}
-	resolved, err := filepath.EvalSymlinks(absolute)
+	resolved, err := RealPath(absolute)
 	if err != nil {
 		return "", fmt.Errorf("resources: root %q: %w", root, err)
 	}

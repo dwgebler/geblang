@@ -1,0 +1,200 @@
+/**
+ * @title Stack frame module and file
+ * @summary Each stack frame reports the module that declares its code and
+ *          that module's source file; the rendered trace names the file of a
+ *          frame from an imported module and only the line for the entry
+ *          script.
+ */
+import test;
+import errors;
+import frame_source_donor as donor;
+from frame_source_donor import logged;
+
+class Sub extends donor.Base {
+    func Sub(int x) {
+        parent(x);
+    }
+}
+
+class Impl implements donor.Greeter {
+    func name(): string {
+        return "x";
+    }
+}
+
+@logged
+func entryDecorated(int x): int {
+    return donor.fail();
+}
+
+func entryThrow(int v): int {
+    throw ValueError("entry");
+}
+
+func entryMap(): list<any> {
+    return donor.mapWith([1], entryThrow);
+}
+
+func caught(any action): Error {
+    try {
+        action();
+    } catch (Error e) {
+        return e;
+    }
+    throw RuntimeError("no error");
+}
+
+/** Frames as "function|module|file base name|line", innermost first. */
+func located(Error e): list<string> {
+    list<string> out = [];
+    for (f in errors.frames(e)) {
+        string file = "null";
+        if (f["file"] != null) {
+            list<string> parts = (f["file"] as string).replace("\\", "/").split("/");
+            file = parts[parts.length() - 1];
+        }
+        out.push("${f["function"]}|${f["module"]}|${file}|${f["line"]}");
+    }
+    return out;
+}
+
+class FrameSourceTest extends test.Test {
+    @test
+    func importedFunctionReportsItsModuleAndFile(): void {
+        let e = caught(func(): void {
+            donor.fail();
+        });
+        let first = e.stackTrace().first();
+        this.assertEquals("frame_source_donor", first.module());
+        this.assertTrue((first.file() as string).endsWith("frame_source_donor.gb"));
+        this.assertEquals("fail|frame_source_donor|frame_source_donor.gb|4", located(e)[0]);
+        this.assertEquals("at fail (frame_source_donor.gb:4)", first.toString());
+    }
+
+    @test
+    func entryFramesReportTheEntryScript(): void {
+        let e = caught(func(): void {
+            entryThrow(1);
+        });
+        let first = e.stackTrace().first();
+        this.assertEquals("", first.module());
+        this.assertTrue((first.file() as string).endsWith("frame_source_test.gb"));
+        this.assertEquals("at entryThrow (line 31)", first.toString());
+        let d = first.toDict();
+        this.assertEquals(["function", "line", "module", "file"], d.keys());
+    }
+
+    @test
+    func entryTopLevelFrameReportsTheEntryScript(): void {
+        let e = caught(func(): void {
+            donor.fail();
+        });
+        let frames = errors.frames(e);
+        let last = frames[frames.length() - 1];
+        this.assertEquals("<top level>", last["function"]);
+        this.assertEquals("", last["module"]);
+        this.assertTrue((last["file"] as string).endsWith("frame_source_test.gb"));
+        let lines = e.stackTrace().toString().split("\n");
+        this.assertEquals("  at <top level> (line ${last["line"]})", lines[lines.length() - 1]);
+    }
+
+    @test
+    func moduleTopLevelFrameReportsTheModule(): void {
+        import frame_source_top_donor as topDonor;
+        let last = topDonor.frames[topDonor.frames.length() - 1];
+        this.assertEquals("<top level>", last["function"]);
+        this.assertEquals(13, last["line"]);
+        this.assertEquals("frame_source_top_donor", last["module"]);
+        this.assertTrue((last["file"] as string).endsWith("frame_source_top_donor.gb"));
+        this.assertEquals(
+            "  at boom (frame_source_top_donor.gb:8)\n  at <top level> (frame_source_top_donor.gb:13)",
+            topDonor.rendered
+        );
+    }
+
+    @test
+    func constructorsAndInheritedMembers(): void {
+        this.assertEquals("Base.Base|frame_source_donor|frame_source_donor.gb|11", located(caught(func(): void {
+            donor.Base(-1);
+        }))[0]);
+        this.assertEquals(["Base.Base|frame_source_donor|frame_source_donor.gb|11", "Sub.Sub||frame_source_test.gb|15"], located(caught(func(): void {
+            Sub(-1);
+        })).slice(0, 2));
+        this.assertEquals("Base.m|frame_source_donor|frame_source_donor.gb|16", located(caught(func(): void {
+            Sub(1).m();
+        }))[0]);
+        this.assertEquals("Base.s|frame_source_donor|frame_source_donor.gb|19", located(caught(func(): void {
+            donor.Base.s();
+        }))[0]);
+        this.assertEquals("Impl.greet|frame_source_donor|frame_source_donor.gb|68", located(caught(func(): void {
+            Impl().greet();
+        }))[0]);
+        this.assertEquals(["boom|frame_source_donor|frame_source_donor.gb|58", "Holder|frame_source_donor|frame_source_donor.gb|62"], located(caught(func(): void {
+            donor.Holder();
+        })).slice(0, 2));
+    }
+
+    @test
+    func callbacksReportWhereTheyAreDeclared(): void {
+        this.assertEquals(
+            [
+                "entryThrow||frame_source_test.gb|31",
+                "mapWith|frame_source_donor|frame_source_donor.gb|24",
+                "entryMap||frame_source_test.gb|35",
+            ],
+            located(caught(entryMap)).slice(0, 3)
+        );
+        this.assertEquals("<closure>|frame_source_donor|frame_source_donor.gb|29", located(caught(func(): void {
+            [1].map(donor.failing());
+        }))[0]);
+        this.assertEquals(["<closure>|frame_source_donor|frame_source_donor.gb|53", "sortWith|frame_source_donor|frame_source_donor.gb|52"], located(caught(func(): void {
+            donor.sortWith([2, 1]);
+        })).slice(0, 2));
+        this.assertEquals("Loud.__string|frame_source_donor|frame_source_donor.gb|74", located(caught(func(): void {
+            string s = "${donor.Loud()}";
+        }))[0]);
+    }
+
+    @test
+    func generatorsTasksAndDecorators(): void {
+        this.assertEquals("gen|frame_source_donor|frame_source_donor.gb|35", located(caught(func(): void {
+            for (v in donor.gen()) {}
+        }))[0]);
+        this.assertEquals("task|frame_source_donor|frame_source_donor.gb|39", located(caught(func(): void {
+            await donor.task();
+        }))[0]);
+        this.assertEquals(["decorated|frame_source_donor|frame_source_donor.gb|48", "decorated|frame_source_donor|frame_source_donor.gb|43"], located(caught(func(): void {
+            donor.decorated(1);
+        })).slice(0, 2));
+        this.assertEquals(["fail|frame_source_donor|frame_source_donor.gb|4", "entryDecorated||frame_source_test.gb|27", "entryDecorated|frame_source_donor|frame_source_donor.gb|43"], located(caught(func(): void {
+            entryDecorated(1);
+        })).slice(0, 3));
+    }
+
+    @test
+    func moduleTopLevelFailureNamesTheModuleFile(): void {
+        ?Error failure = null;
+        try {
+            import frame_source_init_donor;
+        } catch (Error e) {
+            failure = e;
+        }
+        this.assertNotNull(failure);
+        let first = (failure as Error).stackTrace().first();
+        this.assertEquals("<module frame_source_init_donor>", first.function());
+        this.assertEquals("frame_source_init_donor", first.module());
+        this.assertEquals(
+            "at <module frame_source_init_donor> (frame_source_init_donor.gb:5)",
+            first.toString()
+        );
+        this.assertTrue(
+            (failure as Error).stackTrace().toString().startsWith(
+                "  at <module frame_source_init_donor> (frame_source_init_donor.gb:5)"
+            )
+        );
+        let frames = errors.frames(failure as Error);
+        let last = frames[frames.length() - 1];
+        this.assertEquals("", last["module"]);
+        this.assertTrue((last["file"] as string).endsWith("frame_source_test.gb"));
+    }
+}

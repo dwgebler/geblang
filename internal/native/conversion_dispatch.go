@@ -56,5 +56,5 @@ func deserializeIntoClassCtx(ctx ConversionContext, class runtime.Value, value r
 	if ctx.ClassDeserializer == nil {
 		return nil, fmt.Errorf("class deserialization is unavailable: no active interpreter")
 	}
-	return ctx.ClassDeserializer(class, value)
+	return ctx.ClassDeserializer(class, value, ctx.exponents)
 }

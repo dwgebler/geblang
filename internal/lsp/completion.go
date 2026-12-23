@@ -34,6 +34,9 @@ func (s *server) completions(params CompletionParams) []CompletionItem {
 		if items, ok := s.userModuleCompletionItems(uriToPath(params.TextDocument.URI), source, alias); ok {
 			return items
 		}
+		if module := nativeModule(source, alias); module != alias {
+			return moduleCompletionItems(module)
+		}
 	}
 	enumInfos := fileEnumInfos(source)
 	if enumName, ok := enumStaticContext(prefix, enumInfos); ok {
@@ -47,18 +50,12 @@ func (s *server) completions(params CompletionParams) []CompletionItem {
 	if testThisContext(prefix, source) {
 		return testMethodCompletionItems()
 	}
-	// Try primitive-type method completion: `someDecimal.<TAB>` -> the
-	// methods registered for `decimal`. Type is inferred from the most
-	// recent `<primitiveType> <name>` declaration in the file (a
-	// lightweight lexical scan; explicit type annotations only).
-	if typ, ok := primitiveMemberContext(prefix, source); ok {
-		return primitiveMethodCompletionItems(typ)
+	receiver := memberReceiver(prefix, source, params.Position)
+	if _, primitive := primitiveTypeNames[receiver]; primitive {
+		return primitiveMethodCompletionItems(receiver)
 	}
-	// Stdlib class method completion: `someReq.<TAB>` where `someReq`
-	// is declared as `http.Request someReq;` surfaces the catalogued
-	// methods on http.Request.
-	if qualified, ok := classMemberContext(prefix, source); ok {
-		return classMethodCompletionItems(qualified)
+	if lookupClassMethods(receiver) != nil {
+		return classMethodCompletionItems(receiver)
 	}
 	if importPrefix, ok := importContext(prefix); ok {
 		return moduleNameCompletionItems(importPrefix)
@@ -144,7 +141,7 @@ func (s *server) signatureHelp(params SignatureHelpParams) SignatureHelp {
 	if help, ok := s.userModuleSignatureHelp(uriToPath(params.TextDocument.URI), source, module, name, argPrefix); ok {
 		return help
 	}
-	fn, ok := lookupFunction(module, name)
+	fn, ok := lookupFunction(nativeModule(source, module), name)
 	if !ok {
 		return SignatureHelp{}
 	}
@@ -339,67 +336,6 @@ func moduleCompletionItems(module string) []CompletionItem {
 		})
 	}
 	return items
-}
-
-// primitiveMemberContext reports whether the cursor is on a selector
-// `name.<cursor>` where `name` is a variable of a known primitive
-// type (string, int, float, decimal, bool, bytes, list, dict, set,
-// range). On a hit it returns the primitive-type keyword so the
-// caller can look up its method table. Misses fall through to the
-// next completion path.
-//
-// Type inference is intentionally simple: a lexical scan over the
-// document collects the most recent `<primitive> <name>` declaration
-// before the cursor. Inferred `let x = ...` and complex type
-// expressions (`?string`, `list<int>`) are out of scope - autocomplete
-// is best-effort.
-func primitiveMemberContext(prefix, source string) (string, bool) {
-	trimmed := strings.TrimRightFunc(prefix, isIdentRune)
-	if !strings.HasSuffix(trimmed, ".") {
-		return "", false
-	}
-	beforeDot := strings.TrimSpace(strings.TrimSuffix(trimmed, "."))
-	name := trailingIdentifier(beforeDot)
-	if name == "" {
-		return "", false
-	}
-	types := fileVarTypes(source)
-	typ, ok := types[name]
-	if !ok {
-		return "", false
-	}
-	if _, isPrimitive := primitiveTypeNames[typ]; !isPrimitive {
-		return "", false
-	}
-	return typ, true
-}
-
-// classMemberContext mirrors primitiveMemberContext for qualified
-// stdlib classes. Returns the fully-qualified class name (e.g.
-// "http.Request") when the cursor is on `<var>.<TAB>` and var was
-// declared as a stdlib class type.
-func classMemberContext(prefix, source string) (string, bool) {
-	trimmed := strings.TrimRightFunc(prefix, isIdentRune)
-	if !strings.HasSuffix(trimmed, ".") {
-		return "", false
-	}
-	beforeDot := strings.TrimSpace(strings.TrimSuffix(trimmed, "."))
-	name := trailingIdentifier(beforeDot)
-	if name == "" {
-		return "", false
-	}
-	types := fileVarTypes(source)
-	typ, ok := types[name]
-	if !ok {
-		return "", false
-	}
-	if _, _, isQualified := splitQualifiedClass(typ); !isQualified {
-		return "", false
-	}
-	if lookupClassMethods(typ) == nil {
-		return "", false
-	}
-	return typ, true
 }
 
 // classMethodCompletionItems returns the LSP CompletionItems for
@@ -669,11 +605,8 @@ func receiverTypeAt(source string, pos Position, name string) string {
 	if name == "" {
 		return ""
 	}
-	declaration, ok := localDefinition(source, pos.Line, pos.Character, name, "")
-	if !ok {
-		return ""
-	}
-	return fileVarTypes(splitLine(source, declaration.Start.Line))[name]
+	typ, _ := declaredType(source, pos, name, "")
+	return typ
 }
 
 // fileVarTypes walks the source for `<primitiveType> <name>`-shape
@@ -683,6 +616,10 @@ func receiverTypeAt(source string, pos Position, name string) string {
 // Re-declarations overwrite earlier ones (last wins, mirroring lexical
 // scoping in the broad sense).
 func fileVarTypes(source string) map[string]string {
+	return varTypes(source, nativeTypeSpelling(source))
+}
+
+func varTypes(source string, spelling func(string) string) map[string]string {
 	out := map[string]string{}
 	lines := strings.Split(source, "\n")
 	for _, line := range lines {
@@ -717,6 +654,9 @@ func fileVarTypes(source string) map[string]string {
 		}
 		typ := parts[0]
 		_, isPrimitive := primitiveTypeNames[typ]
+		if !isPrimitive {
+			typ = spelling(typ)
+		}
 		_, _, isQualifiedClass := splitQualifiedClass(typ)
 		if !isPrimitive && !isQualifiedClass {
 			continue

@@ -567,7 +567,7 @@ export func notFound(any body): dict<string, any> {
     return {"status": 404, "body": body};
 }
 
-## Builds a response that streams the file at `path` with server-handled HEAD, Range, If-None-Match/ETag, If-Modified-Since, and Content-Length; opts: contentType, name, headers, status. A missing file yields 404 at serve time.
+## Builds a response that streams the file at `path` with server-handled HEAD, Range, If-None-Match/ETag, If-Modified-Since, and Content-Length; opts: contentType, name, headers, status, root (404 unless the resolved file lies inside it). A missing file yields 404 at serve time.
 export func serveFile(string path, ?dict<string, any> opts = null): dict<string, any> {
     dict<string, any> o = opts == null ? {} : (opts as dict<string, any>);
     dict<string, any> headers = {};
@@ -580,6 +580,9 @@ export func serveFile(string path, ?dict<string, any> opts = null): dict<string,
         headers["Content-Type"] = o["contentType"] as string;
     }
     dict<string, any> descriptor = {"path": path};
+    if (o.contains("root")) {
+        descriptor["root"] = o["root"] as string;
+    }
     if (o.contains("name")) {
         descriptor["name"] = o["name"] as string;
     }

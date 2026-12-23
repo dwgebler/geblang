@@ -67,7 +67,7 @@ class HttpStaticServerTest extends test.Test {
     }
 
     @test
-    func refusesDotDotSegments(): void {
+    func refusesDotDotSegmentsWithNotFound(): void {
         let base = io.tempDir("geb-static-*");
         defer io.remove(base);
         let serve = staticserver.handler(this.fixture(base));
@@ -75,8 +75,9 @@ class HttpStaticServerTest extends test.Test {
         let direct = this.get(serve, "/../secret.txt");
         let nested = this.get(serve, "/sub/../../secret.txt");
 
-        this.assertEquals(403, direct["status"]);
-        this.assertEquals(403, nested["status"]);
+        this.assertEquals(404, direct["status"]);
+        this.assertEquals(404, nested["status"]);
+        this.assertEquals("not found\n", this.text(direct));
     }
 
     @test
@@ -104,10 +105,14 @@ class HttpStaticServerTest extends test.Test {
         let question = http.get(origin + "/a%3Fb.txt");
         let traversal = http.get(origin + "/%2e%2e/secret.txt");
         let doubled = http.get(origin + "/%252e%252e/secret.txt");
+        let plainDots = http.get(origin + "/../secret.txt");
+        let nestedDots = http.get(origin + "/sub/../../secret.txt");
 
         this.assertEquals("percent", percent.text());
         this.assertEquals("question", question.text());
-        this.assertEquals(404, traversal.status());
+        this.assertEquals(400, traversal.status());
         this.assertEquals(404, doubled.status());
+        this.assertEquals(404, plainDots.status());
+        this.assertEquals(404, nestedDots.status());
     }
 }

@@ -159,17 +159,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 	case "function", "class", "interface":
 		return vm.reflectLookupNativeCall(fn, args)
 	case "module":
-		if len(args) != 1 {
-			return nil, fmt.Errorf("reflect.module expects value")
-		}
-		if _, ok := args[0].(runtime.Null); ok {
-			return runtime.Null{}, nil
-		}
-		module, ok := args[0].(*runtime.Module)
-		if !ok {
-			return nil, fmt.Errorf("reflect.module expects module, got %s", args[0].TypeName())
-		}
-		return module, nil
+		return vm.reflectModuleCall(args)
 	case "classes":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("reflect.classes takes no arguments")
@@ -433,6 +423,11 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 			return bytecodeDocMetadataDict(doc), nil
 		}
 		return runtime.String{Value: doc}, nil
+	case "reaches":
+		if len(args) != 2 {
+			return nil, fmt.Errorf("reflect.reaches expects (root, target)")
+		}
+		return runtime.Bool{Value: runtime.Reaches(args[0], args[1], nil)}, nil
 	case "typeOf":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("reflect.typeOf expects value")
@@ -755,7 +750,7 @@ func (vm *VM) reflectLookupNativeCall(fn string, args []runtime.Value) (runtime.
 				if strings.Contains(member, ".") {
 					return runtime.Null{}, nil
 				}
-				if canonical, imported := vm.importScopeChunk().ModuleAliases[prefix]; imported && vm.moduleLoader != nil {
+				if canonical, imported := vm.topLevelAlias(prefix); imported && vm.moduleLoader != nil {
 					module, err := vm.moduleLoader.LoadModule(canonical, "")
 					if err != nil || module == nil {
 						return runtime.Null{}, nil
@@ -862,7 +857,7 @@ func (vm *VM) reflectLookupNativeCall(fn string, args []runtime.Value) (runtime.
 			if dot := strings.LastIndexByte(value.Value, '.'); dot > 0 {
 				prefix, member := value.Value[:dot], value.Value[dot+1:]
 				// A prefix bound by an import names only that module's exports, as in the evaluator.
-				if canonical, bound := vm.importScopeChunk().ModuleAliases[prefix]; bound {
+				if canonical, bound := vm.topLevelAlias(prefix); bound {
 					if vm.moduleLoader == nil {
 						return runtime.Null{}, nil
 					}
@@ -967,7 +962,7 @@ func (vm *VM) reflectInterfaceByName(name runtime.String) (runtime.Value, error)
 	if classIndex, ok := vm.classIndex[strings.ToLower(name.Value)]; ok && vm.chunk.Classes[classIndex].Name == name.Value {
 		return bound(vm.bytecodeClassFromInfo(vm.chunk.Classes[classIndex], int64(classIndex)))
 	}
-	if _, ok := scope.ModuleAliases[name.Value]; ok {
+	if _, ok := vm.topLevelAlias(name.Value); ok {
 		return nil, fmt.Errorf("reflect.interface %q is module, not interface", name.Value)
 	}
 	if class, ok := runtime.BuiltinErrorClass(name.Value); ok {
@@ -983,7 +978,7 @@ func (vm *VM) reflectInterfaceByName(name runtime.String) (runtime.Value, error)
 		return runtime.Null{}, nil
 	}
 	prefix, member := name.Value[:dot], name.Value[dot+1:]
-	if canonical, imported := scope.ModuleAliases[prefix]; imported {
+	if canonical, imported := vm.topLevelAlias(prefix); imported {
 		if vm.moduleLoader == nil {
 			return runtime.Null{}, nil
 		}
@@ -1040,9 +1035,95 @@ func reflectScopedLookup(args []runtime.Value) (runtime.Dict, bool) {
 	return locals, ok
 }
 
+func (vm *VM) reflectModuleCall(args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("reflect.module expects exactly one argument")
+	}
+	if module, ok := args[0].(*runtime.Module); ok {
+		if len(args) == 2 {
+			if alias, ok := args[1].(runtime.String); ok {
+				return module.BoundAs(alias.Value), nil
+			}
+		}
+		return module, nil
+	}
+	name, ok := args[0].(runtime.String)
+	if !ok {
+		return nil, fmt.Errorf("reflect.module argument must be a module value or name string")
+	}
+	locals, _ := reflectScopedLookup(args)
+	bound, found, err := vm.reflectScopeValue(name.Value, locals)
+	if err != nil {
+		return nil, err
+	}
+	if !found {
+		return runtime.Null{}, nil
+	}
+	module, ok := bound.(*runtime.Module)
+	if !ok {
+		return nil, fmt.Errorf("reflect.module %q is %s, not module", name.Value, bound.TypeName())
+	}
+	return module, nil
+}
+
+// reflectScopeValue is what a plain or module-qualified name refers to, native modules included.
+func (vm *VM) reflectScopeValue(name string, locals runtime.Dict) (runtime.Value, bool, error) {
+	if prefix, member, qualified := strings.Cut(name, "."); qualified {
+		bound, found, err := vm.reflectScopeValue(prefix, locals)
+		if err != nil || !found {
+			return nil, false, err
+		}
+		module, ok := bound.(*runtime.Module)
+		if !ok {
+			return nil, false, fmt.Errorf("reflect lookup %q: %s is not a module", name, prefix)
+		}
+		value, found := vm.moduleExport(module, member)
+		return value, found, nil
+	}
+	_, local := locals.GetStringEntry(name)
+	if kind, ok := vm.reflectNonValueKind(name); ok && kind == "interface" && !local {
+		return nil, false, fmt.Errorf("reflect.module %q is interface, not module", name)
+	}
+	if bound, ok := vm.reflectNameBinding(name, locals); ok {
+		return bound, true, nil
+	}
+	if canonical, imported := vm.topLevelAlias(name); imported {
+		if module, ok := vm.moduleValue(canonical); ok {
+			return module.BoundAs(name), true, nil
+		}
+	}
+	return nil, false, nil
+}
+
+// topLevelAlias is the module an alias names outside any body that imports it.
+func (vm *VM) topLevelAlias(name string) (string, bool) {
+	chunk := vm.importScopeChunk()
+	if canonical, inBody := chunk.BodyAliases[name]; inBody {
+		return canonical, canonical != ""
+	}
+	canonical, ok := chunk.ModuleAliases[name]
+	return canonical, ok
+}
+
+// moduleValue loads a module, or builds the value of a native one where there is no loader.
+func (vm *VM) moduleValue(canonical string) (*runtime.Module, bool) {
+	if vm.moduleLoader != nil {
+		if module, err := vm.moduleLoader.LoadModule(canonical, ""); err == nil && module != nil {
+			return module, true
+		}
+	}
+	if native.IsNativeModule(canonical) {
+		return &runtime.Module{Name: canonical, Canonical: canonical, Exports: map[string]runtime.Value{}}, true
+	}
+	return nil, false
+}
+
 // reflectNameBinding is what name refers to in the running module's scope, as the evaluator's environment lookup sees it.
 func (vm *VM) reflectNameBinding(name string, locals runtime.Dict) (runtime.Value, bool) {
 	if entry, ok := locals.GetStringEntry(name); ok {
+		if module, isModule := entry.Value.(*runtime.Module); isModule && module.Name == "" {
+			return module.BoundAs(name), true
+		}
 		return entry.Value, true
 	}
 	if bound, ok := vm.reflectBoundName(name); ok {
@@ -1073,7 +1154,7 @@ func (vm *VM) reflectNonValueKind(name string) (string, bool) {
 			return "interface", true
 		}
 	}
-	if _, ok := scope.ModuleAliases[name]; ok {
+	if _, ok := vm.topLevelAlias(name); ok {
 		return "module", true
 	}
 	return "", false
@@ -1254,21 +1335,22 @@ func (vm *VM) withUnboundMethodCallable(result runtime.Value, args []runtime.Val
 	if module == "" {
 		module = vm.moduleName
 	}
-	call := func(callArgs []runtime.Value, names []string) (runtime.Value, error) {
+	call := func(caller any, callArgs []runtime.Value, names []string) (runtime.Value, error) {
+		invoker := vm.invokerOr(caller)
 		got := "no arguments"
 		if len(callArgs) > 0 {
 			got = callArgs[0].TypeName()
 			receiver, ok := callArgs[0].(*runtime.Instance)
 			if ok && receiver != nil && (len(names) == 0 || names[0] == "") && runtime.InstanceClassMatchesExact(receiver.Class, module, class.Name) {
-				bound, err := vm.reflectMethodNativeCall("method", []runtime.Value{receiver, name})
+				bound, err := invoker.reflectMethodNativeCall("method", []runtime.Value{receiver, name})
 				if err != nil {
 					return nil, err
 				}
 				if method, ok := bound.(runtime.DecoratorTarget); ok && method.Callable != nil {
 					if len(names) == 0 {
-						return vm.callCallable(method.Callable, callArgs[1:])
+						return invoker.callCallable(method.Callable, callArgs[1:])
 					}
-					return vm.callReflectedNamed(method, callArgs[1:], names[1:])
+					return invoker.callReflectedNamed(method, callArgs[1:], names[1:])
 				}
 			}
 		}
@@ -1279,11 +1361,12 @@ func (vm *VM) withUnboundMethodCallable(result runtime.Value, args []runtime.Val
 		Identity: runtime.NewFunctionIdentity(),
 		Name:     target.Function.Name,
 		Native: func(_ *runtime.Instance, callArgs []runtime.Value) (runtime.Value, error) {
-			return call(callArgs, nil)
+			return call(nil, callArgs, nil)
 		},
-		NativeNamed: func(_ *runtime.Instance, callArgs []runtime.Value, names []string) (runtime.Value, error) {
-			return call(callArgs, names)
+		NativeFrom: func(caller any, _ *runtime.Instance, callArgs []runtime.Value) (runtime.Value, error) {
+			return call(caller, callArgs, nil)
 		},
+		NativeNamed: call,
 	}
 	return target
 }
@@ -1291,7 +1374,7 @@ func (vm *VM) withUnboundMethodCallable(result runtime.Value, args []runtime.Val
 // callReflectedNamed calls a reflected method with named arguments, binding them against its signature.
 func (vm *VM) callReflectedNamed(target runtime.DecoratorTarget, args []runtime.Value, names []string) (runtime.Value, error) {
 	if fn, ok := target.Callable.(runtime.Function); ok && fn.NativeNamed != nil {
-		return fn.NativeNamed(nil, args, names)
+		return fn.NativeNamed(vm, args, names)
 	}
 	paramNames := make([]string, 0, len(target.Function.Parameters))
 	for _, p := range target.Function.Parameters {
@@ -1353,27 +1436,35 @@ func (vm *VM) reflectBoundMethodCallable(class runtime.BytecodeClass, key, name 
 			return value
 		}
 	}
+	call := func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		invoker := vm.invokerOr(caller)
+		if invoker.moduleName != vm.moduleName && invoker.moduleLoader != nil {
+			return invoker.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, key, instance, args, invoker)
+		}
+		if result, err, foreign := invoker.callForeignOverload(Instruction{}, &classInfo, indices, instance, key, args, nil); foreign {
+			return result, err
+		}
+		functionIndex, err := invoker.reflectedOverload(plainOverload(key), indices, args, 1)
+		if err != nil {
+			return nil, err
+		}
+		if err := invoker.ensureCallableDecorators(); err != nil {
+			return nil, err
+		}
+		if decorated, ok := invoker.decoratedFuncs[functionIndex]; ok {
+			return invoker.callDecoratedMethod(functionIndex, decorated, args, instance)
+		}
+		callArgs := append([]runtime.Value{instance}, args...)
+		return invoker.CallFunctionRaw(functionIndex, callArgs)
+	}
 	vm.noteEscape()
 	return runtime.Function{
 		Identity: runtime.NewFunctionIdentity(),
 		Name:     key,
-		Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			if result, err, foreign := vm.callForeignOverload(Instruction{}, &classInfo, indices, instance, key, args, nil); foreign {
-				return result, err
-			}
-			functionIndex, err := vm.reflectedOverload(plainOverload(key), indices, args, 1)
-			if err != nil {
-				return nil, err
-			}
-			if err := vm.ensureCallableDecorators(); err != nil {
-				return nil, err
-			}
-			if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
-				return vm.callDecoratedMethod(functionIndex, decorated, args, instance)
-			}
-			callArgs := append([]runtime.Value{instance}, args...)
-			return vm.CallFunctionRaw(functionIndex, callArgs)
+		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return call(nil, nil, args)
 		},
+		NativeFrom: call,
 	}
 }
 
@@ -1422,14 +1513,15 @@ func (vm *VM) reflectedRuntimeInstanceMethod(fn, key string, instance *runtime.I
 				}
 				return method.Native(instance, args)
 			},
-			NativeNamed: func(this *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
+			NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
 				if loader == nil || instance.Class == nil {
 					if method.Native == nil {
 						return nil, fmt.Errorf("reflected method is not callable")
 					}
 					return method.Native(instance, args)
 				}
-				return loader.CallModuleMethodNamed(instance.Class.Module, instance.Class.Name, key, instance, args, names, nil)
+				invoker, _ := caller.(*VM)
+				return loader.CallModuleMethodNamed(instance.Class.Module, instance.Class.Name, key, instance, args, names, invoker)
 			},
 		}
 		if _, _, bytecodeMethod := methodFirstOverload(loader, instance, key); bytecodeMethod {
@@ -1499,6 +1591,9 @@ func (vm *VM) reflectStaticMethodCallable(class runtime.BytecodeClass, key, disp
 					Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 						return vm.callCallable(value, args)
 					},
+					NativeFrom: func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+						return vm.invokerOr(caller).callCallable(value, args)
+					},
 				}
 			}
 		} else if fn, ok := vm.staticMemberFunction(class, key); ok {
@@ -1509,6 +1604,10 @@ func (vm *VM) reflectStaticMethodCallable(class runtime.BytecodeClass, key, disp
 			Name:     key,
 			Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 				return vm.moduleLoader.CallModuleStaticMethod(class, key, vm.wrapStatefulNativeArgs("", "", args), vm)
+			},
+			NativeFrom: func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+				invoker := vm.invokerOr(caller)
+				return vm.moduleLoader.CallModuleStaticMethod(class, key, invoker.wrapStatefulNativeArgs("", "", args), invoker)
 			},
 		}
 	}
@@ -1527,24 +1626,32 @@ func (vm *VM) reflectStaticMethodCallable(class runtime.BytecodeClass, key, disp
 			return fn
 		}
 	}
+	call := func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		invoker := vm.invokerOr(caller)
+		if invoker.moduleName != vm.moduleName && invoker.moduleLoader != nil {
+			return invoker.moduleLoader.CallModuleStaticMethod(class, key, args, invoker)
+		}
+		functionIndex, err := invoker.reflectedOverload(staticOverload(class.Name, display), indices, args, 0)
+		if err != nil {
+			return nil, err
+		}
+		if err := invoker.ensureCallableDecorators(); err != nil {
+			return nil, err
+		}
+		if decorated, ok := invoker.decoratedFuncs[functionIndex]; ok {
+			return invoker.callCallable(decorated, args)
+		}
+		return invoker.CallFunctionRaw(functionIndex, args)
+	}
 	vm.noteEscape()
 	return runtime.Function{
 		Identity:     identity,
 		Name:         key,
 		BridgeOrigin: vm.plainStaticOrigin(indices),
-		Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			functionIndex, err := vm.reflectedOverload(staticOverload(class.Name, display), indices, args, 0)
-			if err != nil {
-				return nil, err
-			}
-			if err := vm.ensureCallableDecorators(); err != nil {
-				return nil, err
-			}
-			if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
-				return vm.callCallable(decorated, args)
-			}
-			return vm.CallFunctionRaw(functionIndex, args)
+		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return call(nil, nil, args)
 		},
+		NativeFrom: call,
 	}
 }
 
@@ -1970,39 +2077,44 @@ func (vm *VM) reflectDestructor(target runtime.Value, name string) runtime.Value
 	if module == "" {
 		module = vm.moduleName
 	}
-	run := func(receiver *runtime.Instance) (runtime.Value, error) {
-		if class.Module == vm.moduleName {
-			index := vm.chunk.Classes[class.Index].DestructorIndex
-			return vm.CallDestructor(index, receiver, false)
+	run := func(invoker *VM, receiver *runtime.Instance) (runtime.Value, error) {
+		if class.Module == invoker.moduleName {
+			index := invoker.chunk.Classes[class.Index].DestructorIndex
+			return invoker.CallDestructor(index, receiver, false)
 		}
-		if vm.moduleLoader == nil {
+		if invoker.moduleLoader == nil {
 			return runtime.Null{}, nil
 		}
-		return runtime.Null{}, vm.moduleLoader.CallModuleDestructor(class.Module, class.Name, receiver, vm)
+		return runtime.Null{}, invoker.moduleLoader.CallModuleDestructor(class.Module, class.Name, receiver, invoker)
+	}
+	call := func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		invoker := vm.invokerOr(caller)
+		if instance != nil {
+			if len(args) > 0 {
+				return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, metadata.Name, len(args))
+			}
+			return run(invoker, instance)
+		}
+		got := "no arguments"
+		if len(args) > 0 {
+			got = args[0].TypeName()
+			if receiver, ok := args[0].(*runtime.Instance); ok && receiver != nil && runtime.InstanceClassMatchesExact(receiver.Class, module, class.Name) {
+				if len(args) > 1 {
+					return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, metadata.Name, len(args)-1)
+				}
+				return run(invoker, receiver)
+			}
+		}
+		return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s.%s expects a %s instance as its first argument, got %s", class.Name, metadata.Name, class.Name, got)}
 	}
 	vm.noteEscape()
 	callable := runtime.Function{
 		Identity: runtime.NewFunctionIdentity(),
 		Name:     metadata.Name,
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			if instance != nil {
-				if len(args) > 0 {
-					return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, metadata.Name, len(args))
-				}
-				return run(instance)
-			}
-			got := "no arguments"
-			if len(args) > 0 {
-				got = args[0].TypeName()
-				if receiver, ok := args[0].(*runtime.Instance); ok && receiver != nil && runtime.InstanceClassMatchesExact(receiver.Class, module, class.Name) {
-					if len(args) > 1 {
-						return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, metadata.Name, len(args)-1)
-					}
-					return run(receiver)
-				}
-			}
-			return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s.%s expects a %s instance as its first argument, got %s", class.Name, metadata.Name, class.Name, got)}
+			return call(nil, nil, args)
 		},
+		NativeFrom: call,
 	}
 	decorators := append([]runtime.DecoratorMetadata{}, metadata.Decorators...)
 	return runtime.DecoratorTarget{Target: "method", Module: class.Module, Decorators: decorators, Function: &metadata, Callable: callable}

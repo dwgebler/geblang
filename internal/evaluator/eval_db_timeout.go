@@ -6,6 +6,7 @@ import (
 	"math"
 	"time"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -15,7 +16,7 @@ func dbTimeoutContext(value runtime.Value) (context.Context, context.CancelFunc,
 		return nil, nil, err
 	}
 	if ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
-		return nil, nil, fmt.Errorf("timeoutMs must be a positive integer within duration range")
+		return nil, nil, native.OptionValueError("timeoutMs must be a positive integer within duration range")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(ms)*time.Millisecond)
 	return ctx, cancel, nil
@@ -42,16 +43,20 @@ func (e *Evaluator) dbTimedOperation(handle runtime.Value, args []runtime.Value,
 		return nil, err
 	}
 	if queryRows {
+		ev := dbCaptureStart("query", args[1], args[2:])
 		rows, err := db.QueryContext(ctx, query, params...)
+		ev.Finish(err)
 		if err != nil {
 			cancel()
 			return nil, err
 		}
 		// Streaming rows own the deadline until they are closed or exhausted.
-		return e.registerDBRowsContext(e.scope, rows, cancel)
+		return e.registerDBRowsContext(e.scope, rows, cancel, ev)
 	}
 	defer cancel()
+	ev := dbCaptureStart("exec", args[1], args[2:])
 	result, err := db.ExecContext(ctx, query, params...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}

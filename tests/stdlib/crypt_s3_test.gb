@@ -17,19 +17,19 @@ class CryptS3Test extends test.Test {
         let caBundle = crypt.generateSelfSignedCert({
             "subject": {"commonName": "Acme Root CA"},
             "key": caKey,
-            "validDays": 30
+            "validDays": 30,
         });
         let leafKey = crypt.generateEcKey("P-256");
         let csr = crypt.generateCsr({
             "key":      leafKey,
             "subject":  {"commonName": "leaf.example.com"},
-            "dnsNames": ["leaf.example.com", "alt.example.com"]
+            "dnsNames": ["leaf.example.com", "alt.example.com"],
         });
         let signed = crypt.signCertificate({
             "csr":       csr,
             "caCert":    caBundle["cert"],
             "caKey":     caKey,
-            "validDays": 30
+            "validDays": 30,
         });
         let parsed = crypt.parseCert(signed);
         this.assertEquals("leaf.example.com", parsed["subject"]["commonName"]);
@@ -44,18 +44,18 @@ class CryptS3Test extends test.Test {
         let rootKey = crypt.generateEcKey("P-256");
         let rootBundle = crypt.generateSelfSignedCert({
             "subject": {"commonName": "Root"},
-            "key":     rootKey
+            "key":     rootKey,
         });
         let interKey = crypt.generateEcKey("P-256");
         let interCsr = crypt.generateCsr({
             "key":     interKey,
-            "subject": {"commonName": "Intermediate"}
+            "subject": {"commonName": "Intermediate"},
         });
         let interCert = crypt.signCertificate({
             "csr":    interCsr,
             "caCert": rootBundle["cert"],
             "caKey":  rootKey,
-            "isCA":   true
+            "isCA":   true,
         });
         let parsed = crypt.parseCert(interCert);
         this.assertTrue(parsed["isCA"]);

@@ -22,10 +22,18 @@ class PhysicsTest extends test.Test {
     @test
     func convertErrors(): void {
         let threw = false;
-        try { physics.convert(1.0, "km", "kg"); } catch (RuntimeError e) { threw = true; }
+        try {
+            physics.convert(1.0, "km", "kg");
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
         let threw2 = false;
-        try { physics.convert(1.0, "km", "parsec"); } catch (RuntimeError e) { threw2 = true; }
+        try {
+            physics.convert(1.0, "km", "parsec");
+        } catch (RuntimeError e) {
+            threw2 = true;
+        }
         this.assertTrue(threw2);
     }
 }

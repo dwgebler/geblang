@@ -374,6 +374,7 @@ func init() {
 		"fn:web.post":   {setup: "let app = web.new();", probes: []string{`web.post(app, "/b", func(dict<string, any> req): dict<string, any> { return {"status": 201}; })`}},
 		"fn:web.handle": {setup: `let app = web.new();
     web.get(app, "/a/:id", func(dict<string, any> req): string { return "x"; });`, probes: []string{`web.handle(app, {"method": "GET", "path": "/a/1"})`, `web.handle(app, {"method": "GET", "path": "/missing"})`}},
+		"fn:web.headerPolicy":    {probes: []string{`web.headerPolicy(web.new(), {"default": {"X-A": "1"}})`}},
 		"fn:web.withHeader":      {probes: []string{`web.withHeader({"status": 200, "body": ""}, "X-A", "1")`}},
 		"fn:web.parseMultipart":  {probes: []string{`web.parseMultipart({"body": "--B\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\n1\r\n--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"x.txt\"\r\nContent-Type: text/plain\r\n\r\nhey\r\n--B--\r\n", "headers": {"Content-Type": "multipart/form-data; boundary=B"}})`}},
 		"fn:web.serveFileMarker": {probes: []string{`web.serveFileMarker({"path": "index.html"})`}, dynamic: "an opaque native serve-file marker (typeof serveFile) that has no declarable type name"},

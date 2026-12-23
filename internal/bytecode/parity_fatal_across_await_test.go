@@ -30,7 +30,7 @@ async func relay(): int { return await fatal(); }
 		{"all", "await async.all([fatal()]);", "uncaught FatalError: boom\n  at fatal (line 6)\n  at <top level> (line 8)"},
 		{"race", "await async.race([fatal()]);", "uncaught FatalError: boom\n  at fatal (line 6)\n  at <top level> (line 8)"},
 		{"run", `await async.run(func(): int { throw FatalError("runf"); });`, "uncaught FatalError: runf\n  at <closure> (line 8)\n  at <top level> (line 8)"},
-		{"cross-module", "await fatalawaitdonor.fatal();", "uncaught FatalError: donor fatal\n  at fatal (line 2)\n  at <top level> (line 8)"},
+		{"cross-module", "await fatalawaitdonor.fatal();", "uncaught FatalError: donor fatal\n  at fatal (fatalawaitdonor.gb:2)\n  at <top level> (line 8)"},
 		{"tasks.map", `tasks.map([1], func(int x): int { throw FatalError("mapf"); });`, ""},
 		{"tasks.parallel", `tasks.parallel([func(): int { throw FatalError("parf"); }]);`, ""},
 		{"scope", `ascope.scope(func(any s): void { s.spawn(func(): int { throw FatalError("scopef"); }); });`, ""},

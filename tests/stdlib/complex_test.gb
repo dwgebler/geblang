@@ -46,7 +46,11 @@ class ComplexTest extends test.Test {
     @test
     func errors(): void {
         let threw = false;
-        try { complex.of(1.0, 1.0).add("x"); } catch (RuntimeError e) { threw = true; }
+        try {
+            complex.of(1.0, 1.0).add("x");
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

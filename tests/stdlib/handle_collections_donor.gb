@@ -1,5 +1,4 @@
 module handle_collections_donor;
-
 import io;
 
 export class HandlePool {
@@ -19,6 +18,6 @@ export func byName(dict<string, io.FileHandle> handles, string name): io.FileHan
     return handles[name];
 }
 
-export func count(io.FileHandle ...handles): int {
+export func count(io.FileHandle ... handles): int {
     return handles.length();
 }

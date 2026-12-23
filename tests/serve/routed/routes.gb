@@ -1,0 +1,5 @@
+module routes;
+
+export func handler(dict<string, any> req): dict<string, any> {
+    return {"status": 201, "body": "routed ${req["method"]} ${req["path"]}"};
+}

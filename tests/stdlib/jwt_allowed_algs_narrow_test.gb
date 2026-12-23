@@ -1,0 +1,78 @@
+/**
+ * @title jwtVerify allowedAlgs only narrows the key's algorithm family
+ * @summary An HS token signed with a public PEM as its secret never
+ * verifies against that PEM, even when allowedAlgs lists an HS algorithm
+ * next to an asymmetric one; jwtSign refuses an empty HMAC secret and a PEM
+ * used as an HMAC secret; jwtVerify never verifies with an empty secret.
+ */
+import test;
+import crypt;
+import encoding;
+import bytes;
+
+class JwtAllowedAlgsNarrowTest extends test.Test {
+    @test
+    func hmacForgeryWithPublicPemFailsWhateverAllowedAlgsSays(): void {
+        let priv = crypt.generateRsaKey(2048);
+        let pub = crypt.publicKey(priv);
+        let forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"mallory\"}");
+        let forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pub, forgedInput));
+
+        this.assertNull(crypt.jwtVerify(forged, pub, {"allowedAlgs": ["HS256", "RS256"]}));
+        this.assertNull(crypt.jwtVerify(forged, pub, {"allowedAlgs": ["HS256"]}));
+        this.assertNull(
+            crypt.jwtVerify(forged, crypt.jwk(pub), {"allowedAlgs": ["HS256", "RS256"]})
+        );
+    }
+
+    @test
+    func listedAlgorithmsOfTheKeyFamilyStillVerify(): void {
+        let priv = crypt.generateRsaKey(2048);
+        let rs = crypt.jwtSign({"sub": "alice"}, priv, {"alg": "RS256"});
+        let hs = crypt.jwtSign({"sub": "bob"}, "secret");
+
+        this.assertNotNull(
+            crypt.jwtVerify(rs, crypt.publicKey(priv), {"allowedAlgs": ["HS256", "RS256"]})
+        );
+        this.assertNotNull(crypt.jwtVerify(hs, "secret", {"allowedAlgs": ["HS256", "RS256"]}));
+        this.assertNull(crypt.jwtVerify(rs, "secret", {"allowedAlgs": ["HS256", "RS256"]}));
+    }
+
+    @test
+    func emptyHmacSecretIsRefusedOnSign(): void {
+        this.assertThrows(func(): void {
+            crypt.jwtSign({"sub": "x"}, "");
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            crypt.jwtSign({"sub": "x"}, bytes.fromString(""), {"alg": "HS512"});
+        }, "ValueError");
+    }
+
+    @test
+    func pemKeyIsRefusedAsAnHmacSecretOnSign(): void {
+        let priv = crypt.generateRsaKey(2048);
+        let pub = crypt.publicKey(priv);
+
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({"sub": "x"}, pub, {"alg": "HS256"});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({"sub": "x"}, bytes.fromString(priv), {"alg": "HS512"});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            crypt.jwtSign({"sub": "x"}, pub);
+        }, "HS256 needs a shared secret, not a PEM key");
+    }
+
+    @test
+    func emptyHmacSecretNeverVerifies(): void {
+        let input = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"x\"}");
+        let token = input + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", "", input));
+
+        this.assertNull(crypt.jwtVerify(token, ""));
+        this.assertNull(crypt.jwtVerify(token, bytes.fromString("")));
+        let detailed = crypt.jwtVerifyDetailed(token, "");
+        this.assertFalse(detailed["valid"] as bool);
+        this.assertEquals("bad_signature", detailed["reason"]);
+    }
+}

@@ -1,0 +1,26 @@
+module profiler_capture_donor;
+
+import db;
+import http;
+import profiler;
+
+export func insertRow(any conn, int id): void {
+    db.exec(conn, "insert into items (id) values (?)", id);
+}
+
+export func fetchStatus(string url): int {
+    let response = http.get(url);
+    return response.status;
+}
+
+export func startCapture(): void {
+    profiler.beginCapture({"http": false});
+}
+
+export func finishCapture(): list<dict<string, any>> {
+    return profiler.endCapture();
+}
+
+export func depth(): int {
+    return profiler.captureDepth();
+}

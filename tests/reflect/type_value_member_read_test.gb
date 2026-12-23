@@ -1,0 +1,83 @@
+/**
+ * @title Member reads on Type values
+ * @summary Reading any member other than `.type` from a Type value held in
+ * a variable, including a held `typeof` or `.type` result, is an unknown
+ * method, as calling it is; read directly from those results, or from a
+ * built-in type name, it is a check error.
+ */
+import test;
+
+class Foo {
+    static int x = 1;
+}
+
+class Reader {
+    func read(any t): any {
+        return t.anything;
+    }
+}
+
+func generic<T>(): any {
+    return T.nosuch;
+}
+
+func reading(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class TypeValueMemberReadTest extends test.Test {
+    @test
+    func memberReadOnHeldTypeIsUnknownMethod(): void {
+        any t = string;
+        any i = int;
+        this.assertEquals("unknown method Type.nosuch", reading(func(): any { return t.nosuch; }));
+        this.assertEquals("unknown method Type.compare", reading(func(): any { return i.compare; }));
+        this.assertEquals("unknown method Type.name", reading(func(): any { return t.name; }));
+        this.assertEquals("unknown method Type.nosuch", reading(func(): any { return t?.nosuch; }));
+    }
+
+    @test
+    func memberReadOnHeldTypeofResultIsUnknownMethod(): void {
+        this.assertEquals("unknown method Type.anything", reading(func(): any {
+            any r = typeof(3);
+            return r.anything;
+        }));
+        this.assertEquals("unknown method Type.x", reading(func(): any {
+            any r = typeof(Foo());
+            return r.x;
+        }));
+        this.assertEquals("unknown method Type.kind", reading(func(): any {
+            int n = 1;
+            any r = n.type;
+            return r.kind;
+        }));
+    }
+
+    @test
+    func memberReadInMethodsAndGenericsIsUnknownMethod(): void {
+        this.assertEquals(
+            "unknown method Type.anything",
+            reading(func(): any { return Reader().read(int); })
+        );
+        this.assertEquals(
+            "unknown method Type.nosuch",
+            reading(func(): any { return generic<int>(); })
+        );
+    }
+
+    @test
+    func typeMemberAndTypeNamesAreUnchanged(): void {
+        any t = string;
+        this.assertEquals("Type", reading(func(): any { return t.type; }));
+        any i = int;
+        this.assertEquals("unknown method Type.nosuch", reading(func(): any { return i.nosuch; }));
+        this.assertEquals(
+            "unknown static member Foo.nosuch",
+            reading(func(): any { return generic<Foo>(); })
+        );
+    }
+}

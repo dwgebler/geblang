@@ -1,6 +1,6 @@
 # Geblang for Visual Studio Code
 
-Extension version: 1.7.3.
+Extension version: 1.7.4.
 
 Language support for [Geblang](https://geblang.com), a typed scripting
 language with a bytecode VM, a batteries-included standard library and
@@ -21,7 +21,8 @@ match the Geblang version on your machine.
 - **Navigation**: Go to Definition, Find References, Rename Symbol (`F2`),
   document outline and workspace symbol search (`Ctrl+T` / `Cmd+T`).
 - **Quick fixes**: a mistyped import (`import bytse;`) offers the closest
-  stdlib or workspace module.
+  stdlib or workspace module, and a built-in type used without its import
+  (`Request`) offers `http.Request` and adds the import.
 - **Formatting**: Format Document runs `geblang fmt`. Enable
   `"editor.formatOnSave"` to format every save.
 - **Test Explorer**: `@test` methods in classes extending `test.Test` appear in

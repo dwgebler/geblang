@@ -172,7 +172,7 @@ func SourceTypeAliasLookupRecording(program *ast.Program, canonical string, path
 		path, err := resolver.Resolve(module)
 		return path, err == nil
 	}, true, record)
-	return typealias.ScopedLookup(program, canonical, source.Target)
+	return native.ScopedTypeLookup(program, canonical, source.Target)
 }
 
 // AliasSourcesFresh reports whether every module a cached chunk consulted for aliases still resolves to the same unchanged file.
@@ -376,7 +376,7 @@ func (l *Loader) runModuleBody(canonical, path string, chunk bytecode.Chunk, sco
 	vm.SetHoldsLoadLock(false)
 	l.modulePaths = previousPaths
 	if err != nil {
-		if thrown := bytecode.ModuleImportError(canonical, err); thrown != nil {
+		if thrown := bytecode.ModuleImportError(canonical, path, err); thrown != nil {
 			return nil, thrown
 		}
 		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
@@ -423,6 +423,7 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	if err != nil {
 		return nil, err
 	}
+	chunk.SetTraceSource(canonical, path)
 	l.bodyChunks.Store(canonical, &chunk)
 	vm, err := l.runModuleBody(canonical, path, chunk, scope)
 	l.bodyChunks.Delete(canonical)
@@ -1099,7 +1100,7 @@ func (l *Loader) FieldsForModuleClass(class runtime.BytecodeClass) (runtime.Valu
 // DeserializeModuleClass picks the right chunk for a class returned
 // from another module (or the main program) and runs the local
 // deserialize path on a sub-VM bound to that chunk.
-func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string) (runtime.Value, error) {
+func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(class.Module)
 	if !ok {
 		if class.Module == "" {
@@ -1108,7 +1109,7 @@ func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runti
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, nil)
-	result, err := vm.DeserializeIntoChunkClass(class, value, typeArgs)
+	result, err := vm.DeserializeIntoChunkClass(class, value, typeArgs, budget)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
 }

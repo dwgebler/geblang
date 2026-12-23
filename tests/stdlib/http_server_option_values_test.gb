@@ -1,0 +1,61 @@
+/**
+ * @title Server opts values raise ValueError (1.53.3)
+ * @summary A wrong-typed or out-of-range value for an http.listen, http.serve
+ * or net.serve opts key raises ValueError naming the function and the key.
+ */
+import test;
+import http;
+import net;
+import http_listen_option_callers as callers;
+
+class HttpServerOptionValuesTest extends test.Test {
+    func listenWith(dict<any, any> opts): void {
+        http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, opts);
+    }
+
+    @test
+    func wrongValuesAreValueErrorsOnEveryCallPath(): void {
+        let listen = http.listen;
+
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+                "maxConcurrent": -1,
+            });
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            http.serve("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+                "maxBodyBytes": "1k",
+            });
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {"debug": "yes"});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            this.listenWith({"trustedProxies": ["nope"]});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubListener().start({"webSocketAllowedOrigins": ["a.example"]});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            net.serve("127.0.0.1", 0, func(dict<string, any> sock): void {}, {"idleTimeoutMs": -1});
+        }, "ValueError");
+    }
+
+    @test
+    func messagesNameTheFunctionAndTheKey(): void {
+        this.assertThrows(func(): void {
+            this.listenWith({"onOverload": "queue"});
+        }, "http.listen opts.onOverload must be \"reject\", \"wait\", or \"drop\"");
+        this.assertThrows(func(): void {
+            this.listenWith({"writeTimeoutMs": "5"});
+        }, "http.listen opts.writeTimeoutMs must be a non-negative int");
+        this.assertThrows(func(): void {
+            this.listenWith({"onError": "log"});
+        }, "http.listen opts.onError must be a function");
+        this.assertThrows(func(): void {
+            net.serve("127.0.0.1", 0, func(dict<string, any> sock): void {}, {
+                "maxConnections": true,
+            });
+        }, "net.serve opts.maxConnections must be a non-negative int");
+    }
+}

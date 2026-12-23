@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -93,6 +94,8 @@ type Compiler struct {
 	fromImports map[string]string
 	// scopedFromImports maps a block or body from-import's slot to its qualified target.
 	scopedFromImports map[int64]string
+	// scopedImportTypes maps an unambiguous type name imported inside a body to its qualified target.
+	scopedImportTypes map[string]string
 	// aliasUndo restores module aliases a block-scoped import shadowed when its scope closes.
 	aliasUndo []aliasUndo
 	// nativeSymbols sources the compile-time dir(<moduleAlias>) member list.
@@ -121,6 +124,8 @@ type Compiler struct {
 
 	// pendingLocals are local declarations whose initializer holds a closure that refers to the name being declared.
 	pendingLocals []pendingLocal
+	// forwardFuncs maps a scope depth to the slots its nested functions reserve before their declarations.
+	forwardFuncs map[int]map[string]int64
 }
 
 type pendingLocal struct {
@@ -211,6 +216,7 @@ func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk
 
 func CompileWithOptions(program *ast.Program, source []byte, compilerVersion string, opts CompileOptions) (Chunk, error) {
 	ast.NormalizeBuiltinTypeCase(program)
+	bareTypes := desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Chunk{}, err
 	}
@@ -267,6 +273,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		sourceModuleAliases: map[string]bool{},
 		fromImports:         map[string]string{},
 		scopedFromImports:   map[int64]string{},
+		scopedImportTypes:   map[string]string{},
 	}
 	// A top-level `del name` removes the binding, so a later same-name
 	// declaration is a legal re-bind (the evaluator allows it at runtime).
@@ -275,6 +282,16 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 	for _, stmt := range program.Statements {
 		if del, ok := stmt.(*ast.DelStatement); ok && del.Target != nil {
 			c.deletedGlobals[del.Target.Value] = true
+		}
+	}
+	inScope := native.AmbientTypesInScope(program)
+	for name := range bareTypes {
+		if target, ok := inScope(name); ok {
+			c.recordTypeImport(name, target)
+			c.scopedImportTypes[name] = target
+		} else {
+			// Keeps a body's import from claiming a name that stands for itself elsewhere.
+			c.scopedImportTypes[name] = name
 		}
 	}
 	for _, stmt := range program.Statements {
@@ -799,11 +816,41 @@ func (c *Compiler) setModuleAlias(name, canonical string, source bool) {
 		c.aliasUndo = append(c.aliasUndo, aliasUndo{depth: len(c.scopes), name: name, canonical: prev, had: had, source: c.sourceModuleAliases[name]})
 	}
 	c.moduleAliases[name] = canonical
+	c.recordChunkAlias(name, canonical)
 	if source {
 		c.sourceModuleAliases[name] = true
 	} else if !c.inGlobalScope() {
 		delete(c.sourceModuleAliases, name)
 	}
+}
+
+func (c *Compiler) recordChunkAlias(name, canonical string) {
+	if c.chunk.ModuleAliases == nil {
+		c.chunk.ModuleAliases = map[string]string{}
+	}
+	_, inBody := c.chunk.BodyAliases[name]
+	if c.inGlobalScope() {
+		if inBody {
+			c.chunk.BodyAliases[name] = canonical
+		}
+	} else if !inBody {
+		if c.chunk.BodyAliases == nil {
+			c.chunk.BodyAliases = map[string]string{}
+		}
+		c.chunk.BodyAliases[name] = c.chunk.ModuleAliases[name]
+	}
+	c.chunk.ModuleAliases[name] = canonical
+}
+
+// bodyNativeAliases lists the native modules imported by the enclosing bodies, which have no slot of their own.
+func (c *Compiler) bodyNativeAliases() []string {
+	var names []string
+	for _, u := range c.aliasUndo {
+		if _, bound := c.resolveName(u.name); !bound && !c.sourceModuleAliases[u.name] && !slices.Contains(names, u.name) {
+			names = append(names, u.name)
+		}
+	}
+	return names
 }
 
 // importSlot gives a body or block import its own slot, bound in the current scope, so it cannot clobber a top-level name.
@@ -1290,6 +1337,19 @@ func (c *Compiler) resolveCaptureName(name string) (binding, bool) {
 			}
 		}
 		return binding{kind: "local", slot: pending.slot, declared: pending.declared}, true
+	}
+	return c.resolveNameOrForward(name)
+}
+
+// resolveNameOrForward is resolveName that also sees nested functions declared later in an enclosing block.
+func (c *Compiler) resolveNameOrForward(name string) (binding, bool) {
+	for i := len(c.scopes) - 1; i >= 1; i-- {
+		if resolved, ok := c.scopes[i][name]; ok {
+			return resolved, true
+		}
+		if slot, ok := c.forwardFuncs[i][name]; ok {
+			return binding{kind: "local", slot: slot, typ: "callable", functionDeclaration: true}, true
+		}
 	}
 	return c.resolveName(name)
 }

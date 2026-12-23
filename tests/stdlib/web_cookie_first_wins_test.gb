@@ -35,8 +35,12 @@ class WebCookieFirstWinsTest extends test.Test {
         string id = sessionIdFrom(store.save({}, {"user": "ada"}, {}));
         this.assertFalse(id.isEmpty());
 
-        dict<string, any> own = store.load(requestWithCookie("geb_sid=${id}; geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"));
-        dict<string, any> planted = store.load(requestWithCookie("geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; geb_sid=${id}"));
+        dict<string, any> own = store.load(
+            requestWithCookie("geb_sid=${id}; geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
+        );
+        dict<string, any> planted = store.load(
+            requestWithCookie("geb_sid=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA; geb_sid=${id}")
+        );
 
         this.assertEquals("ada", own["user"]);
         this.assertEquals({}, planted);

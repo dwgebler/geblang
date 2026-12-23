@@ -25,7 +25,7 @@ c.close();
 
 | `opts` key | Type | Description |
 |------------|------|-------------|
-| `port` | `int` | Default 22 |
+| `port` | `int` | 1-65535, default 22 |
 | `timeoutMs` | `int` | Connect timeout |
 | `password` | `string` | Password auth |
 | `privateKey` | `string` | PEM private key as a string |
@@ -39,6 +39,11 @@ c.close();
 At least one auth method is required. At least one host-key check
 is required - explicit opt-in to insecure mode is safer than a
 silent default.
+An option value of the wrong type, a `port` outside 1-65535, a negative
+`timeoutMs`, or a key not in the table, raises `ValueError` before any
+connection is attempted.
+Option errors name the call that raised them: `ssh.connect`,
+`SSHClient.exec`, `SSHClient.sftpOpen`.
 
 ## One-shot commands: `exec`
 
@@ -109,7 +114,8 @@ out.close();
 ```
 
 `sftpOpen(remotePath, mode = "r")` returns a `streams.IOStream`. Pass `"w"` to
-open for writing. You can pipe it through `streams.copy(remote, localFile)` or
+open for writing or `"a"` to append; any other mode raises `ValueError`
+before the SFTP session starts. You can pipe it through `streams.copy(remote, localFile)` or
 iterate line-by-line.
 The underlying SFTP client is lazy-initialised and cached on the
 SSH connection - the first SFTP call pays the setup cost; later

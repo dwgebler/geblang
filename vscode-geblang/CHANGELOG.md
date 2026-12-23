@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.4
+
+- New snippet: `serveentry` (an entry for `geblang serve`: `handle`, with
+  optional `serverOptions` and `shutdown`).
+- With Geblang 1.54.0, a built-in type used without its import has a quick fix
+  that writes the qualified name and adds the import.
+
 ## 1.7.3
 
 - String highlighting follows the language's escapes: single-quoted strings are

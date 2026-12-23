@@ -13,7 +13,9 @@ class TestBaseInstanceTest extends test.Test {
         checker.assertEquals(3, 3);
         let bound = checker.assertTrue;
         bound(true);
-        this.assertThrowsOf(func(): void { checker.assertEquals(1, 2); }, "AssertionError");
+        this.assertThrowsOf(func(): void {
+            checker.assertEquals(1, 2);
+        }, "AssertionError");
     }
 
     @test
@@ -26,6 +28,8 @@ class TestBaseInstanceTest extends test.Test {
     @test
     func namedArgumentsAreRejected(): void {
         test.Test checker = test.Test();
-        this.assertThrowsOf(func(): void { checker.assertEquals(expected: 1, actual: 1); }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            checker.assertEquals(expected: 1, actual: 1);
+        }, "RuntimeError");
     }
 }

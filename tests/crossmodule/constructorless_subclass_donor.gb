@@ -1,0 +1,15 @@
+module constructorless_subclass_donor;
+
+export class Base {
+    int n = 1;
+    func Base(int n) {
+        this.n = n;
+    }
+    func show(): string {
+        return "n=${this.n}";
+    }
+}
+
+export class Mid extends Base {}
+
+export class Fault extends Error {}

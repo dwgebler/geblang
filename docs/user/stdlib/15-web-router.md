@@ -41,13 +41,69 @@ let app = router.newRouter();
   wraps a file descriptor dict in a value the HTTP writer recognises and a
   request body cannot forge; `serveFilePath` reads its path back, or returns
   `""` for any other value. Use `serveFile` instead in applications.
+- `headerPolicy(app, policy)`: response headers `handle` adds; see
+  [Header policy](#header-policy).
+
+### Header policy
+
+`web.headerPolicy(app, policy)` sets headers that `web.handle` adds to every
+response it returns: handler results, `before` short-circuits, 404 and 405
+answers, files and streams. It runs after all `after` middleware and adds only
+the names the response does not already carry, matching names
+case-insensitively, so a handler or middleware value is kept. The response
+keeps its own keys and header order; added headers follow the existing ones.
+
+```gb
+import web;
+
+let app = web.new();
+web.headerPolicy(app, {
+    "default": {
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": "script-src 'self' 'nonce-{nonce}'",
+        "Strict-Transport-Security": {"value": "max-age=31536000", "httpsOnly": true},
+    },
+    "routes": {
+        "/embed": {"X-Frame-Options": null},
+        "/admin": {"Referrer-Policy": "no-referrer"},
+        "GET /reports/:id": {"Content-Security-Policy": "default-src 'self'"},
+    },
+});
+```
+
+- `default` maps header names to values. A value is text, or
+  `{"value": text, "httpsOnly": true}` for a header sent only when the
+  request's `scheme` is `https`.
+- `routes` maps path prefixes (`"/admin"`) and routes (`"GET /reports/:id"`,
+  the method and the path as registered) to header sets merged over
+  `default`: a name replaces the default's value and `null` removes it. A
+  route entry applies when the router matched that route and wins over every
+  prefix; otherwise the longest prefix that matches whole path segments wins
+  (`/admin` matches `/admin` and `/admin/users`, not `/administrators`).
+- `{nonce}` in a value becomes a fresh nonce for each request whose header set
+  uses it. The nonce is stored on the request dict as `_cspNonce` before the
+  `before` middleware runs (before the handler, for a route entry), so
+  templates can put it on inline scripts.
+- A `before` middleware that sets the request dict's `_headerPolicy` to
+  `false` turns the policy off for that request.
+- The policy is read and validated when it is set: unknown keys, invalid
+  header names, values that are not text or contain CR, LF or NUL, and route
+  keys that are neither a `/` prefix nor `METHOD /path` throw `ValueError`.
+  Later changes to the dict have no effect; calling `headerPolicy` again
+  replaces the policy.
 
 `web.parseMultipart(request)` decodes a `multipart/form-data` request body.
 The request dict needs a `headers` entry whose `Content-Type` carries the
 boundary, and a `body` (string or bytes). It returns
 `{"fields": dict<string, string>, "files": dict<string, dict>}`, where each
-file entry is `{"filename", "contentType", "bytes"}`. A body that is not
-multipart, or a missing boundary, throws, so a handler can catch it and
+file entry is `{"filename", "contentType", "bytes"}`. `filename` is the
+client's name, with RFC 2047 encoded words (`=?UTF-8?Q?caf=C3=A9.txt?=`)
+decoded, then without any directory part (`..\x.txt` gives `x.txt`; `..`
+gives an empty name) and without control characters (C0, DEL, C1) or the bidi
+override and isolate characters U+202A to U+202E and U+2066 to U+2069; it is
+still untrusted text. A body that is not
+multipart, a missing boundary, or a file name in a charset that cannot be
+decoded throws, so a handler can catch it and
 answer `400`:
 
 Handler fragment: supply the incoming `request` dictionary with its multipart
@@ -192,16 +248,23 @@ semantics a static file server would:
 ```gb
 router.get(app, "/downloads/:name", func(dict<string, any> request): dict<string, any> {
     let name = ((request["params"] as dict<string, any>)["name"]) as string;
-    return wh.serveFile("./downloads/" + name, {"contentType": "application/pdf"});
+    return wh.serveFile("./downloads/" + name, {
+        "root": "./downloads",
+        "contentType": "application/pdf",
+    });
 });
 ```
 
-Options (all optional): `contentType` overrides the sniffed type, `name` sets
-the download / sniff name (defaults to the base name), `headers` adds extra
-response headers, and `status` sets the base status. Path safety is the
-caller's responsibility; `serveFile` does not resolve `..` traversal, so
-validate the path (for example with `path.real` and a root check) before
-serving. The file marker `serveFile` returns is an opaque native value, so a
+Options (all optional): `contentType` sets the type, `name` sets the download
+name (defaults to the base name), `headers` adds extra response headers,
+`status` sets the base status, and `root` confines the file to a directory.
+With `root`, the file is served only when its real location, after following
+symbolic links (and junctions on Windows), lies inside `root`; otherwise the
+response is `404`. The check is made when the request is served, and anyone
+who can write inside `root` is trusted. Without `root`, path safety is the
+caller's responsibility.
+When no `contentType` is given, the type comes from the file extension, and a
+file with an unknown extension is sent as `application/octet-stream`. The file marker `serveFile` returns is an opaque native value, so a
 handler that echoes a parsed request body cannot forge a file response.
 
 `Request`, `Response`, and `Context` are object wrappers over the same
@@ -254,21 +317,23 @@ responses, and `null` becomes `204`.
 A handler or middleware can receive the rich `Request` object (the same one
 `http.serve` builds, with `scheme()`, `host()`, `clientIp()`, `header()`,
 `cookie()`, typed `query*` getters, `routeParam()` / `routeParams()`,
-`isMethod`, `text`, `json`) simply by declaring its parameter type as `Request`
+`isMethod`, `text`, `json`) simply by declaring its parameter type as `http.Request`
 instead of `dict<string, any>`. An after-middleware whose second parameter is
-typed `Response` receives a rich `Response` (status predicates, `header()`,
+typed `http.Response` receives a rich `Response` (status predicates, `header()`,
 immutable `withStatus`/`withHeader`/`withBody`). Either form may return a
 `Response`; the router serializes it.
 
 ```gb
-router.get(app, "/users/:id", func(Request req): Response {
+router.get(app, "/users/:id", func(http.Request req): http.Response {
     string id = req.routeParam("id") as string;
     return http.jsonResponse({"id": id, "ua": req.header("User-Agent")});
 });
 
 router.after(
     app,
-    func(Request req, Response resp): Response { return resp.withHeader("X-Path", req.path); }
+    func(http.Request req, http.Response resp): http.Response {
+        return resp.withHeader("X-Path", req.path);
+    }
 );
 ```
 
@@ -616,9 +681,15 @@ option or a value of the wrong type raises `ValueError` naming the option.
 ### Session cookie options
 
 The session cookie defaults to `Path=/`, `Max-Age=<ttl>`, `HttpOnly` and
-`SameSite=Lax`. Keys in `options` (`path`, `domain`, `maxAge`, `sameSite`,
-`secure`, `httpOnly`) override those defaults; `options` itself is not
-modified. Set `"secure": true` when the request arrived over HTTPS.
+`SameSite=Lax`, plus `Secure` when the `request` passed in has `scheme` set
+to `"https"`. The server sets `scheme` to `"https"` for a TLS connection, or
+from `X-Forwarded-Proto` when the peer is a
+[trusted proxy](14-http-net.md#trusted-proxies). This applies to `withSession`
+and to every store's `save` and `regenerate`, including through
+`session.regenerate`, `withFlash` and `clearFlashes`. A call without a
+`request` gets no `Secure` default. Keys in `options` (`path`, `domain`,
+`maxAge`, `sameSite`, `secure`, `httpOnly`) override those defaults, so
+`"secure": false` turns it off; `options` itself is not modified.
 
 Other session and auth helpers:
 
@@ -626,7 +697,7 @@ Other session and auth helpers:
 |----------|---------|
 | `session.flashes(sessionStore, request)` | The queued flash messages, as a list. |
 | `session.clearFlashes(sessionStore, response, request, options)` | Removes the flash messages and saves the session; returns the response. |
-| `session.withSession(response, data, secret, options, ttl = 3600, request = {})` | Stores `data` in a signed `geb_session` cookie that expires after `ttl` seconds; the cookie uses the session cookie defaults above, plus `Secure` when `request["scheme"]` is `"https"`. |
+| `session.withSession(response, data, secret, options, ttl = 3600, request = {})` | Stores `data` in a signed `geb_session` cookie that expires after `ttl` seconds; the cookie uses the session cookie defaults above. |
 | `session.session(request, secret)` | Reads that signed cookie; an expired token, or one without an expiry, reads as `{}`. |
 | `session.clearSession(response)` | Clears that signed session cookie. |
 | `session.regenerate(sessionStore, response, data, options, request?)` | Saves `data` under a new session id and deletes the previous record. |

@@ -1,5 +1,4 @@
 module http_handler_closure_donor;
-
 import http;
 
 export func prefixedHandler(string prefix): callable {

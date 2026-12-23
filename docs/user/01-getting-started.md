@@ -37,7 +37,7 @@ docker run --rm -it dwgebler/geblang repl
 docker run --rm -v "$PWD":/app dwgebler/geblang test tests/
 
 # Pin a specific release instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.3 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.54.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed straight
@@ -386,6 +386,14 @@ and a `main()` with no parameters is called without them:
 geblang -m http.server 8080
 ```
 
+Serve a file's exported `handle(http.Request): http.Response` function over HTTP,
+without writing a server, with `geblang serve` (see
+[Serve mode](11-web-development.md#serve-mode)):
+
+```sh
+geblang serve app.gb --port 8080
+```
+
 ## REPL
 
 ```sh
@@ -501,5 +509,8 @@ geblang doctor
 ```
 
 `doctor` reports version, working directory, Go toolchain lookup, package
-manifest discovery, and cache status. Run it first when diagnosing an
-environment problem.
+manifest discovery, cache status, and the capabilities the manifest's
+`permissions:` block grants a script in the working directory. When the
+manifest is not honoured there it prints `permissions: ignored: <reason>`, and
+a `test permissions:` line when a test file there would be treated
+differently. Run it first when diagnosing an environment problem.

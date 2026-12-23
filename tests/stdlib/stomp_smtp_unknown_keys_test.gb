@@ -1,0 +1,157 @@
+/**
+ * @title stomp and smtp options reject unknown keys (1.53.3)
+ * @summary The stomp backend of messaging.connect and messaging.topic, and the
+ * smtp config, message and attachment dicts, raise ValueError naming the key
+ * for one they do not read.
+ */
+import test;
+import messaging;
+import messaging.stomp as stomp;
+import smtp;
+import stomp_smtp_unknown_keys_callers as callers;
+
+const dict<string, any> STOMP = {
+    "driver": "stomp",
+    "host": "127.0.0.1",
+    "port": 9,
+    "destination": "/queue/q",
+};
+
+func withKey(dict<string, any> base, string key, any value): dict<string, any> {
+    dict<string, any> out = base.copy();
+    out[key] = value;
+    return out;
+}
+
+class Sender {
+    func send(dict<string, any> config): any {
+        return smtp.send(config, {"to": ["a@example.com"], "from": "b@example.com", "text": "hi"});
+    }
+}
+
+class StompSmtpUnknownKeysTest extends test.Test {
+    @test
+    func stompRejectsUnknownKeys(): void {
+        let connect = messaging.connect;
+
+        this.assertThrows(func(): void {
+            messaging.connect(withKey(STOMP, "timeout", 5));
+        }, "messaging.stomp: unknown option \"timeout\"");
+        this.assertThrows(func(): void {
+            connect(withKey(STOMP, "user", "x"));
+        }, "messaging.stomp: unknown option \"user\"");
+        this.assertThrows(func(): void {
+            messaging.topic(withKey(STOMP, "vhost", "/"));
+        }, "messaging.stomp: unknown option \"vhost\"");
+        this.assertThrows(func(): void {
+            stomp.connect(withKey(STOMP, "ack", "auto"));
+        }, "messaging.stomp: unknown option \"ack\"");
+        this.assertThrows(func(): void {
+            callers.RemoteSubSender().queue(withKey(STOMP, "maxFrame", 1));
+        }, "messaging.stomp: unknown option \"maxFrame\"");
+    }
+
+    @test
+    func stompAcceptsDocumentedKeys(): void {
+        dict<string, any> opts = STOMP.copy();
+        opts["login"] = "u";
+        opts["passcode"] = "p";
+        opts["virtualHost"] = "/";
+        opts["ackMode"] = "auto";
+        opts["tls"] = false;
+        opts["timeoutMs"] = 500;
+        opts["maxFrameBytes"] = 1024;
+
+        this.assertThrowsOf(func(): void {
+            messaging.connect(opts);
+        }, "IOError");
+    }
+
+    @test
+    func smtpRejectsUnknownConfigKeys(): void {
+        let send = smtp.send;
+        dict<string, any> config = {
+            "host": "127.0.0.1",
+            "port": 9,
+            "startTLS": false,
+            "requireTLS": false,
+        };
+
+        this.assertThrows(func(): void {
+            Sender().send(withKey(config, "user", "x"));
+        }, "smtp.send config: unknown option \"user\"");
+        this.assertThrows(func(): void {
+            send(withKey(config, "timeout", 1), {
+                "to": ["a@example.com"],
+                "from": "b@example.com",
+                "text": "hi",
+            });
+        }, "smtp.send config: unknown option \"timeout\"");
+    }
+
+    @test
+    func smtpRejectsUnknownMessageAndAttachmentKeys(): void {
+        this.assertThrows(func(): void {
+            smtp.message({"to": ["a@example.com"], "text": "hi", "body": "x"});
+        }, "smtp.message message: unknown option \"body\"");
+        this.assertThrows(func(): void {
+            callers.RemoteSubSender().compose({
+                "to": ["a@example.com"],
+                "text": "hi",
+                "reply_to": "c@example.com",
+            });
+        }, "smtp.message message: unknown option \"reply_to\"");
+        this.assertThrows(func(): void {
+            smtp.message({
+                "to": ["a@example.com"],
+                "attachments": [{"filename": "a.txt", "content": "x", "mime": "text/plain"}],
+            });
+        }, "smtp.message attachment: unknown option \"mime\"");
+    }
+
+    @test
+    func smtpAcceptsDocumentedKeys(): void {
+        string raw = smtp.message({
+            "from": "b@example.com",
+            "to": ["a@example.com"],
+            "cc": [],
+            "bcc": [],
+            "replyTo": "c@example.com",
+            "subject": "s",
+            "text": "t",
+            "html": "<p>h</p>",
+            "headers": {"X-Tag": "1"},
+            "attachments": [
+                {
+                    "filename": "a.txt",
+                    "contentType": "text/plain",
+                    "inline": true,
+                    "contentId": "c1",
+                    "content": "x",
+                },
+            ],
+        });
+        this.assertTrue(raw.contains("X-Tag: 1"));
+        string reached = "";
+        try {
+            Sender().send({
+                "host": "127.0.0.1",
+                "port": 9,
+                "username": "",
+                "password": "",
+                "from": "b@example.com",
+                "hello": "localhost",
+                "tls": false,
+                "startTLS": false,
+                "insecureSkipVerify": false,
+                "timeoutMs": 500,
+                "requireTLS": false,
+            });
+        } catch (ValueError e) {
+            reached = "ValueError: ${e.message}";
+        } catch (Error e) {
+            reached = "dialled";
+        }
+        this.assertEqual("dialled", reached);
+    }
+}

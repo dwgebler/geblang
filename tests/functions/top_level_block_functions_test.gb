@@ -1,0 +1,151 @@
+/**
+ * @title Functions declared in top-level blocks
+ * @summary A function declared in a top-level if, else, for, while, try,
+ * catch or finally block, or in a module's init block, is local to that block
+ * and sees sibling functions declared later in it.
+ */
+import test;
+import top_level_block_functions_donor as donor;
+
+func label(int n): string {
+    return "top ${n}";
+}
+
+list<string> seen = [];
+list<func(): string> kept = [];
+
+if (true) {
+    func first(): string {
+        return second(1);
+    }
+    func second(int n): string {
+        return "if ${n}";
+    }
+    func label(int n): string {
+        return "block ${n}";
+    }
+    seen.push(first());
+    seen.push(label(2));
+    kept.push(first);
+}
+
+if (false) {} else {
+    func elseFirst(): string {
+        return elseSecond();
+    }
+    func elseSecond(): string {
+        return "else";
+    }
+    seen.push(elseFirst());
+}
+
+for (i in 0..<2) {
+    string pass = "${i}";
+    func loopFirst(): string {
+        return loopSecond() + pass;
+    }
+    func loopSecond(): string {
+        return "for";
+    }
+    kept.push(loopFirst);
+}
+
+int w = 0;
+while (w < 1) {
+    func whileFirst(): string {
+        return whileSecond();
+    }
+    func whileSecond(): string {
+        return "while";
+    }
+    seen.push(whileFirst());
+    w++;
+}
+
+try {
+    throw ValueError("boom");
+} catch (ValueError e) {
+    func catchFirst(): string {
+        return catchSecond(e.message);
+    }
+    func catchSecond(string m): string {
+        return "catch ${m}";
+    }
+    seen.push(catchFirst());
+} finally {
+    func finallyFirst(): string {
+        return finallyLater();
+    }
+    try {
+        finallyFirst();
+    } catch (RuntimeError e) {
+        seen.push("early: ${e.message}");
+    }
+    func finallyLater(): string {
+        return "finally";
+    }
+    seen.push(finallyFirst());
+}
+
+func callAll(list<func(): string> fns): list<string> {
+    list<string> out = [];
+    for (f in fns) {
+        out.push(f());
+    }
+    return out;
+}
+
+string shadowEarly = "";
+
+if (true) {
+    func callsLabel(): string {
+        return label(9);
+    }
+    try {
+        callsLabel();
+    } catch (RuntimeError e) {
+        shadowEarly = e.message;
+    }
+    func label(int n): string {
+        return "inner ${n}";
+    }
+    shadowEarly = shadowEarly + " then " + callsLabel();
+}
+
+class TopLevelBlockFunctionsTest extends test.Test {
+    @test
+    func blockFunctionsSeeLaterSiblings(): void {
+        this.assertEqual(
+            [
+                "if 1",
+                "block 2",
+                "else",
+                "while",
+                "catch boom",
+                "early: \"finallyLater\" is not declared",
+                "finally",
+            ],
+            seen
+        );
+    }
+
+    @test
+    func blockFunctionShadowsTopLevelOnlyInsideTheBlock(): void {
+        this.assertEqual("top 3", label(3));
+    }
+
+    @test
+    func earlyCallDoesNotFallBackToTheTopLevelFunction(): void {
+        this.assertEqual("\"label\" is not declared then inner 9", shadowEarly);
+    }
+
+    @test
+    func savedBlockFunctionsKeepTheirSiblingsAndCaptures(): void {
+        this.assertEqual(["if 1", "for0", "for1"], callAll(kept));
+    }
+
+    @test
+    func initBlockFunctionsInAnotherModule(): void {
+        this.assertEqual(["init!", "init if"], callAll(donor.made));
+    }
+}

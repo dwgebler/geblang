@@ -34,7 +34,9 @@ class NetIpSetTest extends test.Test {
         this.assertEquals(3, s.size());
         this.assertTrue(s.remove("192.0.2.7"));
         this.assertFalse(s.remove("192.0.2.7"));
-        this.assertThrows(func(): void { s.add("not-an-ip"); });
+        this.assertThrows(func(): void {
+            s.add("not-an-ip");
+        });
         s.clear();
         this.assertEquals(0, s.size());
     }
@@ -66,7 +68,10 @@ class NetIpSetTest extends test.Test {
         let after = this.status(url, {});
         http.close(srv);
 
-        let proxied = http.listen("127.0.0.1:0", ipsetOk, {"ipBlocklist": net.ipSet(["198.51.100.0/24"]), "trustedProxies": ["127.0.0.1/32"]});
+        let proxied = http.listen("127.0.0.1:0", ipsetOk, {
+            "ipBlocklist": net.ipSet(["198.51.100.0/24"]),
+            "trustedProxies": ["127.0.0.1/32"],
+        });
         let purl = "http://${http.serverAddr(proxied)}/";
         let blockedClient = this.status(purl, {"X-Forwarded-For": "198.51.100.20"});
         let otherClient = this.status(purl, {"X-Forwarded-For": "198.51.101.20"});

@@ -1,0 +1,13 @@
+module type_param_loading_generic_donor;
+
+export func val<T>(): any {
+    return T;
+}
+
+export func kind<T>(): any {
+    return T.type;
+}
+
+export func make<T>(): any {
+    return T();
+}

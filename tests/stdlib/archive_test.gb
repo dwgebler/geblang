@@ -11,7 +11,7 @@ class ArchiveTest extends test.Test {
     func zipRoundTripStringData(): void {
         let raw = archive.zipWrite([
             {"name": "hello.txt", "data": "hello world"},
-            {"name": "nested/inside.txt", "data": "nested"}
+            {"name": "nested/inside.txt", "data": "nested"},
         ]);
         this.assertTrue(raw.length() > 0);
         let entries = archive.zipRead(raw);
@@ -47,7 +47,7 @@ class ArchiveTest extends test.Test {
     func tarRoundTrip(): void {
         let raw = archive.tarWrite([
             {"name": "first.txt", "data": "1"},
-            {"name": "second.txt", "data": "2"}
+            {"name": "second.txt", "data": "2"},
         ]);
         let entries = archive.tarRead(raw);
         this.assertEquals(2, entries.length);
@@ -62,7 +62,7 @@ class ArchiveTest extends test.Test {
     func tarGzRoundTrip(): void {
         let raw = archive.tarGzWrite([
             {"name": "a", "data": "alpha"},
-            {"name": "b", "data": "beta"}
+            {"name": "b", "data": "beta"},
         ]);
         /* tar.gz output is shorter than plain tar for compressible
          * payloads; here we just verify the round-trip. */

@@ -8,7 +8,6 @@ import test;
 import math;
 
 class MathConstantsTest extends test.Test {
-
     @test
     func tauEqualsTwoPi(): void {
         let pi = math.pi();
@@ -67,11 +66,15 @@ class MathConstantsTest extends test.Test {
     func floatLimits(): void {
         # 10^300 via repeated multiplication so we don't need scientific notation
         let big = (1.0 as float);
-        for (int i = 0; i < 300; i++) { big = big * (10.0 as float); }
+        for (int i = 0; i < 300; i++) {
+            big = big * (10.0 as float);
+        }
         this.assertTrue(math.maxFloat() > big);
         this.assertTrue(math.minFloat() > (0.0 as float));
         let tiny = (1.0 as float);
-        for (int i = 0; i < 300; i++) { tiny = tiny / (10.0 as float); }
+        for (int i = 0; i < 300; i++) {
+            tiny = tiny / (10.0 as float);
+        }
         this.assertTrue(math.minFloat() < tiny);
     }
 

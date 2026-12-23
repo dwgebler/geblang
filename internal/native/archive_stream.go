@@ -529,7 +529,7 @@ func archiveSafeTarget(destination, name string) (string, error) {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return "", err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err = RealPath(root)
 	if err != nil {
 		return "", err
 	}
@@ -547,13 +547,13 @@ func archiveSafeTarget(destination, name string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+		if !info.IsDir() || info.Mode()&linkModes != 0 {
 			return "", fmt.Errorf("archive.extract: %q traverses a non-directory or symlink", name)
 		}
 	}
 	target := filepath.Join(current, parts[len(parts)-1])
 	if info, err := os.Lstat(target); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
+		if info.Mode()&linkModes != 0 {
 			return "", fmt.Errorf("archive.extract: %q targets a symlink", name)
 		}
 	} else if !os.IsNotExist(err) {
@@ -561,6 +561,9 @@ func archiveSafeTarget(destination, name string) (string, error) {
 	}
 	return target, nil
 }
+
+// linkModes covers Windows junctions, which Go reports as ModeIrregular rather than ModeSymlink.
+const linkModes = os.ModeSymlink | os.ModeIrregular
 
 func archiveStreamExtractEntry(args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 5 {

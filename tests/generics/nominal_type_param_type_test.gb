@@ -1,0 +1,96 @@
+/**
+ * @title .type on a type parameter bound to an interface or enum
+ * @summary `T.type` gives the interface's or enum's name, as `Shape.type` and
+ * `Color.type` do, whether the binding is explicit or inferred, local or from
+ * another module. A type parameter bound to a collection, union or nullable
+ * type still raises TypeError, for `.type` and as a value.
+ */
+import test;
+import nominal_type_param_type_donor as lib;
+from nominal_type_param_type_donor import Shape, Color as Hue;
+
+interface Local {
+    func f(): int;
+}
+
+enum Dir {
+    UP
+}
+
+class L1 implements Local {
+    func f(): int {
+        return 1;
+    }
+}
+
+class Holder<T> {
+    func kind(): string {
+        return "${T.type}";
+    }
+}
+
+func name<T>(T x): string {
+    return "${T.type}";
+}
+
+func value<T>(T x): any {
+    return T;
+}
+
+func typeErrorOf(func(): any f): string {
+    try {
+        f();
+    } catch (TypeError e) {
+        return e.message;
+    }
+    return "no error";
+}
+
+class NominalTypeParamTypeTest extends test.Test {
+    @test
+    func localInterfaceAndEnumBindings(): void {
+        let explicitIface = name<Local>(L1());
+        let inferredEnum = name(Dir.UP);
+        let explicitEnum = name<Dir>(Dir.UP);
+        let classParam = Holder<Dir>().kind();
+
+        this.assertEquals(["Local", "Dir", "Dir", "Dir"], [
+            explicitIface,
+            inferredEnum,
+            explicitEnum,
+            classParam,
+        ]);
+        this.assertEquals("${Local.type}", explicitIface);
+        this.assertEquals("${Dir.type}", inferredEnum);
+    }
+
+    @test
+    func crossModuleBindings(): void {
+        let fromImported = name<Shape>(lib.Sq());
+        let qualified = name<lib.Shape>(lib.Sq());
+        let aliasedEnum = name(Hue.GREEN);
+        let remoteGeneric = lib.name<Local>(L1());
+        let remoteBoth = lib.name(lib.Color.RED);
+
+        this.assertEquals(["Shape", "Shape", "Color", "Local", "Color"], [
+            fromImported,
+            qualified,
+            aliasedEnum,
+            remoteGeneric,
+            remoteBoth,
+        ]);
+    }
+
+    @test
+    func compositeBindingsStillRaise(): void {
+        ?Local none = null;
+
+        let listed = typeErrorOf(func(): any { return name<list<int>>([1]); });
+        let nullable = typeErrorOf(func(): any { return name<?Local>(none); });
+        let asValue = typeErrorOf(func(): any { return value<list<Local>>([L1()]); });
+
+        this.assertEquals("type parameter T is bound to list<int>, which is not a class", listed);
+        this.assertEquals("type parameter T is bound to ?Local, which is not a class", nullable);
+        this.assertEquals("type parameter T is bound to list<Local>, which is not a class", asValue);
+    }
+}

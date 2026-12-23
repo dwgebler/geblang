@@ -1,0 +1,15 @@
+module negative_timeouts_callers;
+import process;
+import pcre;
+
+export class RemoteRunner {
+    func run(dict<string, any> opts): any {
+        return process.run("true", [], opts);
+    }
+
+    func compile(dict<string, any> opts): any {
+        return pcre.compile("a", "", opts);
+    }
+}
+
+export class RemoteSubRunner extends RemoteRunner {}

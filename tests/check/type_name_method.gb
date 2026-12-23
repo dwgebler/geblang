@@ -1,0 +1,2 @@
+# A method called on a built-in type name used as a value.
+int.toString();

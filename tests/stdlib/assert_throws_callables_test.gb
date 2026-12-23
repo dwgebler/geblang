@@ -5,15 +5,21 @@
 import test;
 
 class Unbuildable {
-    func Unbuildable() { throw ValueError("cannot build"); }
+    func Unbuildable() {
+        throw ValueError("cannot build");
+    }
 }
 
 class Trigger {
-    func __invoke(): void { throw ValueError("triggered"); }
+    func __invoke(): void {
+        throw ValueError("triggered");
+    }
 }
 
 class Machine {
-    func jam(): void { throw RuntimeError("jammed"); }
+    func jam(): void {
+        throw RuntimeError("jammed");
+    }
 }
 
 class AssertThrowsCallablesTest extends test.Test {
@@ -31,12 +37,16 @@ class AssertThrowsCallablesTest extends test.Test {
 
     @test
     func aClassThatConstructsFineFailsTheAssertion(): void {
-        this.assertThrowsOf(func(): void { this.assertThrows(Machine); }, AssertionError, "returned normally");
+        this.assertThrowsOf(func(): void {
+            this.assertThrows(Machine);
+        }, AssertionError, "returned normally");
     }
 
     @test
     func aNonCallableIsAnErrorNotAPass(): void {
         any notCallable = 42;
-        this.assertThrows(func(): void { this.assertThrows(notCallable); }, "expects a callable");
+        this.assertThrows(func(): void {
+            this.assertThrows(notCallable);
+        }, "expects a callable");
     }
 }

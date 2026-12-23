@@ -7,6 +7,7 @@ func TestParityJWTVerifyPinsBytesPEMKeysToTheirFamily(t *testing.T) {
 	source := `import io;
 import crypt;
 import bytes;
+import encoding;
 
 dict<string, list<string>> keys = {
     "RS256": [crypt.generateRsaKey(2048)],
@@ -16,7 +17,8 @@ dict<string, list<string>> keys = {
 for (alg in ["RS256", "ES256", "EdDSA"]) {
     string priv = keys[alg][0];
     bytes pub = bytes.fromString(crypt.publicKey(priv));
-    string forged = crypt.jwtSign({"sub": "admin"}, pub, {"alg": "HS256"});
+    string forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"admin\"}");
+    string forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pub, forgedInput));
     string real = crypt.jwtSign({"sub": "user"}, bytes.fromString(priv), {"alg": alg});
     io.println("${alg} forged: ${crypt.jwtVerify(forged, pub)}");
     io.println("${alg} real: ${crypt.jwtVerify(real, pub)}");

@@ -41,7 +41,10 @@ func signatureValid(dict<string, any> req, string secret): bool {
     string auth = headerValue(headers, "authorization");
     let credStart = auth.indexOf("Credential=") + 11;
     string credential = auth.substring(credStart, auth.indexOf(",SignedHeaders="));
-    string signedList = auth.substring(auth.indexOf("SignedHeaders=") + 14, auth.indexOf(",Signature="));
+    string signedList = auth.substring(
+        auth.indexOf("SignedHeaders=") + 14,
+        auth.indexOf(",Signature=")
+    );
     string signature = auth.substring(auth.indexOf("Signature=") + 10, auth.length());
     string scope = credential.substring(credential.indexOf("/") + 1, credential.length());
     let scopeParts = scope.split("/");
@@ -50,8 +53,15 @@ func signatureValid(dict<string, any> req, string secret): bool {
         string value = name == "host" ? (req["host"] as string) : headerValue(headers, name as string);
         canonicalHeaders = canonicalHeaders + (name as string) + ":" + value + "\n";
     }
-    string canonical = (req["method"] as string) + "\n" + canonicalPath(req["path"] as string) + "\n\n" + canonicalHeaders + "\n"
-        + signedList + "\n" + crypt.sha256(req["body"] as string);
+    string canonical = (req["method"] as string)
+        + "\n"
+        + canonicalPath(req["path"] as string)
+        + "\n\n"
+        + canonicalHeaders
+        + "\n"
+        + signedList
+        + "\n"
+        + crypt.sha256(req["body"] as string);
     string toSign = "AWS4-HMAC-SHA256\n" + headerValue(headers, "x-amz-date") + "\n" + scope + "\n" + crypt.sha256(canonical);
     let key = crypt.hmacSha256Bytes("AWS4" + secret, scopeParts[0] as string);
     for (let i = 1; i < scopeParts.length(); i = i + 1) {
@@ -65,13 +75,19 @@ func startMock(): dict<string, any> {
     let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
         string name = (req["path"] as string).replace("/", "_").replace(":", "_");
         io.writeText(path.join(dir, name), signatureValid(req, "secret-key") ? "valid" : "invalid");
-        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"modelSummaries\": []}"};
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": "{\"modelSummaries\": []}",
+        };
     });
     return {"server": server, "base": "http://" + http.serverAddr(server), "dir": dir};
 }
 
 func result(dict<string, any> mock, string requestPath): string {
-    return io.readText(path.join(mock["dir"] as string, requestPath.replace("/", "_").replace(":", "_")));
+    return io.readText(
+        path.join(mock["dir"] as string, requestPath.replace("/", "_").replace(":", "_"))
+    );
 }
 
 class BedrockSigningTest extends test.Test {
@@ -82,8 +98,12 @@ class BedrockSigningTest extends test.Test {
         defer io.remove(mock["dir"] as string);
         let base = mock["base"] as string;
         let client = llm.client({
-            "provider": "bedrock", "region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
-            "endpoint": base, "controlEndpoint": base + "/control/",
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AKIDEXAMPLE",
+            "secretKey": "secret-key",
+            "endpoint": base,
+            "controlEndpoint": base + "/control/",
         });
         client.invoke("amazon.titan-text", {"inputText": "hi"});
         this.assertEquals("valid", result(mock, "/model/amazon.titan-text/invoke"));
@@ -97,7 +117,10 @@ class BedrockSigningTest extends test.Test {
         defer http.shutdown(mock["server"]);
         defer io.remove(mock["dir"] as string);
         let client = llm.client({
-            "provider": "bedrock", "region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AKIDEXAMPLE",
+            "secretKey": "secret-key",
             "endpoint": mock["base"] as string,
         });
         client.invoke("meta.llama3-70b-instruct-v1:0", {"prompt": "hi"});
@@ -110,8 +133,12 @@ class BedrockSigningTest extends test.Test {
         defer http.shutdown(mock["server"]);
         defer io.remove(mock["dir"] as string);
         let client = llm.client({
-            "provider": "bedrock", "region": "eu-west-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key",
-            "sessionToken": "tok", "endpoint": mock["base"] as string,
+            "provider": "bedrock",
+            "region": "eu-west-1",
+            "accessKey": "AKIDEXAMPLE",
+            "secretKey": "secret-key",
+            "sessionToken": "tok",
+            "endpoint": mock["base"] as string,
         });
         client.invoke("amazon.titan-text", {"inputText": "hi"});
         this.assertEquals("valid", result(mock, "/model/amazon.titan-text/invoke"));

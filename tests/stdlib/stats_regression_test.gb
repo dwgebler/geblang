@@ -34,10 +34,18 @@ class StatsRegressionTest extends test.Test {
     @test
     func linregressErrors(): void {
         let threw = false;
-        try { stats.linregress([1, 2], [3, 4]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.linregress([1, 2], [3, 4]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
         let threw2 = false;
-        try { stats.linregress([1, 2, 3], [4, 5]); } catch (RuntimeError e) { threw2 = true; }
+        try {
+            stats.linregress([1, 2, 3], [4, 5]);
+        } catch (RuntimeError e) {
+            threw2 = true;
+        }
         this.assertTrue(threw2);
     }
 
@@ -61,16 +69,32 @@ class StatsRegressionTest extends test.Test {
     @test
     func polyErrors(): void {
         let threw = false;
-        try { stats.polyfit([1, 2, 3], [1, 2, 3], 0); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.polyfit([1, 2, 3], [1, 2, 3], 0);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
         let threw2 = false;
-        try { stats.polyval([], 1.0); } catch (RuntimeError e) { threw2 = true; }
+        try {
+            stats.polyval([], 1.0);
+        } catch (RuntimeError e) {
+            threw2 = true;
+        }
         this.assertTrue(threw2);
         let threw3 = false;
-        try { stats.polyfit([1, 2], [3, 4], 2); } catch (RuntimeError e) { threw3 = true; }
+        try {
+            stats.polyfit([1, 2], [3, 4], 2);
+        } catch (RuntimeError e) {
+            threw3 = true;
+        }
         this.assertTrue(threw3);
         let threw4 = false;
-        try { stats.polyfit([1, 1, 1], [2, 2, 2], 2); } catch (RuntimeError e) { threw4 = true; }
+        try {
+            stats.polyfit([1, 1, 1], [2, 2, 2], 2);
+        } catch (RuntimeError e) {
+            threw4 = true;
+        }
         this.assertTrue(threw4);
     }
 }

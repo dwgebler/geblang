@@ -1,0 +1,6 @@
+module frame_source_init_donor;
+
+export let value = 1;
+init {
+    throw ValueError("init");
+}

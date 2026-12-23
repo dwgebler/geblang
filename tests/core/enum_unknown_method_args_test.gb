@@ -1,0 +1,80 @@
+/**
+ * @title Unknown methods on enum values evaluate their arguments
+ * @summary Calling an unknown method on an enum variant or enum type, with
+ * positional or named arguments, evaluates the arguments in order before
+ * the error, for same-module and imported enums.
+ */
+import test;
+import enum_unknown_method_args_donor as donor;
+
+enum Color {
+    Red,
+    Green
+}
+
+enum Shape {
+    Circle(int),
+    Square(int)
+}
+
+list<string> trace = [];
+
+func side(string tag): int {
+    trace.push(tag);
+    return 1;
+}
+
+func calling(func(): void body): string {
+    try {
+        body();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class EnumUnknownMethodArgsTest extends test.Test {
+    @test
+    func variantArgumentsAreEvaluated(): void {
+        trace = [];
+        any unit = Color.Red;
+        any payload = Shape.Circle(2);
+        this.assertEquals("unknown method Color.nosuch", calling(func(): void {
+            unit.nosuch(a: side("a"));
+        }));
+        this.assertEquals("unknown method Color.nosuch", calling(func(): void {
+            unit.nosuch(side("b"), c: side("c"));
+        }));
+        this.assertEquals("unknown method Shape.nosuch", calling(func(): void {
+            payload.nosuch(d: side("d"));
+        }));
+        this.assertEquals("unknown method Color.nosuch", calling(func(): void {
+            unit.nosuch(side("e"));
+        }));
+        this.assertEquals(["a", "b", "c", "d", "e"], trace);
+    }
+
+    @test
+    func importedVariantArgumentsAreEvaluated(): void {
+        trace = [];
+        any warm = donor.Tint.Warm;
+        this.assertEquals("unknown method Tint.nosuch", calling(func(): void {
+            warm.nosuch(a: side("a"));
+        }));
+        this.assertEquals(["a"], trace);
+    }
+
+    @test
+    func enumTypeNamedArgumentsAreEvaluated(): void {
+        trace = [];
+        any colorType = Color;
+        string message = calling(func(): void {
+            colorType.values(a: side("a"));
+        });
+        this.assertEquals(
+            "named arguments are only supported for Geblang functions and methods",
+            message
+        );
+        this.assertEquals(["a"], trace);
+    }
+}

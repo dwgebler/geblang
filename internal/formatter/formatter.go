@@ -78,8 +78,13 @@ type fmtr struct {
 
 // flushTrailing appends a comment that sits on the same source line as the statement just written, keeping it on that line instead of moving it.
 func (f *fmtr) flushTrailing(line int) {
+	f.flushTrailingBefore(line, token.Token{})
+}
+
+// flushTrailingBefore is flushTrailing that leaves comments at or after limit, so a comment past a closing brace stays outside it.
+func (f *fmtr) flushTrailingBefore(line int, limit token.Token) {
 	f.lastLine = max(f.lastLine, line)
-	for f.ci < len(f.comments) && f.comments[f.ci].Line == line {
+	for f.ci < len(f.comments) && f.comments[f.ci].Line == line && (limit.Line != line || f.commentBeforeTok(limit)) {
 		b := f.buf.Bytes()
 		if len(b) > 0 && b[len(b)-1] == '\n' {
 			f.buf.Truncate(f.buf.Len() - 1)
@@ -221,8 +226,12 @@ func trailLine(stmts []ast.Statement, i int) int {
 
 // startLine returns a statement's first source line via its Token field, or a large sentinel for nodes without one.
 func startLine(s any) int {
+	return startTok(s).Line
+}
+
+func startTok(s any) token.Token {
 	if ex, ok := s.(*ast.ExportStatement); ok && ex.Statement != nil {
-		if inner := startLine(ex.Statement); inner < ex.Token.Line {
+		if inner := startTok(ex.Statement); inner.Line < ex.Token.Line {
 			return inner
 		}
 	}
@@ -230,16 +239,31 @@ func startLine(s any) int {
 	if v.Kind() == reflect.Struct {
 		if fv := v.FieldByName("Decorators"); fv.IsValid() {
 			if decs, ok := fv.Interface().([]ast.Decorator); ok && len(decs) > 0 && decs[0].Token.Line > 0 {
-				return decs[0].Token.Line
+				return decs[0].Token
 			}
 		}
-		if tok := v.FieldByName("Token"); tok.IsValid() && tok.Kind() == reflect.Struct {
-			if line := tok.FieldByName("Line"); line.IsValid() && line.CanInt() {
-				return int(line.Int())
+		if fv := v.FieldByName("Token"); fv.IsValid() {
+			if tok, ok := fv.Interface().(token.Token); ok {
+				return tok
 			}
 		}
 	}
-	return 1 << 30
+	return token.Token{Line: 1 << 30}
+}
+
+// openLimit is where comments trailing an opening brace end: the first member when it shares the brace's line, else the closing brace.
+func openLimit(first token.Token, end token.Token) token.Token {
+	if first.Line < end.Line || (first.Line == end.Line && first.Column < end.Column) {
+		return first
+	}
+	return end
+}
+
+func firstStartTok[T any](members []T) token.Token {
+	if len(members) == 0 {
+		return token.Token{Line: 1 << 30}
+	}
+	return startTok(members[0])
 }
 
 // endLine returns the largest source line in a statement's subtree (its last token), so blank-line gaps after multi-line statements are measured correctly.
@@ -307,8 +331,12 @@ func (f *fmtr) maybeBlank(prevEnd int, s ast.Statement) {
 }
 
 func (f *fmtr) ownLineComments(line int, indent string) string {
+	return f.ownLineCommentsBefore(token.Token{Line: line}, indent)
+}
+
+func (f *fmtr) ownLineCommentsBefore(tok token.Token, indent string) string {
 	var b strings.Builder
-	for f.ci < len(f.comments) && f.comments[f.ci].Line < line {
+	for f.commentBeforeTok(tok) {
 		b.WriteString(indent + renderComment(f.comments[f.ci]) + "\n")
 		f.lastLine = f.comments[f.ci].Line
 		f.ci++
@@ -325,8 +353,30 @@ func (f *fmtr) sameLineComments(line int) string {
 	return b.String()
 }
 
-func (f *fmtr) commentBefore(line int) bool {
-	return f.ci < len(f.comments) && f.comments[f.ci].Line < line
+// commentBeforeTok reports whether the next pending comment starts ahead of tok, including earlier on tok's own line.
+func (f *fmtr) commentBeforeTok(tok token.Token) bool {
+	if f.ci >= len(f.comments) {
+		return false
+	}
+	c := f.comments[f.ci]
+	return c.Line < tok.Line || (c.Line == tok.Line && c.Column < tok.Column)
+}
+
+// emptyBody renders a body with no members as lb+rb, with any comments kept inside when they share the brackets' line; ok is false when they need their own lines.
+func (f *fmtr) emptyBody(lb, rb string, open, end token.Token) (string, bool) {
+	if !f.commentBeforeTok(end) {
+		return lb + rb, true
+	}
+	if open.Line != end.Line || f.commentBeforeTok(open) {
+		return "", false
+	}
+	parts := []string{}
+	for f.commentBeforeTok(end) {
+		parts = append(parts, renderComment(f.comments[f.ci]))
+		f.lastLine = max(f.lastLine, f.comments[f.ci].Line)
+		f.ci++
+	}
+	return lb + " " + strings.Join(parts, " ") + " " + rb, true
 }
 
 // flushComments emits every pending comment whose source line precedes beforeLine, keeping source blank lines around them.
@@ -336,13 +386,17 @@ func (f *fmtr) flushComments(beforeLine int) {
 	}
 }
 
-func (f *fmtr) flushTail(endLine int) {
-	f.flushCommentRun(endLine)
+func (f *fmtr) flushTail(end token.Token) {
+	f.flushCommentRunBefore(end)
 }
 
 func (f *fmtr) flushCommentRun(beforeLine int) bool {
+	return f.flushCommentRunBefore(token.Token{Line: beforeLine})
+}
+
+func (f *fmtr) flushCommentRunBefore(end token.Token) bool {
 	emitted := false
-	for f.ci < len(f.comments) && f.comments[f.ci].Line < beforeLine {
+	for f.commentBeforeTok(end) {
 		c := f.comments[f.ci]
 		if f.lastLine > 0 && c.Line-f.lastLine > 1 {
 			f.blankOnce()
@@ -429,7 +483,7 @@ func (f *fmtr) program(prog *ast.Program) {
 		prev = stmts[i]
 		i++
 	}
-	f.flushTail(1 << 30)
+	f.flushTail(token.Token{Line: 1 << 30})
 }
 
 func importPath(path []string, forceBuiltin bool) string {
@@ -742,17 +796,22 @@ func (f *fmtr) fmtElse(s *ast.IfStatement, i int) {
 // blockInline writes a block and calls after() before the trailing newline
 // (used to chain else/else-if on the same line as the closing brace).
 func (f *fmtr) blockInline(block *ast.BlockStatement, after func()) {
-	if block == nil || (len(block.Statements) == 0 && !f.commentBefore(block.End.Line)) {
-		if after != nil {
-			f.write("{}")
-			after()
-		} else {
-			f.writeln("{}")
+	if block == nil {
+		block = &ast.BlockStatement{}
+	}
+	if len(block.Statements) == 0 {
+		if body, ok := f.emptyBody("{", "}", block.Token, block.End); ok {
+			if after != nil {
+				f.write(body)
+				after()
+			} else {
+				f.writeln(body)
+			}
+			return
 		}
-		return
 	}
 	f.writeln("{")
-	f.flushTrailing(block.Token.Line)
+	f.flushTrailingBefore(block.Token.Line, openLimit(firstStartTok(block.Statements), block.End))
 	f.depth++
 	f.planStatements(block.Statements)
 	prevEnd := 0
@@ -760,10 +819,10 @@ func (f *fmtr) blockInline(block *ast.BlockStatement, after func()) {
 		f.maybeBlank(prevEnd, s)
 		f.flushComments(startLine(s))
 		f.stmt(s)
-		f.flushTrailing(trailLine(block.Statements, i))
+		f.flushTrailingBefore(trailLine(block.Statements, i), block.End)
 		prevEnd = endLine(s)
 	}
-	f.flushTail(block.End.Line)
+	f.flushTail(block.End)
 	f.depth--
 	f.write(f.pad() + "}")
 	if after != nil {
@@ -878,17 +937,19 @@ func (f *fmtr) fmtClassHead(s *ast.ClassStatement) {
 		}
 		line += " implements " + strings.Join(parts, ", ")
 	}
-	if len(s.Members) == 0 && s.Destructor == nil && !f.commentBefore(s.End.Line) {
-		f.writeln(line + " {}")
-		return
+	if len(s.Members) == 0 && s.Destructor == nil {
+		if body, ok := f.emptyBody("{", "}", s.Token, s.End); ok {
+			f.writeln(line + " " + body)
+			return
+		}
 	}
 	f.writeln(line + " {")
-	f.flushTrailing(s.Token.Line)
-	f.depth++
 	members := s.Members
 	if s.Destructor != nil {
 		members = withDestructor(s.Members, s.Destructor)
 	}
+	f.flushTrailingBefore(s.Token.Line, openLimit(firstStartTok(members), s.End))
+	f.depth++
 	f.planStatements(members)
 	prevEnd := 0
 	for i, m := range members {
@@ -899,10 +960,10 @@ func (f *fmtr) fmtClassHead(s *ast.ClassStatement) {
 		} else {
 			f.stmt(m)
 		}
-		f.flushTrailing(trailLine(members, i))
+		f.flushTrailingBefore(trailLine(members, i), s.End)
 		prevEnd = endLine(m)
 	}
-	f.flushTail(s.End.Line)
+	f.flushTail(s.End)
 	f.depth--
 	f.writeln(f.pad() + "}")
 }
@@ -948,13 +1009,13 @@ func (f *fmtr) fmtInterface(s *ast.InterfaceStatement) {
 		}
 		line += " extends " + strings.Join(parts, ", ")
 	}
-	if len(s.Fields)+len(s.Methods)+len(s.Defaults) == 0 && !f.commentBefore(s.End.Line) {
-		f.writeln(line + " {}")
-		return
+	if len(s.Fields)+len(s.Methods)+len(s.Defaults) == 0 {
+		if body, ok := f.emptyBody("{", "}", s.Token, s.End); ok {
+			f.writeln(line + " " + body)
+			return
+		}
 	}
 	f.writeln(line + " {")
-	f.flushTrailing(s.Token.Line)
-	f.depth++
 	members := make([]any, 0, len(s.Fields)+len(s.Methods)+len(s.Defaults))
 	for _, fld := range s.Fields {
 		members = append(members, fld)
@@ -966,6 +1027,8 @@ func (f *fmtr) fmtInterface(s *ast.InterfaceStatement) {
 		members = append(members, d)
 	}
 	sort.SliceStable(members, func(i, j int) bool { return startLine(members[i]) < startLine(members[j]) })
+	f.flushTrailingBefore(s.Token.Line, openLimit(firstStartTok(members), s.End))
+	f.depth++
 	prevEnd := 0
 	for _, m := range members {
 		if prevEnd > 0 && startLine(m)-prevEnd > 1 {
@@ -980,10 +1043,10 @@ func (f *fmtr) fmtInterface(s *ast.InterfaceStatement) {
 		case *ast.FunctionStatement:
 			f.fmtFunction(m)
 		}
-		f.flushTrailing(endLine(m))
+		f.flushTrailingBefore(endLine(m), s.End)
 		prevEnd = endLine(m)
 	}
-	f.flushTail(s.End.Line)
+	f.flushTail(s.End)
 	f.depth--
 	f.writeln(f.pad() + "}")
 }
@@ -1026,7 +1089,11 @@ func (f *fmtr) fmtEnum(s *ast.EnumStatement) {
 		header += " implements " + strings.Join(parts, ", ")
 	}
 	f.writeln(f.pad() + header + " {")
-	f.flushTrailing(s.Token.Line)
+	first := firstStartTok(s.Methods)
+	if len(s.Variants) > 0 {
+		first = s.Variants[0].Name.Token
+	}
+	f.flushTrailingBefore(s.Token.Line, openLimit(first, s.End))
 	f.depth++
 	items := make([]alignItem, len(s.Variants))
 	for i, v := range s.Variants {
@@ -1049,7 +1116,7 @@ func (f *fmtr) fmtEnum(s *ast.EnumStatement) {
 			line += ";"
 		}
 		f.writeln(line)
-		f.flushTrailing(endLine(v))
+		f.flushTrailingBefore(endLine(v), s.End)
 	}
 	prevEnd := 0
 	if len(s.Variants) > 0 {
@@ -1059,10 +1126,10 @@ func (f *fmtr) fmtEnum(s *ast.EnumStatement) {
 		f.maybeBlank(prevEnd, m)
 		f.flushComments(startLine(m))
 		f.fmtFunction(m)
-		f.flushTrailing(endLine(m))
+		f.flushTrailingBefore(endLine(m), s.End)
 		prevEnd = endLine(m)
 	}
-	f.flushTail(s.End.Line)
+	f.flushTail(s.End)
 	f.depth--
 	f.writeln(f.pad() + "}")
 }
@@ -1090,7 +1157,7 @@ func (f *fmtr) fmtTry(s *ast.TryStatement) {
 			f.write(clause + " ")
 			f.blockInline(catch.Body, func() {})
 		}
-		if s.Finally != nil && len(s.Finally.Statements) > 0 {
+		if s.Finally != nil && (len(s.Finally.Statements) > 0 || f.commentBeforeTok(s.Finally.End)) {
 			f.write(" finally ")
 			f.block(s.Finally)
 		} else {
@@ -1103,14 +1170,14 @@ func (f *fmtr) fmtTry(s *ast.TryStatement) {
 
 func (f *fmtr) fmtMatch(s *ast.MatchStatement) {
 	f.writeln(f.pad() + "match (" + f.expr(s.Expr) + ") {")
-	f.flushTrailing(s.Token.Line)
+	f.flushTrailingBefore(s.Token.Line, openLimit(firstStartTok(s.Cases), s.End))
 	f.depth++
-	f.matchCases(s.Cases, s.End.Line)
+	f.matchCases(s.Cases, s.End)
 	f.depth--
 	f.writeln(f.pad() + "}")
 }
 
-func (f *fmtr) matchCases(cases []ast.MatchCase, endLine int) {
+func (f *fmtr) matchCases(cases []ast.MatchCase, end token.Token) {
 	items := make([]alignItem, len(cases))
 	for i, c := range cases {
 		items[i] = alignItem{start: c.Token.Line, end: caseEnd(c)}
@@ -1123,9 +1190,9 @@ func (f *fmtr) matchCases(cases []ast.MatchCase, endLine int) {
 	for _, c := range cases {
 		f.flushComments(c.Token.Line)
 		f.fmtMatchCase(c)
-		f.flushTrailing(caseEnd(c))
+		f.flushTrailingBefore(caseEnd(c), end)
 	}
-	f.flushTail(endLine)
+	f.flushTail(end)
 }
 
 func caseEnd(c ast.MatchCase) int {
@@ -1757,7 +1824,7 @@ func (f *fmtr) inlineReturnBody(block *ast.BlockStatement) (string, bool) {
 	if _, ok := block.Statements[0].(*ast.ReturnStatement); !ok {
 		return "", false
 	}
-	if f.commentBefore(block.End.Line) {
+	if f.commentBeforeTok(block.End) {
 		return "", false
 	}
 	tmp := &fmtr{depth: 0, clean: f.clean, grouped: f.grouped, pads: f.pads}
@@ -1770,12 +1837,18 @@ func (f *fmtr) inlineReturnBody(block *ast.BlockStatement) (string, bool) {
 }
 
 func (f *fmtr) blockString(block *ast.BlockStatement) string {
-	if block == nil || (len(block.Statements) == 0 && !f.commentBefore(block.End.Line)) {
+	if block == nil {
 		return "{}"
+	}
+	if len(block.Statements) == 0 {
+		if body, ok := f.emptyBody("{", "}", block.Token, block.End); ok {
+			return body
+		}
 	}
 	var b strings.Builder
 	b.WriteString("{")
-	for f.ci < len(f.comments) && f.comments[f.ci].Line == block.Token.Line {
+	limit := openLimit(firstStartTok(block.Statements), block.End)
+	for f.ci < len(f.comments) && f.comments[f.ci].Line == block.Token.Line && f.commentBeforeTok(limit) {
 		b.WriteString(f.trailingGap(f.comments[f.ci]) + renderComment(f.comments[f.ci]))
 		f.ci++
 	}
@@ -1787,10 +1860,10 @@ func (f *fmtr) blockString(block *ast.BlockStatement) string {
 		inner.maybeBlank(prevEnd, s)
 		inner.flushComments(startLine(s))
 		inner.stmt(s)
-		inner.flushTrailing(trailLine(block.Statements, i))
+		inner.flushTrailingBefore(trailLine(block.Statements, i), block.End)
 		prevEnd = endLine(s)
 	}
-	inner.flushTail(block.End.Line)
+	inner.flushTail(block.End)
 	f.ci = inner.ci
 	b.WriteString(inner.buf.String())
 	b.WriteString(strings.Repeat("    ", f.depth) + "}")
@@ -1801,7 +1874,7 @@ func (f *fmtr) fmtMatchExpr(e *ast.MatchExpression) string {
 	var b strings.Builder
 	b.WriteString("match (" + f.expr(e.Expr) + ") {" + f.sameLineComments(e.Token.Line) + "\n")
 	inner := &fmtr{depth: f.depth + 1, comments: f.comments, ci: f.ci, clean: f.clean, grouped: f.grouped, pads: f.pads}
-	inner.matchCases(e.Cases, e.End.Line)
+	inner.matchCases(e.Cases, e.End)
 	f.ci = inner.ci
 	b.WriteString(inner.buf.String())
 	b.WriteString(strings.Repeat("    ", f.depth) + "}")
@@ -2000,6 +2073,9 @@ func (f *fmtr) renderValue(e ast.Expression, col int) string {
 }
 
 func (f *fmtr) flatCollection(e ast.Expression) string {
+	if s, ok := f.emptyCollection(e); ok {
+		return s
+	}
 	switch e := e.(type) {
 	case *ast.ListLiteral:
 		parts := make([]string, 0, len(e.Elements))
@@ -2027,6 +2103,38 @@ func (f *fmtr) flatCollection(e ast.Expression) string {
 	return ""
 }
 
+// emptyCollection renders a list/dict/set literal that holds only comments; ok is false when it has elements or no comments.
+func (f *fmtr) emptyCollection(e ast.Expression) (string, bool) {
+	var lb, rb string
+	var open, end token.Token
+	switch e := e.(type) {
+	case *ast.ListLiteral:
+		if len(e.Elements) > 0 {
+			return "", false
+		}
+		lb, rb, open, end = "[", "]", e.Token, e.End
+	case *ast.DictLiteral:
+		if len(e.Entries) > 0 {
+			return "", false
+		}
+		lb, rb, open, end = "{", "}", e.Token, e.End
+	case *ast.SetLiteral:
+		if len(e.Elements) > 0 {
+			return "", false
+		}
+		lb, rb, open, end = "{", "}", e.Token, e.End
+	default:
+		return "", false
+	}
+	if !f.commentBeforeTok(end) {
+		return "", false
+	}
+	if s, ok := f.emptyBody(lb, rb, open, end); ok {
+		return s, true
+	}
+	return f.renderBrokenCollection(e), true
+}
+
 // renderBrokenCollection renders a list/dict/set literal one element per line (trailing comma), recursing so nested values can break too.
 func (f *fmtr) renderBrokenCollection(e ast.Expression) string {
 	type item struct {
@@ -2035,22 +2143,22 @@ func (f *fmtr) renderBrokenCollection(e ast.Expression) string {
 	}
 	var open, close string
 	var items []item
-	closeLine := 1 << 30
+	closeTok := token.Token{Line: 1 << 30}
 	switch e := e.(type) {
 	case *ast.ListLiteral:
-		closeLine = e.End.Line
+		closeTok = e.End
 		open, close = "[", "]"
 		for _, el := range e.Elements {
 			items = append(items, item{"", el})
 		}
 	case *ast.SetLiteral:
-		closeLine = e.End.Line
+		closeTok = e.End
 		open, close = "{", "}"
 		for _, el := range e.Elements {
 			items = append(items, item{"", el})
 		}
 	case *ast.DictLiteral:
-		closeLine = e.End.Line
+		closeTok = e.End
 		open, close = "{", "}"
 		plan := make([]alignItem, len(e.Entries))
 		for i, en := range e.Entries {
@@ -2077,7 +2185,7 @@ func (f *fmtr) renderBrokenCollection(e ast.Expression) string {
 		b.WriteString(indent + it.prefix + f.renderValue(it.value, len(indent)+len(it.prefix)) + ",")
 		b.WriteString(f.sameLineComments(endLine(it.value)) + "\n")
 	}
-	b.WriteString(f.ownLineComments(closeLine, indent))
+	b.WriteString(f.ownLineCommentsBefore(closeTok, indent))
 	f.depth--
 	b.WriteString(strings.Repeat("    ", f.depth) + close)
 	return b.String()

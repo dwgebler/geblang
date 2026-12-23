@@ -1,0 +1,26 @@
+module imported_type_selector_donor;
+import imported_type_selector_other_donor as other;
+
+export interface Shape {}
+
+export class User {}
+
+export class Box<T> {}
+
+export type Num = int;
+
+export type Gadget = User;
+
+export type Shaped = Shape;
+
+export type Lst = list<int>;
+
+export type Chain = other.Num;
+
+export type ChainL = other.Lst;
+
+export type IB = Box<int>;
+
+export enum Color {
+    Red
+}

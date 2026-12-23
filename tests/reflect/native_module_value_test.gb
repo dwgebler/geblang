@@ -1,0 +1,42 @@
+import json;
+import math;
+import math as mm;
+import reflect;
+import test;
+
+class NativeModuleValueTest extends test.Test {
+    @test
+    func printsTheImportedName(): void {
+        this.assertEquals("<module math>", "${reflect.module("math")}");
+        this.assertEquals("<module mm>", "${reflect.module("mm")}");
+    }
+
+    @test
+    func dirListsTheSameMembersAsTheModule(): void {
+        this.assertEquals(dir(math), dir(reflect.module("math")));
+        this.assertEquals(dir(json), dir(reflect.module("json")));
+        this.assertFalse(dir(reflect.module("math")).contains("nope"));
+    }
+
+    @test
+    func aliasesAreEqual(): void {
+        this.assertTrue(reflect.module("math") == reflect.module("mm"));
+    }
+
+    @test
+    func resolvesAComputedName(): void {
+        list<string> found = [];
+        for (string name in ["math", "mm", "missing"]) {
+            found.push("${reflect.module(name)}");
+        }
+        this.assertEquals(["<module math>", "<module mm>", "null"], found);
+    }
+
+    @test
+    func rejectsANameThatIsNotAModule(): void {
+        string name = "NativeModuleValueTest";
+        this.assertThrows(func(): void {
+            reflect.module(name);
+        });
+    }
+}

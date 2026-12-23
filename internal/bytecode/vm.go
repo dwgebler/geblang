@@ -289,6 +289,8 @@ type VM struct {
 	directEntryLine int
 	// inPlaceEntry marks the next direct run as entered on its own caller, whose frames are its trace's callers.
 	inPlaceEntry bool
+	// inlineFault is the trace head of the last fault out of runInline, which already holds this VM's callers.
+	inlineFault *runtime.StackFrame
 	// traceRoot marks the program's entry VM, whose frames end every complete trace.
 	traceRoot bool
 	// detachedID names the task or generator body this VM runs, for rethrow tracking.
@@ -411,7 +413,7 @@ type ModuleLoader interface {
 	// loader resolves the right chunk by class.Module and dispatches
 	// to a VM bound to it. Used when a stdlib module receives a
 	// class value originating from the user's main program.
-	DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string) (runtime.Value, error)
+	DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget) (runtime.Value, error)
 	// RowMapFieldsForModuleClass computes db row-mapping metadata for a class on an exclusive VM bound to its chunk.
 	RowMapFieldsForModuleClass(class runtime.BytecodeClass) ([]native.RowMapField, error)
 	// ConstructorsForModuleClass returns `reflect.constructors(class)`
@@ -447,6 +449,18 @@ type ModuleLoader interface {
 
 type StatefulNativeCaller interface {
 	CallBuiltin(module, name string, args []runtime.Value, argNames []string) (runtime.Value, error)
+}
+
+// hostedStatefulNative receives the calling VM so callbacks it runs synchronously join that VM's request.
+type hostedStatefulNative interface {
+	CallBuiltinHosted(host any, module, name string, args []runtime.Value, argNames []string) (runtime.Value, error)
+}
+
+func (vm *VM) callStatefulBuiltin(module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
+	if hosted, ok := vm.statefulNative.(hostedStatefulNative); ok {
+		return hosted.CallBuiltinHosted(vm, module, name, args, argNames)
+	}
+	return vm.statefulNative.CallBuiltin(module, name, args, argNames)
 }
 
 // nativeObjectMethodCaller routes NativeObject methods to the stateful
@@ -656,11 +670,12 @@ type vmThrownError struct {
 // Rendered canonically so a thrown error escaping via Go error paths prints the same as top-level uncaught.
 func (e vmThrownError) Error() string {
 	u := runtime.UncaughtError{
-		Class:        e.err.Class,
-		Message:      e.err.Message,
-		ErrorLine:    e.err.ErrorLine,
-		Frames:       runtime.CollapseFrames(e.err.TraceFrames),
-		TopLevelLine: e.err.TopLevelLine,
+		Class:          e.err.Class,
+		Message:        e.err.Message,
+		ErrorLine:      e.err.ErrorLine,
+		Frames:         runtime.CollapseFrames(e.err.TraceFrames),
+		TopLevelLine:   e.err.TopLevelLine,
+		TopLevelSource: e.err.TopLevelSource,
 	}
 	return u.Render()
 }
@@ -1999,6 +2014,12 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 					vm.push(runtime.Type{Name: v.Name})
 				case runtime.BoundClass:
 					vm.push(runtime.Type{Name: runtime.ClassValueName(v.Class)})
+				case *runtime.Interface:
+					if len(instruction.Operands) > 0 && instruction.Operands[0] == typeOfNamedType {
+						vm.push(runtime.Type{Name: v.Name})
+					} else {
+						vm.push(runtime.Type{Name: v.TypeName()})
+					}
 				default:
 					vm.push(runtime.Type{Name: value.TypeName()})
 				}
@@ -2292,16 +2313,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				return err
 			}
-			if vm.moduleLoader != nil {
-				if module, lerr := vm.moduleLoader.LoadModule(canonical, ""); lerr == nil && module != nil {
-					vm.push(module)
-					break
-				}
-			}
-			// Pure native modules need no loader; synthesize the module
-			// value so reflect lookups work in loader-less embeddings.
-			if _, ok := native.NativeModuleNames[canonical]; ok {
-				vm.push(&runtime.Module{Name: canonical, Canonical: canonical, Exports: map[string]runtime.Value{}})
+			if module, ok := vm.moduleValue(canonical); ok {
+				vm.push(module)
 				break
 			}
 			vm.push(runtime.Null{})
@@ -3830,6 +3843,9 @@ func (vm *VM) importFrom(instruction Instruction) error {
 		var value runtime.Value
 		if isNative {
 			v, ok := vm.nativeMemberValue(canonical, name)
+			if !ok && native.IsObjectType(canonical, name) {
+				continue
+			}
 			if !ok {
 				return vm.runtimeError(instruction, "from %s import %s: %s is not exported%s", canonical, name, name, vm.shadowNote(canonical))
 			}
@@ -3844,6 +3860,9 @@ func (vm *VM) importFrom(instruction Instruction) error {
 					if err := vm.setGlobal(slot, fallback); err != nil {
 						return err
 					}
+					continue
+				}
+				if native.IsObjectType(canonical, name) {
 					continue
 				}
 				return vm.runtimeError(instruction, "from %s import %s: %s is not exported%s", canonical, name, name, vm.shadowNote(canonical))
@@ -3986,7 +4005,7 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 		return 0, vm.runtimeError(instruction, "throw expects Error, got %s", value.TypeName())
 	}
 	if errValue.HasStackTrace() && !errValue.TraceSealed() {
-		frames, top, linked := vm.snapshotTrace()
+		frames, top, linked, _ := vm.snapshotTrace()
 		body := vm.traceBody()
 		errValue.SealOnRethrow(body, linked || top != 0 || (len(frames) == 0 && body == 0 && vm.traceHost == nil))
 	}
@@ -4109,15 +4128,15 @@ func boundaryFaultToError(err error) (runtime.Error, bool) {
 
 func (vm *VM) withErrorStackTrace(err runtime.Error, line int) runtime.Error {
 	if !err.HasStackTrace() {
-		frames, topLevel, linked := vm.snapshotTrace()
+		frames, topLevel, linked, topSource := vm.snapshotTrace()
 		if len(frames) == 0 && topLevel == 0 {
 			// Top-level throw: show the failing instruction's line.
-			topLevel = line
+			topLevel, topSource = line, vm.traceSource()
 		}
 		err.CallerLinked = linked
 		err.TraceFrames = frames
 		err.ErrorLine = line
-		err.TopLevelLine = topLevel
+		err.TopLevelLine, err.TopLevelSource = topLevel, topSource
 	}
 	return err
 }
@@ -6755,7 +6774,19 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 	if thrown.CallerLinked || thrown.TraceSealed() {
 		return thrown
 	}
-	outer, outerTop, linked := vm.snapshotTrace()
+	if len(thrown.TraceFrames) > 0 && vm.inlineFault == &thrown.TraceFrames[0] {
+		vm.inlineFault = nil
+		caller := len(thrown.TraceFrames) - vm.contractFrameCount(len(vm.frames))
+		if caller == 0 && thrown.ErrorLine == 0 {
+			thrown.ErrorLine = boundaryLine
+		} else if caller == len(thrown.TraceFrames) && thrown.TopLevelLine == 0 {
+			thrown.TopLevelLine, thrown.TopLevelSource = boundaryLine, vm.traceSource()
+		} else if caller > 0 && caller < len(thrown.TraceFrames) && thrown.TraceFrames[caller].CallLine == 0 {
+			thrown.TraceFrames[caller].CallLine = boundaryLine
+		}
+		return thrown
+	}
+	outer, outerTop, linked, outerSource := vm.snapshotTrace()
 	thrown.CallerLinked = linked
 	if len(outer) > 0 {
 		if len(thrown.TraceFrames) > 0 {
@@ -6765,9 +6796,9 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 			thrown.ErrorLine = boundaryLine
 		}
 		thrown.AppendOuterFrames(outer)
-		thrown.TopLevelLine = outerTop
+		thrown.TopLevelLine, thrown.TopLevelSource = outerTop, outerSource
 	} else if thrown.TopLevelLine == 0 {
-		thrown.TopLevelLine = boundaryLine
+		thrown.TopLevelLine, thrown.TopLevelSource = boundaryLine, vm.traceSource()
 	}
 	return thrown
 }
@@ -7107,7 +7138,7 @@ func (vm *VM) runDeferredAction(instruction Instruction, action deferredAction) 
 			args, names = ordered, nil
 		}
 		if fn, isFn := action.value.(runtime.Function); isFn && len(names) > 0 && fn.NativeNamed != nil {
-			if _, err := fn.NativeNamed(nil, args, names); err != nil {
+			if _, err := vm.callNamedAt(action.line, fn, args, names); err != nil {
 				return vm.wrapDeferError(instruction, action.line, err, "deferred callable call: %v", err)
 			}
 			return nil
@@ -7876,6 +7907,9 @@ func (vm *VM) getLocal(slot int64) (runtime.Value, error) {
 			if cell.Value == nil {
 				return nil, fmt.Errorf("local is undefined")
 			}
+			if pending, ok := cell.Value.(runtime.PendingFunction); ok {
+				return nil, pendingFunctionError(pending)
+			}
 			return cell.Value, nil
 		}
 		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
@@ -7903,6 +7937,9 @@ func (vm *VM) getLocalVM(slot int64) (runtime.VMValue, error) {
 			if cell.Value == nil {
 				return runtime.VMValueNull, fmt.Errorf("local is undefined")
 			}
+			if pending, ok := cell.Value.(runtime.PendingFunction); ok {
+				return runtime.VMValueNull, pendingFunctionError(pending)
+			}
 			return runtime.VMValueFromValue(cell.Value), nil
 		}
 		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
@@ -7912,6 +7949,11 @@ func (vm *VM) getLocalVM(slot int64) (runtime.VMValue, error) {
 		}
 	}
 	return value, nil
+}
+
+// pendingFunctionError matches the evaluator's error for a nested function called before its declaration ran.
+func pendingFunctionError(pending runtime.PendingFunction) error {
+	return fmt.Errorf("%q is not declared", pending.Name)
 }
 
 func (vm *VM) ensureLocalSlot(slot int64) error {
@@ -7965,15 +8007,15 @@ func (vm *VM) dropInlineRunFrames(baseline int) {
 
 // Converts outermost-first frame snapshot to innermost-first contract frames; frame i pairs its CallLine with frame i+1's callLine.
 func (vm *VM) snapshotContractFrames() (frames []runtime.StackFrame, topLevelLine int) {
-	frames, topLevelLine, _ = vm.snapshotTrace()
+	frames, topLevelLine, _, _ = vm.snapshotTrace()
 	return frames, topLevelLine
 }
 
-// snapshotTrace continues the snapshot through the caller VMs of a cross-module or wrapper run; linked reports that it did.
-func (vm *VM) snapshotTrace() (frames []runtime.StackFrame, topLevelLine int, linked bool) {
+// snapshotTrace continues the snapshot through the caller VMs of a cross-module or wrapper run; linked reports that it did, top locates topLevelLine.
+func (vm *VM) snapshotTrace() (frames []runtime.StackFrame, topLevelLine int, linked bool, top runtime.FrameSource) {
 	frames, topLevelLine = vm.ownContractFrames()
 	if vm.traceHost == nil {
-		return frames, topLevelLine, false
+		return frames, topLevelLine, false, vm.traceSource()
 	}
 	return vm.linkedSnapshot(frames, topLevelLine)
 }
@@ -7985,15 +8027,15 @@ type decoratedSpan struct {
 }
 
 // linkedSnapshot appends each suspended host's frames; any broken link leaves only this VM's own frames for the boundary merge to finish.
-func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.StackFrame, int, bool) {
-	frames, top := append([]runtime.StackFrame(nil), own...), ownTop
+func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.StackFrame, int, bool, runtime.FrameSource) {
+	frames, top, topSource := append([]runtime.StackFrame(nil), own...), ownTop, vm.traceSource()
 	var spans []decoratedSpan
 	for cur, hops := vm, 0; ; hops++ {
 		host := cur.traceHost
 		if host == nil || host == cur || cur.traceHostLine == 0 || hops > maxTraceHops {
 			// A root inside a nested run hides its outer frames, so only an unnested root completes the chain.
 			if cur == vm || !cur.traceRoot || cur.traceFrameBaseline != 0 || top == 0 {
-				return own, ownTop, false
+				return own, ownTop, false, vm.traceSource()
 			}
 			break
 		}
@@ -8001,13 +8043,14 @@ func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.St
 			spans = append(spans, decoratedSpan{end: len(frames), name: cur.traceHostDecorated})
 		}
 		outer, outerTop := host.ownContractFrames()
+		topSource = host.traceSource()
 		if len(outer) == 0 {
 			top = cur.traceHostLine
 		} else {
 			outer[0].CallLine = cur.traceHostLine
 			// A frame entered without a call site (destructor, implicit dunder) leaves the chain for the boundary merge to finish.
 			if slices.ContainsFunc(outer, func(f runtime.StackFrame) bool { return f.CallLine == 0 }) {
-				return own, ownTop, false
+				return own, ownTop, false, vm.traceSource()
 			}
 			frames, top = append(frames, outer...), outerTop
 		}
@@ -8016,13 +8059,41 @@ func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.St
 	for _, span := range spans {
 		restampDecoratedTrace(frames[:span.end], span.name)
 	}
-	return frames, top, true
+	return frames, top, true, topSource
 }
 
 const maxTraceHops = 256
 
 func (vm *VM) ownContractFrames() (frames []runtime.StackFrame, topLevelLine int) {
 	return vm.contractFramesBelow(len(vm.frames))
+}
+
+// contractFrameCount is len(contractFramesBelow(n)) without building the frames.
+func (vm *VM) contractFrameCount(n int) int {
+	count := 0
+	for i := max(vm.traceFrameBaseline, 0); i < n; i++ {
+		if vm.frames[i].functionName == inlineFrameName {
+			continue
+		}
+		count++
+		if vm.frames[i].tailRepeat > 0 {
+			count++
+		}
+	}
+	return count
+}
+
+// traceFrame locates a frame of this VM's code: a loaded module reports its name, the entry script its declared one.
+func (vm *VM) traceFrame(name string) runtime.StackFrame {
+	return runtime.StackFrame{Name: name, FrameSource: vm.traceSource()}
+}
+
+func (vm *VM) traceSource() runtime.FrameSource {
+	file := runtime.TraceSourcePath(vm.chunk.traceFile)
+	if vm.chunk.traceModule != "" {
+		return runtime.FrameSource{Module: vm.chunk.traceModule, File: file}
+	}
+	return runtime.FrameSource{Module: vm.chunk.DeclaredModule, File: file, Entry: true}
 }
 
 func (vm *VM) contractFramesBelow(n int) (frames []runtime.StackFrame, topLevelLine int) {
@@ -8049,10 +8120,13 @@ func (vm *VM) contractFramesBelow(n int) (frames []runtime.StackFrame, topLevelL
 			inherited = callLine
 			continue
 		}
-		frames = append(frames, runtime.StackFrame{Name: vm.frames[i].functionName, CallLine: callLine})
+		frame := vm.traceFrame(vm.frames[i].functionName)
+		frame.CallLine = callLine
+		frames = append(frames, frame)
 		if r := vm.frames[i].tailRepeat; r > 0 {
 			// Self-recursive TCE reused one frame; surface the elided repeats as a collapsed [xN] entry.
-			frames = append(frames, runtime.StackFrame{Name: vm.frames[i].functionName, CallLine: vm.frames[i].tailCallLine, Repeat: r})
+			frame.CallLine, frame.Repeat = vm.frames[i].tailCallLine, r
+			frames = append(frames, frame)
 		}
 	}
 	if inherited >= 0 {
@@ -8069,16 +8143,18 @@ type vmRuntimeError struct {
 	message      string
 	frames       []runtime.StackFrame
 	topLevelLine int
+	topSource    runtime.FrameSource
 	linked       bool
 }
 
 func (e *vmRuntimeError) uncaught() *runtime.UncaughtError {
 	return &runtime.UncaughtError{
-		Class:        "RuntimeError",
-		Message:      e.message,
-		ErrorLine:    e.line,
-		Frames:       runtime.CollapseFrames(e.frames),
-		TopLevelLine: e.topLevelLine,
+		Class:          "RuntimeError",
+		Message:        e.message,
+		ErrorLine:      e.line,
+		Frames:         runtime.CollapseFrames(e.frames),
+		TopLevelLine:   e.topLevelLine,
+		TopLevelSource: e.topSource,
 	}
 }
 
@@ -8089,27 +8165,29 @@ func (e *vmRuntimeError) Thrown() runtime.Error { return e.toRuntimeError() }
 // toRuntimeError converts a dispatch-loop fault into a catchable runtime.Error, preserving frames.
 func (e *vmRuntimeError) toRuntimeError() runtime.Error {
 	return runtime.Error{
-		Class:        "RuntimeError",
-		Message:      e.message,
-		Parents:      []string{"RuntimeError", "Error"},
-		TraceFrames:  e.frames,
-		ErrorLine:    e.line,
-		TopLevelLine: e.topLevelLine,
-		CallerLinked: e.linked,
+		Class:          "RuntimeError",
+		Message:        e.message,
+		Parents:        []string{"RuntimeError", "Error"},
+		TraceFrames:    e.frames,
+		ErrorLine:      e.line,
+		TopLevelLine:   e.topLevelLine,
+		TopLevelSource: e.topSource,
+		CallerLinked:   e.linked,
 	}
 }
 
 func (vm *VM) runtimeError(instruction Instruction, format string, args ...any) error {
-	frames, topLevel, linked := vm.snapshotTrace()
+	frames, topLevel, linked, topSource := vm.snapshotTrace()
 	if len(frames) == 0 && topLevel == 0 {
 		// Top-level fault: show the failing instruction's line.
-		topLevel = int(instruction.Line)
+		topLevel, topSource = int(instruction.Line), vm.traceSource()
 	}
 	return &vmRuntimeError{
 		line:         int(instruction.Line),
 		message:      fmt.Sprintf(format, args...),
 		frames:       frames,
 		topLevelLine: topLevel,
+		topSource:    topSource,
 		linked:       linked,
 	}
 }
@@ -8153,31 +8231,33 @@ func (vm *VM) callPropagate(instruction Instruction, err error) error {
 func (vm *VM) uncaughtThrowError(instruction Instruction, thrown runtime.Error) error {
 	frames := thrown.TraceFrames
 	errorLine := thrown.ErrorLine
-	topLevel := thrown.TopLevelLine
+	topLevel, topSource := thrown.TopLevelLine, thrown.TopLevelSource
 	if len(frames) == 0 && !thrown.TraceSealed() {
 		var topLine int
-		frames, topLine, thrown.CallerLinked = vm.snapshotTrace()
+		var lineSource runtime.FrameSource
+		frames, topLine, thrown.CallerLinked, lineSource = vm.snapshotTrace()
 		if errorLine == 0 {
 			errorLine = int(instruction.Line)
 		}
 		if topLevel == 0 {
-			topLevel = topLine
+			topLevel, topSource = topLine, lineSource
 		}
 		// Top-level throw with no frames: show the failing instruction's line.
 		if topLevel == 0 && len(frames) == 0 {
-			topLevel = int(instruction.Line)
+			topLevel, topSource = int(instruction.Line), vm.traceSource()
 		}
 		// Stamp resolved location back so the unwrapped error and the wrapper agree.
 		thrown.TraceFrames = frames
 		thrown.ErrorLine = errorLine
-		thrown.TopLevelLine = topLevel
+		thrown.TopLevelLine, thrown.TopLevelSource = topLevel, topSource
 	}
 	u := &runtime.UncaughtError{
-		Class:        thrown.Class,
-		Message:      thrown.Message,
-		ErrorLine:    errorLine,
-		Frames:       frames[:len(frames):len(frames)],
-		TopLevelLine: topLevel,
+		Class:          thrown.Class,
+		Message:        thrown.Message,
+		ErrorLine:      errorLine,
+		Frames:         frames[:len(frames):len(frames)],
+		TopLevelLine:   topLevel,
+		TopLevelSource: topSource,
 	}
 	return &wrappedError{uncaught: u, inner: vmThrownError{err: thrown}}
 }
@@ -8202,15 +8282,15 @@ func (vm *VM) withBridgedCallerFrames(err error, thrown runtime.Error, callLine 
 	if !errors.As(err, &bridged) || len(thrown.TraceFrames) == 0 || thrown.CallerLinked || thrown.TraceSealed() {
 		return thrown
 	}
-	outer, topLevel, linked := vm.snapshotTrace()
+	outer, topLevel, linked, topSource := vm.snapshotTrace()
 	thrown.CallerLinked = linked
 	if len(outer) > 0 {
 		outer[0].CallLine = callLine
 	} else {
-		topLevel = callLine
+		topLevel, topSource = callLine, vm.traceSource()
 	}
 	thrown.AppendOuterFrames(outer)
-	thrown.TopLevelLine = topLevel
+	thrown.TopLevelLine, thrown.TopLevelSource = topLevel, topSource
 	return thrown
 }
 

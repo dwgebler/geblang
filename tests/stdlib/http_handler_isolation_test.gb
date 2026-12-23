@@ -20,6 +20,7 @@ func countingHandler(): callable {
 }
 
 let aliasShared = [];
+
 func aliasHandler(): callable {
     let alias = aliasShared;
     return func(dict<string, any> req): dict<string, any> {

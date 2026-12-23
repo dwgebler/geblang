@@ -438,9 +438,11 @@ try {
   meaningless. Stack-overflow (exceeding the maximum call depth of 10000
   nested calls) is also a `FatalError`. Every call counts toward the
   limit, including a call in `return` position, a method, constructor or
-  `__string` call, a callback a builtin makes, a call into another
-  module, and calls made by an awaited task or a generator body, which
-  continue the depth of the call that started them.
+  `__string` call, a function declared inside another function, a
+  callback a builtin makes, a call into another module, and calls made by
+  an awaited task or a generator body, which continue the depth of the
+  call that started them. In an HTTP server handler, a `FatalError` fails
+  that request with status 500 and the server keeps running.
 
 A `FatalError` also skips cleanup on its way out: `finally` blocks, `with`
 cleanup (`__exit`), deferred calls and the cleanup of generators that an
@@ -604,7 +606,7 @@ variables, parameters, fields and collections
 | `frames()` | `list<errors.Frame>` | Structured frame values |
 | `length()` | `int` | Number of frames |
 | `first()` | `errors.Frame|null` | Innermost frame, or `null` when empty |
-| `toList()` | `list<dict>` | Plain dictionaries with `function` and `line` |
+| `toList()` | `list<dict>` | Plain dictionaries with `function`, `line`, `module` and `file` |
 | `toString()` | `string` | Original formatted stack text |
 
 `errors.Frame` methods:
@@ -613,12 +615,25 @@ variables, parameters, fields and collections
 |--------|---------|-------------|
 | `function()` | `string` | Function name, or `<top level>` |
 | `line()` | `int` | Source line when available, otherwise `0` |
-| `toDict()` | `dict` | `{function, line}` |
+| `module()` | `string|null` | Module that declares the frame's code, or `null` when unknown |
+| `file()` | `string|null` | Source file of the frame's code, or `null` when unknown |
+| `toDict()` | `dict` | `{function, line, module, file}` |
 | `toString()` | `string` | Human-readable single frame |
 
 Method frames are qualified with their declaring class as `Class.method`
 (an inherited method reports the class that declared it, not the subclass
 instance). Plain functions report their bare name.
+
+A frame's module is the canonical name of the module that declares its code,
+as imported. A frame of the entry script reports the script's `module X;`
+name, or `""` when it declares none. Its file is the module's source path as
+the runtime resolved it, relative to the working directory when it lies
+inside it; a built binary reports paths inside its bundle
+(`src/app/views.gb`, `stdlib/...`). The final
+`<top level>` frame reports the module whose top-level code is running: the
+entry script, or an imported module while its body or `init` block runs. A
+frame recovered from formatted text reports `null` for both. An inherited method, a callback and a decorator wrapper report the
+module that declares them, not the caller's.
 
 List, set and dict comprehensions and spread literals run in the frame that
 contains them: they add no frame of their own, and the enclosing frame reports
@@ -697,6 +712,19 @@ uncaught ValueError: x too big: 7
 Frames are innermost first. The innermost frame shows the line where the
 error happened; every caller frame shows the line of its call site; the
 final `<top level>` frame shows where top-level code entered the chain.
+A frame whose code lives in an imported module names that module's file
+with the line, and a frame of the entry script shows only the line:
+
+```
+uncaught ValueError: too big
+  at Base.run (lib/util.gb:6)
+  at boom (lib/util.gb:15)
+  at go (line 6)
+  at <top level> (line 15)
+```
+
+A module whose top-level code fails while it is imported adds an
+`at <module lib.util> (lib/util.gb:N)` frame at the failing line.
 When a statement spans several lines, a runtime fault reports the line of
 the faulting operator or sub-expression, not the statement's first line:
 

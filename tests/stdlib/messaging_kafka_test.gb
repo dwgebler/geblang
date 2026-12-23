@@ -16,7 +16,7 @@ class MessagingKafkaTest extends test.Test {
             messaging.connect({
                 "driver":  "kafka",
                 "topic":   "events",
-                "groupId": "consumer-1"
+                "groupId": "consumer-1",
             });
         });
     }
@@ -27,7 +27,7 @@ class MessagingKafkaTest extends test.Test {
             messaging.connect({
                 "driver":  "kafka",
                 "brokers": ["127.0.0.1:9092"],
-                "groupId": "consumer-1"
+                "groupId": "consumer-1",
             });
         });
     }
@@ -38,7 +38,7 @@ class MessagingKafkaTest extends test.Test {
             messaging.connect({
                 "driver":  "kafka",
                 "brokers": ["127.0.0.1:9092"],
-                "topic":   "events"
+                "topic":   "events",
             });
         });
     }
@@ -50,7 +50,7 @@ class MessagingKafkaTest extends test.Test {
                 "driver":  "kafka",
                 "brokers": [],
                 "topic":   "events",
-                "groupId": "consumer-1"
+                "groupId": "consumer-1",
             });
         });
     }

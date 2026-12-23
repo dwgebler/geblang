@@ -18,7 +18,9 @@ class TableColumnsTest extends test.Test {
         );
         this.assertEquals("n\n-\n7", cli.table([{"n": 7}], {"strict": true, "columns": []}));
         this.assertThrowsOf(
-            func(): void { cli.table([[1], [2, 3]], {"strict": true}); },
+            func(): void {
+                cli.table([[1], [2, 3]], {"strict": true});
+            },
             "ValueError"
         );
     }
@@ -59,7 +61,9 @@ class TableColumnsTest extends test.Test {
     @test
     func strictMissingKeysRaiseAndLooseKeysStayBlank(): void {
         this.assertThrowsOf(
-            func(): void { cli.table([{}], {"columns": ["missing"], "strict": true}); },
+            func(): void {
+                cli.table([{}], {"columns": ["missing"], "strict": true});
+            },
             "ValueError"
         );
         this.assertEquals(

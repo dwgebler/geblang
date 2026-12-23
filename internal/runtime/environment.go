@@ -22,6 +22,8 @@ type Binding struct {
 	Type *ast.TypeRef
 	// Lazy marks Value as a *LazyCopy standing in for the value.
 	Lazy bool
+	// Pending reserves a nested function's name until its declaration runs.
+	Pending bool
 }
 
 func (b Binding) settled() Binding {
@@ -173,10 +175,14 @@ func (e *Environment) ForEachBinding(visit func(name string, b Binding)) {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	for i := uint8(0); i < e.inlineCount; i++ {
-		visit(e.inline[i].name, e.inline[i].binding.settled())
+		if !e.inline[i].binding.Pending {
+			visit(e.inline[i].name, e.inline[i].binding.settled())
+		}
 	}
 	for name, b := range e.store {
-		visit(name, b.settled())
+		if !b.Pending {
+			visit(name, b.settled())
+		}
 	}
 }
 
@@ -238,10 +244,17 @@ func (e *Environment) DefineImported(name string, value Value, source string) er
 	return nil
 }
 
+// DeclarePendingFunction reserves name in this scope so lookups stop here until DefineFunction binds it.
+func (e *Environment) DeclarePendingFunction(name string) {
+	locked := e.writeLock()
+	defer e.writeUnlock(locked)
+	e.setLocked(name, Binding{Value: Null{}, Constant: true, Pending: true})
+}
+
 func (e *Environment) DefineFunction(name string, fn Function) error {
 	locked := e.writeLock()
 	defer e.writeUnlock(locked)
-	if binding, exists := e.lookupLocked(name); exists {
+	if binding, exists := e.lookupLocked(name); exists && !binding.Pending {
 		if binding.Imported {
 			return fmt.Errorf("%q is already declared in this scope", name)
 		}
@@ -315,6 +328,9 @@ func (e *Environment) Get(name string) (Value, bool) {
 	locked := e.readLock()
 	if binding, exists := e.lookupLocked(name); exists {
 		e.readUnlock(locked)
+		if binding.Pending {
+			return nil, false
+		}
 		if binding.Lazy {
 			binding = binding.settled()
 		}
@@ -331,6 +347,18 @@ func (e *Environment) Get(name string) (Value, bool) {
 		return outer.Get(name)
 	}
 	return nil, false
+}
+
+// IsImported reports whether the nearest binding of name was made by an import.
+func (e *Environment) IsImported(name string) bool {
+	locked := e.readLock()
+	binding, exists := e.lookupLocked(name)
+	outer := e.outer
+	e.readUnlock(locked)
+	if exists {
+		return binding.Imported && !binding.Pending
+	}
+	return outer != nil && outer.IsImported(name)
 }
 
 // current reads the exporting module's live binding.
@@ -450,10 +478,14 @@ func (e *Environment) Names() []string {
 	defer e.readUnlock(locked)
 	names := make([]string, 0, e.bindingCountLocked())
 	for i := uint8(0); i < e.inlineCount; i++ {
-		names = append(names, e.inline[i].name)
+		if !e.inline[i].binding.Pending {
+			names = append(names, e.inline[i].name)
+		}
 	}
-	for name := range e.store {
-		names = append(names, name)
+	for name, b := range e.store {
+		if !b.Pending {
+			names = append(names, name)
+		}
 	}
 	sort.Strings(names)
 	return names
@@ -470,17 +502,41 @@ func (e *Environment) VisibleNames() []string {
 				continue
 			}
 			seen[name] = true
-			names = append(names, name)
+			if !env.inline[i].binding.Pending {
+				names = append(names, name)
+			}
 		}
-		for name := range env.store {
+		for name, b := range env.store {
 			if seen[name] {
 				continue
 			}
 			seen[name] = true
-			names = append(names, name)
+			if !b.Pending {
+				names = append(names, name)
+			}
 		}
 		env.readUnlock(locked)
 	}
 	sort.Strings(names)
 	return names
+}
+
+// CapturedValues returns the values of names bound in a nested scope of this chain, skipping the module scope at its root; all takes every nested binding.
+func (e *Environment) CapturedValues(names map[string]bool, all bool) []Value {
+	var out []Value
+	found := map[string]bool{}
+	for env := e; env != nil && env.outer != nil; env = env.outer {
+		env.ForEachBinding(func(name string, b Binding) {
+			if found[name] || !all && !names[name] {
+				return
+			}
+			found[name] = true
+			if ref, ok := b.Value.(*ImportedVar); ok && b.Imported {
+				out = append(out, ref.current())
+				return
+			}
+			out = append(out, b.Value)
+		})
+	}
+	return out
 }

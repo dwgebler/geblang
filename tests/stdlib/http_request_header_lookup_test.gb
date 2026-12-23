@@ -1,0 +1,80 @@
+/**
+ * @title Request header lookup
+ * @summary Request.header, headerValues, isJson and cookie match header
+ * names case-insensitively, let the last duplicate spelling win, read the
+ * first value of a list, and answer null or empty for missing headers and
+ * for a headers dict that is not valid headers.
+ */
+import test;
+import http;
+
+func req(any headers): Request {
+    return http.Request({"method": "POST", "path": "/", "headers": headers});
+}
+
+class HttpRequestHeaderLookupTest extends test.Test {
+    @test
+    func matchesNamesCaseInsensitively(): void {
+        let r = req({"content-type": "application/json", "Weird Name": "w"});
+        this.assertEquals("application/json", r.header("CONTENT-TYPE"));
+        this.assertTrue(r.isJson());
+        this.assertEquals("w", r.header("Weird Name"));
+        this.assertNull(r.header("weird name"));
+    }
+
+    @test
+    func lastDuplicateSpellingWins(): void {
+        let r = req({"X-Y": "1", "x-y": "2", "X-y": ["3", "4"]});
+        this.assertEquals("3", r.header("x-Y"));
+        this.assertEquals("${r.headerValues("X-Y")}", "[\"3\", \"4\"]");
+    }
+
+    @test
+    func listValuesGiveTheirFirstValue(): void {
+        let r = req({"Accept": ["text/html", "application/json"], "Content-Type": ["application/json", "text/plain"], "cookie": ["u=9", "v=8"], "Empty": []});
+        this.assertEquals("text/html", r.header("accept"));
+        this.assertTrue(r.isJson());
+        this.assertEquals("9", r.cookie("u"));
+        this.assertNull(r.cookie("v"));
+        this.assertNull(r.header("empty"));
+        this.assertEquals("${r.headerValues("Empty")}", "[]");
+    }
+
+    @test
+    func missingHeadersAnswerNull(): void {
+        let r = req({"A": "1"});
+        this.assertNull(r.header("B"));
+        this.assertEquals("${r.headerValues("B")}", "[]");
+        let bare = http.Request({"method": "GET", "path": "/"});
+        this.assertNull(bare.header("A"));
+        this.assertFalse(bare.isJson());
+        this.assertNull(bare.cookie("A"));
+    }
+
+    @test
+    func invalidHeadersDict(): void {
+        let r = req({"x-bad": 5, "content-type": "application/json", "Content-Type": "text/plain", "Cookie": "c=1", "x-good": "g"});
+        this.assertNull(r.header("x-good"));
+        this.assertEquals("${r.headerValues("x-good")}", "[]");
+        this.assertTrue(r.isJson());
+        this.assertEquals("1", r.cookie("c"));
+        let r2 = req({"Content-Type": ["application/json", 3], "content-type": "text/html"});
+        this.assertFalse(r2.isJson());
+    }
+
+    @test
+    func headerValuesIsACopy(): void {
+        let r = req({"X-L": ["a", "b"]});
+        list<any> got = r.headerValues("x-l") as list<any>;
+        got.push("c");
+        this.assertEquals("${r.headerValues("x-l")}", "[\"a\", \"b\"]");
+    }
+
+    @test
+    func headersObject(): void {
+        let r = req(http.Headers({"x-a": ["1", "2"], "Content-Type": "application/json"}));
+        this.assertEquals("1", r.header("X-A"));
+        this.assertTrue(r.isJson());
+        this.assertNull(r.header("x-b"));
+    }
+}

@@ -40,7 +40,7 @@ func streamLimitOption(opts runtime.Dict, key string, fallback int64, label stri
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s options.%s must be a non-negative int", label, key)
+		return 0, native.OptionValueError("%s options.%s must be a non-negative int", label, key)
 	}
 	return n, nil
 }
@@ -77,22 +77,27 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	}
 	options, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s options must be dict", call.Callee.String())
 	}
-	method := "GET"
-	if v, ok := dictStringField(options, "method"); ok {
-		method = v
+	if err := native.CheckOptionKeys(options, call.Callee.String(), httpStreamOptionKeys); err != nil {
+		return nil, err
 	}
-	url, ok := dictStringField(options, "url")
-	if !ok {
-		return nil, fmt.Errorf("%s options.url is required", call.Callee.String())
+	method, hasMethod, err := optionString(options, "method", call.Callee.String()+" options.method")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMethod {
+		method = "GET"
+	}
+	url, err := requiredURLOption(options, call.Callee.String())
+	if err != nil {
+		return nil, err
 	}
 	var bodyReader io.Reader
 	if v, found := dictField(options, "body"); found {
-		var err error
 		bodyReader, err = e.httpBodyReader(v, call.Callee.String())
 		if err != nil {
-			return nil, err
+			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
 	req, err := http.NewRequest(method, url, bodyReader)
@@ -100,15 +105,18 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 		return nil, err
 	}
 	if hv, ok := dictField(options, "headers"); ok {
-		if err := applyRequestHeaders(call, req, hv); err != nil {
-			return nil, err
+		if err := applyRequestHeaders(call.Callee.String(), req, hv); err != nil {
+			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
 	timeout := 0
 	if v, ok := dictField(options, "timeoutMs"); ok {
 		n, ok := native.AsInt64(v)
 		if !ok {
-			return nil, fmt.Errorf("%s options.timeoutMs must be int", call.Callee.String())
+			return nil, native.OptionValueError("%s options.timeoutMs must be int", call.Callee.String())
+		}
+		if n < 0 {
+			return nil, native.OptionValueError("%s options.timeoutMs must be a non-negative int", call.Callee.String())
 		}
 		timeout = int(n)
 	}
@@ -119,6 +127,12 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	}
 	client, err = httpClientWithRedirectOptions(client, options, call.Callee.String())
 	if err != nil {
+		return nil, err
+	}
+	if client, err = withRequestTLS(client, options, call.Callee.String()); err != nil {
+		return nil, err
+	}
+	if client, err = withPrivateNetworkGuard(client, options, call.Callee.String()); err != nil {
 		return nil, err
 	}
 	phase, err := parseHTTPPhaseTimeouts(options, call.Callee.String(), httpPhaseTimeouts{})
@@ -134,7 +148,13 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	if err != nil {
 		return nil, err
 	}
+	ev := native.StartCapturedCall(native.CaptureHTTP)
+	ev.SetRequest(req.Method, req.URL.String())
 	resp, err := doWatchedHTTP(client, req, phase)
+	if err == nil {
+		ev.SetStatus(resp.StatusCode)
+	}
+	ev.Finish(err)
 	if err != nil {
 		return nil, err
 	}
@@ -249,7 +269,7 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		}
 		name, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("StreamResponse.headerValues name must be string")
+			return nil, native.OptionValueError("StreamResponse.headerValues name must be string")
 		}
 		h, err := get(this)
 		if err != nil {

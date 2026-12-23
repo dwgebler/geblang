@@ -234,12 +234,17 @@ func (vm *VM) enumMethodValue(variant runtime.EnumVariant, method enumMethod, na
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 			return vm.callEnumMethod(variant, method, name, args, nil, nil)
 		},
-		NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-			return vm.callEnumMethod(variant, method, name, args, names, nil)
+		NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+			invoker := vm.invokerOr(caller)
+			return invoker.callEnumMethod(variant, method, name, args, names, invoker)
+		},
+		NativeFrom: func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			invoker := vm.invokerOr(caller)
+			return invoker.callEnumMethod(variant, method, name, args, nil, invoker)
 		},
 		BridgeInvoke: func(host any, args []runtime.Value) (runtime.Value, error) {
-			caller, _ := host.(*VM)
-			return vm.callEnumMethod(variant, method, name, args, nil, caller)
+			invoker := vm.invokerOr(host)
+			return invoker.callEnumMethod(variant, method, name, args, nil, invoker)
 		},
 	}
 }
@@ -282,14 +287,15 @@ func (vm *VM) reflectUnboundEnumMethod(enum *runtime.EnumDef, key string) runtim
 	if metadata == nil {
 		return runtime.Null{}
 	}
-	call := func(args []runtime.Value, names []string) (runtime.Value, error) {
+	call := func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+		invoker := vm.invokerOr(caller)
 		if len(args) > 0 && (len(names) == 0 || names[0] == "") {
 			if variant, ok := args[0].(runtime.EnumVariant); ok && runtime.SameEnumDef(variant.Enum, enum) {
-				if bound, ok := vm.reflectEnumMethod(variant, key).(runtime.DecoratorTarget); ok && bound.Callable != nil {
+				if bound, ok := invoker.reflectEnumMethod(variant, key).(runtime.DecoratorTarget); ok && bound.Callable != nil {
 					if !native.HasNames(names) {
-						return vm.callCallable(bound.Callable, args[1:])
+						return invoker.callCallable(bound.Callable, args[1:])
 					}
-					return vm.callReflectedNamed(bound, args[1:], names[1:])
+					return invoker.callReflectedNamed(bound, args[1:], names[1:])
 				}
 			}
 		}
@@ -300,11 +306,12 @@ func (vm *VM) reflectUnboundEnumMethod(enum *runtime.EnumDef, key string) runtim
 		Identity: runtime.NewFunctionIdentity(),
 		Name:     name,
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			return call(args, nil)
+			return call(nil, args, nil)
 		},
-		NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-			return call(args, names)
+		NativeFrom: func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return call(caller, args, nil)
 		},
+		NativeNamed: call,
 	}
 	decorators := append([]runtime.DecoratorMetadata{}, metadata.Decorators...)
 	return runtime.DecoratorTarget{Target: "method", Module: method.module, Decorators: decorators, Function: metadata, Callable: callable}

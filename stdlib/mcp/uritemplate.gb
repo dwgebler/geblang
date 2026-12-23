@@ -6,11 +6,13 @@ import url;
 export class UriTemplate {
     string template;
     list<string> names;
+    list<bool> _reserved;
     any _pattern;
 
     func UriTemplate(string template) {
         this.template = template;
         this.names = [];
+        this._reserved = [];
         string pattern = "^";
         int i = 0;
         while (i < template.length()) {
@@ -34,6 +36,7 @@ export class UriTemplate {
                 throw RuntimeError("mcp: URI template ${template} repeats {${name}}");
             }
             this.names.push(name);
+            this._reserved.push(reserved);
             pattern += reserved ? "(.+)" : "([^/?#]+)";
             i = close + 1;
         }
@@ -49,10 +52,27 @@ export class UriTemplate {
         let groups = found["groups"] as list<any>;
         dict<string, string> out = {};
         for (index, name in this.names.enumerate()) {
-            out[name] = url.decode((groups[index + 1] as string).replace("+", "%2B"));
+            string value = url.decode((groups[index + 1] as string).replace("+", "%2B"));
+            if (!this._reserved[index] && !isRelativeValue(value)) {
+                return null;
+            }
+            out[name] = value;
         }
         return out;
     }
+}
+
+/* A decoded {name} must not climb or root a path, so "..%2F" cannot reach a handler. */
+func isRelativeValue(string value): bool {
+    if (value.startsWith("/") || value.matchesRegex("^[A-Za-z]:") || value.contains("\\") || value.contains("\u{0}")) {
+        return false;
+    }
+    for (segment in value.split("/")) {
+        if (segment == "." || segment == "..") {
+            return false;
+        }
+    }
+    return true;
 }
 
 func indexFrom(string text, string needle, int start): int {

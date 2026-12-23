@@ -97,7 +97,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		}
 		return nil, native.UnknownMethodError(receiver.TypeName(), name)
 	}
-	if target, ok := primitiveConversionTarget(name); ok {
+	if target, ok := primitiveConversionTarget(name); ok && native.IsPrimitiveType(receiver.TypeName()) {
 		if target == "int" {
 			if text, ok := receiver.(runtime.String); ok && len(args) >= 1 {
 				base, err := native.IntBaseArg(args, "string.toInt")

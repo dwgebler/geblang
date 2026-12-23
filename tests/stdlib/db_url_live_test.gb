@@ -27,11 +27,20 @@ class DbUrlLiveTest extends test.Test {
             this.skip("GEBLANG_PG_DSN is not a postgres:// URL");
             return;
         }
-        let conn = db.connect(this.withQuery(url, "maxOpenConns=3&application_name=geblang-url-test"));
+        let conn = db.connect(
+            this.withQuery(url, "maxOpenConns=3&application_name=geblang-url-test")
+        );
         this.assertEquals("postgres", conn.driver());
         this.assertEquals(3, conn.stats()["maxOpenConnections"]);
-        this.assertEquals("geblang-url-test", conn.queryOne("select current_setting('application_name') as a")["a"]);
-        let alias = db.Connection({"driver": "postgresql", "url": "postgresql" + url.substring(url.indexOf(":")), "maxOpenConns": 2});
+        this.assertEquals(
+            "geblang-url-test",
+            conn.queryOne("select current_setting('application_name') as a")["a"]
+        );
+        let alias = db.Connection({
+            "driver": "postgresql",
+            "url": "postgresql" + url.substring(url.indexOf(":")),
+            "maxOpenConns": 2,
+        });
         this.assertEquals(2, alias.stats()["maxOpenConnections"]);
         this.assertEquals(1, alias.queryOne("select 1 as n")["n"]);
     }

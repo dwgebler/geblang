@@ -68,7 +68,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("CookieJar.cookies url must be string")
+			return nil, native.OptionValueError("CookieJar.cookies url must be string")
 		}
 		id, ok := handleField(this, native.HTTPCookieJarHandle)
 		if !ok {
@@ -104,7 +104,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("CookieJar.setCookies url must be string")
+			return nil, native.OptionValueError("CookieJar.setCookies url must be string")
 		}
 		list, ok := args[1].(*runtime.List)
 		if !ok {
@@ -159,7 +159,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		address, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("CookieJar.receiveCookies url must be string")
+			return nil, native.OptionValueError("CookieJar.receiveCookies url must be string")
 		}
 		parsed, err := neturl.Parse(address.Value)
 		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
@@ -167,14 +167,14 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		headers, ok := args[1].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("CookieJar.receiveCookies headers must be a dict")
+			return nil, native.OptionValueError("CookieJar.receiveCookies headers must be a dict")
 		}
 		response := &http.Response{Header: http.Header{}}
 		var headerErr error
 		headers.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
-				headerErr = fmt.Errorf("CookieJar.receiveCookies header names must be strings")
+				headerErr = native.OptionValueError("CookieJar.receiveCookies header names must be strings")
 				return false
 			}
 			if !strings.EqualFold(key.Value, "Set-Cookie") {
@@ -187,13 +187,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				for _, item := range value.Elements {
 					text, ok := item.(runtime.String)
 					if !ok {
-						headerErr = fmt.Errorf("CookieJar.receiveCookies Set-Cookie values must be strings")
+						headerErr = native.OptionValueError("CookieJar.receiveCookies Set-Cookie values must be strings")
 						return false
 					}
 					response.Header.Add("Set-Cookie", text.Value)
 				}
 			default:
-				headerErr = fmt.Errorf("CookieJar.receiveCookies Set-Cookie must be a string or list of strings")
+				headerErr = native.OptionValueError("CookieJar.receiveCookies Set-Cookie must be a string or list of strings")
 				return false
 			}
 			return true
@@ -232,7 +232,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.get url must be string")
+			return nil, native.OptionValueError("Client.get url must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -244,7 +244,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		applyDefaultHeaders(h, req)
 		if len(args) == 2 {
-			if err := applyRequestHeaders(nil, req, args[1]); err != nil {
+			if err := applyRequestHeaders("Client.get", req, args[1]); err != nil {
 				return nil, err
 			}
 		}
@@ -256,11 +256,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.post url must be string")
+			return nil, native.OptionValueError("Client.post url must be string")
 		}
 		body, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.post body must be string")
+			return nil, native.OptionValueError("Client.post body must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -272,7 +272,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		applyDefaultHeaders(h, req)
 		if len(args) == 3 {
-			if err := applyRequestHeaders(nil, req, args[2]); err != nil {
+			if err := applyRequestHeaders("Client.post", req, args[2]); err != nil {
 				return nil, err
 			}
 		}
@@ -284,23 +284,25 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("Client.request options must be dict")
+			return nil, native.OptionValueError("Client.request options must be dict")
+		}
+		if err := native.CheckOptionKeys(opts, "Client.request", httpClientRequestKeys); err != nil {
+			return nil, err
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
 			return nil, err
 		}
-		method := "GET"
-		if v, ok := dictStringField(opts, "method"); ok {
-			method = v
+		method, body, err := requestSpecShape(opts, "Client.request options.")
+		if err != nil {
+			return nil, err
 		}
-		urlStr, ok := dictStringField(opts, "url")
-		if !ok {
-			return nil, fmt.Errorf("Client.request options.url is required")
+		if method == "" {
+			method = "GET"
 		}
-		body := ""
-		if v, ok := dictStringField(opts, "body"); ok {
-			body = v
+		urlStr, err := requiredURLOption(opts, "Client.request")
+		if err != nil {
+			return nil, err
 		}
 		req, err := http.NewRequest(method, resolveURL(h.baseURL, urlStr), strings.NewReader(body))
 		if err != nil {
@@ -308,17 +310,17 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		applyDefaultHeaders(h, req)
 		if hdrs, ok := dictField(opts, "headers"); ok {
-			if err := applyRequestHeaders(nil, req, hdrs); err != nil {
+			if err := applyRequestHeaders("Client.request", req, hdrs); err != nil {
 				return nil, err
 			}
 		}
 		client := h.client
-		if v, ok := dictField(opts, "timeoutMs"); ok {
-			if ms, ok := toInt64(v); ok {
-				configured := *h.client
-				configured.Timeout = time.Duration(ms) * time.Millisecond
-				client = &configured
-			}
+		if ms, ok, err := optionNonNegativeInt(opts, "timeoutMs", "Client.request options.timeoutMs"); err != nil {
+			return nil, err
+		} else if ok {
+			configured := *h.client
+			configured.Timeout = time.Duration(ms) * time.Millisecond
+			client = &configured
 		}
 		client, err = httpClientWithRedirectOptions(client, opts, "Client.request")
 		if err != nil {
@@ -342,7 +344,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		ms, ok := toInt64(args[0])
 		if !ok {
-			return nil, fmt.Errorf("Client.setTimeout argument must be int")
+			return nil, native.OptionValueError("Client.setTimeout argument must be int")
+		}
+		if ms < 0 {
+			return nil, native.OptionValueError("Client.setTimeout argument must be a non-negative int")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -357,7 +362,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.setBaseUrl argument must be string")
+			return nil, native.OptionValueError("Client.setBaseUrl argument must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -372,11 +377,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		name, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.setDefaultHeader name must be string")
+			return nil, native.OptionValueError("Client.setDefaultHeader name must be string")
 		}
 		val, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.setDefaultHeader value must be string")
+			return nil, native.OptionValueError("Client.setDefaultHeader value must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -391,7 +396,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		jarInst, ok := args[0].(*runtime.Instance)
 		if !ok {
-			return nil, fmt.Errorf("Client.attachCookieJar argument must be a CookieJar instance")
+			return nil, native.OptionValueError("Client.attachCookieJar argument must be a CookieJar instance")
 		}
 		jarIDVal, ok := handleField(jarInst, native.HTTPCookieJarHandle)
 		if !ok {
@@ -439,19 +444,28 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return task
 	}
 
-	buildRequestFromSpec := func(h *httpClientHandle, spec runtime.Dict) (*http.Request, string, error) {
-		method := "GET"
-		if v, ok := dictStringField(spec, "method"); ok {
-			method = strings.ToUpper(v)
+	buildRequestFromSpec := func(h *httpClientHandle, spec runtime.Dict, label string) (*http.Request, string, error) {
+		prefix := label + " request spec "
+		if label == "Client.requestAsync" {
+			prefix = label + " options."
 		}
-		urlStr, ok := dictStringField(spec, "url")
-		if !ok {
+		method, body, err := requestSpecShape(spec, prefix)
+		if err != nil {
+			return nil, "", err
+		}
+		if method == "" {
+			method = "GET"
+		}
+		method = strings.ToUpper(method)
+		urlValue, found := dictField(spec, "url")
+		if !found {
 			return nil, "", fmt.Errorf("request spec missing url")
 		}
-		body := ""
-		if v, ok := dictStringField(spec, "body"); ok {
-			body = v
+		urlText, ok := urlValue.(runtime.String)
+		if !ok {
+			return nil, "", native.OptionValueError("request spec url must be a string")
 		}
+		urlStr := urlText.Value
 		resolvedURL := urlStr
 		if h != nil {
 			resolvedURL = resolveURL(h.baseURL, urlStr)
@@ -464,7 +478,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			applyDefaultHeaders(h, req)
 		}
 		if hdrs, ok := dictField(spec, "headers"); ok {
-			if err := applyRequestHeaders(nil, req, hdrs); err != nil {
+			if err := applyRequestHeaders(label, req, hdrs); err != nil {
 				return nil, resolvedURL, err
 			}
 		}
@@ -477,7 +491,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.getAsync url must be string")
+			return nil, native.OptionValueError("Client.getAsync url must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -489,7 +503,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		applyDefaultHeaders(h, req)
 		if len(args) == 2 {
-			if err := applyRequestHeaders(nil, req, args[1]); err != nil {
+			if err := applyRequestHeaders("Client.getAsync", req, args[1]); err != nil {
 				return nil, err
 			}
 		}
@@ -501,11 +515,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		urlStr, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.postAsync url must be string")
+			return nil, native.OptionValueError("Client.postAsync url must be string")
 		}
 		body, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Client.postAsync body must be string")
+			return nil, native.OptionValueError("Client.postAsync body must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
@@ -517,7 +531,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		applyDefaultHeaders(h, req)
 		if len(args) == 3 {
-			if err := applyRequestHeaders(nil, req, args[2]); err != nil {
+			if err := applyRequestHeaders("Client.postAsync", req, args[2]); err != nil {
 				return nil, err
 			}
 		}
@@ -529,23 +543,26 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("Client.requestAsync options must be dict")
+			return nil, native.OptionValueError("Client.requestAsync options must be dict")
+		}
+		if err := native.CheckOptionKeys(opts, "Client.requestAsync", httpClientAsyncKeys); err != nil {
+			return nil, err
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
 			return nil, err
 		}
-		req, _, err := buildRequestFromSpec(h, opts)
+		req, _, err := buildRequestFromSpec(h, opts, "Client.requestAsync")
 		if err != nil {
 			return nil, err
 		}
 		client := h.client
-		if v, ok := dictField(opts, "timeoutMs"); ok {
-			if ms, ok := toInt64(v); ok {
-				configured := *h.client
-				configured.Timeout = time.Duration(ms) * time.Millisecond
-				client = &configured
-			}
+		if ms, ok, err := optionNonNegativeInt(opts, "timeoutMs", "Client.requestAsync options.timeoutMs"); err != nil {
+			return nil, err
+		} else if ok {
+			configured := *h.client
+			configured.Timeout = time.Duration(ms) * time.Millisecond
+			client = &configured
 		}
 		client, err = httpClientWithRedirectOptions(client, opts, "Client.requestAsync")
 		if err != nil {
@@ -639,7 +656,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 	buildClientStreamRequest := func(h *httpClientHandle, el runtime.Value) (*http.Request, error) {
 		switch v := el.(type) {
 		case runtime.Dict:
-			req, _, err := buildRequestFromSpec(h, v)
+			req, _, err := buildRequestFromSpec(h, v, "Client.fetchStream request spec")
 			return req, err
 		case *runtime.Instance:
 			if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
@@ -647,7 +664,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				return req, err
 			}
 		}
-		return nil, fmt.Errorf("request must be a dict spec or a request Builder")
+		return nil, native.OptionValueError("request must be a dict spec or a request Builder")
 	}
 
 	spawnFetchStream := func(h *httpClientHandle, specs []runtime.Value) (*runtime.Instance, error) {
@@ -691,16 +708,23 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		list, ok := args[0].(*runtime.List)
 		if !ok {
-			return nil, fmt.Errorf("Client.fetchAll argument must be a list")
+			return nil, native.OptionValueError("Client.fetchAll argument must be a list")
 		}
 		h, err := getClientHandle(this)
+		if err != nil {
+			return nil, err
+		}
+		if err := checkHTTPBatchSpecs(list.Elements, "Client.fetchAll"); err != nil {
+			return nil, err
+		}
+		limit, err := httpBatchLimit(args, 1, "Client.fetchAll")
 		if err != nil {
 			return nil, err
 		}
 		prepare := func(el runtime.Value) (*http.Request, *http.Client, error) {
 			switch v := el.(type) {
 			case runtime.Dict:
-				req, _, reqErr := buildRequestFromSpec(h, v)
+				req, _, reqErr := buildRequestFromSpec(h, v, "Client.fetchAll request spec")
 				return req, h.client, reqErr
 			case *runtime.Instance:
 				if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
@@ -708,9 +732,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 					return req, h.client, reqErr
 				}
 			}
-			return nil, nil, fmt.Errorf("request must be a dict spec or a request Builder")
+			return nil, nil, native.OptionValueError("request must be a dict spec or a request Builder")
 		}
-		return httpRunBatch(list.Elements, httpBatchLimit(args, 1), prepare), nil
+		return httpRunBatch(list.Elements, limit, prepare), nil
 	}}}
 	clientClass.Methods["fetchstream"] = []runtime.Function{{Name: "fetchStream", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -718,10 +742,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		list, ok := args[0].(*runtime.List)
 		if !ok {
-			return nil, fmt.Errorf("Client.fetchStream argument must be a list")
+			return nil, native.OptionValueError("Client.fetchStream argument must be a list")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkHTTPBatchSpecs(list.Elements, "Client.fetchStream"); err != nil {
 			return nil, err
 		}
 		return spawnFetchStream(h, list.Elements)
@@ -742,7 +769,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		m, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.method argument must be string")
+			return nil, native.OptionValueError("Builder.method argument must be string")
 		}
 		this.SetField("_method", m)
 		return this, nil
@@ -753,11 +780,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		name, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.header name must be string")
+			return nil, native.OptionValueError("Builder.header name must be string")
 		}
 		val, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.header value must be string")
+			return nil, native.OptionValueError("Builder.header value must be string")
 		}
 		var hdrs runtime.HTTPHeaders
 		if existing, ok := this.Field("_headers").(runtime.HTTPHeaders); ok {
@@ -775,7 +802,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		b, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.body argument must be string")
+			return nil, native.OptionValueError("Builder.body argument must be string")
 		}
 		this.SetField("_body", b)
 		return this, nil
@@ -785,7 +812,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.timeout expects milliseconds argument")
 		}
 		if !native.IsInt(args[0]) {
-			return nil, fmt.Errorf("Builder.timeout argument must be int")
+			return nil, native.OptionValueError("Builder.timeout argument must be int")
+		}
+		if ms, _ := native.AsInt64(args[0]); ms < 0 {
+			return nil, native.OptionValueError("Builder.timeout argument must be a non-negative int")
 		}
 		this.SetField("_timeoutMs", args[0])
 		return this, nil
@@ -830,7 +860,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		m, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withMethod argument must be string")
+			return nil, native.OptionValueError("Builder.withMethod argument must be string")
 		}
 		next := cloneBuilder(this)
 		next.SetField("_method", m)
@@ -842,11 +872,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		name, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withHeader name must be string")
+			return nil, native.OptionValueError("Builder.withHeader name must be string")
 		}
 		val, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withHeader value must be string")
+			return nil, native.OptionValueError("Builder.withHeader value must be string")
 		}
 		next := cloneBuilder(this)
 		setBuilderHeader(next, name.Value, val.Value)
@@ -858,18 +888,18 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		dict, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withHeaders argument must be a dict")
+			return nil, native.OptionValueError("Builder.withHeaders argument must be a dict")
 		}
 		next := cloneBuilder(this)
 		for _, __dk := range dict.EntryKeys() {
 			entry, _ := dict.GetEntry(__dk)
 			name, ok := entry.Key.(runtime.String)
 			if !ok {
-				return nil, fmt.Errorf("Builder.withHeaders keys must be strings")
+				return nil, native.OptionValueError("Builder.withHeaders keys must be strings")
 			}
 			val, ok := entry.Value.(runtime.String)
 			if !ok {
-				return nil, fmt.Errorf("Builder.withHeaders values must be strings")
+				return nil, native.OptionValueError("Builder.withHeaders values must be strings")
 			}
 			setBuilderHeader(next, name.Value, val.Value)
 		}
@@ -881,11 +911,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		name, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withQuery name must be string")
+			return nil, native.OptionValueError("Builder.withQuery name must be string")
 		}
 		val, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withQuery value must be string")
+			return nil, native.OptionValueError("Builder.withQuery value must be string")
 		}
 		next := cloneBuilder(this)
 		list, ok := next.Field("_query").(*runtime.List)
@@ -902,7 +932,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		b, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withBody argument must be string")
+			return nil, native.OptionValueError("Builder.withBody argument must be string")
 		}
 		next := cloneBuilder(this)
 		next.SetField("_body", b)
@@ -915,7 +945,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		p, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withBodyFile argument must be a path string")
+			return nil, native.OptionValueError("Builder.withBodyFile argument must be a path string")
 		}
 		next := cloneBuilder(this)
 		next.SetField("_bodyFile", p)
@@ -942,7 +972,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		token, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withBearer token must be string")
+			return nil, native.OptionValueError("Builder.withBearer token must be string")
 		}
 		next := cloneBuilder(this)
 		setBuilderHeader(next, "Authorization", "Bearer "+token.Value)
@@ -954,11 +984,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		}
 		user, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withBasicAuth user must be string")
+			return nil, native.OptionValueError("Builder.withBasicAuth user must be string")
 		}
 		pass, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("Builder.withBasicAuth password must be string")
+			return nil, native.OptionValueError("Builder.withBasicAuth password must be string")
 		}
 		next := cloneBuilder(this)
 		creds := base64.StdEncoding.EncodeToString([]byte(user.Value + ":" + pass.Value))
@@ -970,7 +1000,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, fmt.Errorf("Builder.withTimeout expects milliseconds argument")
 		}
 		if !native.IsInt(args[0]) {
-			return nil, fmt.Errorf("Builder.withTimeout argument must be int")
+			return nil, native.OptionValueError("Builder.withTimeout argument must be int")
+		}
+		if ms, _ := native.AsInt64(args[0]); ms < 0 {
+			return nil, native.OptionValueError("Builder.withTimeout argument must be a non-negative int")
 		}
 		next := cloneBuilder(this)
 		next.SetField("_timeoutMs", args[0])

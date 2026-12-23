@@ -46,7 +46,16 @@ type cachedRoots struct {
 	err   error
 }
 
-func init() {
+func init() { resetProcessCacheLocked() }
+
+// ResetProcessCache forgets every memoised answer, for a process that runs again after its sources change.
+func ResetProcessCache() {
+	processCache.mu.Lock()
+	defer processCache.mu.Unlock()
+	resetProcessCacheLocked()
+}
+
+func resetProcessCacheLocked() {
 	processCache.stdlibPaths = map[string][]string{}
 	processCache.manifestAt = map[string]string{}
 	processCache.manifests = map[string]cachedManifest{}

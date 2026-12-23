@@ -21,7 +21,7 @@ let value = boom();
 		want    string
 	}{
 		{"FunctionThrow", map[string]string{"throwing": throwing}, "import io;\n\nimport throwing;\n",
-			"uncaught ValueError: module boom\n  at boom (line 3)\n  at <module throwing> (line 5)\n  at <top level> (line 3)"},
+			"uncaught ValueError: module boom\n  at boom (throwing.gb:3)\n  at <module throwing> (throwing.gb:5)\n  at <top level> (line 3)"},
 		{"InitFault", map[string]string{"faulting": `module faulting;
 func div(int z): int {
     return 1 // z;
@@ -30,11 +30,11 @@ init {
     div(0);
 }
 `}, "import faulting;\n",
-			"uncaught RuntimeError: integer division by zero\n  at div (line 3)\n  at <module faulting> (line 6)\n  at <top level> (line 1)"},
+			"uncaught RuntimeError: integer division by zero\n  at div (faulting.gb:3)\n  at <module faulting> (faulting.gb:6)\n  at <top level> (line 1)"},
 		{"NestedImport", map[string]string{"throwing": throwing, "outer": "module outer;\nimport throwing;\n"}, "import io;\nimport outer;\n",
-			"uncaught ValueError: module boom\n  at boom (line 3)\n  at <module throwing> (line 5)\n  at <module outer> (line 2)\n  at <top level> (line 2)"},
+			"uncaught ValueError: module boom\n  at boom (throwing.gb:3)\n  at <module throwing> (throwing.gb:5)\n  at <module outer> (outer.gb:2)\n  at <top level> (line 2)"},
 		{"ImportInsideFunction", map[string]string{"throwing": throwing}, "func load(): void {\n    import throwing;\n}\nload();\n",
-			"uncaught ValueError: module boom\n  at boom (line 3)\n  at <module throwing> (line 5)\n  at load (line 2)\n  at <top level> (line 4)"},
+			"uncaught ValueError: module boom\n  at boom (throwing.gb:3)\n  at <module throwing> (throwing.gb:5)\n  at load (line 2)\n  at <top level> (line 4)"},
 		{"StaticRejection", map[string]string{"direct": "module direct;\nthrow ValueError(\"x\");\n"}, "import direct;\n",
 			"uncaught RuntimeError: module direct: direct.gb:2:1: free-standing top-level statement is not allowed in a module file; wrap imperative setup in an init { ... } block\n  at <top level> (line 1)"},
 	}
@@ -153,7 +153,7 @@ class E extends zboom.Z {
 }
 E();
 `)
-	if want := "uncaught ValueError: remote boom\n  at Z.Z (line 4)\n  at E.E (line 3)\n  at <top level> (line 5)"; ev != vm || vm != want {
+	if want := "uncaught ValueError: remote boom\n  at Z.Z (zboom.gb:4)\n  at E.E (line 3)\n  at <top level> (line 5)"; ev != vm || vm != want {
 		t.Fatalf("evaluator:\n%s\nvm:\n%s\nwant:\n%s", ev, vm, want)
 	}
 }

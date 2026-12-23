@@ -18,7 +18,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(158)
+	Version = uint16(161)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -414,6 +414,12 @@ const (
 	OpJumpIfLocalCmpIntGlobal
 	// OpCheckAssertBool rejects a non-bool assert condition on the stack top, leaving it in place.
 	OpCheckAssertBool
+	// OpDeclareFunction {slot, nameIndex} reserves a nested function's local at its block's entry.
+	OpDeclareFunction
+	// OpDeclareInterface {interfaceIndex} marks the interface declared once its declaration runs.
+	OpDeclareInterface
+	// OpCheckInterfaceDeclared {interfaceIndex} raises "X is not declared" until the interface declaration has run.
+	OpCheckInterfaceDeclared
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -498,7 +504,9 @@ type Chunk struct {
 	Embeds []EmbedRecord
 	// ModuleAliases and FromImports let the runtime resolve imported type aliases written in this chunk.
 	ModuleAliases map[string]string
-	FromImports   map[string]string
+	// BodyAliases maps an alias that a body imports to the module the same alias names at the top level, or "".
+	BodyAliases map[string]string
+	FromImports map[string]string
 	// TypeAliasDeps pins imported aliases expanded at compile time so a cached chunk can revalidate them.
 	TypeAliasDeps map[string]string
 	// ClassAliasesResolved marks a module chunk whose signatures ResolveClassTypeAliases already expanded before caching.
@@ -510,7 +518,10 @@ type Chunk struct {
 	AnalysisDeps []AnalysisDep
 	// DeclaredModule is the source's `module X;` name, which reflection reports for an entry chunk running as module "".
 	DeclaredModule string
-	operandPool    []int64 // contiguous backing store for all Instruction.Operands slices
+	// traceModule and traceFile locate a loaded module's frames in stack traces; not encoded, since a cached chunk may run from another path.
+	traceModule string
+	traceFile   string
+	operandPool []int64 // contiguous backing store for all Instruction.Operands slices
 }
 
 // AliasSource pins one module consulted for type aliases; Path is empty when the module did not resolve.
@@ -733,6 +744,8 @@ type InterfaceInfo struct {
 	FieldTypes []string
 	DefLine    int64
 	DefColumn  int64
+	// DeclMarker is 1 + the hidden global slot set once the declaration runs; 0 skips the check.
+	DeclMarker int64
 }
 
 type ExportInfo struct {
@@ -749,6 +762,11 @@ type ExportInfo struct {
 
 func SourceHash(source []byte) [32]byte {
 	return sha256.Sum256(source)
+}
+
+// SetTraceSource records the module name and source file that stack frames of this chunk report; an entry chunk passes "" as module.
+func (c *Chunk) SetTraceSource(module, file string) {
+	c.traceModule, c.traceFile = module, file
 }
 
 func Encode(chunk Chunk) ([]byte, error) {
@@ -1152,6 +1170,7 @@ func Encode(chunk Chunk) ([]byte, error) {
 		}
 		out = binary.BigEndian.AppendUint64(out, uint64(iface.DefLine))
 		out = binary.BigEndian.AppendUint64(out, uint64(iface.DefColumn))
+		out = binary.BigEndian.AppendUint64(out, uint64(iface.DeclMarker))
 	}
 	out = binary.BigEndian.AppendUint16(out, uint16(len(chunk.Exports)))
 	for _, export := range chunk.Exports {
@@ -1178,6 +1197,7 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = append(out, rec.Hash[:]...)
 	}
 	out = appendStringMap(out, chunk.ModuleAliases)
+	out = appendStringMap(out, chunk.BodyAliases)
 	out = appendStringMap(out, chunk.FromImports)
 	out = appendStringMap(out, chunk.TypeAliasDeps)
 	if chunk.ClassAliasesResolved {
@@ -1596,6 +1616,7 @@ func Decode(data []byte) (Chunk, error) {
 		}
 		iface.DefLine = int64(reader.u64())
 		iface.DefColumn = int64(reader.u64())
+		iface.DeclMarker = int64(reader.u64())
 		chunk.Interfaces = append(chunk.Interfaces, iface)
 	}
 	exportCount := int(reader.u16())
@@ -1625,6 +1646,7 @@ func Decode(data []byte) (Chunk, error) {
 		chunk.Embeds = append(chunk.Embeds, rec)
 	}
 	chunk.ModuleAliases = reader.stringMap()
+	chunk.BodyAliases = reader.stringMap()
 	chunk.FromImports = reader.stringMap()
 	chunk.TypeAliasDeps = reader.stringMap()
 	resolved := reader.read(1)
@@ -2098,7 +2120,7 @@ func (r *byteReader) constant() runtime.Value {
 		return runtime.String{Value: string(r.read(int(r.u32())))}
 	case 4:
 		text := string(r.read(int(r.u32())))
-		value, err := runtime.NewDecimalLiteral(text)
+		value, err := runtime.DecimalFromRatString(text)
 		if err != nil && r.err == nil {
 			r.err = err
 		}
@@ -2339,7 +2361,7 @@ func (r *byteReader) metadataValue() runtime.Value {
 		return runtime.String{Value: string(r.read(int(r.u32())))}
 	case 4:
 		text := string(r.read(int(r.u32())))
-		value, err := runtime.NewDecimalLiteral(text)
+		value, err := runtime.DecimalFromRatString(text)
 		if err != nil && r.err == nil {
 			r.err = err
 		}

@@ -8,7 +8,6 @@ import vectorstore as vs;
 import db;
 
 class VectorStoreTest extends test.Test {
-
     @test
     func addCountGetDelete(): void {
         let store = vs.MemoryVectorStore();
@@ -67,15 +66,27 @@ class VectorStoreTest extends test.Test {
         /* scalar eq */
         this.assertEquals(2, store.searchFilter([0.1, 0.2, 0.9], 5, {"lang": "en"}).length());
         /* range */
-        this.assertEquals(2, store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"gte": 2021}}).length());
-        this.assertEquals(1, store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"lt": 2021}}).length());
+        this.assertEquals(
+            2,
+            store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"gte": 2021}}).length()
+        );
+        this.assertEquals(
+            1,
+            store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"lt": 2021}}).length()
+        );
         /* combined AND */
         let r = store.searchFilter([0.1, 0.2, 0.9], 5, {"lang": "en", "year": {"gt": 2020}});
         this.assertEquals(1, r.length());
         this.assertEquals("c", r[0].record.id);
         /* in + ne */
-        this.assertEquals("b", store.searchFilter([0.1, 0.2, 0.9], 5, {"lang": {"in": ["fr"]}})[0].record.id);
-        this.assertEquals(2, store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"ne": 2020}}).length());
+        this.assertEquals(
+            "b",
+            store.searchFilter([0.1, 0.2, 0.9], 5, {"lang": {"in": ["fr"]}})[0].record.id
+        );
+        this.assertEquals(
+            2,
+            store.searchFilter([0.1, 0.2, 0.9], 5, {"year": {"ne": 2020}}).length()
+        );
     }
 
     @test
@@ -84,9 +95,11 @@ class VectorStoreTest extends test.Test {
         store.add("a", [0.1, 0.2, 0.9], {"lang": "en"});
         store.add("b", [0.12, 0.22, 0.88], {"lang": "fr"});
         store.add("c", [0.11, 0.21, 0.89], {"lang": "en"});
-        let hits = store.searchWhere([0.1, 0.2, 0.9], 5, func(any r): bool {
-            return (r as vs.VectorRecord).metadata["lang"] == "en";
-        });
+        let hits = store.searchWhere(
+            [0.1, 0.2, 0.9],
+            5,
+            func(any r): bool { return (r as vs.VectorRecord).metadata["lang"] == "en"; }
+        );
         this.assertEquals(2, hits.length());
         for (h in hits) {
             this.assertEquals("en", h.record.metadata["lang"]);
@@ -108,7 +121,7 @@ class VectorStoreTest extends test.Test {
         /* decimal literals and float literals both accepted */
         store.addAll([
             vs.VectorRecord("d", [0.1, 0.2], {}),
-            vs.VectorRecord("f", [0.1f, 0.2f], {})
+            vs.VectorRecord("f", [0.1f, 0.2f], {}),
         ]);
         this.assertEquals(2, store.count());
         this.assertEquals(1, store.search([0.1, 0.2], 1).length());
@@ -169,7 +182,9 @@ class VectorStoreTest extends test.Test {
 
     @test
     func hnswRejectsUnknownMetric(): void {
-        this.assertThrows(func(): void { vs.HnswVectorStore("manhattan"); });
+        this.assertThrows(func(): void {
+            vs.HnswVectorStore("manhattan");
+        });
     }
 
     @test

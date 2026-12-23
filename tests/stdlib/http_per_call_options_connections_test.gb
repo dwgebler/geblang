@@ -1,0 +1,49 @@
+/**
+ * @title Per-call client options leave no idle connections
+ * @summary A simple HTTP call with per-call tls options closes its
+ * connection after the response instead of leaving it idle.
+ *
+ * Tagged "integration" (binds local ports). Counts /proc/self/fd, so it is
+ * skipped where that directory does not exist.
+ */
+import test;
+import http;
+import io;
+import sys;
+
+class HttpPerCallOptionsConnectionsTest extends test.Test {
+    func openFiles(): int {
+        return io.listDir("/proc/self/fd").length();
+    }
+
+    func settlesAtOrBelow(int limit): bool {
+        for (_ in 0..<100) {
+            if (this.openFiles() <= limit) {
+                return true;
+            }
+            sys.sleep(50);
+        }
+        return false;
+    }
+
+    @tag("integration")
+    @test
+    func tlsOptionsDoNotKeepConnectionsOpen(): void {
+        if (!io.exists("/proc/self/fd")) {
+            this.skip("needs /proc/self/fd");
+        }
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+            "tls": {"selfSigned": true},
+        });
+        defer http.shutdown(server, 2000);
+        string url = "https://" + http.serverAddr(server) + "/";
+        let options = {"tls": {"caCerts": http.serverCert(server)}};
+        int before = this.openFiles();
+
+        for (_ in 0..<40) {
+            http.get(url, {}, options).text();
+        }
+
+        this.assertTrue(this.settlesAtOrBelow(before + 4));
+    }
+}

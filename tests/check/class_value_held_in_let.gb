@@ -1,0 +1,9 @@
+# A let holding a class passed to a constructor expecting an instance.
+class Base {}
+
+class Holder {
+    func Holder(Base b) {}
+}
+
+let cls = Base;
+Holder(cls);

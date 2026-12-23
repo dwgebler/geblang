@@ -27,39 +27,40 @@ class CliInteractiveTest extends test.Test {
 
     @test
     func chooseByNumber(): void {
-        let picked = io.withStdin("2\n",
-            func(): any { return cli.choose("C:", ["alpha", "beta", "gamma"]); });
+        let picked = io.withStdin(
+            "2\n",
+            func(): any { return cli.choose("C:", ["alpha", "beta", "gamma"]); }
+        );
         this.assertEquals("beta", picked);
     }
 
     @test
     func chooseUsesLiteralDefaultIndexOnBlank(): void {
         /* Regression: a literal default index (SmallInt) was rejected. */
-        let picked = io.withStdin("\n",
-            func(): any { return cli.choose("C:", ["alpha", "beta", "gamma"], 1); });
+        let picked = io.withStdin(
+            "\n",
+            func(): any { return cli.choose("C:", ["alpha", "beta", "gamma"], 1); }
+        );
         this.assertEquals("beta", picked);
     }
 
     @test
     func multiChooseToggleViaKeys(): void {
         /* j = down (to beta), space toggles, enter confirms -> ["beta"] */
-        let picked = io.withStdin("j \r",
-            func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"]); }) as list<string>;
+        let picked = io.withStdin("j \r", func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"]); }) as list<string>;
         this.assertEquals(1, picked.length());
         this.assertEquals("beta", picked[0]);
     }
 
     @test
     func multiChooseToggleAll(): void {
-        let picked = io.withStdin("a\r",
-            func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"]); }) as list<string>;
+        let picked = io.withStdin("a\r", func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"]); }) as list<string>;
         this.assertEquals(3, picked.length());
     }
 
     @test
     func multiChoosePreselectedConfirmsOnEnter(): void {
-        let picked = io.withStdin("\r",
-            func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"], [0, 2]); }) as list<string>;
+        let picked = io.withStdin("\r", func(): any { return cli.multiChoose("L:", ["alpha", "beta", "gamma"], [0, 2]); }) as list<string>;
         this.assertEquals(2, picked.length());
         this.assertEquals("alpha", picked[0]);
         this.assertEquals("gamma", picked[1]);

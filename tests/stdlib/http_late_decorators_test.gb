@@ -1,0 +1,626 @@
+/**
+ * @title Decorators declared while a server is answering
+ * @summary Decorated classes and functions declared after a server starts
+ *          are decorated while requests already run; shared and isolated
+ *          handlers keep calling decorated code correctly.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import async;
+import http;
+
+func logged(callable next): callable {
+    return func(any ...args): any { return next(...args); };
+}
+
+class Named {
+    string name;
+
+    func Named(string name) { this.name = name; }
+
+    @logged
+    func describe(string path): string {
+        return this.name + path;
+    }
+}
+
+@logged
+func greet(string path): string {
+    return "greet" + path;
+}
+
+let named = Named("named");
+let shared = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+    return {"status": 200, "body": named.describe(req["path"] as string), "headers": {}};
+}, {"shareHandler": true});
+let isolated = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+    return {"status": 200, "body": greet(req["path"] as string) + named.describe(""), "headers": {}};
+});
+
+async func fetchAll(int n): list<string> {
+    list<string> seen = [];
+    for (let int i = 0; i < n; i = i + 1) {
+        for (s in [shared, isolated]) {
+            let body = http.get("http://" + http.serverAddr(s) + "/p").text();
+            if (!seen.contains(body)) {
+                seen.push(body);
+            }
+        }
+    }
+    return seen;
+}
+
+let task = fetchAll(20);
+
+class Late0 {
+    int v = 0;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late0(): int {
+    return 0;
+}
+
+class Late1 {
+    int v = 1;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late1(): int {
+    return 1;
+}
+
+class Late2 {
+    int v = 2;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late2(): int {
+    return 2;
+}
+
+class Late3 {
+    int v = 3;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late3(): int {
+    return 3;
+}
+
+class Late4 {
+    int v = 4;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late4(): int {
+    return 4;
+}
+
+class Late5 {
+    int v = 5;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late5(): int {
+    return 5;
+}
+
+class Late6 {
+    int v = 6;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late6(): int {
+    return 6;
+}
+
+class Late7 {
+    int v = 7;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late7(): int {
+    return 7;
+}
+
+class Late8 {
+    int v = 8;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late8(): int {
+    return 8;
+}
+
+class Late9 {
+    int v = 9;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late9(): int {
+    return 9;
+}
+
+class Late10 {
+    int v = 10;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late10(): int {
+    return 10;
+}
+
+class Late11 {
+    int v = 11;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late11(): int {
+    return 11;
+}
+
+class Late12 {
+    int v = 12;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late12(): int {
+    return 12;
+}
+
+class Late13 {
+    int v = 13;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late13(): int {
+    return 13;
+}
+
+class Late14 {
+    int v = 14;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late14(): int {
+    return 14;
+}
+
+class Late15 {
+    int v = 15;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late15(): int {
+    return 15;
+}
+
+class Late16 {
+    int v = 16;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late16(): int {
+    return 16;
+}
+
+class Late17 {
+    int v = 17;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late17(): int {
+    return 17;
+}
+
+class Late18 {
+    int v = 18;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late18(): int {
+    return 18;
+}
+
+class Late19 {
+    int v = 19;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late19(): int {
+    return 19;
+}
+
+class Late20 {
+    int v = 20;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late20(): int {
+    return 20;
+}
+
+class Late21 {
+    int v = 21;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late21(): int {
+    return 21;
+}
+
+class Late22 {
+    int v = 22;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late22(): int {
+    return 22;
+}
+
+class Late23 {
+    int v = 23;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late23(): int {
+    return 23;
+}
+
+class Late24 {
+    int v = 24;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late24(): int {
+    return 24;
+}
+
+class Late25 {
+    int v = 25;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late25(): int {
+    return 25;
+}
+
+class Late26 {
+    int v = 26;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late26(): int {
+    return 26;
+}
+
+class Late27 {
+    int v = 27;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late27(): int {
+    return 27;
+}
+
+class Late28 {
+    int v = 28;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late28(): int {
+    return 28;
+}
+
+class Late29 {
+    int v = 29;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late29(): int {
+    return 29;
+}
+
+class Late30 {
+    int v = 30;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late30(): int {
+    return 30;
+}
+
+class Late31 {
+    int v = 31;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late31(): int {
+    return 31;
+}
+
+class Late32 {
+    int v = 32;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late32(): int {
+    return 32;
+}
+
+class Late33 {
+    int v = 33;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late33(): int {
+    return 33;
+}
+
+class Late34 {
+    int v = 34;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late34(): int {
+    return 34;
+}
+
+class Late35 {
+    int v = 35;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late35(): int {
+    return 35;
+}
+
+class Late36 {
+    int v = 36;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late36(): int {
+    return 36;
+}
+
+class Late37 {
+    int v = 37;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late37(): int {
+    return 37;
+}
+
+class Late38 {
+    int v = 38;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late38(): int {
+    return 38;
+}
+
+class Late39 {
+    int v = 39;
+
+    @logged
+    func get(): int {
+        return this.v;
+    }
+}
+
+@logged
+func late39(): int {
+    return 39;
+}
+
+class HttpLateDecoratorsTest extends test.Test {
+    @test
+    @tag("integration")
+    func requestsRunWhileLaterDeclarationsAreDecorated(): void {
+        let seen = await task;
+        http.close(shared);
+        http.close(isolated);
+        this.assertEquals(["named/p", "greet/pnamed"], seen);
+        this.assertEquals(78, Late39().get() + late39());
+    }
+}

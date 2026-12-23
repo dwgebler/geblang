@@ -72,11 +72,13 @@ func (e *Evaluator) dataframeFromQuery(call *ast.CallExpression, args []runtime.
 	if err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", args[1], args[2:])
 	rows, err := db.Query(query, sqlArgs...)
 	if err != nil {
+		ev.Finish(err)
 		return nil, err
 	}
-	records, err := sqlRowsToRuntime(rows)
+	records, err := dbCaptureRowsToRuntime(ev, rows)
 	if err != nil {
 		return nil, err
 	}

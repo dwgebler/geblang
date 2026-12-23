@@ -13,7 +13,12 @@ class SecureRandomDecimalReplayTest extends test.Test {
         let seed = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
         let draws = [];
         for (n in [0, 1, 2, 3, 4, 5]) {
-            draws.push(secureRandom.replay(seed, "Alice", n, "weightedChoice", [["x", "y", "z"], [1.0, 2.5, 3.25]]));
+            draws.push(
+                secureRandom.replay(seed, "Alice", n, "weightedChoice", [
+                    ["x", "y", "z"],
+                    [1.0, 2.5, 3.25],
+                ])
+            );
         }
         this.assertEquals(["z", "z", "y", "z", "y", "z"], draws);
     }

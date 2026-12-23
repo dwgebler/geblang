@@ -76,7 +76,7 @@ func registerMailparse(r *Registry) {
 			}
 			headers[strings.ToLower(name)] = &runtime.List{Elements: items}
 		}
-		subject, err := decodeMailWords(message.Header.Get("Subject"))
+		subject, err := DecodeEncodedWords(message.Header.Get("Subject"))
 		if err != nil {
 			return nil, fmt.Errorf("mailparse: subject: %w", err)
 		}
@@ -120,7 +120,8 @@ func mailHeaderEnd(raw []byte) int {
 	return -1
 }
 
-func decodeMailWords(value string) (string, error) {
+// DecodeEncodedWords decodes RFC 2047 encoded words, failing on a charset it cannot read.
+func DecodeEncodedWords(value string) (string, error) {
 	return (&mime.WordDecoder{CharsetReader: charset.NewReaderLabel}).DecodeHeader(value)
 }
 
@@ -197,8 +198,13 @@ func parseMailEntity(headers textproto.MIMEHeader, body io.Reader, state *mailSt
 	if filename == "" {
 		filename = params["name"]
 	}
+	filename, err = DecodeEncodedWords(filename)
+	if err != nil {
+		return fmt.Errorf("mailparse: %s filename: %w", label, err)
+	}
 	contentID := strings.Trim(headers.Get("Content-Id"), "<>")
 	isAttachment := disposition == "attachment" || filename != "" || contentID != ""
+	filename = BaseFileName(filename)
 	limit := state.limits.message
 	if isAttachment && state.limits.attachment < limit {
 		limit = state.limits.attachment

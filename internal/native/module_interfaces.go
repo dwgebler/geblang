@@ -10,8 +10,8 @@ type interfaceMethod struct {
 	parameters []string
 }
 
-func nativeInterface(name string, methods ...interfaceMethod) *runtime.Interface {
-	iface := &runtime.Interface{Name: name}
+func nativeInterface(module, name string, methods ...interfaceMethod) *runtime.Interface {
+	iface := &runtime.Interface{Module: module, Name: name}
 	for _, method := range methods {
 		sig := &ast.FunctionSignature{Name: &ast.Identifier{Value: method.name}}
 		for _, param := range method.parameters {
@@ -23,7 +23,7 @@ func nativeInterface(name string, methods ...interfaceMethod) *runtime.Interface
 }
 
 var (
-	jsonStreamInterface = nativeInterface("JsonStreamInterface",
+	jsonStreamInterface = nativeInterface("json", "JsonStreamInterface",
 		interfaceMethod{"onStartObject", nil},
 		interfaceMethod{"onEndObject", nil},
 		interfaceMethod{"onStartArray", nil},
@@ -32,14 +32,14 @@ var (
 		interfaceMethod{"onValue", []string{"value"}},
 		interfaceMethod{"onError", []string{"error"}},
 	)
-	xmlStreamInterface = nativeInterface("XmlStreamInterface",
+	xmlStreamInterface = nativeInterface("xml", "XmlStreamInterface",
 		interfaceMethod{"onStartElement", []string{"name", "attributes"}},
 		interfaceMethod{"onEndElement", []string{"name"}},
 		interfaceMethod{"onText", []string{"text"}},
 		interfaceMethod{"onComment", []string{"text"}},
 		interfaceMethod{"onError", []string{"error"}},
 	)
-	yamlStreamInterface = nativeInterface("YamlStreamInterface",
+	yamlStreamInterface = nativeInterface("yaml", "YamlStreamInterface",
 		interfaceMethod{"onStartMap", nil},
 		interfaceMethod{"onEndMap", nil},
 		interfaceMethod{"onStartList", nil},
@@ -48,12 +48,12 @@ var (
 		interfaceMethod{"onValue", []string{"value"}},
 		interfaceMethod{"onError", []string{"error"}},
 	)
-	csvStreamInterface = nativeInterface("CsvStreamInterface",
+	csvStreamInterface = nativeInterface("csv", "CsvStreamInterface",
 		interfaceMethod{"onHeader", []string{"columns"}},
 		interfaceMethod{"onRow", []string{"row"}},
 		interfaceMethod{"onError", []string{"error"}},
 	)
-	logInterface = nativeInterface("LogInterface",
+	logInterface = nativeInterface("log", "LogInterface",
 		interfaceMethod{"handle", []string{"level", "message", "fields"}},
 	)
 )

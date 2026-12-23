@@ -352,7 +352,7 @@ paths. Options are `maxEntries` (default 10000), `maxEntryBytes` (64 MiB),
 `maxTotalBytes` (512 MiB), `overwrite` (default false), and `filter` (a
 callable receiving `{"name", "size", "isDir"}` metadata). Limits are positive.
 The extractor rejects absolute and traversal names, symlink and hardlink
-entries, and paths through existing symlinks. It checks actual decompressed
+entries, and paths through existing symbolic links or Windows junctions. It checks actual decompressed
 bytes. New files use owner-only permissions and newly created directories use
 owner-only traversal permissions; archive modes and timestamps are ignored. If an entry
 fails, its partial file is removed. Earlier completed entries remain.

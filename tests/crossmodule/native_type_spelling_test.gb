@@ -1,0 +1,73 @@
+/**
+ * @title Spellings of a native type
+ * @summary http.Response, an aliased h.Response, an imported or renamed
+ *          Response and the bare name are one type, also between modules and
+ *          for the types a web handler declares.
+ */
+import test;
+import http;
+import http as h;
+from http import Request as Rq;
+from http import Response as Rs;
+import native_type_spelling_donor as donor;
+
+class Child extends donor.Base implements donor.Maker {
+    func make(h.Response r): list<h.Response> {
+        return parent.make(r);
+    }
+}
+
+func renamed(Rq request): Rs {
+    return http.Response("renamed ${request.path}", 200);
+}
+
+func nullable(?h.Request request): Rs {
+    return http.Response("nullable ${request.path}", 200);
+}
+
+func plain(dict<string, any> request): Rs {
+    return http.Response("dict ${request["path"]}", 200);
+}
+
+class Handlers {
+    func method(Rq request): Rs {
+        return http.Response("method ${request.path}", 200);
+    }
+}
+
+class NativeTypeSpellingTest extends test.Test {
+    func answer(any handler): string {
+        let server = http.listen("127.0.0.1:0", handler);
+        let reply = http.get("http://" + http.serverAddr(server) + "/p").text();
+        http.close(server);
+        return reply;
+    }
+
+    @test
+    func matchesAcrossModules(): void {
+        Rs reply = http.Response("x", 200);
+
+        list<http.Response> made = Child().make(reply);
+        dict<string, h.Response> wrapped = donor.wrap(reply);
+
+        this.assertEquals(1, made.length());
+        this.assertEquals(1, wrapped.length());
+        this.assertTrue((made as any) instanceof list<Rs>);
+    }
+
+    @test
+    @tag("integration")
+    func handlersReceiveARequestForEverySpelling(): void {
+        this.assertEquals("renamed /p", this.answer(renamed));
+        this.assertEquals("nullable /p", this.answer(nullable));
+        this.assertEquals("method /p", this.answer(Handlers().method));
+        this.assertEquals("donor /p", this.answer(donor.handle));
+        this.assertEquals("dict /p", this.answer(plain));
+        this.assertEquals(
+            "literal /p",
+            this.answer(
+                func(Rq request): Rs { return http.Response("literal ${request.path}", 200); }
+            )
+        );
+    }
+}

@@ -1,0 +1,108 @@
+/**
+ * @title X-Forwarded-Proto and X-Forwarded-Host behind a trusted proxy
+ * @summary The scheme and host come from the rightmost entry, the one the
+ * nearest proxy added, across header lines and comma lists. A scheme other
+ * than http or https, or a host that is not a hostname, IPv4 address or
+ * bracketed IPv6 address with an optional port, keeps the connection's value.
+ * Hostname labels may contain underscores.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sockets;
+
+class HttpForwardedProtoHostTest extends test.Test {
+    func probe(any server, string headers): string {
+        let port = http.serverAddr(server).split(":")[1] as int;
+        let conn = sockets.dial("127.0.0.1", port);
+        conn.write("GET / HTTP/1.1\r\nHost: origin\r\nConnection: close\r\n" + headers + "\r\n");
+        string reply = conn.readAll();
+        conn.close();
+        return reply.split("\r\n\r\n")[1] as string;
+    }
+
+    func serve(dict<string, any> opts): any {
+        return http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return {"status": 200, "body": "${r["scheme"]} ${r["host"]}"};
+        }, opts);
+    }
+
+    @tag("integration")
+    @test
+    func rightmostEntryWinsAcrossLinesAndLists(): void {
+        let server = this.serve({"trustedProxies": ["127.0.0.1"]});
+        try {
+            this.assertEquals(
+                "https origin",
+                this.probe(server, "X-Forwarded-Proto: http\r\nX-Forwarded-Proto: https\r\n")
+            );
+            this.assertEquals(
+                "http origin",
+                this.probe(server, "X-Forwarded-Proto: https, http\r\n")
+            );
+            this.assertEquals("https origin", this.probe(server, "X-Forwarded-Proto: HTTPS\r\n"));
+            this.assertEquals(
+                "http api.example.com:8443",
+                this.probe(
+                    server,
+                    "X-Forwarded-Host: evil.example\r\nX-Forwarded-Host: api.example.com:8443\r\n"
+                )
+            );
+            this.assertEquals(
+                "http [2001:db8::1]:443",
+                this.probe(server, "X-Forwarded-Host: evil.example, [2001:db8::1]:443\r\n")
+            );
+            this.assertEquals(
+                "http 203.0.113.5",
+                this.probe(server, "X-Forwarded-Host: 203.0.113.5\r\n")
+            );
+            this.assertEquals(
+                "http _svc.api_v2.example.com:8443",
+                this.probe(server, "X-Forwarded-Host: _svc.api_v2.example.com:8443\r\n")
+            );
+            this.assertEquals("http my_host_", this.probe(server, "X-Forwarded-Host: my_host_\r\n"));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func invalidValuesKeepTheConnectionValues(): void {
+        let server = this.serve({"trustedProxies": ["127.0.0.1"]});
+        try {
+            for (proto in ["javascript", "https, ", "ftp"]) {
+                this.assertEquals(
+                    "http origin",
+                    this.probe(server, "X-Forwarded-Proto: ${proto}\r\n")
+                );
+            }
+            for (host in ["user@evil.example", "evil.example/path", "a b", "api.example.com:0", "api.example.com:70000", "-bad.example", "[1.2.3.4]", "api.example.com:", "a_b-.example", "a_b@evil.example", "a_b.example/x", "a_b..example"]) {
+                this.assertEquals(
+                    "http origin",
+                    this.probe(server, "X-Forwarded-Host: ${host}\r\n")
+                );
+            }
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func untrustedPeerIgnoresBothHeaders(): void {
+        let server = this.serve({});
+        try {
+            this.assertEquals(
+                "http origin",
+                this.probe(
+                    server,
+                    "X-Forwarded-Proto: https\r\nX-Forwarded-Host: api.example.com\r\n"
+                )
+            );
+        } finally {
+            http.close(server);
+        }
+    }
+}

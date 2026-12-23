@@ -1,0 +1,74 @@
+/**
+ * @title Named-argument method calls on function values
+ * @summary Calling an unknown method with named arguments on any function
+ * value raises the same unknown-method error as a positional call, on both
+ * runtimes.
+ */
+import test;
+import math;
+import function_value_named_method_donor as donor;
+
+func plain(int a): int {
+    return a;
+}
+
+func over(int a): int {
+    return a;
+}
+
+func over(string a): string {
+    return a;
+}
+
+class Local {
+    func m(int a): int {
+        return a;
+    }
+}
+
+class FunctionValueNamedMethodTest extends test.Test {
+    func failure(func call): string {
+        try {
+            call();
+        } catch (RuntimeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    func assertUnknown(any value): void {
+        this.assertEquals("unknown method func.nosuch", this.failure(func(): void {
+            value.nosuch(2);
+        }));
+        this.assertEquals("unknown method func.nosuch", this.failure(func(): void {
+            value.nosuch(a: 2);
+        }));
+    }
+
+    @test
+    func localFunctionValues(): void {
+        this.assertUnknown(plain);
+        this.assertUnknown(over);
+        this.assertUnknown(Local().m);
+        this.assertUnknown(func(int a): int { return a; });
+        this.assertUnknown(math.abs);
+    }
+
+    @test
+    func importedFunctionValues(): void {
+        this.assertUnknown(donor.g);
+        this.assertUnknown(donor.K().m);
+        this.assertUnknown(donor.mk());
+    }
+
+    @test
+    func namedArgumentsAreEvaluatedFirst(): void {
+        list<string> seen = [];
+        any value = plain;
+        string message = this.failure(func(): void {
+            value.nosuch(a: seen.push("arg").length());
+        });
+        this.assertEquals("unknown method func.nosuch", message);
+        this.assertEquals(["arg"], seen);
+    }
+}

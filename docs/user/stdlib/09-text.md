@@ -302,7 +302,7 @@ Geblang has no separate `chr` / `ord`: `string.fromCodePoint(n)` is
 (character to codepoint). `s.codePoints()` and `string.fromCodePoints`
 convert a whole string to and from a `list<int>` of codepoints.
 
-For *timing-attack-safe* string equality (HMAC verification, token comparison, etc.) use `secrets.constantTimeEqual(a, b)` from the security module - see [Security](12-security.md). `string.equalsFold` and `string.compare` are **not** constant-time.
+For *timing-attack-safe* string equality (HMAC verification, token comparison, etc.) use `secrets.constantTimeEqual(a, b)` from the `secrets` module - see [Security modules: crypt, secrets and secureRandom](12-security.md#constant-time-comparison). `string.equalsFold` and `string.compare` are **not** constant-time.
 
 ---
 
@@ -773,6 +773,23 @@ data and is escaped when interpolated. Put application-owned markup in the
 template itself; pass variable content as data instead of concatenating it
 into the source.
 
+A value written into a URL attribute such as `href` or `src` keeps only the
+`http`, `https` and `mailto` schemes and relative URLs. Any other scheme, such
+as `javascript:` or `data:`, is replaced with `#ZgotmplZ`, so a link built
+from user input cannot run script:
+
+<!-- doctest:run -->
+```gb
+import io;
+import template;
+
+io.println(template.renderString("<a href=\"{{.u}}\">x</a>", {"u": "javascript:alert(1)"}));
+```
+
+```text
+<a href="#ZgotmplZ">x</a>
+```
+
 <!-- doctest:run -->
 ```gb
 import encoding;
@@ -800,6 +817,12 @@ A directory-backed engine keeps templates on disk:
 let engine = template.Engine("templates");
 io.println(engine.render("welcome.html", {"name": "Ada"}));
 ```
+
+`render` and `load` take a name relative to the engine's directory. An empty
+or absolute name, or one that leaves the directory after `..` segments are
+resolved (`../secret.txt`, `a/../../secret.txt`), raises an error instead of
+reading the file. Symbolic links inside the directory are followed, so keep
+the directory under application control.
 
 ## Character and byte lengths
 

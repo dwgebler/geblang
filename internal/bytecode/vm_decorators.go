@@ -103,6 +103,7 @@ func (vm *VM) decorateChunkFunction(index int64, function FunctionInfo) error {
 	vm.decoratorMu.Lock()
 	vm.decoratorSnapshot = nil
 	defer vm.decoratorMu.Unlock()
+	vm.unshareCallMaps()
 	if raw, ok := current.(runtime.BytecodeFunction); ok && raw.Raw && raw.Index == index {
 		delete(vm.decoratedFuncs, index)
 		return nil
@@ -224,6 +225,7 @@ func (vm *VM) applyFunctionDecorators(function FunctionInfo, current runtime.Val
 			if raw, ok := current.(runtime.BytecodeFunction); ok {
 				vm.decoratorMu.Lock()
 				vm.decoratorSnapshot = nil
+				vm.unshareCallMaps()
 				vm.methodReceiverFuncs[raw.Index] = true
 				vm.decoratorMu.Unlock()
 			}

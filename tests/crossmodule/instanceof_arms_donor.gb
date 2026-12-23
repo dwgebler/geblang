@@ -1,0 +1,3 @@
+module instanceof_arms_donor;
+
+export class Token {}

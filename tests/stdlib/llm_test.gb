@@ -23,8 +23,14 @@ func startMockServer(callable handler): dict<string, any> {
         io.writeText(path.join(dir, "method"), req["method"] as string);
         io.writeText(path.join(dir, "path"), req["path"] as string);
         io.writeText(path.join(dir, "auth"), (headers["Authorization"] ?? "") as string);
-        io.writeText(path.join(dir, "xkey"), (headers["X-Api-Key"] ?? headers["x-api-key"] ?? "") as string);
-        io.writeText(path.join(dir, "anthropicVer"), (headers["Anthropic-Version"] ?? headers["anthropic-version"] ?? "") as string);
+        io.writeText(
+            path.join(dir, "xkey"),
+            (headers["X-Api-Key"] ?? headers["x-api-key"] ?? "") as string
+        );
+        io.writeText(
+            path.join(dir, "anthropicVer"),
+            (headers["Anthropic-Version"] ?? headers["anthropic-version"] ?? "") as string
+        );
         io.writeText(path.join(dir, "body"), req["body"] as string);
         return handler(req);
     });
@@ -37,17 +43,22 @@ class OpenaiClientTest extends test.Test {
     @test
     func chatPostsBearerAuthedJsonAndExtractsContent(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {"Content-Type": "application/json"}, "body":
-                "{\"id\":\"x\",\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Hi there\"}}]," +
-                "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}"};
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "application/json"},
+                "body": "{\"id\":\"x\",\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"Hi there\"}}]," + "\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":3,\"total_tokens\":10}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
-        let resp = c.chat([{"role": "user", "content": "Hello"}], {"model": "gpt-5", "maxTokens": 100});
+        let resp = c.chat([{"role": "user", "content": "Hello"}], {
+            "model": "gpt-5",
+            "maxTokens": 100,
+        });
         http.shutdown(mock["server"]);
 
         this.assertEquals("Hi there", resp["content"] as string);
@@ -69,15 +80,17 @@ class OpenaiClientTest extends test.Test {
     @test
     func embedReturnsVector(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2,0.3]}]," +
-                "\"usage\":{\"prompt_tokens\":4,\"total_tokens\":4}}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2,0.3]}]," + "\"usage\":{\"prompt_tokens\":4,\"total_tokens\":4}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         let resp = c.embed("hello world", {"model": "text-embedding-3-small"});
         http.shutdown(mock["server"]);
@@ -91,15 +104,17 @@ class OpenaiClientTest extends test.Test {
     @test
     func analyzeImageWrapsImageAsDataUri(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"A cat.\"}}]," +
-                "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":4,\"total_tokens\":54}}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"A cat.\"}}]," + "\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":4,\"total_tokens\":54}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         let img = "fake-png-bytes" as bytes;
         let resp = c.analyzeImage(img, "What is in this picture?", {"model": "gpt-4o"});
@@ -119,12 +134,18 @@ class OpenaiClientTest extends test.Test {
     @test
     func analyzeImageHandlesBinaryImageBytes(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"gpt-4o\",\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"ok\"}}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk-test",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let img = bytes.fromHex("89504e470d0a1a0aff10");
         let resp = c.analyzeImage(img, "what is this?", {"model": "gpt-4o"});
         http.shutdown(mock["server"]);
@@ -140,14 +161,17 @@ class OpenaiClientTest extends test.Test {
     func generateImageDecodesB64Json(): void {
         let payload = encoding.base64Encode("fake-png");
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"data\":[{\"b64_json\":\"" + payload + "\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"data\":[{\"b64_json\":\"" + payload + "\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         let resp = c.generateImage("a red square", {"model": "dall-e-3", "size": "1024x1024"});
         http.shutdown(mock["server"]);
@@ -167,7 +191,7 @@ class OpenaiClientTest extends test.Test {
         let c = llm.client({
             "provider": "openai",
             "apiKey":   "sk-bad",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         bool caught = false;
         string seen = "";
@@ -186,12 +210,18 @@ class OpenaiClientTest extends test.Test {
     @test
     func modelsListsAvailable(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"data\":[{\"id\":\"gpt-5\",\"owned_by\":\"openai\"},{\"id\":\"text-embedding-3-small\",\"owned_by\":\"openai\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"data\":[{\"id\":\"gpt-5\",\"owned_by\":\"openai\"},{\"id\":\"text-embedding-3-small\",\"owned_by\":\"openai\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk-test",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let models = c.models();
         http.shutdown(mock["server"]);
         this.assertEquals(2, models.length());
@@ -202,13 +232,18 @@ class OpenaiClientTest extends test.Test {
     @test
     func embedBatchPostsInputArray(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2]},{\"embedding\":[0.3,0.4]}]," +
-                "\"usage\":{\"prompt_tokens\":8,\"total_tokens\":8}}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"text-embedding-3-small\",\"data\":[{\"embedding\":[0.1,0.2]},{\"embedding\":[0.3,0.4]}]," + "\"usage\":{\"prompt_tokens\":8,\"total_tokens\":8}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk-test",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let resp = c.embedBatch(["a", "b"], {"model": "text-embedding-3-small"});
         http.shutdown(mock["server"]);
         let vectors = resp["vectors"] as list<any>;
@@ -221,15 +256,25 @@ class OpenaiClientTest extends test.Test {
     @test
     func toolCallRequestedAndToolsSent(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null," +
-                "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]}}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"gpt-5\",\"choices\":[{\"finish_reason\":\"tool_calls\",\"message\":{\"role\":\"assistant\",\"content\":null," + "\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}}]}}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
-        let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
-        let r = c.chat([{"role": "user", "content": "weather?"}], {"model": "gpt-5", "tools": tools});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
+        let tools = [
+            {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}},
+        ];
+        let r = c.chat([{"role": "user", "content": "weather?"}], {
+            "model": "gpt-5",
+            "tools": tools,
+        });
         http.shutdown(mock["server"]);
         this.assertEquals("tool_calls", r["stopReason"] as string);
         let tc = (r["toolCalls"] as list<any>)[0] as dict<string, any>;
@@ -238,23 +283,41 @@ class OpenaiClientTest extends test.Test {
         let body = json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
         let sentTool = (body["tools"] as list<any>)[0] as dict<string, any>;
         this.assertEquals("function", sentTool["type"] as string);
-        this.assertEquals("get_weather", (sentTool["function"] as dict<string, any>)["name"] as string);
+        this.assertEquals(
+            "get_weather",
+            (sentTool["function"] as dict<string, any>)["name"] as string
+        );
     }
 
     @test
     func toolResultMessageTranslated(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Sunny.\"}}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"choices\":[{\"finish_reason\":\"stop\",\"message\":{\"content\":\"Sunny.\"}}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
-        let r = c.chat([
-            {"role": "user", "content": "weather?"},
-            {"role": "assistant", "content": "", "toolCalls": [{"id": "c1", "name": "get_weather", "arguments": {"city": "Paris"}}]},
-            {"role": "tool", "toolCallId": "c1", "content": "sunny"}
-        ], {"model": "gpt-5"});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
+        let r = c.chat(
+            [
+                {"role": "user", "content": "weather?"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "toolCalls": [
+                        {"id": "c1", "name": "get_weather", "arguments": {"city": "Paris"}},
+                    ],
+                },
+                {"role": "tool", "toolCallId": "c1", "content": "sunny"},
+            ],
+            {"model": "gpt-5"}
+        );
         http.shutdown(mock["server"]);
         this.assertEquals("Sunny.", r["content"] as string);
         let msgs = (json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>)["messages"] as list<any>;
@@ -265,15 +328,21 @@ class OpenaiClientTest extends test.Test {
     @test
     func chatStreamCollectsDeltas(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {"Content-Type": "text/event-stream"}, "body":
-                "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n" +
-                "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n" +
-                "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n" +
-                "data: [DONE]\n\n"};
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "text/event-stream"},
+                "body": "data: {\"model\":\"gpt-5\",\"choices\":[{\"delta\":{\"content\":\"Hello\"}}]}\n\n"
+                    + "data: {\"choices\":[{\"delta\":{\"content\":\" world\"}}]}\n\n"
+                    + "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n"
+                    + "data: [DONE]\n\n",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "openai", "apiKey": "sk",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "openai",
+            "apiKey": "sk",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let pieces = [];
         let r = c.chatStream([{"role": "user", "content": "hi"}], {"model": "gpt-5"}, func(string delta): void {
             pieces = pieces.push(delta);
@@ -290,18 +359,24 @@ class AnthropicClientTest extends test.Test {
     @test
     func chatPostsXApiKeyAndExtractsTextBlocks(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"model\":\"claude-opus-4-8\",\"stop_reason\":\"end_turn\"," +
-                "\"content\":[{\"type\":\"text\",\"text\":\"Sure thing.\"}]," +
-                "\"usage\":{\"input_tokens\":12,\"output_tokens\":3}}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"model\":\"claude-opus-4-8\",\"stop_reason\":\"end_turn\","
+                    + "\"content\":[{\"type\":\"text\",\"text\":\"Sure thing.\"}],"
+                    + "\"usage\":{\"input_tokens\":12,\"output_tokens\":3}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
             "provider": "anthropic",
             "apiKey":   "sk-ant-test",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
-        let resp = c.chat([{"role": "user", "content": "Help me"}], {"model": "claude-opus-4-8", "system": "Be terse"});
+        let resp = c.chat([{"role": "user", "content": "Help me"}], {
+            "model": "claude-opus-4-8",
+            "system": "Be terse",
+        });
         http.shutdown(mock["server"]);
 
         this.assertEquals("Sure thing.", resp["content"] as string);
@@ -322,12 +397,18 @@ class AnthropicClientTest extends test.Test {
     @test
     func analyzeImageHandlesBinaryImageBytes(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "anthropic", "apiKey": "x",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "x",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let img = bytes.fromHex("89504e470d0a1a0aff10");
         let resp = c.analyzeImage(img, "what is this?", {"model": "claude-opus-4-8"});
         http.shutdown(mock["server"]);
@@ -365,12 +446,18 @@ class AnthropicClientTest extends test.Test {
     @test
     func modelsListsAvailable(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"data\":[{\"id\":\"claude-opus-4-8\",\"display_name\":\"Claude Opus\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"data\":[{\"id\":\"claude-opus-4-8\",\"display_name\":\"Claude Opus\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "anthropic", "apiKey": "x",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "x",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let models = c.models();
         http.shutdown(mock["server"]);
         this.assertEquals(1, models.length());
@@ -381,36 +468,64 @@ class AnthropicClientTest extends test.Test {
     @test
     func toolUseParsedAndToolsSent(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "anthropic", "apiKey": "x",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
-        let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
-        let r = c.chat([{"role": "user", "content": "weather?"}], {"model": "claude-opus-4-8", "tools": tools});
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "x",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
+        let tools = [
+            {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}},
+        ];
+        let r = c.chat([{"role": "user", "content": "weather?"}], {
+            "model": "claude-opus-4-8",
+            "tools": tools,
+        });
         http.shutdown(mock["server"]);
         let tc = (r["toolCalls"] as list<any>)[0] as dict<string, any>;
         this.assertEquals("get_weather", tc["name"] as string);
         this.assertEquals("Paris", (tc["arguments"] as dict<string, any>)["city"] as string);
         let body = json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
-        this.assertTrue(((body["tools"] as list<any>)[0] as dict<string, any>).contains("input_schema"));
+        this.assertTrue(
+            ((body["tools"] as list<any>)[0] as dict<string, any>).contains("input_schema")
+        );
     }
 
     @test
     func toolResultTranslatedToContentBlock(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Sunny.\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"Sunny.\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "anthropic", "apiKey": "x",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
-        let r = c.chat([
-            {"role": "user", "content": "weather?"},
-            {"role": "assistant", "content": "", "toolCalls": [{"id": "tu1", "name": "get_weather", "arguments": {"city": "Paris"}}]},
-            {"role": "tool", "toolCallId": "tu1", "content": "sunny"}
-        ], {"model": "claude-opus-4-8"});
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "x",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
+        let r = c.chat(
+            [
+                {"role": "user", "content": "weather?"},
+                {
+                    "role": "assistant",
+                    "content": "",
+                    "toolCalls": [
+                        {"id": "tu1", "name": "get_weather", "arguments": {"city": "Paris"}},
+                    ],
+                },
+                {"role": "tool", "toolCallId": "tu1", "content": "sunny"},
+            ],
+            {"model": "claude-opus-4-8"}
+        );
         http.shutdown(mock["server"]);
         this.assertEquals("Sunny.", r["content"] as string);
         let msgs = (json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>)["messages"] as list<any>;
@@ -422,15 +537,21 @@ class AnthropicClientTest extends test.Test {
     @test
     func chatStreamCollectsDeltas(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {"Content-Type": "text/event-stream"}, "body":
-                "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n" +
-                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n" +
-                "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n" +
-                "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n"};
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "text/event-stream"},
+                "body": "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n"
+                    + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hello\"}}\n\n"
+                    + "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\" world\"}}\n\n"
+                    + "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"}}\n\n",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "anthropic", "apiKey": "x",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "anthropic",
+            "apiKey": "x",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let pieces = [];
         let r = c.chatStream([{"role": "user", "content": "hi"}], {"model": "claude-opus-4-8"}, func(string delta): void {
             pieces = pieces.push(delta);
@@ -446,10 +567,13 @@ class BedrockClientTest extends test.Test {
     @test
     func chatPostsSigv4SignedAnthropicSchema(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"end_turn\"," +
-                "\"content\":[{\"type\":\"text\",\"text\":\"Hello!\"}]," +
-                "\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"end_turn\","
+                    + "\"content\":[{\"type\":\"text\",\"text\":\"Hello!\"}],"
+                    + "\"usage\":{\"input_tokens\":5,\"output_tokens\":2}}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
@@ -457,9 +581,12 @@ class BedrockClientTest extends test.Test {
             "region":    "us-east-1",
             "accessKey": "AKIATEST",
             "secretKey": "SECRETTEST",
-            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
-        let resp = c.chat([{"role": "user", "content": "Hi"}], {"model": "anthropic.claude-opus-4-8-v1:0", "maxTokens": 256});
+        let resp = c.chat([{"role": "user", "content": "Hi"}], {
+            "model": "anthropic.claude-opus-4-8-v1:0",
+            "maxTokens": 256,
+        });
         http.shutdown(mock["server"]);
 
         this.assertEquals("Hello!", resp["content"] as string);
@@ -482,14 +609,24 @@ class BedrockClientTest extends test.Test {
     @test
     func analyzeImageHandlesBinaryImageBytes(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"end_turn\",\"content\":[{\"type\":\"text\",\"text\":\"ok\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let img = bytes.fromHex("89504e470d0a1a0aff10");
-        let resp = c.analyzeImage(img, "what is this?", {"model": "anthropic.claude-3-5-sonnet-20241022-v2:0"});
+        let resp = c.analyzeImage(img, "what is this?", {
+            "model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+        });
         http.shutdown(mock["server"]);
         this.assertEquals("ok", resp["content"] as string);
         let bodyDict = json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
@@ -501,8 +638,11 @@ class BedrockClientTest extends test.Test {
     @test
     func embedDispatchesToTitanShape(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"embedding\":[0.5,0.6,0.7],\"inputTextTokenCount\":11}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"embedding\":[0.5,0.6,0.7],\"inputTextTokenCount\":11}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
@@ -510,7 +650,7 @@ class BedrockClientTest extends test.Test {
             "region":    "us-east-1",
             "accessKey": "k",
             "secretKey": "s",
-            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         let resp = c.embed("hello world", {"model": "amazon.titan-embed-text-v2:0"});
         http.shutdown(mock["server"]);
@@ -527,8 +667,11 @@ class BedrockClientTest extends test.Test {
     @test
     func embedDispatchesToCohereShape(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"embeddings\":{\"float\":[[0.1,0.2,0.3,0.4]]},\"id\":\"x\"}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"embeddings\":{\"float\":[[0.1,0.2,0.3,0.4]]},\"id\":\"x\"}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
@@ -536,7 +679,7 @@ class BedrockClientTest extends test.Test {
             "region":    "us-east-1",
             "accessKey": "k",
             "secretKey": "s",
-            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
         let resp = c.embed("hi", {"model": "cohere.embed-english-v3", "inputType": "search_query"});
         http.shutdown(mock["server"]);
@@ -553,8 +696,7 @@ class BedrockClientTest extends test.Test {
     func generateImageDispatchesToTitanShape(): void {
         let payload = encoding.base64Encode("titan-png");
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"images\":[\"" + payload + "\"]}"};
+            return {"status": 200, "headers": {}, "body": "{\"images\":[\"" + payload + "\"]}"};
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
@@ -562,9 +704,13 @@ class BedrockClientTest extends test.Test {
             "region":    "us-east-1",
             "accessKey": "k",
             "secretKey": "s",
-            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
-        let resp = c.generateImage("a square", {"model": "amazon.titan-image-generator-v2:0", "width": 512, "height": 512});
+        let resp = c.generateImage("a square", {
+            "model": "amazon.titan-image-generator-v2:0",
+            "width": 512,
+            "height": 512,
+        });
         http.shutdown(mock["server"]);
 
         let images = resp["images"] as list<any>;
@@ -582,8 +728,11 @@ class BedrockClientTest extends test.Test {
     func generateImageDispatchesToStabilityShape(): void {
         let payload = encoding.base64Encode("sdxl-png");
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"artifacts\":[{\"base64\":\"" + payload + "\",\"seed\":42}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"artifacts\":[{\"base64\":\"" + payload + "\",\"seed\":42}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
         let c = llm.client({
@@ -591,9 +740,12 @@ class BedrockClientTest extends test.Test {
             "region":    "us-east-1",
             "accessKey": "k",
             "secretKey": "s",
-            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string)
+            "endpoint":  "http://127.0.0.1:" + ((mock["port"] as int) as string),
         });
-        let resp = c.generateImage("a square", {"model": "stability.stable-diffusion-xl-v1", "steps": 20});
+        let resp = c.generateImage("a square", {
+            "model": "stability.stable-diffusion-xl-v1",
+            "steps": 20,
+        });
         http.shutdown(mock["server"]);
 
         let images = resp["images"] as list<any>;
@@ -611,7 +763,7 @@ class BedrockClientTest extends test.Test {
             "provider":  "bedrock",
             "region":    "us-east-1",
             "accessKey": "k",
-            "secretKey": "s"
+            "secretKey": "s",
         });
         bool caught = false;
         string seen = "";
@@ -631,7 +783,7 @@ class BedrockClientTest extends test.Test {
             "provider":  "bedrock",
             "region":    "us-east-1",
             "accessKey": "k",
-            "secretKey": "s"
+            "secretKey": "s",
         });
         bool caught = false;
         string seen = "";
@@ -648,13 +800,20 @@ class BedrockClientTest extends test.Test {
     @test
     func embedBatchLoopsPerText(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"embedding\":[0.1,0.2,0.3],\"inputTextTokenCount\":3}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"embedding\":[0.1,0.2,0.3],\"inputTextTokenCount\":3}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "bedrock", "region": "us-east-1",
-            "accessKey": "AK", "secretKey": "SK",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let resp = c.embedBatch(["a", "b"], {"model": "amazon.titan-embed-text-v2:0"});
         http.shutdown(mock["server"]);
         let vectors = resp["vectors"] as list<any>;
@@ -665,43 +824,77 @@ class BedrockClientTest extends test.Test {
     @test
     func modelsListsFoundationModels(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"modelSummaries\":[{\"modelId\":\"amazon.titan-embed-text-v2:0\",\"modelName\":\"Titan\",\"providerName\":\"Amazon\"}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"modelSummaries\":[{\"modelId\":\"amazon.titan-embed-text-v2:0\",\"modelName\":\"Titan\",\"providerName\":\"Amazon\"}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "bedrock", "region": "us-east-1",
-            "accessKey": "AK", "secretKey": "SK",
-            "controlEndpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "controlEndpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
         let models = c.models();
         http.shutdown(mock["server"]);
         this.assertEquals(1, models.length());
         this.assertEquals("amazon.titan-embed-text-v2:0", models[0]["id"] as string);
-        this.assertEquals("/foundation-models", io.readText(path.join(mock["dir"] as string, "path")));
+        this.assertEquals(
+            "/foundation-models",
+            io.readText(path.join(mock["dir"] as string, "path"))
+        );
     }
 
     @test
     func toolUseParsedAndToolsSent(): void {
         let mock = startMockServer(func(dict<string, any> _): dict<string, any> {
-            return {"status": 200, "headers": {}, "body":
-                "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "{\"stop_reason\":\"tool_use\",\"content\":[{\"type\":\"tool_use\",\"id\":\"tu1\",\"name\":\"get_weather\",\"input\":{\"city\":\"Paris\"}}]}",
+            };
         });
         defer io.remove(mock["dir"] as string);
-        let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
-            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string)});
-        let tools = [{"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}}];
-        let r = c.chat([{"role": "user", "content": "weather?"}], {"model": "anthropic.claude-3-5-sonnet-20241022-v2:0", "tools": tools});
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+            "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
+        });
+        let tools = [
+            {"name": "get_weather", "description": "Get weather", "parameters": {"type": "object"}},
+        ];
+        let r = c.chat([{"role": "user", "content": "weather?"}], {
+            "model": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+            "tools": tools,
+        });
         http.shutdown(mock["server"]);
         let tc = (r["toolCalls"] as list<any>)[0] as dict<string, any>;
         this.assertEquals("get_weather", tc["name"] as string);
         let body = json.parse(io.readText(path.join(mock["dir"] as string, "body"))) as dict<string, any>;
-        this.assertTrue(((body["tools"] as list<any>)[0] as dict<string, any>).contains("input_schema"));
+        this.assertTrue(
+            ((body["tools"] as list<any>)[0] as dict<string, any>).contains("input_schema")
+        );
     }
 
     @test
     func chatStreamThrowsNotSupported(): void {
-        let c = llm.client({"provider": "bedrock", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK"});
+        let c = llm.client({
+            "provider": "bedrock",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+        });
         this.assertThrows(func(): void {
-            c.chatStream([{"role": "user", "content": "hi"}], {"model": "anthropic.claude-3-5-sonnet-20241022-v2:0"}, func(string _): void {});
+            c.chatStream(
+                [{"role": "user", "content": "hi"}],
+                {"model": "anthropic.claude-3-5-sonnet-20241022-v2:0"},
+                func(string _): void {}
+            );
         });
     }
 }
@@ -732,7 +925,12 @@ class LlmTimeoutTest extends test.Test {
 
     @test
     func providersDefaultToTenMinutes(): void {
-        dict<string, any> base = {"apiKey": "k", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK"};
+        dict<string, any> base = {
+            "apiKey": "k",
+            "region": "us-east-1",
+            "accessKey": "AK",
+            "secretKey": "SK",
+        };
         for (provider in ["openai", "anthropic", "bedrock"]) {
             dict<string, any> opts = base.copy();
             opts["provider"] = provider;
@@ -748,9 +946,13 @@ class LlmTimeoutTest extends test.Test {
             let mock = this.slowEndpoint();
             defer io.remove(mock["dir"] as string);
             let c = llm.client({
-                "provider": provider, "apiKey": "k", "region": "us-east-1", "accessKey": "AK", "secretKey": "SK",
+                "provider": provider,
+                "apiKey": "k",
+                "region": "us-east-1",
+                "accessKey": "AK",
+                "secretKey": "SK",
                 "endpoint": "http://127.0.0.1:" + ((mock["port"] as int) as string),
-                "timeoutMs": 300
+                "timeoutMs": 300,
             });
             string outcome = "returned";
             try {

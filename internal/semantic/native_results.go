@@ -10,42 +10,62 @@ import (
 
 // nativeCallResult types a native module function call, `alias.fn(...)` or a from-imported `fn(...)`, by its catalogued result.
 func (a *Analyzer) nativeCallResult(call *ast.CallExpression) (typeInfo, bool) {
+	module, fn, ok := a.nativeCallDoc(call)
+	if !ok {
+		return typeInfo{}, false
+	}
+	return a.catalogResult(module, fn, call)
+}
+
+// nativeCallReturnsType reports a native module function call whose catalogued result is a Type value.
+func (a *Analyzer) nativeCallReturnsType(expr ast.Expression) bool {
+	call, ok := expr.(*ast.CallExpression)
+	if !ok {
+		return false
+	}
+	_, fn, ok := a.nativeCallDoc(call)
+	if !ok {
+		return false
+	}
+	result, ok := fn.ResultForArity(len(call.Arguments), plainPositionalCall(call))
+	return ok && result == "Type"
+}
+
+// nativeCallDoc finds the catalogue entry of a native module function call.
+func (a *Analyzer) nativeCallDoc(call *ast.CallExpression) (string, native.FunctionDoc, bool) {
 	var module, name string
 	switch callee := call.Callee.(type) {
 	case *ast.SelectorExpression:
 		ident, ok := callee.Object.(*ast.Identifier)
 		if !ok || callee.Name == nil || callee.Optional {
-			return typeInfo{}, false
+			return "", native.FunctionDoc{}, false
 		}
 		if module, ok = a.nativeModuleOf(ident.Value); !ok {
-			return typeInfo{}, false
+			return "", native.FunctionDoc{}, false
 		}
 		name = callee.Name.Value
 	case *ast.Identifier:
 		if _, shadowed := a.lookup(callee.Value); shadowed || len(a.functions[strings.ToLower(callee.Value)]) > 0 {
-			return typeInfo{}, false
+			return "", native.FunctionDoc{}, false
 		}
 		qualified, ok := a.fromImports[callee.Value]
 		if !ok {
-			return typeInfo{}, false
+			return "", native.FunctionDoc{}, false
 		}
 		dot := strings.LastIndex(qualified, ".")
 		module, name = qualified[:dot], qualified[dot+1:]
 		if !native.IsNativeModule(module) {
-			return typeInfo{}, false
+			return "", native.FunctionDoc{}, false
 		}
 	default:
-		return typeInfo{}, false
+		return "", native.FunctionDoc{}, false
 	}
 	doc, ok := native.StdlibModuleDoc(module)
 	if !ok {
-		return typeInfo{}, false
+		return "", native.FunctionDoc{}, false
 	}
 	fn, ok := doc.Functions[name]
-	if !ok {
-		return typeInfo{}, false
-	}
-	return a.catalogResult(module, fn, call)
+	return module, fn, ok
 }
 
 // argumentType types a call argument, also by a call's declared result; a nullable result is checked by its base type, as a nullable variable is.

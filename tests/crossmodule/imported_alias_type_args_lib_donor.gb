@@ -1,0 +1,19 @@
+module imported_alias_type_args_lib_donor;
+
+export type Num = int;
+
+export func id<T>(T x): T {
+    return x;
+}
+
+export class Holder<T> {
+    T v;
+
+    func Holder(T v) {
+        this.v = v;
+    }
+
+    static func make<U>(U x): U {
+        return x;
+    }
+}

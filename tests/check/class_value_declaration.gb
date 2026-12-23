@@ -1,0 +1,4 @@
+# A class assigned to a variable typed as an instance of it.
+class Base {}
+
+Base b = Base;

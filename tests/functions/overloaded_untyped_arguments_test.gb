@@ -1,0 +1,40 @@
+/**
+ * @title Overloaded functions with field and call-result arguments
+ * @summary Fields, call results and class values that fit one overload pass
+ * the static argument check and pick that overload on both runtimes.
+ */
+import test;
+
+func take(string s): string {
+    return "string";
+}
+
+func take(int n): string {
+    return "int";
+}
+
+func take(Box b): string {
+    return "box";
+}
+
+class Box {
+    string label = "x";
+    int count = 2;
+    any loose = 3;
+
+    func name(): string {
+        return "n";
+    }
+}
+
+class OverloadedUntypedArgumentsTest extends test.Test {
+    @test
+    func fittingArgumentsPickTheirOverload(): void {
+        Box box = Box();
+        this.assertEquals("string", take(box.label));
+        this.assertEquals("int", take(box.count));
+        this.assertEquals("int", take(box.loose));
+        this.assertEquals("string", take(box.name()));
+        this.assertEquals("box", take(Box()));
+    }
+}

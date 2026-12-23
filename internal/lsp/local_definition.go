@@ -31,11 +31,13 @@ type localBinding struct {
 	function      bool
 	renameBlocked bool
 	name          string
+	typ           *ast.TypeRef
 	line, col     int
 	scope         span
 	// hoisted bindings are visible before their own position (comprehension variables).
 	hoisted bool
 	member  bool
+	nested  *ast.FunctionStatement
 }
 
 type bindingContext struct {
@@ -51,15 +53,10 @@ type bindingCollector struct {
 
 var tokenType = reflect.TypeOf(token.Token{})
 
+var fileSpan = span{endLine: int(^uint(0) >> 1)}
+
 func localDefinition(source string, line, char int, word, qualifier string) (Range, bool) {
-	if qualifier != "" && qualifier != "this" {
-		return Range{}, false
-	}
-	prog := parser.New(lexer.New(source)).ParseProgram()
-	c := &bindingCollector{}
-	file := span{endLine: int(^uint(0) >> 1)}
-	c.walk(reflect.ValueOf(prog), bindingContext{scope: file})
-	best := resolveLocalBinding(c.bindings, line, runeColumn(splitLine(source, line), char), word, qualifier)
+	best := resolveLocal(source, line, char, word, qualifier)
 	if best == nil {
 		return Range{}, false
 	}
@@ -69,6 +66,25 @@ func localDefinition(source string, line, char int, word, qualifier string) (Ran
 		Start: Position{Line: best.line, Character: col},
 		End:   Position{Line: best.line, Character: col + utf16Offset(best.name, len(best.name))},
 	}, true
+}
+
+func resolveLocal(source string, line, char int, word, qualifier string) *localBinding {
+	if qualifier != "" && qualifier != "this" {
+		return nil
+	}
+	prog := parser.New(lexer.New(source)).ParseProgram()
+	c := &bindingCollector{}
+	c.walk(reflect.ValueOf(prog), bindingContext{scope: fileSpan})
+	return resolveLocalBinding(c.bindings, line, runeColumn(splitLine(source, line), char), word, qualifier)
+}
+
+// nestedFunctionHover shows the signature of the block-local function a name resolves to.
+func nestedFunctionHover(source string, line, char int, word string) string {
+	best := resolveLocal(source, line, char, word, "")
+	if best == nil || best.nested == nil {
+		return ""
+	}
+	return "```geblang\n" + buildFuncDetail(best.nested) + "\n```"
 }
 
 func resolveLocalBinding(bindings []localBinding, line, char int, word, qualifier string) *localBinding {
@@ -106,10 +122,18 @@ func (c *bindingCollector) bind(id *ast.Identifier, scope span, hoisted, member 
 	})
 }
 
+func (c *bindingCollector) bindTyped(id *ast.Identifier, typ *ast.TypeRef, scope span, member bool) {
+	before := len(c.bindings)
+	c.bind(id, scope, false, member)
+	if len(c.bindings) > before {
+		c.bindings[before].typ = typ
+	}
+}
+
 func (c *bindingCollector) bindParameters(params []ast.Parameter, scope span) {
 	for _, p := range params {
 		before := len(c.bindings)
-		c.bind(p.Name, scope, false, false)
+		c.bindTyped(p.Name, p.Type, scope, false)
 		if len(c.bindings) > before {
 			c.bindings[before].renameBlocked = true
 		}
@@ -170,7 +194,7 @@ func (c *bindingCollector) enter(node any, ctx bindingContext) bindingContext {
 		ctx.scope = nodeSpan(n)
 		ctx.inClass = true
 	case *ast.DeclarationStatement:
-		c.bind(n.Name, ctx.scope, false, ctx.inClass)
+		c.bindTyped(n.Name, n.Type, ctx.scope, ctx.inClass)
 	case *ast.DestructuringStatement:
 		for _, name := range n.Names {
 			c.bind(name, ctx.scope, false, false)
@@ -180,6 +204,9 @@ func (c *bindingCollector) enter(node any, ctx bindingContext) bindingContext {
 		c.bind(n.Name, ctx.scope, true, ctx.inClass)
 		if len(c.bindings) > before {
 			c.bindings[before].function = true
+			if !ctx.inClass && ctx.scope != fileSpan {
+				c.bindings[before].nested = n
+			}
 		}
 		ctx = bindingContext{scope: nodeSpan(n), initializing: ctx.initializing}
 		c.bindParameters(n.Parameters, ctx.scope)
@@ -188,7 +215,7 @@ func (c *bindingCollector) enter(node any, ctx bindingContext) bindingContext {
 		c.bindParameters(n.Parameters, ctx.scope)
 	case *ast.ForStatement:
 		ctx.scope = nodeSpan(n)
-		c.bind(n.VarName, ctx.scope, false, false)
+		c.bindTyped(n.VarName, n.VarType, ctx.scope, false)
 		for _, name := range n.VarNames {
 			c.bind(name, ctx.scope, false, false)
 		}
@@ -201,11 +228,11 @@ func (c *bindingCollector) enter(node any, ctx bindingContext) bindingContext {
 			if n.Name != nil && n.Name.Token.Line > 0 {
 				scope.startLine, scope.startCol = n.Name.Token.Line-1, n.Name.Token.Column-1
 			}
-			c.bind(n.Name, scope, false, false)
+			c.bindTyped(n.Name, n.Type, scope, false)
 		}
 	case ast.MatchCase:
 		ctx.scope = nodeSpan(n)
-		c.bind(n.Name, ctx.scope, false, false)
+		c.bindTyped(n.Name, n.Type, ctx.scope, false)
 		if n.EnumVariant != nil {
 			for _, p := range n.EnumVariant.Params {
 				c.bind(p.Name, ctx.scope, false, false)

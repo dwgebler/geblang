@@ -1,0 +1,9 @@
+# A nested function called with a named argument it does not declare.
+func outer(): int {
+    func two(int a, int b = 2): int {
+        return a + b;
+    }
+    return two(1, c: 3);
+}
+
+outer();

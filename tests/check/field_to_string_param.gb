@@ -1,0 +1,16 @@
+# An inherited int field passed to a local function's string parameter from a subclass method.
+func take(string s): string {
+    return s;
+}
+
+class Base {
+    int count = 1;
+}
+
+class Child extends Base {
+    func show(): void {
+        take(this.count);
+    }
+}
+
+Child().show();

@@ -1,0 +1,20 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on a user subclass of a
+ * class from a source-backed standard library module, whose own members are
+ * inherited across the module boundary (cli.widgets.ProgressBar).
+ */
+import cli.widgets as widgets;
+
+class StepBar extends widgets.ProgressBar {
+    func StepBar(int total) {
+        parent(total);
+    }
+}
+
+func step(StepBar bar): void {
+    bar.advance();
+    bar.nosuch();
+}
+
+step(StepBar(3));

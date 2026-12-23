@@ -30,14 +30,22 @@ class StatsDistributionsTest extends test.Test {
     @test
     func invalidParamThrows(): void {
         let threw = false;
-        try { stats.normal(0.0, -1.0); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.normal(0.0, -1.0);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
     @test
     func ppfDomainThrows(): void {
         let threw = false;
-        try { stats.normal(0.0, 1.0).ppf(1.5); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.normal(0.0, 1.0).ppf(1.5);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 

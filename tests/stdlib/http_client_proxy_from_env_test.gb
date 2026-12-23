@@ -1,0 +1,60 @@
+/**
+ * @title http.newClient proxyFromEnv (1.53.3)
+ * @summary Clients and the module-level calls use HTTP_PROXY by default;
+ * proxyFromEnv false sends requests directly, and an explicit proxy still
+ * applies. The cases run in child processes, on the VM and the evaluator,
+ * started with the proxy variables.
+ */
+import test;
+import http;
+import io;
+import sys;
+import pathlib;
+
+class HttpClientProxyFromEnvTest extends test.Test {
+    @test
+    func proxyFromEnvFalseIgnoresTheEnvironmentProxy(): void {
+        let envProxy = http.listen("127.0.0.1:0", func(Request req): any { return "env proxy"; });
+        defer http.shutdown(envProxy, 2000);
+        let explicitProxy = http.listen("127.0.0.1:0", func(Request req): any { return "explicit proxy"; });
+        defer http.shutdown(explicitProxy, 2000);
+        string envUrl = "http://" + http.serverAddr(envProxy);
+        string explicitUrl = "http://" + http.serverAddr(explicitProxy);
+        let script = pathlib.join(sys.tmpdir(), "geblang_proxy_from_env_${sys.pid()}.gb").toString();
+        io.writeText(script, '''import io;
+import http;
+func show(string label, func(): string fetch): void {
+    try {
+        io.println(label + ": " + fetch());
+    } catch (IOError e) {
+        io.println(label + ": direct");
+    }
+}
+string target = "http://proxy-target.invalid/";
+show("module", func(): string { return http.get(target).text(); });
+show("default", func(): string { return http.newClient().get(target).text(); });
+show("true", func(): string { return http.newClient({"proxyFromEnv": true}).get(target).text(); });
+show("false", func(): string { return http.newClient({"proxyFromEnv": false}).get(target).text(); });
+show("explicit", func(): string {
+    return http.newClient({"proxy": "''' + explicitUrl + '''", "proxyFromEnv": false}).get(target).text();
+});
+show("blocked", func(): string {
+    return http.newClient({"proxyFromEnv": true, "blockPrivateNetworks": true}).get("http://93.184.216.34/").text();
+});
+''');
+        defer io.remove(script);
+
+        for (args in [["run", script], ["run", "--disable-vm", script]]) {
+            let result = sys.runWithOptions({
+                "command": sys.executable(),
+                "args": args as list<string>,
+                "env": {"HTTP_PROXY": envUrl, "http_proxy": envUrl, "NO_PROXY": "", "no_proxy": "", "REQUEST_METHOD": ""},
+                "timeoutMs": 30000,
+            });
+
+            this.assertEquals("", result["stderr"] as string);
+            this.assertEquals(0, result["code"] as int);
+            this.assertEquals("module: env proxy\ndefault: env proxy\ntrue: env proxy\nfalse: direct\nexplicit: explicit proxy\nblocked: env proxy\n", result["stdout"] as string);
+        }
+    }
+}

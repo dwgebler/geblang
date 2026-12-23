@@ -176,3 +176,20 @@ func TestFileHashSeesEditsWithoutTheProcessCache(t *testing.T) {
 		t.Fatalf("edit not seen: %v", err)
 	}
 }
+
+func TestResetProcessCache_SeesEditsMadeBeforeTheReset(t *testing.T) {
+	withProcessCache(t)
+	root := t.TempDir()
+	path := filepath.Join(root, "dep.gb")
+	writeTestFile(t, path, "module dep;")
+	_, before, _ := ResolvedSourceHash([]string{root}, "dep")
+	writeTestFile(t, path, "module dep; # edited")
+
+	ResetProcessCache()
+
+	_, after, ok := ResolvedSourceHash([]string{root}, "dep")
+	direct, err := FileHash(path)
+	if !ok || after == before || err != nil || direct != after {
+		t.Fatalf("stale fingerprint after reset: ok %v changed %v err %v", ok, after != before, err)
+	}
+}

@@ -19,13 +19,18 @@ class WebSocketClientLimitsTest extends test.Test {
     func serverWith(dict<string, any> opts, callable onConn): http.ServerHandle {
         opts["shareHandler"] = true;
         return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
-            return ws.upgrade(func(ws.Connection conn): void { onConn(conn); });
+            return ws.upgrade(func(ws.Connection conn): void {
+                onConn(conn);
+            });
         }, opts);
     }
 
     func sendsBig(int size): http.ServerHandle {
         return this.serverWith({}, func(ws.Connection conn): void {
-            try { conn.sendText("x".repeat(size)); conn.readText(); } catch (IOError e) { }
+            try {
+                conn.sendText("x".repeat(size));
+                conn.readText();
+            } catch (IOError e) {}
         });
     }
 
@@ -35,7 +40,11 @@ class WebSocketClientLimitsTest extends test.Test {
         let server = this.sendsBig(2 * 1024 * 1024);
         let c = ws.connect("ws://${http.serverAddr(server)}/");
         string outcome = "read";
-        try { c.readText(); } catch (IOError e) { outcome = e.message; }
+        try {
+            c.readText();
+        } catch (IOError e) {
+            outcome = e.message;
+        }
         c.close();
         http.close(server);
         this.assertTrue(outcome.contains("exceeds the maxMessageBytes limit"));
@@ -45,10 +54,14 @@ class WebSocketClientLimitsTest extends test.Test {
     @test
     func maxMessageBytesRaisesOrLiftsTheLimit(): void {
         let server = this.sendsBig(2 * 1024 * 1024);
-        let raised = ws.connect("ws://${http.serverAddr(server)}/", {"maxMessageBytes": 4 * 1024 * 1024});
+        let raised = ws.connect("ws://${http.serverAddr(server)}/", {
+            "maxMessageBytes": 4 * 1024 * 1024,
+        });
         int got = raised.readText().length();
         raised.close();
-        let unlimited = websocket.connect("ws://${http.serverAddr(server)}/", {}, {"maxMessageBytes": 0});
+        let unlimited = websocket.connect("ws://${http.serverAddr(server)}/", {}, {
+            "maxMessageBytes": 0,
+        });
         int gotRaw = websocket.readText(unlimited).length();
         websocket.close(unlimited);
         http.close(server);
@@ -60,10 +73,18 @@ class WebSocketClientLimitsTest extends test.Test {
     @test
     func silentServerTimesOutTheRead(): void {
         let release = ch.Channel<bool>(1);
-        let server = this.serverWith({"webSocketPingIntervalMs": 0}, func(ws.Connection conn): void { release.recv(); });
-        let c = ws.connectWithHeaders("ws://${http.serverAddr(server)}/", {"X-Test": "1"}, {"idleTimeoutMs": 300});
+        let server = this.serverWith({"webSocketPingIntervalMs": 0}, func(ws.Connection conn): void {
+            release.recv();
+        });
+        let c = ws.connectWithHeaders("ws://${http.serverAddr(server)}/", {"X-Test": "1"}, {
+            "idleTimeoutMs": 300,
+        });
         string outcome = "read";
-        try { c.readText(); } catch (TimeoutError e) { outcome = "TimeoutError"; }
+        try {
+            c.readText();
+        } catch (TimeoutError e) {
+            outcome = "TimeoutError";
+        }
         c.close();
         release.send(true);
         http.close(server);
@@ -76,7 +97,9 @@ class WebSocketClientLimitsTest extends test.Test {
         let server = this.serverWith({"webSocketPingIntervalMs": 100}, func(ws.Connection conn): void {
             sys.sleep(700);
             conn.sendText("late");
-            try { conn.readText(); } catch (IOError e) { }
+            try {
+                conn.readText();
+            } catch (IOError e) {}
         });
         let c = ws.connect("ws://${http.serverAddr(server)}/", {"idleTimeoutMs": 300});
         string got = c.readText();
@@ -91,12 +114,19 @@ class WebSocketClientLimitsTest extends test.Test {
         let server = this.serverWith({"webSocketPingIntervalMs": 0}, func(ws.Connection conn): void {
             string first = conn.readText();
             /* A pending read answers the client's pings while the handler waits. */
-            let pump = async.run(func(): void { try { conn.readText(); } catch (IOError e) { } });
+            let pump = async.run(func(): void {
+                try {
+                    conn.readText();
+                } catch (IOError e) {}
+            });
             sys.sleep(700);
             conn.sendText("late " + first);
             async.await(pump);
         });
-        let c = ws.connect("ws://${http.serverAddr(server)}/", {"idleTimeoutMs": 300, "pingIntervalMs": 100});
+        let c = ws.connect("ws://${http.serverAddr(server)}/", {
+            "idleTimeoutMs": 300,
+            "pingIntervalMs": 100,
+        });
         c.sendText("hello");
         string got = c.readText();
         c.close();
@@ -108,12 +138,16 @@ class WebSocketClientLimitsTest extends test.Test {
     @test
     func stalledSendTimesOut(): void {
         let release = ch.Channel<bool>(1);
-        let server = this.serverWith({}, func(ws.Connection conn): void { release.recv(); });
+        let server = this.serverWith({}, func(ws.Connection conn): void {
+            release.recv();
+        });
         let c = ws.connect("ws://${http.serverAddr(server)}/", {"writeTimeoutMs": 200});
         string chunk = "z".repeat(256 * 1024);
         string outcome = "completed";
         try {
-            for (i in 0..<4000) { c.sendText(chunk); }
+            for (i in 0..<4000) {
+                c.sendText(chunk);
+            }
         } catch (TimeoutError e) {
             outcome = "TimeoutError";
         }
@@ -128,7 +162,9 @@ class WebSocketClientLimitsTest extends test.Test {
         for (name in ["maxMessageBytes", "idleTimeoutMs", "writeTimeoutMs", "pingIntervalMs"]) {
             dict<string, any> bad = {};
             bad[name] = -1;
-            this.assertThrows(func(): void { ws.connect("ws://127.0.0.1:1/", bad); }, "${name} must be a non-negative int");
+            this.assertThrows(func(): void {
+                ws.connect("ws://127.0.0.1:1/", bad);
+            }, "${name} must be a non-negative int");
         }
     }
 }

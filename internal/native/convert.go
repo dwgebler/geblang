@@ -28,7 +28,8 @@ type InstanceInvokerFunc func(instance *runtime.Instance, method string, args []
 
 // ClassDeserializerFunc is the callback shape each backend installs
 // to turn a parsed value into a class instance.
-type ClassDeserializerFunc func(class runtime.Value, value runtime.Value) (runtime.Value, error)
+// budget, when not nil, is charged for text converted to a decimal.
+type ClassDeserializerFunc func(class runtime.Value, value runtime.Value, budget *runtime.ExponentBudget) (runtime.Value, error)
 
 // ClassFieldInfo is a field's declared type and the class that declares it, whose module scopes the type's names.
 type ClassFieldInfo struct {
@@ -53,6 +54,7 @@ type ConversionContext struct {
 	// SortKeys writes dict keys in sorted order instead of insertion order.
 	SortKeys   bool
 	jsonStream *jsonStreamState
+	exponents  *runtime.ExponentBudget
 	jsonPath   []unsafe.Pointer
 }
 
@@ -514,47 +516,6 @@ func NativeToValue(value any) (runtime.Value, error) {
 		return d, nil
 	default:
 		return nil, fmt.Errorf("unsupported native value %T", value)
-	}
-}
-
-// JSONToValue converts a value decoded by encoding/json (with UseNumber) to a runtime.Value.
-func JSONToValue(value any) (runtime.Value, error) {
-	switch value := value.(type) {
-	case nil:
-		return runtime.Null{}, nil
-	case bool:
-		return runtime.Bool{Value: value}, nil
-	case string:
-		return runtime.String{Value: value}, nil
-	case json.Number:
-		text := value.String()
-		if strings.ContainsAny(text, ".eE") {
-			return runtime.ParseDecimalText(text)
-		}
-		return runtime.ParseIntText(text)
-	case []any:
-		elements := make([]runtime.Value, 0, len(value))
-		for _, item := range value {
-			converted, err := JSONToValue(item)
-			if err != nil {
-				return nil, err
-			}
-			elements = append(elements, converted)
-		}
-		return &runtime.List{Elements: elements}, nil
-	case map[string]any:
-		entries := make(map[string]runtime.DictEntry, len(value))
-		for key, item := range value {
-			converted, err := JSONToValue(item)
-			if err != nil {
-				return nil, err
-			}
-			keyValue := runtime.String{Value: key}
-			entries[DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: converted}
-		}
-		return runtime.DictFromEntries(entries, nil), nil
-	default:
-		return nil, fmt.Errorf("unsupported JSON value %T", value)
 	}
 }
 
@@ -1365,16 +1326,27 @@ func tomlParseError(err error, text string) ParseError {
 	return NewParseError(err.Error(), text, -1)
 }
 
-// ParseYAMLText parses a YAML string into a runtime.Value.
+// YAMLDuplicateKeyError reports a key repeated within one mapping.
+func YAMLDuplicateKeyError(key string, line int) error {
+	return fmt.Errorf("yaml: line %d: duplicate mapping key %q", line, key)
+}
+
+// ParseYAMLText parses a YAML string into a runtime.Value, rejecting duplicate mapping keys.
 func ParseYAMLText(text string) (runtime.Value, *ParseError) {
+	return ParseYAMLTextOpts(text, false)
+}
+
+// ParseYAMLTextOpts parses YAML; with allowDuplicateKeys a repeated key keeps its last value.
+func ParseYAMLTextOpts(text string, allowDuplicateKeys bool) (runtime.Value, *ParseError) {
 	var root yamllib.Node
 	if err := yamllib.Unmarshal([]byte(text), &root); err != nil {
 		parseErr := yamlTextParseError(err, text)
 		return nil, &parseErr
 	}
-	value, err := yamlNodeToValueBudget(&root, &YAMLAliasBudget{Remaining: YAMLAliasValueLimit}, false)
+	value, err := yamlNodeToValueBudget(&root, &YAMLAliasBudget{Remaining: YAMLAliasValueLimit}, false, allowDuplicateKeys)
 	if err != nil {
 		parseErr := NewParseError(err.Error(), text, -1)
+		parseErr.Line = ParseLineNumberFromMessage(parseErr.Message)
 		return nil, &parseErr
 	}
 	return value, nil
@@ -1398,7 +1370,7 @@ func (b *YAMLAliasBudget) Spend() error {
 }
 
 // yamlNodeToValueBudget walks a yaml.v3 Node tree preserving mapping order.
-func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias bool) (runtime.Value, error) {
+func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias, allowDuplicateKeys bool) (runtime.Value, error) {
 	if node == nil {
 		return runtime.Null{}, nil
 	}
@@ -1412,20 +1384,19 @@ func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias 
 		if len(node.Content) == 0 {
 			return runtime.Null{}, nil
 		}
-		return yamlNodeToValueBudget(node.Content[0], budget, inAlias)
+		return yamlNodeToValueBudget(node.Content[0], budget, inAlias, allowDuplicateKeys)
 	case yamllib.MappingNode:
+		pairs, err := YAMLMappingPairs(node, allowDuplicateKeys, budget)
+		if err != nil {
+			return nil, err
+		}
 		d := runtime.NewDict()
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			keyNode := node.Content[i]
-			valNode := node.Content[i+1]
-			var keyText string
-			if keyNode.Tag == "!!str" || keyNode.Tag == "" {
-				keyText = keyNode.Value
-			} else {
-				keyText = keyNode.Value
+		for _, pair := range pairs {
+			keyValue := runtime.String{Value: pair.Key.Value}
+			if _, seen := d.GetEntry(DictKey(keyValue)); seen && !pair.Merged && !allowDuplicateKeys {
+				return nil, YAMLDuplicateKeyError(pair.Key.Value, pair.Key.Line)
 			}
-			keyValue := runtime.String{Value: keyText}
-			child, err := yamlNodeToValueBudget(valNode, budget, inAlias)
+			child, err := yamlNodeToValueBudget(pair.Value, budget, inAlias || pair.Aliased, allowDuplicateKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -1435,7 +1406,7 @@ func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias 
 	case yamllib.SequenceNode:
 		elements := make([]runtime.Value, 0, len(node.Content))
 		for _, child := range node.Content {
-			converted, err := yamlNodeToValueBudget(child, budget, inAlias)
+			converted, err := yamlNodeToValueBudget(child, budget, inAlias, allowDuplicateKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -1443,7 +1414,7 @@ func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias 
 		}
 		return &runtime.List{Elements: elements}, nil
 	case yamllib.AliasNode:
-		return yamlNodeToValueBudget(node.Alias, budget, true)
+		return yamlNodeToValueBudget(node.Alias, budget, true, allowDuplicateKeys)
 	case yamllib.ScalarNode:
 		var decoded any
 		if err := node.Decode(&decoded); err != nil {

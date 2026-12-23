@@ -10,7 +10,6 @@ import msgpack;
 import bytes;
 
 class MsgpackTest extends test.Test {
-
     @test
     func roundTripPrimitives(): void {
         for (v in [null, true, false, 0, 1, -1, 127, -32, 1000, -1000]) {

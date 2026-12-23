@@ -38,12 +38,17 @@ type Manifest struct {
 	Name       string `json:"name,omitempty"`
 	AppVersion string `json:"appVersion,omitempty"`
 	// EntryMainArgs: entry main takes args, so the launcher calls main(sys.args()).
-	EntryMainArgs bool           `json:"entryMainArgs,omitempty"`
-	Modules       []ModuleRecord `json:"modules"`
-	Resources     []string       `json:"resources,omitempty"`
-	Permissions   *Permissions   `json:"permissions,omitempty"`
+	EntryMainArgs bool `json:"entryMainArgs,omitempty"`
+	// Serve: the binary serves the entry's exported handle, as `geblang serve` does.
+	Serve        bool           `json:"serve,omitempty"`
+	ServeDocRoot bool           `json:"serveDocRoot,omitempty"`
+	Modules      []ModuleRecord `json:"modules"`
+	Resources    []string       `json:"resources,omitempty"`
+	Permissions  *Permissions   `json:"permissions,omitempty"`
 	// Packages are the dependency packages (not the app itself) whose modules are bundled.
 	Packages []PackageVersion `json:"packages,omitempty"`
+	// Extensions is the app manifest's extensions section, the only one ext.load reads in the binary.
+	Extensions json.RawMessage `json:"extensions,omitempty"`
 }
 
 type PackageVersion struct {
@@ -152,7 +157,7 @@ func parseZip(data []byte) (*Bundle, error) {
 }
 
 // Write serialises files into a zip archive and appends the 12-byte trailer to w.
-// files maps zip-internal path -> file bytes.
+// files maps zip-internal path -> file bytes; a path ending in / is a folder.
 func Write(w io.Writer, manifest Manifest, files map[string][]byte) error {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
@@ -249,7 +254,16 @@ func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath str
 	bytecodeBytesMap := map[string][]byte{} // zip path -> bytecode bytes
 
 	for _, f := range zr.File {
+		if !filepath.IsLocal(filepath.FromSlash(f.Name)) {
+			return fmt.Errorf("bundle extract: entry %q leaves the bundle", f.Name)
+		}
 		destPath := filepath.Join(tmpDir, filepath.FromSlash(f.Name))
+		if strings.HasSuffix(f.Name, "/") {
+			if err := os.MkdirAll(destPath, 0o755); err != nil {
+				return fmt.Errorf("bundle extract: mkdir %s: %w", destPath, err)
+			}
+			continue
+		}
 		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 			return fmt.Errorf("bundle extract: mkdir %s: %w", destPath, err)
 		}
@@ -299,7 +313,7 @@ func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath str
 
 // WalkImports traverses the import graph starting at entryPath and returns a
 // map from canonical module name to absolute file path for every non-native
-// module reachable from the entry.
+// module reachable from the entry, following every import statement wherever it sits.
 //
 // entryCanonical is the canonical name of the entry module itself.
 // isNative should return true for built-in modules that need not be bundled.
@@ -329,12 +343,7 @@ func WalkImports(
 		}
 		program := parser.New(lexer.New(string(src))).ParseProgram()
 
-		for _, stmt := range program.Statements {
-			path, ok := importedModulePath(stmt)
-			if !ok {
-				continue
-			}
-			canonical := strings.Join(path, ".")
+		for _, canonical := range programImports(program) {
 			if _, seen := result[canonical]; seen {
 				continue
 			}
@@ -367,15 +376,22 @@ func WalkImports(
 	return result, nil
 }
 
-// importedModulePath returns the module named by an `import` or `from ... import` statement.
-func importedModulePath(stmt ast.Statement) ([]string, bool) {
-	switch s := stmt.(type) {
-	case *ast.ImportStatement:
-		return s.Path, true
-	case *ast.FromImportStatement:
-		return s.Path, true
-	}
-	return nil, false
+// programImports returns the module named by every `import` and `from ... import` in program.
+func programImports(program *ast.Program) []string {
+	var out []string
+	ast.Inspect(program, func(node any) {
+		var path []string
+		switch s := node.(type) {
+		case *ast.ImportStatement:
+			path = s.Path
+		case *ast.FromImportStatement:
+			path = s.Path
+		}
+		if len(path) > 0 {
+			out = append(out, strings.Join(path, "."))
+		}
+	})
+	return out
 }
 
 // SourceHash returns the hex-encoded SHA-256 of src.

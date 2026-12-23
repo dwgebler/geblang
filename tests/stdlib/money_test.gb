@@ -40,16 +40,30 @@ class MoneyTest extends test.Test {
     @test
     func constructionRejectsImplicitLossAndInvalidInputs(): void {
         for (amount in [1.1f, true, [], null]) {
-            this.assertThrowsOf(func(): void { money.Money(amount, "GBP"); }, "TypeError");
+            this.assertThrowsOf(func(): void {
+                money.Money(amount, "GBP");
+            }, "TypeError");
         }
         for (amount in ["", "bad", "1.2.3"]) {
-            this.assertThrowsOf(func(): void { money.Money(amount, "GBP"); }, "ValueError");
+            this.assertThrowsOf(func(): void {
+                money.Money(amount, "GBP");
+            }, "ValueError");
         }
-        this.assertThrowsOf(func(): void { money.Money(1.001, "GBP"); }, "ValueError");
-        this.assertThrowsOf(func(): void { money.Money(1.1, "JPY"); }, "ValueError");
-        this.assertThrowsOf(func(): void { money.Money(1, "NOT_A_CURRENCY"); }, "ValueError");
-        this.assertThrowsOf(func(): void { money.Money(1, "XXX"); }, "ValueError");
-        this.assertThrowsOf(func(): void { money.Money(1, "GBP", "bad"); }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1.001, "GBP");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1.1, "JPY");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1, "NOT_A_CURRENCY");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1, "XXX");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1, "GBP", "bad");
+        }, "ValueError");
     }
 
     @test
@@ -95,10 +109,18 @@ class MoneyTest extends test.Test {
         this.assertEquals(1, a.compare(b));
         this.assertFalse(a == money.Money(12.34, "USD"));
         this.assertFalse(a == 1234);
-        this.assertThrowsOf(func(): void { a + money.Money(1, "USD"); }, "ValueError");
-        this.assertThrowsOf(func(): void { a < money.Money(1, "USD"); }, "ValueError");
-        this.assertThrowsOf(func(): void { money.Money(1, "GBP") / 3; }, "ValueError");
-        this.assertThrowsOf(func(): void { a.divide(0); }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            a + money.Money(1, "USD");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            a < money.Money(1, "USD");
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1, "GBP") / 3;
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            a.divide(0);
+        }, "ValueError");
         this.assertEquals(money.fromMinor(33, "GBP"), money.Money(1, "GBP").divide(3, "halfEven"));
         this.assertEquals(money.fromMinor(1296, "GBP"), a.multiply(1.05, "halfEven"));
     }
@@ -131,10 +153,14 @@ class MoneyTest extends test.Test {
             this.assertEquals(0, shares[0].minorUnits);
             this.assertEquals(0, shares[4].minorUnits);
         }
-        this.assertThrowsOf(func(): void { money.Money(1, "GBP").split(0); }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            money.Money(1, "GBP").split(0);
+        }, "ValueError");
         for (weights in [[], [0, 0], [-1, 2]]) {
             this.assertThrowsOf(
-                func(): void { money.Money(1, "GBP").allocate(weights as list<int>); },
+                func(): void {
+                    money.Money(1, "GBP").allocate(weights as list<int>);
+                },
                 "ValueError"
             );
         }
@@ -148,8 +174,12 @@ class MoneyTest extends test.Test {
         let multiply = base.multiply;
         this.assertEquals(money.Money(3, "GBP"), multiply(3));
         this.assertEquals(money.Money(3, "GBP"), multiply(factor: 3));
-        this.assertThrowsOf(func(): void { value.minorUnits = 7; }, "ImmutableError");
-        this.assertThrowsOf(func(): void { value.currency = "USD"; }, "ImmutableError");
+        this.assertThrowsOf(func(): void {
+            value.minorUnits = 7;
+        }, "ImmutableError");
+        this.assertThrowsOf(func(): void {
+            value.currency = "USD";
+        }, "ImmutableError");
     }
 
     @test
@@ -159,11 +189,15 @@ class MoneyTest extends test.Test {
         this.assertEquals(value, json.parseAs(json.stringify(value), money.Money));
         this.assertContains(json.stringify(value), '"amount":"900719925474099312345.67"');
         this.assertThrowsOf(
-            func(): void { json.parseAs('{"amount":12.34,"currency":"GBP"}', money.Money); },
+            func(): void {
+                json.parseAs('{"amount":12.34,"currency":"GBP"}', money.Money);
+            },
             "ValueError"
         );
         this.assertThrowsOf(
-            func(): void { json.parseAs('{"amount":"1.001","currency":"GBP"}', money.Money); },
+            func(): void {
+                json.parseAs('{"amount":"1.001","currency":"GBP"}', money.Money);
+            },
             "ValueError"
         );
     }

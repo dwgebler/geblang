@@ -1,0 +1,16 @@
+# An int method result passed to a string parameter in a return statement.
+class C {
+    func ri(): int {
+        return 1;
+    }
+}
+
+func take(string s): string {
+    return s;
+}
+
+func run(C c): string {
+    return take(c.ri());
+}
+
+run(C());

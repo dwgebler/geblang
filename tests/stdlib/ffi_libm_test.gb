@@ -27,7 +27,9 @@ class FFILibMTest extends test.Test {
     @test
     func sinReturnsZeroAtZero(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let sin = lib.symbol("sin", [ffi.DOUBLE], ffi.DOUBLE);
         let result = sin(0.0) as decimal;
         this.assertTrue(result.abs() < 0.000000001);
@@ -37,7 +39,9 @@ class FFILibMTest extends test.Test {
     @test
     func sinReturnsOneAtHalfPi(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let sin = lib.symbol("sin", [ffi.DOUBLE], ffi.DOUBLE);
         let result = sin(1.5707963267948966) as decimal;
         let diff = (result - 1.0).abs();
@@ -48,7 +52,9 @@ class FFILibMTest extends test.Test {
     @test
     func sqrtMultipleCalls(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let sqrt = lib.symbol("sqrt", [ffi.DOUBLE], ffi.DOUBLE);
         let cases = [[4.0, 2.0], [9.0, 3.0], [16.0, 4.0], [100.0, 10.0]];
         for (pair in cases) {
@@ -64,7 +70,9 @@ class FFILibMTest extends test.Test {
     @test
     func hypotTwoArgs(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let hypot = lib.symbol("hypot", [ffi.DOUBLE, ffi.DOUBLE], ffi.DOUBLE);
         let got = hypot(3.0, 4.0) as decimal;
         let diff = (got - 5.0).abs();
@@ -75,7 +83,9 @@ class FFILibMTest extends test.Test {
     @test
     func symbolCacheReturnsSameCallable(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         let cos1 = lib.symbol("cos", [ffi.DOUBLE], ffi.DOUBLE);
         let cos2 = lib.symbol("cos", [ffi.DOUBLE], ffi.DOUBLE);
         let a = cos1(0.5) as decimal;
@@ -87,7 +97,9 @@ class FFILibMTest extends test.Test {
     @test
     func closedLibraryRejectsSymbol(): void {
         let lib = this.tryOpen();
-        if (lib == null) { return; }
+        if (lib == null) {
+            return;
+        }
         lib.close();
         this.assertThrows(func(): void {
             lib.symbol("sin", [ffi.DOUBLE], ffi.DOUBLE);

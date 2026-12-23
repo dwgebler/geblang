@@ -1,6 +1,203 @@
 # Release Notes
 
+## 1.54.0
+
+### Added
+
+- `geblang serve app.gb` runs a file that exports `handle(http.Request): http.Response`
+  as a production web server: concurrent requests, HTTPS from certificate
+  files, a self-signed certificate or automatic ACME certificates,
+  HTTP-to-HTTPS redirects, request and connection limits, and an optional
+  `serverOptions()` export for `http.listen` options. On Ctrl+C or SIGTERM it
+  stops every listener at once, lets running requests finish for up to five
+  seconds, closes the rest (WebSockets included) and calls the entry's
+  `shutdown()` once every handler has returned.
+- `geblang serve <folder>` serves a folder of pages like a PHP document root:
+  each `.gb` file is a page, other files are sent as they are, a folder
+  redirects to its trailing-slash path, and `_404.gb` / `_error.gb` answer
+  unknown paths and errors. Paths starting with `_` or `.`, page sources and
+  project manifests (`geblang.yaml`, `geblang.yml`, `geblang.json`,
+  `geblang.lock`) are never served. Symbolic links, and junctions on
+  Windows, are followed only while they stay inside the folder, and a path
+  through a link cycle answers 404.
+- `geblang serve --dev` reloads when a source file or an embedded file
+  changes. It checks the change first, including calls into changed
+  modules and embedded files that do not exist yet, and keeps the running
+  version serving until the error is fixed. Each reload gets the launch
+  flags and the current `geblang.yaml` permissions.
+- `geblang build --serve` builds an entry file or a folder of pages into a
+  standalone server binary that takes the same flags, except `--dev`. A
+  folder build bundles linked folders inside it and keeps folders so they
+  still redirect.
+- `geblang serve` and `geblang build --serve` apply the `permissions` block
+  of a trusted `geblang.yaml`, as `geblang run` and `geblang build` do.
+- `web.headerPolicy(app, policy)` sets response headers that `web.handle`
+  adds after all middleware, to every response that lacks them: a default
+  set plus path-prefix and route entries merged over it (`null` removes a
+  header), headers sent only on https requests, a `{nonce}` placeholder that
+  becomes a fresh per-request nonce exposed as the request's `_cspNonce`, and
+  a per-request `_headerPolicy: false` switch for `before` middleware.
+- `profiler.beginCapture(options)` and `profiler.endCapture()` record the
+  database statements and outgoing HTTP requests the current task makes:
+  one dict per call with the SQL and parameters or the method, URL and
+  status, the start time on the `time.monotonicNs()` clock (`startNs`), the
+  duration, rows affected or read, and any error. Captures nest, can be
+  limited to `db` or `http`, keep at most 1000 events and are never shared
+  between concurrently running tasks. `profiler.captureDepth()` returns how
+  many captures are active on the current task.
+- Stack frames carry the module and source file of their code.
+  `errors.frames(e)` dicts gain `module` and `file` keys, `errors.Frame` gains
+  `module()` and `file()`, and a rendered trace shows a frame from an imported
+  module as `at parse (views.gb:12)`. The `<top level>` frame reports the
+  module whose top-level code is running, so an error caught in an imported
+  module's `init` block ends at that module's file. Entry-script frames still
+  show `(line N)`, and a built binary reports paths inside its bundle.
+- `geblang check` warns (`ambient-type`) when a built-in type from a module is
+  used without an import, such as `Request` for `http.Request`, and says what
+  to write instead. The code still runs, but `geblang check --strict` now fails
+  for a file that does this. Import the module and write `http.Request`, or use
+  `from http import Request;`.
+- The language server has a quick fix for that warning, which writes the
+  qualified name and adds the import when it is missing. Completion, signature
+  help and hover also recognise an aliased, imported or renamed built-in type.
+- Editor completion lists the methods of function parameters, loop variables,
+  `case` bindings and values with a nullable or generic type, and the members
+  of a built-in module imported under an alias (`import http as h;`). Signature
+  help and hover work through the alias too.
+- New `semver` module: `compare`, `satisfies` and `isValid` compare version
+  strings, and `sys.version()` returns the running Geblang version. `semver` is
+  now a reserved module name.
+- The manual explains how to support several Geblang versions: checking for a
+  function, class or module, providing a missing function, and comparing
+  versions.
+
+### Fixed
+
+- `reflect.module("math")` for a built-in module prints as `<module math>` on
+  the VM, which used to print an empty name, and `dir` on it lists the module's
+  members on the evaluator, which used to list none.
+- `reflect.module` accepts a name held in a variable, as `reflect.function` and
+  `reflect.class` do; only a literal name used to compile. A name bound to
+  something else is reported as such, on both runtimes.
+- On the VM, looking up a name with `reflect` no longer finds a module that only
+  another function's body imports.
+- `instanceof` and `match` with a union or intersection tell apart classes that
+  share a name: `x instanceof (two.C | int)` was true for a `C` from any module.
+  A class imported under another name (`from two import C as D;`) now matches in
+  a union, where it never did.
+- Every spelling of a built-in type now names the same type: `http.Response`,
+  `h.Response` after `import http as h;`, an imported or renamed `Response`,
+  and the bare name. Mixing them was rejected in some assignments, collection
+  elements, generic arguments and interface methods, and differed between the
+  VM and the evaluator.
+- A web handler whose parameter is typed with a renamed import, such as
+  `from http import Request as Rq;`, receives the request object. It used to
+  receive the plain dict and answer 500.
+- Two overloads that differ only in how they spell a built-in type, such as
+  `f(Request)` and `f(http.Request)`, are reported as duplicates before the
+  program runs. Calling them used to be ambiguous.
+- `list<log.LogInterface>` and lists of the other built-in interfaces accept
+  their implementers on the VM.
+- A class or enum that implements an interface from another module, or a
+  built-in one such as `log.LogInterface`, must now have its methods: a
+  missing method, or one with a different number of parameters, is an error in
+  `geblang check` and before the program runs. Before, only the evaluator
+  rejected it and other runs continued.
+- A type imported with `from ... import` inside a function, method or block
+  can be used as a type there. Before, `K k = K();` after
+  `from shapes import Circle as K;` in a function was an
+  `unknown type "K"` error.
+- A built-in object type can be from-imported: `from io import IOStream;` or
+  `from io import IOStream as Out;`. `geblang check` accepted this before, but
+  running the program failed with "IOStream is not exported".
+- A nested function cannot be reassigned from a sibling declared before it.
+  On the VM such a write replaced the later function; both runtimes and
+  `geblang check` now reject it with `cannot assign to constant`.
+- A type parameter bound to a class, interface or enum whose declaration
+  has not run yet, in the same module or in a module still loading, raises
+  `"Name" is not declared` when used as a value, constructed or read with
+  `.type`, as reading the type directly does. The VM used to return the
+  type early.
+- A YAML merge key (`<<`) accepts an alias to a sequence of mappings and
+  merges it like the same sequence written inline. Such merges count
+  against the alias expansion limit.
+- On the VM, a `web.before`, `web.after` or route callback run by
+  `web.handle` reads and writes the module variables of the request that
+  calls it, as on the evaluator: an isolated server request keeps its own
+  copy, and a shared handler or a direct call updates the program's
+  variables. Before, isolated requests saw each other's writes and the
+  program never saw them. These callbacks also run faster.
+- On the VM, a server handler, shared or not, and its stream and WebSocket
+  callbacks no longer read the decorated-method state of the code that
+  started the server while that code keeps running. A request arriving
+  during a decorated method call could see that call's receiver. Decorated
+  classes and functions declared after a server starts no longer race with
+  requests already running.
+- A stored function called from a task no longer disturbs the code that stored
+  it while that code keeps running. Calls with named arguments or through
+  `defer`, and calls to an enum method or to one from `reflect.staticMethod`,
+  could do so on the VM; calls to a method or destructor from `reflect.method`
+  on a class or enum could on both runtimes. They could crash, raise unrelated
+  errors or return a wrong result.
+- On the VM, the stack trace of an error thrown by a module's function that
+  was passed back into the same module keeps the line of the call.
+- `geblang test` gives each test file only the launch flags plus the
+  `permissions` grants of its own project's `geblang.yaml`. A grant from one
+  file's manifest used to stay on for the files run after it in the same
+  process.
+- `geblang build` bundles every imported module, including one imported only
+  inside a function, method or block, and an error in such a module, or an
+  import there of a module that cannot be found, now fails the build as it
+  does at top level. Before, such a module was left out and the binary
+  loaded a same-named file from the directory it was launched in, or failed.
+  A built binary now loads source modules only from its bundle, never from
+  the working directory or `GEBLANG_PATH`.
+- `ext.load` in a built binary uses only the `extensions:` section of the
+  `geblang.yaml` it was built from, which `geblang build` now stores in the
+  binary. Before, it read a `geblang.yaml` found in the directory the binary
+  was launched in.
+
 ## 1.53.3
+
+### Added
+
+- A [Security](17a-security.md) chapter lists, by attack, what is protected
+  by default, the options that change it and what is left to your program.
+- `reflect.reaches` ([Reflection](17-reflection.md)), YAML `<<` merge keys
+  ([YAML](stdlib/07-data-formats.md#yaml)), `serverName` in HTTP client `tls`
+  dicts ([TLS (HTTPS)](stdlib/14-http-net.md#tls-https)), and JWT `issuer` and
+  `audience` checks ([JWT](stdlib/12-security.md#issuer-and-audience)).
+
+### Changed
+
+- Breaking: a repeated YAML mapping key is a `ParseError`, as in JSON and
+  TOML; pass `{"allowDuplicateKeys": true}` to keep the last value
+  ([Duplicate keys](stdlib/07-data-formats.md#duplicate-keys)).
+- Breaking: options and `tls` dicts in the HTTP client and server, `net`,
+  `sockets`, `websocket`, `redis`, `smtp`, stomp messaging, `ssh`, `crypt` and
+  JWT functions raise `ValueError` for an unknown key instead of ignoring it,
+  so a misspelled TLS, JWT or limit option no longer weakens a check
+  silently. See [HTTP](stdlib/14-http-net.md#http) and each module's page.
+- Breaking: wrong-typed and out-of-range values, and negative timeouts, raise
+  `ValueError` in those modules and in `web`, `messaging` (including a
+  stomp header with CR, LF or NUL), `db`, `metrics`, `trace`,
+  `process`, `net.setDeadline`, `ext.callWithOptions`, `pcre.compile`,
+  `browser.launch`, `http.shutdown`, `kafka.read` and database timeouts and
+  pool options, where they were ignored or raised `RuntimeError`. `smtp.send`
+  raises `IOError` or `TlsError` for network failures.
+- Breaking: `geblang check` and compilation reject more code that fails when
+  it runs: bad arguments to same-module, overloaded and nested functions,
+  constructor-less subclasses and imported generic statics, bad calls on
+  Geblang-written standard library classes, a class where an instance is
+  expected, unknown methods on nullable values, `Type` value members, unknown
+  built-in type statics and `.type` on undeclared names. See
+  [Static checks](12-tooling-examples.md#static-checks).
+- Breaking: a function declared in a top-level or `init` block is local to
+  it on the VM too; using a nested function before its declaration, or
+  assigning to its name, is a compile error
+  ([Nested functions](05-functions-callables.md#nested-functions)).
+- `web.session` cookies get `Secure` for `https` requests; the `crypt` page is
+  now titled "Security modules".
 
 ### Fixed
 
@@ -27,6 +224,46 @@
   request. A client holding such a connection open, as browsers and HTTP
   clients often do, could make the drain run out its deadline and throw a
   `TimeoutError` even with no request in flight.
+- HTTP: a bound-method handler typed `Request` gets a `Request` on the VM, a
+  non-dict `headers` raises `ValueError`, `http.server` answers `404` for `..`
+  in a request dict, and `sockets` and `ssh` errors name the called function.
+- Tooling: corrected `geblang dap` and `lsp` exit statuses, `geblang fmt`
+  comments in empty and one-line bodies, lists and dicts, and editor hover on
+  nested function calls. `geblang check` accepts a call as a generic argument,
+  statics through a held class and `lib.Num.type`, resolves an imported
+  module's imports from its directory and reports a bad call once.
+- Nested functions can call later siblings and shadow outer names. The
+  evaluator and VM agree on calls on function values, primitives and enums
+  (`__invoke`, unknown methods with named arguments), `.type` and `Type`
+  members, imported aliases as type arguments, and names used before their
+  declaration runs (an enum above `enum Color` compiles again). See
+  [Type introspection](17-reflection.md#type-introspection).
+
+### Security
+
+- Parsing: decimal exponents in JSON, XML, YAML and TOML are capped in total,
+  and text converts to `decimal` only in plain notation. Each item here is
+  described in the [Security](17a-security.md) chapter.
+- HTTP servers: a response without `Content-Type` is `text/plain` or
+  `application/octet-stream`, with `nosniff`; an encoded `/` or `\`, a literal
+  `\` or an encoded dot path segment gets `400`; behind a trusted proxy,
+  `X-Forwarded-Proto` and `X-Forwarded-Host` use the rightmost entry.
+- Network clients: `blockPrivateNetworks` refuses non-public addresses on
+  redirects and through proxies, and `http.get`, `post`, `postJson` and
+  `request` take an options dict; `tls` blocks take `minVersion`.
+  `http.newClient({"proxyFromEnv": false})` sends requests directly; it still
+  used `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`.
+- Files: `web.http.serveFile` takes a `root`; `archive.extract` and
+  `path.real` handle Windows junctions; MCP template values and upload and
+  mail attachment names carry no path parts or control characters, and the
+  Anthropic client strips line breaks from upload names and types.
+- crypt: hashes over the cost limits are refused, JWT `allowedAlgs` keeps the
+  key-type pin, and empty and PEM HMAC secrets are refused.
+- Toolchain: fetched packages and bundle entries stay in their folder;
+  `geblang.yaml` `permissions:` cover only the project's files, as
+  `geblang doctor` shows; `dap` and `lsp` limit header and body size;
+  `GEBLANG_PPROF` refuses wildcard addresses; VM recursion through a nested
+  function stops at the call depth limit.
 
 ## 1.53.2
 

@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a type imported inside one function and used
+ *          in another.
+ */
+func first(): int {
+    from donors.interface_method_donor import Job;
+    ?Job job = null;
+    return job == null ? 1 : 0;
+}
+
+func second(?Job job): int {
+    return 1;
+}

@@ -1,0 +1,178 @@
+/**
+ * @title geblang.yaml permissions apply only to trusted project scripts (1.53.3)
+ * @summary A permissions block grants capabilities only to a script inside one
+ * of the project's module roots (a test file anywhere under the manifest's
+ * directory), and on Unix only when the manifest is owned by the current user
+ * and not writable by group or others; otherwise it is ignored with one
+ * warning on stderr.
+ */
+import test;
+import io;
+import sys;
+import proc;
+import streams;
+import path;
+
+const string PROBE = "import io;\nimport process;\ntry { process.signal(process.pid(), \"NOT_A_SIGNAL\"); io.println(\"open\"); }\ncatch (PermissionError e) { io.println(\"closed\"); }\ncatch (Error e) { io.println(\"open\"); }\n";
+
+const string PROBE_TEST = "import test;\nimport process;\nclass Probe extends test.Test {\n    @test\n    func gate(): void {\n        this.assertThrows(func(): void { process.signal(process.pid(), \"NOT_A_SIGNAL\"); }, \"unsupported signal\");\n    }\n}\n";
+
+class ManifestPermissionsTrustTest extends test.Test {
+    func project(string manifest): string {
+        let root = io.tempDir("geblang-perm-");
+        io.mkdir(path.join(root, "src"), 0o755);
+        io.mkdir(path.join(root, "lib"), 0o755);
+        io.mkdir(path.join(root, "tests"), 0o755);
+        io.writeText(path.join(root, "geblang.yaml"), manifest);
+        io.chmod(path.join(root, "geblang.yaml"), 0o644);
+        for (string rel in ["src/p.gb", "lib/p.gb", "tests/p.gb", "p.gb"]) {
+            io.writeText(path.join(root, rel), PROBE);
+        }
+        return root;
+    }
+
+    func run(list<string> args): dict<string, string> {
+        let p = proc.spawn(sys.executable(), args);
+        let out = (p.stdout as streams.IOStream).readAll();
+        let err = (p.stderr as streams.IOStream).readAll();
+        p.wait();
+        return {"out": out, "err": err};
+    }
+
+    @test
+    func grantsScriptsInsideTheSourceAndPathsRoots(): void {
+        let root = this.project(
+            "name: app\nsource: src\npaths: [lib]\npermissions:\n  processControl: true\n"
+        );
+
+        let src = this.run(["run", path.join(root, "src/p.gb")]);
+        let lib = this.run(["run", path.join(root, "lib/p.gb")]);
+        let evaluated = this.run(["run", "--disable-vm", path.join(root, "src/p.gb")]);
+        io.remove(root);
+
+        this.assertEquals("open\n", src["out"]);
+        this.assertEquals("", src["err"]);
+        this.assertEquals("open\n", lib["out"]);
+        this.assertEquals("open\n", evaluated["out"]);
+    }
+
+    @test
+    func manifestDirectoryIsTheRootWithoutSource(): void {
+        let root = this.project("name: app\npermissions:\n  processControl: true\n");
+
+        let top = this.run(["run", path.join(root, "p.gb")]);
+        let nested = this.run(["run", path.join(root, "tests/p.gb")]);
+        io.remove(root);
+
+        this.assertEquals("open\n", top["out"]);
+        this.assertEquals("open\n", nested["out"]);
+    }
+
+    @test
+    func ignoresScriptsOutsideTheModuleRootsWithOneWarning(): void {
+        let root = this.project("name: app\nsource: src\npermissions:\n  processControl: true\n");
+
+        let top = this.run(["run", path.join(root, "p.gb")]);
+        let evaluated = this.run(["run", "--disable-vm", path.join(root, "tests/p.gb")]);
+        io.remove(root);
+
+        this.assertEquals("closed\n", top["out"]);
+        this.assertEquals("closed\n", evaluated["out"]);
+        this.assertEquals(
+            1,
+            top["err"].split("\n").filter(func(string l): bool {
+                return l.contains("warning: ignoring the permissions block of");
+            }).length()
+        );
+        this.assertTrue(top["err"].contains("geblang.yaml"));
+        this.assertTrue(top["err"].contains("outside the project's module roots"));
+    }
+
+    @test
+    func ignoresAManifestWritableByOthers(): void {
+        if (sys.platform() == "windows") {
+            return;
+        }
+        let root = this.project("name: app\nsource: src\npermissions:\n  processControl: true\n");
+        let manifest = path.join(root, "geblang.yaml");
+
+        io.chmod(manifest, 0o666);
+        let world = this.run(["run", path.join(root, "src/p.gb")]);
+        io.chmod(manifest, 0o664);
+        let grouped = this.run(["run", path.join(root, "src/p.gb")]);
+        io.chmod(manifest, 0o600);
+        let owner = this.run(["run", path.join(root, "src/p.gb")]);
+        io.remove(root);
+
+        this.assertEquals("closed\n", world["out"]);
+        this.assertTrue(world["err"].contains("writable by other users"));
+        this.assertEquals("closed\n", grouped["out"]);
+        this.assertEquals("open\n", owner["out"]);
+    }
+
+    @test
+    func grantsTestFilesAnywhereUnderTheManifestDirectory(): void {
+        let root = this.project("name: app\nsource: src\npermissions:\n  processControl: true\n");
+        io.writeText(path.join(root, "src/probe_test.gb"), PROBE_TEST);
+        io.writeText(path.join(root, "tests/probe_test.gb"), PROBE_TEST);
+
+        let inside = this.run(["test", path.join(root, "src/probe_test.gb")]);
+        let beside = this.run(["test", path.join(root, "tests/probe_test.gb")]);
+        let besideEval = this.run([
+            "test",
+            "--runtime=evaluator",
+            path.join(root, "tests/probe_test.gb"),
+        ]);
+        let script = this.run(["run", path.join(root, "tests/p.gb")]);
+        io.remove(root);
+
+        this.assertTrue(inside["out"].contains("failed=0"));
+        this.assertTrue(beside["out"].contains("failed=0"));
+        this.assertEquals("", beside["err"]);
+        this.assertTrue(besideEval["out"].contains("failed=0"));
+        this.assertEquals("closed\n", script["out"]);
+    }
+
+    @test
+    func testFilesStillNeedATrustedManifest(): void {
+        if (sys.platform() == "windows") {
+            return;
+        }
+        let root = this.project("name: app\nsource: src\npermissions:\n  processControl: true\n");
+        io.writeText(path.join(root, "tests/probe_test.gb"), PROBE_TEST);
+        io.chmod(path.join(root, "geblang.yaml"), 0o666);
+
+        let vm = this.run(["test", path.join(root, "tests/probe_test.gb")]);
+        let evaluated = this.run([
+            "test",
+            "--runtime=evaluator",
+            path.join(root, "tests/probe_test.gb"),
+        ]);
+        io.remove(root);
+
+        this.assertTrue(
+            vm["out"].contains("PermissionError") || vm["err"].contains("PermissionError")
+        );
+        this.assertTrue(vm["err"].contains("writable by other users"));
+        this.assertTrue(
+            evaluated["out"].contains("PermissionError") || evaluated["err"].contains("PermissionError")
+        );
+    }
+
+    @test
+    func doctorReportsWhatTheRuleGrants(): void {
+        let root = this.project("name: app\nsource: src\npermissions:\n  processControl: true\n");
+
+        let inSrc = proc.spawn(sys.executable(), ["doctor"], {"cwd": path.join(root, "src")});
+        let srcOut = (inSrc.stdout as streams.IOStream).readAll();
+        inSrc.wait();
+        let atRoot = proc.spawn(sys.executable(), ["doctor"], {"cwd": root});
+        let rootOut = (atRoot.stdout as streams.IOStream).readAll();
+        atRoot.wait();
+        io.remove(root);
+
+        this.assertTrue(srcOut.contains("permissions: processControl\n"));
+        this.assertTrue(rootOut.contains("is outside the project's module roots"));
+        this.assertTrue(rootOut.contains("test permissions: processControl\n"));
+    }
+}

@@ -19,7 +19,9 @@ class SysBundleDirTest extends test.Test {
     @test
     func resolvesAgainstProjectDirWhenEmpty(): void {
         let base = sys.bundleDir();
-        if (base == "") { base = "."; }
+        if (base == "") {
+            base = ".";
+        }
         this.assertEquals(".", base);
     }
 }

@@ -1,0 +1,89 @@
+/**
+ * @title HTTP response header rendering
+ * @summary Response headers keep their spelling, sort by name, collapse
+ * one-item lists, keep lists, and stay independent across derived responses.
+ */
+import test;
+import http;
+
+class HttpResponseHeaderRenderingTest extends test.Test {
+    func names(any headers): list<string> {
+        list<string> out = [];
+        for (k, v in headers as dict<any, any>) {
+            out.push("${k}=${v}");
+        }
+        return out;
+    }
+
+    @test
+    func headersSortByNameAndKeepSpelling(): void {
+        let r = http.response({"status": 200, "body": "", "headers": {"zeta": "z", "Alpha": "a", "content-type": "text/plain"}});
+        let w = r.withHeader("ALPHA", "A2").withHeader("Beta", "b");
+        this.assertEquals(["Alpha=a", "content-type=text/plain", "zeta=z"], this.names(r.headers()));
+        this.assertEquals(["ALPHA=A2", "Beta=b", "content-type=text/plain", "zeta=z"], this.names(w.headers()));
+        this.assertEquals(["ALPHA=A2", "Beta=b", "content-type=text/plain", "zeta=z"], this.names(w.toDict()["headers"]));
+    }
+
+    @test
+    func laterCasingWins(): void {
+        let r = http.response("", 200, {"X-Y": "1", "x-y": "2", "x-Y": ["3", "4"]});
+        this.assertEquals({"x-Y": ["3", "4"]}, r.headers());
+        this.assertEquals("3", r.header("X-y"));
+    }
+
+    @test
+    func laterCasingWinsInAStoredDict(): void {
+        let r = http.response("", 200, {"x-y": "1"}).withHeader("a", "b");
+        dict<string, any> live = r.headers() as dict<string, any>;
+        live["X-Y"] = "2";
+        for (let int i = 0; i < 20; i = i + 1) {
+            this.assertEquals("1", r.header("X-Y"));
+            this.assertEquals(["a=b", "x-y=1"], this.names(r.toDict()["headers"]));
+            this.assertEquals(["a=c", "x-y=1"], this.names(r.withHeader("a", "c").headers()));
+        }
+    }
+
+    @test
+    func listValues(): void {
+        let r = http.response("", 200, {"Vary": ["Accept"], "Empty": [], "Multi": ["m1", "m2"]});
+        this.assertEquals({"Empty": [], "Multi": ["m1", "m2"], "Vary": "Accept"}, r.headers());
+        this.assertEquals("m1", r.header("multi"));
+        this.assertEquals(null, r.header("empty"));
+    }
+
+    @test
+    func setCookieAppendsAndReplacesByName(): void {
+        let r = http.response("", 200, {"Set-Cookie": ["a=1; Path=/", "b=2"]})
+            .withHeader("set-cookie", "a=3")
+            .withHeader("Set-Cookie", "c=4");
+        this.assertEquals(["b=2", "a=3", "c=4"], r.headerValues("Set-Cookie"));
+        this.assertEquals({"Set-Cookie": "only=1"}, http.response("", 200).withHeader("Set-Cookie", "only=1").headers());
+    }
+
+    @test
+    func derivedResponsesDoNotShareHeaders(): void {
+        let r = http.response("", 200, {"k": "v"});
+        let w = r.withHeader("k", "w");
+        dict<string, any> d = r.toDict();
+        (d["headers"] as dict<string, any>)["k"] = "changed";
+        this.assertEquals({"k": "v"}, r.headers());
+        this.assertEquals({"k": "w"}, w.headers());
+    }
+
+    @test
+    func headersThatAreNotStringsStayAsGiven(): void {
+        let r = http.response({"status": 200, "body": "", "headers": {"x-bad": 5, "x-good": "g", "X-GOOD": "G"}});
+        this.assertEquals({"x-bad": 5, "x-good": "g", "X-GOOD": "G"}, r.headers());
+        this.assertEquals("g", r.header("x-good"));
+        this.assertEquals(5, r.header("x-bad"));
+        this.assertEquals({"x-new": "n"}, r.withHeader("x-new", "n").headers());
+    }
+
+    @test
+    func headersObjectRendersCanonically(): void {
+        let r = http.response("", 200, http.Headers({"x-h": "1"}).add("X-H", "2"));
+        this.assertEquals("1", r.header("x-h"));
+        this.assertEquals({"X-H": ["1", "2"]}, r.toDict()["headers"]);
+        this.assertEquals({"x-h": "3"}, r.withHeader("x-h", "3").headers());
+    }
+}

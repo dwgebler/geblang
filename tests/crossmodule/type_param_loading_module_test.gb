@@ -1,0 +1,23 @@
+/**
+ * @title A type parameter bound to a type of a module still loading
+ * @summary A module whose top level passes its own interface, class or enum
+ * as a type argument to another module before the declaration runs sees
+ * "is not declared" there, as reading the type directly does; once the
+ * module has loaded the other module sees the type.
+ */
+import test;
+import type_param_loading_module_donor as donor;
+
+class TypeParamLoadingModuleTest extends test.Test {
+    @test
+    func loadingModuleTypesAreNotDeclared(): void {
+        string shape = "RuntimeError: \"Shape\" is not declared";
+        string plain = "RuntimeError: \"Plain\" is not declared";
+        this.assertEquals([shape, shape, plain, plain, "RuntimeError: \"Dir\" is not declared", shape], donor.seen);
+    }
+
+    @test
+    func loadedModuleTypesAreTheTypes(): void {
+        this.assertEquals(["<interface Shape>", "Shape", "<class Plain>", "<Plain>", "<enum Dir>", "Shape"], donor.readAll());
+    }
+}

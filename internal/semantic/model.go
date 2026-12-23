@@ -169,6 +169,35 @@ func ModuleCallSignatures(program *ast.Program, name string) ([]MethodSignature,
 	return sigs, len(sigs) > 0
 }
 
+// ConstructorlessSubclassSignatures returns the no-argument constructor of an undecorated, constructor-less subclass in program whose extends chain resolves to source classes; a built-in ancestor may accept arguments.
+func ConstructorlessSubclassSignatures(program *ast.Program, canonical, name string, load func(string) (*ast.Program, bool)) ([]MethodSignature, bool) {
+	if program == nil {
+		return nil, false
+	}
+	for _, stmt := range program.Statements {
+		if exp, ok := stmt.(*ast.ExportStatement); ok {
+			stmt = exp.Statement
+		}
+		s, ok := stmt.(*ast.ClassStatement)
+		if !ok || s.Name == nil || s.Name.Value != name {
+			continue
+		}
+		if len(s.Decorators) > 0 || s.Extends == nil {
+			return nil, false
+		}
+		for _, member := range s.Members {
+			if m, ok := member.(*ast.FunctionStatement); ok && m.Name != nil && m.Name.Value == s.Name.Value {
+				return nil, false
+			}
+		}
+		if !NewSourceTypeGraph(program, canonical, load).sourceRootedClass(name) {
+			return nil, false
+		}
+		return []MethodSignature{{}}, true
+	}
+	return nil, false
+}
+
 // ExtractModel walks a parsed program and returns its class/interface
 // declarations. Pure (no IO); the check package calls it per module to
 // build a cross-module class graph. Keys are the declared names (as

@@ -1,0 +1,6 @@
+/** Answers a page that throws. */
+import http;
+
+export func handle(Request req, Error err): Response {
+    return http.response("failed ${req.path}: ${err.message}", 500);
+}

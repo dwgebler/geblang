@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -43,7 +44,7 @@ func parseHTTPPhaseTimeouts(opts runtime.Dict, label string, base httpPhaseTimeo
 		}
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return out, fmt.Errorf("%s options.%s must be a non-negative int", label, field.key)
+			return out, native.OptionValueError("%s options.%s must be a non-negative int", label, field.key)
 		}
 		*field.target = time.Duration(n) * time.Millisecond
 	}

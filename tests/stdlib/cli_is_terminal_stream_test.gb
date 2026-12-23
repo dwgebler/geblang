@@ -31,6 +31,8 @@ class CliIsTerminalStreamTest extends test.Test {
 
     @test
     func anUnknownStreamThrowsValueError(): void {
-        this.assertThrowsOf(func(): void { cli.isTerminal("tty"); }, ValueError, "\"stdout\", \"stderr\" or \"stdin\"");
+        this.assertThrowsOf(func(): void {
+            cli.isTerminal("tty");
+        }, ValueError, "\"stdout\", \"stderr\" or \"stdin\"");
     }
 }

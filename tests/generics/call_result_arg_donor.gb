@@ -1,0 +1,27 @@
+module call_result_arg_donor;
+
+export func ident<T>(T x): T {
+    return x;
+}
+
+export func count(): int {
+    return 7;
+}
+
+export class Holder<T> {
+    T value;
+
+    func Holder(T value) {
+        this.value = value;
+    }
+
+    func swap<U>(U other): U {
+        return other;
+    }
+}
+
+export class CountHolder extends Holder<int> {
+    func CountHolder() {
+        parent(ident(count()));
+    }
+}

@@ -1,0 +1,13 @@
+module session_secure_donor;
+import web.session as session;
+
+export class CountingStore extends session.MemorySessionStore {
+    int saves = 0;
+    func CountingStore(int ttl) {
+        parent(ttl);
+    }
+    func save(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
+        this.saves = this.saves + 1;
+        return parent.save(response, data, options, request);
+    }
+}

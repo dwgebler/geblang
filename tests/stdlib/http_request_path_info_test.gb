@@ -1,0 +1,38 @@
+/**
+ * @title Request path info
+ * @summary Request.pathInfo holds the path after the page under geblang serve
+ * with a folder; it is null elsewhere, assignable, and reaches toDict only
+ * when set.
+ */
+import test;
+import http;
+
+class HttpRequestPathInfoTest extends test.Test {
+    @test
+    func aBuiltRequestCarriesPathInfo(): void {
+        let req = http.Request({
+            "method": "GET",
+            "path": "/blog/post/7",
+            "pathInfo": "/7",
+            "headers": {},
+        });
+
+        this.assertEquals("/7", req.pathInfo);
+        this.assertEquals("/7", req.toDict()["pathInfo"]);
+    }
+
+    @tag("integration")
+    @test
+    func aServerRequestStartsNullAndCanBeAssigned(): void {
+        let s = http.listen("127.0.0.1:0", func(Request r): Response {
+            string before = "${r.pathInfo} ${r.toDict().contains("pathInfo")}";
+            r.pathInfo = "/rest";
+            return http.response("${before} ${r.pathInfo} ${r.toDict()["pathInfo"]}");
+        });
+        defer http.close(s);
+
+        let body = http.get("http://" + http.serverAddr(s) + "/page/rest").text();
+
+        this.assertEquals("null false /rest /rest", body);
+    }
+}

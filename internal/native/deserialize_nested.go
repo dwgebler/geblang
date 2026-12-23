@@ -173,7 +173,8 @@ func HydrateNestedClassFields(
 	fields []ClassFieldInfo,
 	value runtime.Dict,
 	resolve TypeResolver,
-	deserialize func(class runtime.Value, val runtime.Value) (runtime.Value, error),
+	deserialize ClassDeserializerFunc,
+	budget *runtime.ExponentBudget,
 ) (runtime.Dict, error) {
 	var out runtime.Dict
 	copied := false
@@ -186,7 +187,7 @@ func HydrateNestedClassFields(
 		if !ok {
 			continue
 		}
-		h := typedHydrator{className: className, field: f.Name, declaring: f.Declaring, resolve: resolve, deserialize: deserialize}
+		h := typedHydrator{className: className, field: f.Name, declaring: f.Declaring, resolve: resolve, deserialize: deserialize, budget: budget}
 		converted, err := h.value(f.Type, entry.Value)
 		if err != nil {
 			return runtime.Dict{}, err
@@ -235,7 +236,8 @@ type typedHydrator struct {
 	field       string
 	declaring   runtime.Value
 	resolve     TypeResolver
-	deserialize func(runtime.Value, runtime.Value) (runtime.Value, error)
+	deserialize ClassDeserializerFunc
+	budget      *runtime.ExponentBudget
 	cache       map[string]resolvedTypeName
 }
 
@@ -283,7 +285,7 @@ func (h *typedHydrator) value(declared string, val runtime.Value) (runtime.Value
 	}
 	if dict, isDict := val.(runtime.Dict); isDict {
 		if found := h.lookup(t); found.class != nil {
-			return h.deserialize(found.class, dict)
+			return h.deserialize(found.class, dict, h.budget)
 		}
 	}
 	return val, nil
@@ -291,7 +293,7 @@ func (h *typedHydrator) value(declared string, val runtime.Value) (runtime.Value
 
 func (h *typedHydrator) named(name string, val runtime.Value) (runtime.Value, error) {
 	if builtinTypeNames[name] {
-		return ConvertParsedNumbers(val, name), nil
+		return ConvertParsedNumbers(val, name, h.budget)
 	}
 	found := h.lookup(name)
 	switch {
@@ -303,10 +305,10 @@ func (h *typedHydrator) named(name string, val runtime.Value) (runtime.Value, er
 		return converted, nil
 	case found.class != nil:
 		if dict, isDict := val.(runtime.Dict); isDict {
-			return h.deserialize(found.class, dict)
+			return h.deserialize(found.class, dict, h.budget)
 		}
 	}
-	return ConvertParsedNumbers(val, name), nil
+	return ConvertParsedNumbers(val, name, h.budget)
 }
 
 func (h *typedHydrator) list(element string, val runtime.Value) (runtime.Value, error) {
@@ -370,14 +372,18 @@ func (h *typedHydrator) dict(valueType string, val runtime.Value) (runtime.Value
 }
 
 // DeserializeVariadicArgs spreads a variadic constructor parameter's list value into positional arguments.
-func DeserializeVariadicArgs(className, paramName, elementType string, value runtime.Value) ([]runtime.Value, error) {
+func DeserializeVariadicArgs(className, paramName, elementType string, value runtime.Value, budget *runtime.ExponentBudget) ([]runtime.Value, error) {
 	list, ok := value.(*runtime.List)
 	if !ok {
 		return nil, fmt.Errorf("deserialize %s: variadic field %q expects a list, got %s", className, paramName, value.TypeName())
 	}
 	out := make([]runtime.Value, len(list.Elements))
 	for i, element := range list.Elements {
-		out[i] = ConvertParsedNumbers(element, elementType)
+		converted, err := ConvertParsedNumbers(element, elementType, budget)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = converted
 	}
 	return out, nil
 }

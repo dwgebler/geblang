@@ -1,0 +1,67 @@
+/**
+ * @title Calling an interface
+ * @summary An interface is not callable: calling one declared in the same
+ * file is rejected before the program runs with "Local is not callable" on
+ * both runtimes and in check; calling an imported one raises RuntimeError
+ * with the same wording.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import sys;
+import streams;
+import interface_call_not_callable_donor as lib;
+from interface_call_not_callable_donor import Shape;
+from interface_call_not_callable_donor import Shape as S;
+
+func runSource(string name, string source, list<string> args): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_iface_call_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), [...args, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+class InterfaceCallNotCallableTest extends test.Test {
+    @test
+    func localInterfaceCallIsRejectedOnEveryPath(): void {
+        let sources = [
+            "interface Local { func f(): int; }\nLocal();\n",
+            "interface Local { func f(): int; }\nfunc g(): void { Local(1, a: 2); }\n",
+            "interface Local { func f(): int; }\nlist<int> xs = [1];\nLocal(...xs);\n",
+        ];
+        for (args in [["run"], ["run", "--disable-vm"], ["check"]]) {
+            for (source in sources) {
+                let out = runSource("local", source, args);
+
+                this.assertContains(out, "Local is not callable");
+                this.assertFalse(out.contains("unknown bytecode function"));
+            }
+        }
+    }
+
+    @test
+    func importedInterfaceCallRaisesNotCallable(): void {
+        this.assertThrowsOf(func(): void {
+            lib.Shape();
+        }, "RuntimeError", "lib.Shape is not callable");
+        this.assertThrowsOf(func(): void {
+            Shape();
+        }, "RuntimeError", "Shape is not callable");
+        this.assertThrowsOf(func(): void {
+            S();
+        }, "RuntimeError", "S is not callable");
+    }
+
+    @test
+    func heldInterfaceCallRaisesNotCallable(): void {
+        any x = Shape;
+
+        this.assertThrowsOf(func(): void {
+            x();
+        }, "RuntimeError", "x is not callable");
+    }
+}

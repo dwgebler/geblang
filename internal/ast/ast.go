@@ -3,6 +3,7 @@ package ast
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -390,6 +391,22 @@ type BlockStatement struct {
 
 	scopeOnce  sync.Once
 	needsScope bool
+
+	functionsOnce sync.Once
+	functions     []string
+}
+
+// FunctionNames lists the distinct names of the functions declared directly in the block, in source order.
+func (s *BlockStatement) FunctionNames() []string {
+	s.functionsOnce.Do(func() {
+		for _, stmt := range s.Statements {
+			fn, ok := stmt.(*FunctionStatement)
+			if ok && !fn.Static && fn.Name != nil && !slices.Contains(s.functions, fn.Name.Value) {
+				s.functions = append(s.functions, fn.Name.Value)
+			}
+		}
+	})
+	return s.functions
 }
 
 // DeclaresBindings reports whether any statement in the block can
@@ -1210,14 +1227,11 @@ func ParseDecimalLiteral(lit string) (*big.Rat, error) {
 	if strings.ContainsRune(digits, '_') {
 		digits = strings.ReplaceAll(digits, "_", "")
 	}
+	if !plainDecimal(digits) {
+		return nil, fmt.Errorf("invalid decimal literal %q", lit)
+	}
 	if strings.ContainsAny(digits, "eE") {
-		mantissa, exponentText, ok := strings.Cut(digits, "e")
-		if !ok {
-			mantissa, exponentText, ok = strings.Cut(digits, "E")
-		}
-		if !ok {
-			return nil, fmt.Errorf("invalid decimal literal %q", lit)
-		}
+		mantissa, exponentText, _ := strings.Cut(strings.ReplaceAll(digits, "E", "e"), "e")
 		value, ok := new(big.Rat).SetString(mantissa)
 		if !ok {
 			return nil, fmt.Errorf("invalid decimal literal %q", lit)
@@ -1240,6 +1254,58 @@ func ParseDecimalLiteral(lit string) (*big.Rat, error) {
 		return nil, fmt.Errorf("invalid decimal literal %q", lit)
 	}
 	return value, nil
+}
+
+// plainDecimal accepts [+-]digits[.digits][e[+-]digits], with either side of the point optional but not both.
+func plainDecimal(text string) bool {
+	i := 0
+	if i < len(text) && (text[i] == '+' || text[i] == '-') {
+		i++
+	}
+	whole := countDigits(text[i:])
+	i += whole
+	fraction := 0
+	if i < len(text) && text[i] == '.' {
+		i++
+		fraction = countDigits(text[i:])
+		i += fraction
+	}
+	if whole == 0 && fraction == 0 {
+		return false
+	}
+	if i < len(text) && (text[i] == 'e' || text[i] == 'E') {
+		i++
+		if i < len(text) && (text[i] == '+' || text[i] == '-') {
+			i++
+		}
+		exponent := countDigits(text[i:])
+		if exponent == 0 {
+			return false
+		}
+		i += exponent
+	}
+	return i == len(text)
+}
+
+func countDigits(text string) int {
+	n := 0
+	for n < len(text) && text[n] >= '0' && text[n] <= '9' {
+		n++
+	}
+	return n
+}
+
+// DecimalExponent returns the e-exponent of plain decimal text, or 0 when it has none or it does not fit an int.
+func DecimalExponent(text string) int {
+	cut := strings.IndexAny(text, "eE")
+	if cut < 0 {
+		return 0
+	}
+	exponent, err := strconv.Atoi(strings.ReplaceAll(text[cut+1:], "_", ""))
+	if err != nil {
+		return 0
+	}
+	return exponent
 }
 
 func absInt(v int) int {
@@ -1369,6 +1435,8 @@ type CallExpression struct {
 	End           token.Token // closing paren, so the formatter can measure a multi-line call's end line
 	// NativeScope is set only on synthetic calls a VM worker makes for a request; it owns the handles the native opens.
 	NativeScope any
+	// NativeHost is the VM making a synthetic native call, so callbacks the native runs re-enter on it.
+	NativeHost any
 }
 
 func (*CallExpression) expressionNode()        {}

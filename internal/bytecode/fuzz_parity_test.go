@@ -1221,6 +1221,47 @@ func (g *fuzzGen) intWideningBlock() (decls string, calls []string) {
 	return d.String(), calls
 }
 
+// nestedFunctionsBlock declares nested helpers in a shuffled order inside a random block, so calls reach siblings declared before or after them.
+func (g *fuzzGen) nestedFunctionsBlock() (decls string, calls []string) {
+	body := g.nestedFunctionsBody("out", "n")
+	wrap := []string{"if (true) { %s }", "for (nfI in 0..<1) { %s }", "while (out == \"\") { %s }", "try { %s } catch (Error e) { out = e.message; }", "%s"}
+	var d strings.Builder
+	d.WriteString("func nfRun(int n): string {\n    string out = \"\";\n")
+	d.WriteString("    " + fmt.Sprintf(wrap[g.rng.Intn(len(wrap))], body) + "\n")
+	d.WriteString("    return out;\n}\n")
+	calls = append(calls, "io.println(nfRun("+strconv.Itoa(g.rng.Intn(12))+"));", "io.println(nfRun("+strconv.Itoa(g.rng.Intn(12))+"));")
+	return d.String(), calls
+}
+
+// topLevelFunctionsBlock declares the shuffled helpers inside a top-level block, where they are block-local.
+func (g *fuzzGen) topLevelFunctionsBlock() (decls string, calls []string) {
+	var d strings.Builder
+	d.WriteString("int nfN = " + strconv.Itoa(g.rng.Intn(12)) + ";\nstring nfOut = \"\";\n")
+	body := g.nestedFunctionsBody("nfOut", "nfN")
+	wrap := []string{"if (true) { %s }", "if (false) { } else { %s }", "for (nfI in 0..<1) { %s }", "while (nfOut == \"\") { %s }", "try { %s } catch (Error e) { nfOut = e.message; }"}
+	d.WriteString(fmt.Sprintf(wrap[g.rng.Intn(len(wrap))], body) + "\n")
+	return d.String(), []string{"io.println(nfOut);"}
+}
+
+func (g *fuzzGen) nestedFunctionsBody(out, n string) string {
+	helpers := []string{
+		"func nfEven(int k): bool { if (k <= 0) { return k == 0; } return nfOdd(k - 1); }",
+		"func nfOdd(int k): bool { if (k <= 0) { return false; } return nfEven(k - 1); }",
+		"func nfScale(int k): int { return nfBase(k) * nfMul; }",
+		"func nfBase(int k): int { return k + nfAdd; }",
+	}
+	g.rng.Shuffle(len(helpers), func(i, j int) { helpers[i], helpers[j] = helpers[j], helpers[i] })
+	var body strings.Builder
+	body.WriteString("int nfAdd = " + g.intLit() + ";\n")
+	body.WriteString("callable nfLate = () => nfScale(" + g.intLit() + ");\n")
+	body.WriteString("int nfMul = " + strconv.Itoa(1+g.rng.Intn(9)) + ";\n")
+	for _, helper := range helpers {
+		body.WriteString(helper + "\n")
+	}
+	body.WriteString(out + " = \"${nfEven(" + n + ")} ${nfOdd(" + n + ")} ${nfScale(" + n + ")} ${nfLate()}\";\n")
+	return body.String()
+}
+
 func (g *fuzzGen) program() string {
 	var b strings.Builder
 	b.WriteString("import io;\nimport async;\n")
@@ -1228,7 +1269,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(24) {
+	switch g.rng.Intn(26) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -1323,6 +1364,14 @@ func (g *fuzzGen) program() string {
 		sectionCalls = calls
 	case 23:
 		decls, calls := g.intWideningBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 24:
+		decls, calls := g.nestedFunctionsBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 25:
+		decls, calls := g.topLevelFunctionsBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
 	}

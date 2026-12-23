@@ -111,6 +111,31 @@ func NewDecimalLiteral(lit string) (Decimal, error) {
 	return Decimal{Value: value}, nil
 }
 
+// DecimalFromRatString decodes the n or n/d text that big.Rat.RatString writes.
+func DecimalFromRatString(text string) (Decimal, error) {
+	numerator, denominator, fraction := strings.Cut(strings.TrimPrefix(text, "-"), "/")
+	if !allDigits(numerator) || (fraction && !allDigits(denominator)) {
+		return Decimal{}, fmt.Errorf("invalid decimal %q", text)
+	}
+	value, ok := new(big.Rat).SetString(text)
+	if !ok {
+		return Decimal{}, fmt.Errorf("invalid decimal %q", text)
+	}
+	return Decimal{Value: value}, nil
+}
+
+func allDigits(text string) bool {
+	if text == "" {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 func (v Decimal) TypeName() string { return "decimal" }
 func (v Decimal) Inspect() string  { return FormatDecimal(v.Value) }
 
@@ -730,7 +755,9 @@ func (v Dict) EntryValue(key string) Value {
 // ForEachEntry visits entries in insertion order; the callback returns false to stop early.
 func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
 	if mu := v.lockStore(); mu != nil {
-		keys, entries := v.snapshot(v.forEachEntry)
+		var keyBuf [snapshotInline]string
+		var entryBuf [snapshotInline]DictEntry
+		keys, entries := v.snapshot(keyBuf[:0], entryBuf[:0], true)
 		mu.Unlock()
 		visitSnapshot(keys, entries, fn)
 		return
@@ -741,7 +768,9 @@ func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
 // RangeEntries visits entries in no particular order, for callers whose result does not depend on order.
 func (v Dict) RangeEntries(fn func(key string, entry DictEntry) bool) {
 	if mu := v.lockStore(); mu != nil {
-		keys, entries := v.snapshot(v.rangeEntries)
+		var keyBuf [snapshotInline]string
+		var entryBuf [snapshotInline]DictEntry
+		keys, entries := v.snapshot(keyBuf[:0], entryBuf[:0], false)
 		mu.Unlock()
 		visitSnapshot(keys, entries, fn)
 		return
@@ -757,15 +786,21 @@ func (v Dict) OrderedKeys() []string {
 	return v.orderedKeys()
 }
 
+// snapshotInline covers typical dicts so a locked visit copies onto the stack.
+const snapshotInline = 16
+
 // snapshot copies entries under the lock so callbacks may touch the dict without deadlocking.
-func (v Dict) snapshot(walk func(func(string, DictEntry) bool)) ([]string, []DictEntry) {
-	keys := make([]string, 0, v.length())
-	entries := make([]DictEntry, 0, cap(keys))
-	walk(func(k string, e DictEntry) bool {
+func (v Dict) snapshot(keys []string, entries []DictEntry, ordered bool) ([]string, []DictEntry) {
+	collect := func(k string, e DictEntry) bool {
 		keys = append(keys, k)
 		entries = append(entries, e)
 		return true
-	})
+	}
+	if ordered {
+		v.forEachEntry(collect)
+	} else {
+		v.rangeEntries(collect)
+	}
 	return keys, entries
 }
 
@@ -1152,8 +1187,10 @@ type Function struct {
 	Metadata *FunctionMetadata
 	// BridgeOrigin is the home-VM callable a bridge wrapper stands for, so a value handed back unchanged is recognised as the original.
 	BridgeOrigin Value
-	// NativeNamed invokes a bridge wrapper with named-argument metadata so the home function's declared defaults engage; nil for genuine natives.
-	NativeNamed func(this *Instance, args []Value, names []string) (Value, error)
+	// BridgeIsolated marks a bridge that runs each call per-request isolated.
+	BridgeIsolated bool
+	// NativeNamed invokes a bridge wrapper with named-argument metadata so the home function's declared defaults engage, naming the invoking worker (typed any to avoid an import cycle); nil for genuine natives.
+	NativeNamed func(caller any, args []Value, names []string) (Value, error)
 	// NativeKey ("module.name") marks a native module function used as a value; each runtime calls it as a direct native call.
 	NativeKey string
 	// PrimitiveReceiver and PrimitiveMethod mark a primitive's method used as a value, called on the live receiver.
@@ -1161,7 +1198,7 @@ type Function struct {
 	PrimitiveMethod   string
 	// NativeTyped preserves explicit invocation types across a bytecode bridge.
 	NativeTyped func(host any, args []Value, names []string, types []string) (Value, error)
-	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers so profiles and error traces link through the call; it dispatches exactly as Native does.
+	// NativeFrom is Native naming the invoking worker (host typed any to avoid an import cycle), set on cross-module method wrappers and reflected unbound methods so the call runs for its invoker; it dispatches exactly as Native does.
 	NativeFrom func(caller any, this *Instance, args []Value) (Value, error)
 	// MethodTarget lets the home module's VM enter a bound method value's method directly; anything rewriting the callables must clear it.
 	MethodTarget *BoundMethodTarget
@@ -1445,6 +1482,14 @@ func (v BytecodeClosure) Inspect() string  { return functionDisplay(v.Name) }
 type BytecodeCell struct {
 	Value Value
 }
+
+// PendingFunction holds a nested function's slot until its declaration runs.
+type PendingFunction struct {
+	Name string
+}
+
+func (PendingFunction) TypeName() string { return "null" }
+func (PendingFunction) Inspect() string  { return "null" }
 
 func (v *BytecodeCell) TypeName() string {
 	if v == nil || v.Value == nil {
@@ -1880,9 +1925,10 @@ type Error struct {
 	// When StackTrace is non-empty it takes precedence (eager path).
 	TraceFn func() string
 	// TraceFrames holds the structured trace (innermost first) populated at throw time.
-	TraceFrames  []StackFrame
-	ErrorLine    int
-	TopLevelLine int
+	TraceFrames    []StackFrame
+	ErrorLine      int
+	TopLevelLine   int
+	TopLevelSource FrameSource
 	// CallerLinked marks TraceFrames as already running through every calling module up to the top level.
 	CallerLinked bool
 	traceTip     *traceTip
@@ -1937,7 +1983,7 @@ func (v Error) FramesTrace() string {
 	if len(v.TraceFrames) == 0 && v.TopLevelLine == 0 {
 		return ""
 	}
-	u := UncaughtError{Class: v.Class, ErrorLine: v.ErrorLine, Frames: CollapseFrames(v.TraceFrames), TopLevelLine: v.TopLevelLine}
+	u := UncaughtError{Class: v.Class, ErrorLine: v.ErrorLine, Frames: CollapseFrames(v.TraceFrames), TopLevelLine: v.TopLevelLine, TopLevelSource: v.TopLevelSource}
 	full := u.Render()
 	idx := strings.Index(full, "\n")
 	if idx < 0 {
@@ -1966,6 +2012,9 @@ func (v Error) Inspect() string {
 type ErrorStackFrame struct {
 	Function string
 	Line     int64
+	Module   string
+	File     string
+	Entry    bool
 }
 
 func (v ErrorStackFrame) TypeName() string { return "errors.Frame" }
@@ -2080,6 +2129,7 @@ type Class struct {
 	// source position of the class declaration, surfaced by
 	// reflect.location.
 	DefinitionModule string
+	DefinitionPath   string
 	DefinitionLine   int
 	DefinitionColumn int
 	staticMu         sync.RWMutex

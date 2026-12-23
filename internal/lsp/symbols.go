@@ -269,6 +269,10 @@ func hoverContent(source string, line, char int) string {
 		return ""
 	}
 
+	if content := nestedFunctionHover(source, line, char, word); content != "" {
+		return content
+	}
+
 	// Check user-defined symbols first
 	syms := extractSymbols(source)
 	for _, sym := range syms {
@@ -278,7 +282,8 @@ func hoverContent(source string, line, char int) string {
 	}
 
 	// Check stdlib catalog
-	for modName, mod := range stdlibCatalog() {
+	for _, modName := range moduleNames() {
+		mod := stdlibCatalog()[modName]
 		if modName == word {
 			return "**" + word + "** - stdlib module"
 		}

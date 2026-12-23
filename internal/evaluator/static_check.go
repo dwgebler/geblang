@@ -3,7 +3,7 @@ package evaluator
 import (
 	"geblang/internal/ast"
 	"geblang/internal/bytecode"
-	"geblang/internal/typealias"
+	"geblang/internal/native"
 )
 
 // ModuleStaticChecker compiles an imported module the way the VM loader would, e.g. through the bytecode cache.
@@ -18,7 +18,7 @@ func (e *Evaluator) SetModuleStaticChecker(check ModuleStaticChecker) {
 func (e *Evaluator) staticCheck(program *ast.Program) error {
 	opts := bytecode.CompileOptions{
 		NativeSymbols:   CachedNativeModuleSymbols(),
-		TypeAliasLookup: typealias.ScopedLookup(program, "", e.sourceTypeAliasTargets().Target),
+		TypeAliasLookup: native.ScopedTypeLookup(program, "", e.sourceTypeAliasTargets().Target),
 		ModuleNote:      e.shadowNote,
 	}
 	_, err := bytecode.CompileWithOptions(program, nil, "", opts)

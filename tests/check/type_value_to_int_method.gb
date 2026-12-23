@@ -1,0 +1,3 @@
+# A conversion method called on a let holding a typeof result.
+let t = typeof(1);
+t.toInt();

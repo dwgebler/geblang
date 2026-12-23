@@ -19,22 +19,36 @@ class AssertThrowsTextTest extends test.Test {
 
     @test
     func substringIsNotMatchedAgainstStackFrames(): void {
-        let throwing = func(): void { throw ValueError("bad value"); };
-        this.assertEquals("expected error containing \"closure\", got \"ValueError: bad value\"",
-            this.failureOf(func(): void { this.assertThrows(throwing, "closure"); }));
+        let throwing = func(): void {
+            throw ValueError("bad value");
+        };
+        this.assertEquals(
+            "expected error containing \"closure\", got \"ValueError: bad value\"",
+            this.failureOf(func(): void {
+                this.assertThrows(throwing, "closure");
+            })
+        );
         this.assertThrows(throwing, "ValueError: bad");
     }
 
     @test
     func crossModuleThrowReportsClassAndMessage(): void {
-        this.assertEquals("expected error containing \"zzz\", got \"ValueError: donor failed\"",
-            this.failureOf(func(): void { this.assertThrows(donor.fail, "zzz"); }));
+        this.assertEquals(
+            "expected error containing \"zzz\", got \"ValueError: donor failed\"",
+            this.failureOf(func(): void {
+                this.assertThrows(donor.fail, "zzz");
+            })
+        );
         this.assertThrowsOf(donor.fail, "ValueError", "donor failed");
     }
 
     @test
     func wrongClassReportsTheThrownError(): void {
-        this.assertEquals("expected IOError, got ValueError: donor failed",
-            this.failureOf(func(): void { this.assertThrowsOf(donor.fail, "IOError"); }));
+        this.assertEquals(
+            "expected IOError, got ValueError: donor failed",
+            this.failureOf(func(): void {
+                this.assertThrowsOf(donor.fail, "IOError");
+            })
+        );
     }
 }

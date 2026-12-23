@@ -1,5 +1,4 @@
 module http.server;
-
 import encoding;
 import http;
 import io;
@@ -84,7 +83,7 @@ func textResponse(int status, string body): dict<string, any> {
     return {
         "status": status,
         "headers": {"Content-Type": "text/plain; charset=utf-8"},
-        "body": body
+        "body": body,
     };
 }
 
@@ -92,7 +91,7 @@ func htmlResponse(string body): dict<string, any> {
     return {
         "status": 200,
         "headers": {"Content-Type": "text/html; charset=utf-8"},
-        "body": body
+        "body": body,
     };
 }
 
@@ -100,7 +99,7 @@ func fileResponse(string filePath): dict<string, any> {
     return {
         "status": 200,
         "headers": {"Content-Type": contentType(filePath)},
-        "body": io.readBytes(filePath)
+        "body": io.readBytes(filePath),
     };
 }
 
@@ -122,10 +121,7 @@ func directoryListing(string requestPath, string directory): dict<string, any> {
 
 func serveFrom(string realRoot, dict<string, any> request): dict<string, any> {
     string relative = requestPath(request);
-    if (relative.isEmpty()) {
-        return textResponse(403, "forbidden\n");
-    }
-    string target = containedPath(realRoot, path.join(realRoot, relative));
+    string target = relative.isEmpty() ? "" : containedPath(realRoot, path.join(realRoot, relative));
     if (target.isEmpty()) {
         return textResponse(404, "not found\n");
     }
@@ -142,9 +138,7 @@ func serveFrom(string realRoot, dict<string, any> request): dict<string, any> {
 /** Returns a request handler serving files under root; symlinks resolving outside root are not served. */
 export func handler(string root): callable {
     string realRoot = path.real(root);
-    return func(dict<string, any> request): dict<string, any> {
-        return serveFrom(realRoot, request);
-    };
+    return func(dict<string, any> request): dict<string, any> { return serveFrom(realRoot, request); };
 }
 
 export func handle(dict<string, any> request): dict<string, any> {

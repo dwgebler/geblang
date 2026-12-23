@@ -1,0 +1,18 @@
+/**
+ * @title sshnative wrong-typed arguments raise ValueError (1.53.3)
+ * @summary A connect target that is not a string raises ValueError before
+ * any connection is attempted. The other sshnative arguments need a live
+ * connection and are covered by the parity suite.
+ */
+import test;
+import sshnative;
+
+class SshArgumentTypesTest extends test.Test {
+    @test
+    func connectTargetMustBeString(): void {
+        any target = 5;
+        this.assertThrowsOf(func(): void {
+            sshnative.connect(target);
+        }, "ValueError", "ssh.connect target must be string");
+    }
+}

@@ -7,6 +7,8 @@ var browserEnabled atomic.Bool
 
 func SetBrowserEnabled(on bool) { browserEnabled.Store(on) }
 
+func BrowserEnabled() bool { return browserEnabled.Load() }
+
 func RequireBrowser(op string) error {
 	if browserEnabled.Load() {
 		return nil

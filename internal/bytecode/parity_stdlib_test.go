@@ -363,18 +363,20 @@ try { re.compile("(broken"); } catch (Error e) { io.println("caught"); }
 }
 
 // An HS token forged with a verifier's public PEM as the HMAC secret
-// must not verify: with no opts.algs the allowed family is pinned to
-// the key type (alg-confusion defense).
+// must not verify: the allowed family is pinned to the key type, and
+// opts.allowedAlgs only narrows it (alg-confusion defense).
 func TestParityJWTAlgConfusionPinned(t *testing.T) {
 	runParity(t, `import io;
 import crypt;
+import encoding;
 let privPem = crypt.generateRsaKey(2048);
 let pubPem = crypt.publicKey(privPem);
 let rsToken = crypt.jwtSign({"sub": "alice"}, privPem, {"alg": "RS256"});
 io.println((crypt.jwtVerify(rsToken, pubPem) != null) as string);
-let forged = crypt.jwtSign({"sub": "mallory", "role": "admin"}, pubPem, {"alg": "HS256", "allowedAlgs": ["HS256"]});
+let forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"mallory\",\"role\":\"admin\"}");
+let forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pubPem, forgedInput));
 io.println((crypt.jwtVerify(forged, pubPem) == null) as string);
-io.println((crypt.jwtVerify(forged, pubPem, {"allowedAlgs": ["HS256"]}) != null) as string);
+io.println((crypt.jwtVerify(forged, pubPem, {"allowedAlgs": ["HS256"]}) == null) as string);
 let hsToken = crypt.jwtSign({"sub": "bob"}, "secret");
 io.println((crypt.jwtVerify(hsToken, "secret") != null) as string);
 io.println((crypt.jwtVerify(rsToken, "secret") == null) as string);

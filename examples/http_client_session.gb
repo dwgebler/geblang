@@ -9,7 +9,7 @@ import io;
 # A tiny local server that sets a session cookie on /login and echoes it
 # back on /me. We use it to demonstrate the cookieJar option without
 # depending on any external service.
-func handle(Request req): Response {
+func handle(http.Request req): http.Response {
     if (req.path == "/login") {
         return http.response("logged in")
             .withHeader("Set-Cookie", "sid=abc123; Path=/");

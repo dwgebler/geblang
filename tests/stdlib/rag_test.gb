@@ -25,7 +25,6 @@ class StubEmbedder implements rag.Embedder {
 }
 
 class RagTest extends test.Test {
-
     @test
     func chunkByWordsWithOverlap(): void {
         let cs = rag.chunk("a b c d e f g", {"size": 3, "overlap": 1});
@@ -63,7 +62,9 @@ class RagTest extends test.Test {
     @test
     func indexReturnsChunkCountAndStores(): void {
         let store = vs.MemoryVectorStore();
-        let n = rag.index(store, StubEmbedder(), "doc", "the cat sat on the mat", {"src": "a"}, {"size": 3});
+        let n = rag.index(store, StubEmbedder(), "doc", "the cat sat on the mat", {"src": "a"}, {
+            "size": 3,
+        });
         this.assertTrue(n > 1);
         this.assertEquals(n, store.count());
         /* chunk metadata carries text, docId, chunk index, and the caller's keys */

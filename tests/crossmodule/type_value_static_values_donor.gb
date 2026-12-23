@@ -1,0 +1,21 @@
+module type_value_static_values_donor;
+
+export any held = string;
+
+export func give(): any {
+    return bytes;
+}
+
+export func readIn(any t): string {
+    try {
+        let h = t.compare;
+        return "read";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+export func bare(): int {
+    let h = string.compare;
+    return h("a", "b");
+}

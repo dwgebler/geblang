@@ -171,6 +171,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"goroutineId":        e.registryBuiltin("sys", "goroutineId"),
 			"platform":           e.registryBuiltin("sys", "platform"),
 			"arch":               e.registryBuiltin("sys", "arch"),
+			"version":            e.registryBuiltin("sys", "version"),
 			"cpuCount":           e.registryBuiltin("sys", "cpuCount"),
 			"setGcPercent":       e.registryBuiltin("sys", "setGcPercent"),
 			"tmpdir":             e.registryBuiltin("sys", "tmpdir"),
@@ -265,6 +266,15 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"kill":   e.procKill,
 			"signal": e.procSignal,
 			"pid":    e.procPid,
+		},
+		"servenative": {
+			"config":        serveConfig,
+			"awaitStop":     serveAwaitStop,
+			"wantsRequest":  serveWantsRequest,
+			"routes":        serveSetRoutes,
+			"route":         serveRoute,
+			"stopServers":   e.serveStopServers,
+			"awaitHandlers": e.serveAwaitHandlers,
 		},
 		"sshnative": {
 			"connect":       e.sshConnect,
@@ -486,11 +496,14 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"humanize":     e.registryBuiltin("time", "humanize"),
 		},
 		"profiler": {
-			"snapshot": e.registryBuiltin("profiler", "snapshot"),
-			"delta":    e.registryBuiltin("profiler", "delta"),
-			"memory":   e.registryBuiltin("profiler", "memory"),
-			"cpu":      e.registryBuiltin("profiler", "cpu"),
-			"peak":     e.registryBuiltin("profiler", "peak"),
+			"snapshot":     e.registryBuiltin("profiler", "snapshot"),
+			"delta":        e.registryBuiltin("profiler", "delta"),
+			"memory":       e.registryBuiltin("profiler", "memory"),
+			"cpu":          e.registryBuiltin("profiler", "cpu"),
+			"peak":         e.registryBuiltin("profiler", "peak"),
+			"beginCapture": e.registryBuiltin("profiler", "beginCapture"),
+			"endCapture":   e.registryBuiltin("profiler", "endCapture"),
+			"captureDepth": e.registryBuiltin("profiler", "captureDepth"),
 		},
 		"schema": {
 			"validate": schemaValidate,
@@ -537,6 +550,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"get":             e.webGet,
 			"post":            e.webPost,
 			"handle":          e.webHandle,
+			"headerPolicy":    e.webHeaderPolicy,
 			"withHeader":      webWithHeader,
 			"parseMultipart":  webParseMultipart,
 			"serveFileMarker": webServeFileMarker,
@@ -969,7 +983,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"restore":    e.testRestore,
 			"restoreAll": e.testRestoreAll,
 		},
-		"reflect": e.reflectInstancesAsClasses(unwrapClassArgsAll(map[string]builtinFunc{
+		"reflect": e.reflectInstancesAsClasses(withBuiltin(unwrapClassArgsAll(map[string]builtinFunc{
 			"decorators":       e.reflectDecorators,
 			"hasDecorator":     e.reflectHasDecorator,
 			"decorator":        e.reflectDecorator,
@@ -1009,7 +1023,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"classes":          e.reflectClassesBuiltin,
 			"method":           e.reflectMethodBound,
 			"staticMethod":     e.reflectStaticMethod,
-		})),
+		}), "reaches", reflectReaches)),
 		"log": {
 			"stdout":   e.logStdout,
 			"stderr":   e.logStderr,
@@ -1182,6 +1196,11 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 		"unicode": {
 			"normalize":    e.registryBuiltin("unicode", "normalize"),
 			"isNormalized": e.registryBuiltin("unicode", "isNormalized"),
+		},
+		"semver": {
+			"compare":   e.registryBuiltin("semver", "compare"),
+			"satisfies": e.registryBuiltin("semver", "satisfies"),
+			"isValid":   e.registryBuiltin("semver", "isValid"),
 		},
 		"cron": {
 			"parse":     e.registryBuiltin("cron", "parse"),

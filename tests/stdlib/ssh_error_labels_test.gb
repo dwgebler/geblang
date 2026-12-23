@@ -1,0 +1,39 @@
+/**
+ * @title ssh.connect errors name ssh.connect (1.53.3)
+ * @summary An option error from ssh.connect names ssh.connect, not the
+ * native function behind it, on every call path.
+ */
+import test;
+import ssh;
+import net_option_callers as callers;
+
+class Connector {
+    func open(dict<string, any> opts): any {
+        return ssh.connect("u@127.0.0.1", opts);
+    }
+}
+
+class SshErrorLabelsTest extends test.Test {
+    func opts(string key, any value): dict<string, any> {
+        dict<string, any> o = {"port": 9, "password": "x", "insecureSkipHostKey": true};
+        o[key] = value;
+        return o;
+    }
+
+    @test
+    func connectErrorsNameSshConnect(): void {
+        let connect = ssh.connect;
+        this.assertThrowsOf(func(): void {
+            ssh.connect("u@127.0.0.1", this.opts("timeoutMs", -1));
+        }, "ValueError", "ssh.connect options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            connect("u@127.0.0.1", this.opts("timeoutMs", "x"));
+        }, "ValueError", "ssh.connect options.timeoutMs must be a non-negative int");
+        this.assertThrows(func(): void {
+            Connector().open(this.opts("port", "22"));
+        }, "ssh.connect options.port must be int");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubConnector().sshClient(this.opts("timeoutMs", -5));
+        }, "ValueError", "ssh.connect options.timeoutMs must be a non-negative int");
+    }
+}

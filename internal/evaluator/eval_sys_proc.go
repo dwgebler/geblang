@@ -442,7 +442,7 @@ func processSpecFromOptions(call *ast.CallExpression, args []runtime.Value) (pro
 	}
 	options, ok := args[0].(runtime.Dict)
 	if !ok {
-		return processSpec{}, fmt.Errorf("%s options must be dict", call.Callee.String())
+		return processSpec{}, native.OptionValueError("%s options must be dict", call.Callee.String())
 	}
 	command, ok := dictStringField(options, "command")
 	if !ok || command == "" {
@@ -464,7 +464,7 @@ func isDictValue(v runtime.Value) bool {
 func processSpecWithOptions(call *ast.CallExpression, args []runtime.Value) (processSpec, error) {
 	options, ok := args[2].(runtime.Dict)
 	if !ok {
-		return processSpec{}, fmt.Errorf("%s options must be dict", call.Callee.String())
+		return processSpec{}, native.OptionValueError("%s options must be dict", call.Callee.String())
 	}
 	spec, err := processSpecFromCombinedArgs(call, args[:2])
 	if err != nil {
@@ -521,10 +521,10 @@ func applyProcessOptions(call *ast.CallExpression, spec *processSpec, options ru
 	if value, ok := dictField(options, "timeoutMs"); ok {
 		n, ok := native.AsInt64(value)
 		if !ok {
-			return fmt.Errorf("%s options.timeoutMs must be int", call.Callee.String())
+			return native.OptionValueError("%s options.timeoutMs must be int", call.Callee.String())
 		}
 		if n < 0 {
-			return fmt.Errorf("%s options.timeoutMs must be >= 0", call.Callee.String())
+			return native.OptionValueError("%s options.timeoutMs must be >= 0", call.Callee.String())
 		}
 		spec.timeout = time.Duration(n) * time.Millisecond
 	}
@@ -888,7 +888,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 	if len(args) == 3 {
 		opts, ok := args[2].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s options must be a dict", call.Callee.String())
+			return nil, native.OptionValueError("%s options must be a dict", call.Callee.String())
 		}
 		if value, found := dictField(opts, "pty"); found {
 			b, ok := value.(runtime.Bool)

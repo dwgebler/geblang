@@ -293,6 +293,9 @@ importing from `stdlib/`.
 | `memory()` | `dict<string, int>` | Returns `heap_alloc`, `peak_alloc`, `heap_sys`, `stack_sys`, `total_alloc`, `gc_count` |
 | `cpu()` | `dict<string, float>` | Returns `user_ms` and `sys_ms` CPU time used by this process |
 | `peak()` | `dict<string, int>` | Returns `peak_alloc`: the highest heap allocation observed since the profiler was first called |
+| `beginCapture(options = {})` | `void` | Starts recording the database and outgoing HTTP calls the current task makes (1.54.0). See [Call capture](#call-capture-1540) |
+| `endCapture()` | `list<dict<string, any>>` | Ends the current task's innermost capture and returns its events in call order (1.54.0) |
+| `captureDepth()` | `int` | Number of captures active on the current task; `0` when none (1.54.0) |
 
 `peak_alloc` tracks the maximum live heap bytes seen across all profiler calls in the
 process lifetime - equivalent to PHP's `memory_get_peak_usage()`. It is updated on every
@@ -382,3 +385,124 @@ io.println("cpu: " + (p.cpuMs() as string) + " ms, heap: " + (p.heapBytes() as s
 | `allocs()` | `int` | Total bytes allocated during the block |
 | `gcCount()` | `int` | GC cycles during the block |
 | `report()` | `dict` | Full measurement dict: `elapsed_ms`, `cpu_ms`, `heap_alloc`, `allocs`, `gc_count` |
+
+### Call capture (1.54.0)
+
+`profiler.beginCapture()` starts recording the database statements and
+outgoing HTTP requests made by the current task. `profiler.endCapture()` ends
+that capture and returns one dict per call, in the order the calls started.
+
+```gb
+import db;
+import io;
+import profiler;
+
+let conn = db.connect("sqlite", ":memory:");
+conn.exec("create table users (id integer, name text)");
+
+profiler.beginCapture();
+conn.exec("insert into users values (?, ?)", 1, "Ada");
+let rows = conn.query("select name from users where id = ?", 1).all();
+let events = profiler.endCapture();
+
+for (ev in events) {
+    io.println("${ev["op"]} ${ev["sql"]} ${ev["params"]} rows=${ev["rows"]}");
+}
+# exec insert into users values (?, ?) [1, "Ada"] rows=1
+# query select name from users where id = ? [1] rows=1
+```
+
+`beginCapture` takes an optional options dict:
+
+| Option | Default | Description |
+|--------|---------|-------------|
+| `db` | `true` | Record database statements |
+| `http` | `true` | Record outgoing HTTP requests |
+
+An unknown option or a non-bool value throws `ValueError`.
+
+A database event has these keys:
+
+| Key | Description |
+|-----|-------------|
+| `kind` | `"db"` |
+| `op` | `"exec"` or `"query"` |
+| `sql` | The statement text as written, before placeholder rewriting. For a prepared statement, the text given to `prepare` |
+| `params` | The parameters as passed: the list or named-parameter dict when one was given, otherwise a list of the positional values |
+| `startNs` | When the call started, on the same clock as `time.monotonicNs()`. For a streaming `query` that returns `db.Rows`, when the query started |
+| `durationNs` | Time the call took, in nanoseconds. For a streaming `query` that returns `db.Rows`, the time until the first result was available; reading the rows is not included |
+| `rows` | Rows affected for `exec`; rows read for `query`. For a streaming `db.Rows`, the count is set when the rows are read to the end or closed, and stays `null` if neither happens before `endCapture`. `null` when the statement failed |
+| `error` | The error message, or `null` |
+
+An HTTP event has these keys:
+
+| Key | Description |
+|-----|-------------|
+| `kind` | `"http"` |
+| `method` | Request method, such as `"GET"` |
+| `url` | The request URL, before any redirects |
+| `status` | Final response status, or `null` when no response arrived |
+| `startNs` | When the call started, on the same clock as `time.monotonicNs()` |
+| `durationNs` | Time for the whole call, including retries and reading the body, in nanoseconds |
+| `error` | The error message, or `null` |
+
+`endCapture()` with no capture active on the current task throws
+`RuntimeError`. End every capture you begin: a capture that is never ended
+keeps recording, and keeps its events in memory, for the life of the
+process.
+
+Captures nest. A `beginCapture` inside another capture starts a new one, and
+calls are recorded only in the innermost capture until it ends. An inner
+capture that turns a kind off (`{"http": false}`) does not pass those calls
+to the outer capture either.
+
+`profiler.captureDepth()` returns how many captures are active on the
+current task. Code that ends its captures in a `finally` block can note the
+depth after its own `beginCapture` and call `endCapture` until the depth
+drops below it, which also ends any capture that was begun inside and left
+open:
+
+```gb
+import io;
+import profiler;
+
+profiler.beginCapture();
+let mine = profiler.captureDepth();
+try {
+    profiler.beginCapture();
+} finally {
+    list<dict<string, any>> events = [];
+    while (profiler.captureDepth() >= mine) {
+        events = profiler.endCapture();
+    }
+    io.println("${events.length()} ${profiler.captureDepth()}");
+}
+# 0 0
+```
+
+A capture keeps at most 1000 events. Further calls are counted instead of
+recorded, and the returned list then ends with one extra dict
+`{"kind": "overflow", "dropped": n}`.
+
+What is recorded:
+
+- `db` module functions and `db.Connection`, `db.Transaction` and
+  `db.Statement` methods that run a statement, including the timed variants,
+  plus `dataframe.fromQuery`.
+- `http` module requests and `http.Client` requests, including streaming
+  requests, where the duration covers the time until the response headers
+  arrived.
+
+Limits:
+
+- A capture belongs to the task that started it. Calls made inside an
+  `async` function, by an `http.listen` handler, by the `http.Client`
+  `getAsync`, `postAsync` and `requestAsync` methods, or by `http.fetchAll`
+  and `http.fetchStream` run on their own task and are not recorded in the
+  caller's capture. Two tasks can capture at the same time without seeing
+  each other's calls.
+- Statements that fail before reaching the database, such as a parameter
+  type error, are not recorded. `prepare` itself, `db.migrate`,
+  `optimize` and `dataframe.toTable` are not recorded.
+- Statements and parameters are recorded as given, including any secrets in
+  them; mask them before displaying or storing the events.

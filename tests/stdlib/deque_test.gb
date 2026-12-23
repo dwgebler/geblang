@@ -7,11 +7,12 @@ import test;
 import deque;
 
 class DequeTest extends test.Test {
-
     @test
     func pushBackPopFrontIsFIFO(): void {
         let d = deque.Deque<int>();
-        d.pushBack(1); d.pushBack(2); d.pushBack(3);
+        d.pushBack(1);
+        d.pushBack(2);
+        d.pushBack(3);
         this.assertEquals(1, d.popFront());
         this.assertEquals(2, d.popFront());
         this.assertEquals(3, d.popFront());
@@ -20,7 +21,9 @@ class DequeTest extends test.Test {
     @test
     func pushFrontPopFrontIsLIFO(): void {
         let d = deque.Deque<int>();
-        d.pushFront(1); d.pushFront(2); d.pushFront(3);
+        d.pushFront(1);
+        d.pushFront(2);
+        d.pushFront(3);
         this.assertEquals(3, d.popFront());
         this.assertEquals(2, d.popFront());
         this.assertEquals(1, d.popFront());
@@ -29,7 +32,9 @@ class DequeTest extends test.Test {
     @test
     func pushBackPopBackIsLIFO(): void {
         let d = deque.Deque<int>();
-        d.pushBack(1); d.pushBack(2); d.pushBack(3);
+        d.pushBack(1);
+        d.pushBack(2);
+        d.pushBack(3);
         this.assertEquals(3, d.popBack());
         this.assertEquals(2, d.popBack());
         this.assertEquals(1, d.popBack());
@@ -38,8 +43,11 @@ class DequeTest extends test.Test {
     @test
     func mixedEndsOrdering(): void {
         let d = deque.Deque<int>();
-        d.pushBack(1); d.pushBack(2); d.pushBack(3);
-        d.pushFront(0); d.pushFront(-1);
+        d.pushBack(1);
+        d.pushBack(2);
+        d.pushBack(3);
+        d.pushFront(0);
+        d.pushFront(-1);
         this.assertEquals([-1, 0, 1, 2, 3], d.toList());
         this.assertEquals(-1, d.popFront());
         this.assertEquals(3, d.popBack());
@@ -49,7 +57,9 @@ class DequeTest extends test.Test {
     @test
     func peekDoesNotMutate(): void {
         let d = deque.Deque<int>();
-        d.pushBack(1); d.pushBack(2); d.pushBack(3);
+        d.pushBack(1);
+        d.pushBack(2);
+        d.pushBack(3);
         this.assertEquals(1, d.peekFront());
         this.assertEquals(3, d.peekBack());
         this.assertEquals(3, d.length());
@@ -59,7 +69,9 @@ class DequeTest extends test.Test {
     @test
     func getByIndex(): void {
         let d = deque.Deque<int>();
-        for (int v in [10, 20, 30, 40, 50]) { d.pushBack(v); }
+        for (int v in [10, 20, 30, 40, 50]) {
+            d.pushBack(v);
+        }
         this.assertEquals(10, d.get(0));
         this.assertEquals(30, d.get(2));
         this.assertEquals(50, d.get(4));
@@ -70,9 +82,14 @@ class DequeTest extends test.Test {
     @test
     func getOutOfRangeThrows(): void {
         let d = deque.Deque<int>();
-        d.pushBack(1); d.pushBack(2);
+        d.pushBack(1);
+        d.pushBack(2);
         let threw = false;
-        try { d.get(5); } catch (ValueError e) { threw = true; }
+        try {
+            d.get(5);
+        } catch (ValueError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -81,8 +98,16 @@ class DequeTest extends test.Test {
         let d = deque.Deque<int>();
         let frontThrew = false;
         let backThrew = false;
-        try { d.popFront(); } catch (ValueError e) { frontThrew = true; }
-        try { d.popBack(); }  catch (ValueError e) { backThrew = true; }
+        try {
+            d.popFront();
+        } catch (ValueError e) {
+            frontThrew = true;
+        }
+        try {
+            d.popBack();
+        } catch (ValueError e) {
+            backThrew = true;
+        }
         this.assertTrue(frontThrew);
         this.assertTrue(backThrew);
     }
@@ -92,8 +117,16 @@ class DequeTest extends test.Test {
         let d = deque.Deque<int>();
         let frontThrew = false;
         let backThrew = false;
-        try { d.peekFront(); } catch (ValueError e) { frontThrew = true; }
-        try { d.peekBack(); }  catch (ValueError e) { backThrew = true; }
+        try {
+            d.peekFront();
+        } catch (ValueError e) {
+            frontThrew = true;
+        }
+        try {
+            d.peekBack();
+        } catch (ValueError e) {
+            backThrew = true;
+        }
         this.assertTrue(frontThrew);
         this.assertTrue(backThrew);
     }
@@ -101,7 +134,9 @@ class DequeTest extends test.Test {
     @test
     func clearEmpties(): void {
         let d = deque.Deque<int>();
-        for (int v in [1, 2, 3, 4, 5]) { d.pushBack(v); }
+        for (int v in [1, 2, 3, 4, 5]) {
+            d.pushBack(v);
+        }
         d.clear();
         this.assertTrue(d.isEmpty());
         this.assertEquals(0, d.length());
@@ -112,7 +147,9 @@ class DequeTest extends test.Test {
     @test
     func growsPastInitialCapacity(): void {
         let d = deque.Deque<int>();
-        for (let int i = 0; i < 100; i++) { d.pushBack(i); }
+        for (let int i = 0; i < 100; i++) {
+            d.pushBack(i);
+        }
         this.assertEquals(100, d.length());
         this.assertEquals(0, d.get(0));
         this.assertEquals(99, d.get(99));
@@ -125,8 +162,11 @@ class DequeTest extends test.Test {
     @test
     func iterWalksFrontToBack(): void {
         let d = deque.Deque<int>();
-        d.pushBack(2); d.pushBack(3); d.pushBack(4);
-        d.pushFront(1); d.pushFront(0);
+        d.pushBack(2);
+        d.pushBack(3);
+        d.pushBack(4);
+        d.pushFront(1);
+        d.pushFront(0);
         let seen = ([] as list<int>);
         for (x in d) {
             seen.append(x);
@@ -137,10 +177,14 @@ class DequeTest extends test.Test {
     @test
     func toListMatchesIteration(): void {
         let d = deque.Deque<int>();
-        for (int v in [5, 3, 1, 4, 1, 5, 9, 2, 6]) { d.pushBack(v); }
+        for (int v in [5, 3, 1, 4, 1, 5, 9, 2, 6]) {
+            d.pushBack(v);
+        }
         d.pushFront(0);
         let viaIter = ([] as list<int>);
-        for (x in d) { viaIter.append(x); }
+        for (x in d) {
+            viaIter.append(x);
+        }
         this.assertEquals(d.toList(), viaIter);
     }
 
@@ -148,7 +192,9 @@ class DequeTest extends test.Test {
     func pushFrontGrowsCorrectly(): void {
         # Stress the wrap-around growth path: head wraps below 0.
         let d = deque.Deque<int>();
-        for (let int i = 0; i < 50; i++) { d.pushFront(i); }
+        for (let int i = 0; i < 50; i++) {
+            d.pushFront(i);
+        }
         # After 50 pushFronts, list is [49, 48, ..., 1, 0].
         this.assertEquals(50, d.length());
         this.assertEquals(49, d.peekFront());

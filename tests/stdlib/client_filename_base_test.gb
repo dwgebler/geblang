@@ -1,0 +1,55 @@
+/**
+ * @title Client-supplied file names carry no directory (1.53.3)
+ * @summary Upload file names from web.parseMultipart and attachment names from
+ * mailparse keep only their last path component, for "/" and "\" alike, and a
+ * name that is only "." or ".." becomes empty while still counting as a file.
+ */
+import test;
+import web;
+import mailparse;
+
+func upload(string filename): string {
+    return "--b\r\nContent-Disposition: form-data; name=\"doc\"; filename=\""
+        + filename
+        + "\"\r\n"
+        + "Content-Type: text/plain\r\n\r\nx\r\n--b--\r\n";
+}
+
+func uploadedName(string filename): any {
+    let parsed = web.parseMultipart({
+        "method": "POST",
+        "path": "/",
+        "headers": {"Content-Type": "multipart/form-data; boundary=b"},
+        "body": upload(filename),
+    }) as dict<string, any>;
+    return ((parsed["files"] as dict<string, any>)["doc"] as dict<string, any>)["filename"];
+}
+
+func attachmentName(string filename): string {
+    string raw = "From: a@example.com\r\nMIME-Version: 1.0\r\n"
+        + "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
+        + "--m\r\nContent-Type: text/plain\r\n\r\nhi\r\n"
+        + "--m\r\nContent-Type: application/octet-stream\r\n"
+        + "Content-Disposition: attachment; filename=\""
+        + filename
+        + "\"\r\n\r\nx\r\n--m--\r\n";
+    return mailparse.parse(raw).attachments()[0].filename;
+}
+
+class ClientFilenameBaseTest extends test.Test {
+    @test
+    func uploadNamesLoseDirectories(): void {
+        this.assertEquals("evil.txt", uploadedName("..\\..\\evil.txt"));
+        this.assertEquals("passwd", uploadedName("C:\\windows\\..\\passwd"));
+        this.assertEquals("report.pdf", uploadedName("report.pdf"));
+        this.assertEquals("", uploadedName(".."));
+    }
+
+    @test
+    func attachmentNamesLoseDirectories(): void {
+        this.assertEquals("passwd", attachmentName("../../etc/passwd"));
+        this.assertEquals("evil.txt", attachmentName("..\\\\evil.txt"));
+        this.assertEquals("", attachmentName(".."));
+        this.assertEquals("invoice.pdf", attachmentName("invoice.pdf"));
+    }
+}

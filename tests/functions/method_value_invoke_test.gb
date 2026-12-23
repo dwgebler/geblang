@@ -1,0 +1,59 @@
+/**
+ * @title __invoke on method values
+ * @summary A bound or static method value, whether held in a variable or
+ * written directly, answers `__invoke` by calling the method, also for a
+ * subclass and a class from another module.
+ */
+import test;
+import function_value_named_method_donor as donor;
+
+class C {
+    int b = 10;
+
+    func add(int x): int {
+        return this.b + x;
+    }
+
+    static func s(int x): int {
+        return x;
+    }
+}
+
+class D extends C {}
+
+class MethodValueInvokeTest extends test.Test {
+    @test
+    func boundMethodValues(): void {
+        let c = C();
+        let m = c.add;
+
+        let held = m.__invoke(1);
+        let direct = c.add.__invoke(2);
+        let named = c.add.__invoke(x: 3);
+        let inherited = D().add.__invoke(4);
+
+        this.assertEquals([11, 12, 13, 14], [held, direct, named, inherited]);
+    }
+
+    @test
+    func staticMethodValues(): void {
+        let st = C.s;
+
+        let held = st.__invoke(2);
+        let direct = C.s.__invoke(3);
+        let inherited = D.s.__invoke(4);
+
+        this.assertEquals([2, 3, 4], [held, direct, inherited]);
+    }
+
+    @test
+    func crossModuleMethodValues(): void {
+        let k = donor.K();
+        let m = k.m;
+
+        let held = m.__invoke(5);
+        let direct = donor.K().m.__invoke(6);
+
+        this.assertEquals([5, 6], [held, direct]);
+    }
+}

@@ -10,7 +10,9 @@ class CliContextTest extends test.Test {
             let input = io.stdin();
             this.assertEquals("one", io.readLine(input));
             this.assertEquals(["two"], io.readLines(input));
-            cli.withContext({"stdin": input}, func(): void { this.assertNull(cli.readLine()); });
+            cli.withContext({"stdin": input}, func(): void {
+                this.assertNull(cli.readLine());
+            });
             let restore = io.redirectStdin(input);
             try {
                 this.assertNull(cli.readLine());
@@ -120,18 +122,26 @@ class CliContextTest extends test.Test {
     func invalidPromptConfigurationFailsEvenAtEOF(): void {
         cli.withContext({"stdin": "", "quiet": true}, func(): void {
             this.assertThrowsOf(
-                func(): void { cli.promptInt("", {"min": 5, "max": 1}); },
+                func(): void {
+                    cli.promptInt("", {"min": 5, "max": 1});
+                },
                 "ValueError"
             );
             this.assertThrowsOf(
-                func(): void { cli.promptInt("", {"choices": "bad"}); },
+                func(): void {
+                    cli.promptInt("", {"choices": "bad"});
+                },
                 "ValueError"
             );
             this.assertThrowsOf(
-                func(): void { cli.promptInt("", {"default": 0, "min": 1}); },
+                func(): void {
+                    cli.promptInt("", {"default": 0, "min": 1});
+                },
                 "ValueError"
             );
-            this.assertThrowsOf(func(): void { cli.promptInt("", {"validate": 1}); }, "TypeError");
+            this.assertThrowsOf(func(): void {
+                cli.promptInt("", {"validate": 1});
+            }, "TypeError");
         });
     }
 }

@@ -1,0 +1,59 @@
+/**
+ * @title mailparse decodes encoded attachment names before the base name (1.53.3)
+ * @summary RFC 2047 encoded words and RFC 2231 extended values in an
+ * attachment's Content-Disposition filename or Content-Type name are decoded
+ * first, so a decoded directory part is still removed.
+ */
+import test;
+import mailparse;
+
+func attachmentFrom(string partHeaders): string {
+    string raw = "From: a@example.com\r\nMIME-Version: 1.0\r\n"
+        + "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
+        + "--m\r\nContent-Type: text/plain\r\n\r\nhi\r\n"
+        + "--m\r\n"
+        + partHeaders
+        + "\r\n\r\nx\r\n--m--\r\n";
+    return mailparse.parse(raw).attachments()[0].filename;
+}
+
+func disposition(string value): string {
+    return attachmentFrom(
+        "Content-Type: application/octet-stream\r\nContent-Disposition: attachment; " + value
+    );
+}
+
+class MailparseEncodedFilenameTest extends test.Test {
+    @test
+    func encodedWordsInTheFilenameAreDecoded(): void {
+        this.assertEquals("\u{e9}t\u{e9}.pdf", disposition("filename=\"=?UTF-8?B?w6l0w6kucGRm?=\""));
+        this.assertEquals("caf\u{e9}.txt", disposition("filename=\"=?UTF-8?Q?caf=C3=A9.txt?=\""));
+        this.assertEquals("ab.txt", disposition("filename=\"=?UTF-8?Q?a?= =?UTF-8?Q?b.txt?=\""));
+    }
+
+    @test
+    func decodedDirectoryPartsAreRemoved(): void {
+        this.assertEquals("x", disposition("filename=\"=?UTF-8?Q?..=2F..=2Fx?=\""));
+        this.assertEquals("z", disposition("filename=\"=?UTF-8?B?Li4vLi4veg==?=\""));
+        this.assertEquals("y", disposition("filename*=UTF-8''..%2F..%2Fy"));
+        this.assertEquals("\u{e9}t\u{e9}.pdf", disposition("filename*=UTF-8''%C3%A9t%C3%A9.pdf"));
+    }
+
+    @test
+    func theContentTypeNameIsDecodedToo(): void {
+        this.assertEquals(
+            "w",
+            attachmentFrom("Content-Type: application/octet-stream; name=\"=?UTF-8?Q?..=2Fw?=\"")
+        );
+        this.assertEquals(
+            "\u{e9}t\u{e9}.pdf",
+            attachmentFrom("Content-Type: application/pdf; name=\"=?UTF-8?B?w6l0w6kucGRm?=\"")
+        );
+    }
+
+    @test
+    func plainNamesAreUnchanged(): void {
+        this.assertEquals("invoice.pdf", disposition("filename=invoice.pdf"));
+        this.assertEquals("=?not-encoded", disposition("filename=\"=?not-encoded\""));
+    }
+}

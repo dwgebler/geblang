@@ -3,7 +3,6 @@ import test;
 /* bytes / string static methods (fromList, fromCodePoints, ...) resolve
    without importing the primitive type, matching the bytecode VM. */
 class ConversionsTest extends test.Test {
-
     @test
     func stringCodePoints(): void {
         let cps = "abc".codePoints();

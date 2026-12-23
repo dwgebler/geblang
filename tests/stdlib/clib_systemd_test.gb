@@ -11,20 +11,29 @@ import io;
 
 class ClibSystemdTest extends test.Test {
     func available(): bool {
-        try { systemd.notify("STATUS=probe"); return true; }
-        catch (Error e) { io.println("skipping: libsystemd not available"); return false; }
+        try {
+            systemd.notify("STATUS=probe");
+            return true;
+        } catch (Error e) {
+            io.println("skipping: libsystemd not available");
+            return false;
+        }
     }
 
     @test
     func notifyDoesNotThrowWithoutSocket(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let delivered = systemd.ready();
         this.assertTrue(delivered == true || delivered == false);
     }
 
     @test
     func journalAcceptsFields(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         systemd.journal("clib.systemd test message", {"PRIORITY": "6", "UNIT": "geblang-test"});
         /* default empty fields path */
         systemd.journal("clib.systemd message with no fields");

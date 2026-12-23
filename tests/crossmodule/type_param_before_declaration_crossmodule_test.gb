@@ -1,0 +1,21 @@
+/**
+ * @title A type parameter bound to a type declared later in another module
+ * @summary A module whose top level binds a type parameter to its own
+ * interface or class before the declaration runs sees "is not declared";
+ * importers see the type.
+ */
+import test;
+import type_param_before_declaration_donor as donor;
+
+class TypeParamBeforeDeclarationCrossmoduleTest extends test.Test {
+    @test
+    func donorTopLevelSeesNotDeclared(): void {
+        this.assertEquals(["\"Local\" is not declared", "\"LocalC\" is not declared"], donor.seen);
+    }
+
+    @test
+    func importersSeeTheType(): void {
+        this.assertEquals(["<interface Local>", "<class LocalC>"], donor.early());
+        this.assertEquals("<interface Pub>", "${donor.val<donor.Pub>()}");
+    }
+}

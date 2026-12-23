@@ -1,0 +1,9 @@
+module constructorless_root_donor;
+
+export class Root {
+    int n = 0;
+
+    func Root(int n) {
+        this.n = n;
+    }
+}

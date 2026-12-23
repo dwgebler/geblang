@@ -1,0 +1,89 @@
+/**
+ * @title Imported aliases as explicit type arguments
+ * @summary An imported or from-imported type alias written as the type
+ * argument of an imported generic binds the alias target.
+ */
+import test;
+import reflect;
+import imported_alias_type_args_lib_donor as lib;
+import imported_alias_type_args_defs_donor as m;
+from imported_alias_type_args_defs_donor import Num, P, Pt, IntHolder, Chain, Lst;
+
+class Local<T> {
+    T v;
+
+    func Local(T v) {
+        this.v = v;
+    }
+}
+
+func lid<T>(T x): T {
+    return x;
+}
+
+type LN = lib.Num;
+
+type LH = lib.Holder<Num>;
+
+class ImportedAliasTypeArgsCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func builtinAliasesBindTheirTarget(): void {
+        this.assertEquals(1, lib.id<Num>(1));
+        this.assertEquals(2, lib.id<lib.Num>(2));
+        this.assertEquals(3, lib.Holder.make<Num>(3));
+        this.assertEquals(4, lib.Holder.make<lib.Num>(4));
+        this.assertEquals(5, lib.Holder<Num>(5).v);
+        this.assertEquals("{\"T\": \"int\"}", "${reflect.typeBindings(lib.Holder<lib.Num>(5))}");
+        this.assertEquals(11, lib.id<LN>(11));
+        this.assertEquals(12, lid<Num>(12));
+        this.assertEquals(13, lid<lib.Num>(13));
+        this.assertEquals("{\"T\": \"int\"}", "${reflect.typeBindings(Local<m.Num>(14))}");
+        this.assertEquals(
+            "id expects int for parameter 'x', got string",
+            this.message(func(): void {
+                lib.id<Num>("x");
+            })
+        );
+    }
+
+    @test
+    func classGenericAndChainedAliasesBindTheirTarget(): void {
+        this.assertEquals(6, lib.id<P>(Pt(6)).x);
+        this.assertEquals(7, lib.id<m.P>(m.Pt(7)).x);
+        this.assertEquals(8, lib.id<IntHolder>(lib.Holder<int>(8)).v);
+        this.assertEquals(9, lib.id<Chain>(9));
+        this.assertEquals(10, lib.id<m.Chain>(10));
+        this.assertEquals("{\"T\": \"int\"}", "${reflect.typeBindings(lib.Holder<Chain>(15))}");
+        this.assertEquals(17, lib.id<LH>(lib.Holder<int>(17)).v);
+        this.assertEquals(
+            "{\"T\": \"imported_alias_type_args_defs_donor.Pt\"}",
+            "${reflect.typeBindings(lib.Holder<P>(Pt(1)))}"
+        );
+        this.assertEquals(
+            "id expects imported_alias_type_args_defs_donor.Pt for parameter 'x', got int",
+            this.message(func(): void {
+                lib.id<P>(1);
+            })
+        );
+    }
+
+    @test
+    func compositeAliasesBindTheirTarget(): void {
+        this.assertEquals([16], lib.id<Lst>([16]));
+        this.assertEquals(
+            "id expects list<int> for parameter 'x', got list (element at index 0 is string)",
+            this.message(func(): void {
+                lib.id<Lst>(["a"]);
+            })
+        );
+    }
+}

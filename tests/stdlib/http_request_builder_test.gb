@@ -16,8 +16,14 @@ class HttpRequestBuilderTest extends test.Test {
     func builderIsImmutable(): void {
         let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
             let tag = "-";
-            if ("X-Tag" in req["headers"]) { tag = req["headers"]["X-Tag"] as string; }
-            return {"status": 200, "body": (req["method"] as string) + " " + tag + " " + (req["body"] as string), "headers": {}};
+            if ("X-Tag" in req["headers"]) {
+                tag = req["headers"]["X-Tag"] as string;
+            }
+            return {
+                "status": 200,
+                "body": (req["method"] as string) + " " + tag + " " + (req["body"] as string),
+                "headers": {},
+            };
         });
         let url = "http://" + http.serverAddr(server) + "/";
         let base = http.request(url).withMethod("POST").withJson({"k": 1});
@@ -74,7 +80,11 @@ class HttpRequestBuilderTest extends test.Test {
         io.writeText(path, "abc".repeat(500));
         let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
             let body = req["body"] as string;
-            return {"status": 200, "body": (body.length() as string) + ":" + body.slice(0, 3), "headers": {}};
+            return {
+                "status": 200,
+                "body": (body.length() as string) + ":" + body.slice(0, 3),
+                "headers": {},
+            };
         });
         let resp = http.request("http://" + http.serverAddr(server) + "/up")
             .withMethod("PUT")

@@ -1,5 +1,6 @@
 module sockets;
-
+import errors;
+import io;
 import net;
 import streams;
 
@@ -25,33 +26,59 @@ export class Socket {
         this._closed = false;
     }
 
-    func read(int n): string { return this.stream.read(n); }
-    func readAll(int maxBytes = -1): string { return this.stream.readAll(maxBytes); }
-    func readLine(): ?string { return this.stream.readLine(); }
+    func read(int n): string {
+        return this.stream.read(n);
+    }
+    func readAll(int maxBytes = -1): string {
+        return this.stream.readAll(maxBytes);
+    }
+    func readLine(): ?string {
+        return this.stream.readLine();
+    }
     func lines(): generator<string> {
         for (line in this.stream) {
             yield line as string;
         }
     }
-    func write(string buf): int { return this.stream.write(buf); }
-    func writeln(string buf): int { return this.stream.writeln(buf); }
+    func write(string buf): int {
+        return this.stream.write(buf);
+    }
+    func writeln(string buf): int {
+        return this.stream.writeln(buf);
+    }
 
     func close(): void {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         this.stream.close();
         this._closed = true;
     }
 
-    func isClosed(): bool { return this._closed; }
-    func localAddr(): string { return this._localAddr; }
-    func remoteAddr(): string { return this._remoteAddr; }
+    func isClosed(): bool {
+        return this._closed;
+    }
+    func localAddr(): string {
+        return this._localAddr;
+    }
+    func remoteAddr(): string {
+        return this._remoteAddr;
+    }
 
     ## F3 dunder protocol so streams.copy / streams.readAll work
     ## directly on a Socket.
-    func __read(int n): string { return this.stream.__read(n); }
-    func __write(string buf): int { return this.stream.__write(buf); }
-    func __close(): void { this.close(); }
-    func __iter(): any { return this.stream; }
+    func __read(int n): string {
+        return this.stream.__read(n);
+    }
+    func __write(string buf): int {
+        return this.stream.__write(buf);
+    }
+    func __close(): void {
+        this.close();
+    }
+    func __iter(): any {
+        return this.stream;
+    }
 }
 
 ## Listener owns a bound port and the goroutine that dispatches
@@ -70,20 +97,37 @@ export class Listener {
     }
 
     func close(): void {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         net.closeListener(this.handle);
         this._closed = true;
     }
 
-    func isClosed(): bool { return this._closed; }
-    func localAddr(): string { return this._localAddr; }
+    func isClosed(): bool {
+        return this._closed;
+    }
+    func localAddr(): string {
+        return this._localAddr;
+    }
 }
 
 ## Opens a TCP (or TLS) connection. `opts` may include
 ## `{tls: true}` to wrap with TLS and `{timeoutMs: int}` to bound
 ## the connect time.
 export func dial(string host, int port, dict<string, any> opts = {}): Socket {
-    return socketFromDict(net.dial(host, port, opts));
+    try {
+        return socketFromDict(net.dial(host, port, opts));
+    } catch (Error e) {
+        throw relabel(e, "net.dial", "sockets.dial");
+    }
+}
+
+func relabel(Error e, string from, string to): Error {
+    if (!e.message.startsWith(from)) {
+        return e;
+    }
+    return errors.new("${typeof(e)}", to + e.message.substring(from.length(), e.message.length()));
 }
 
 func socketFromDict(dict<string, any> raw): Socket {
@@ -104,12 +148,25 @@ func socketFromDict(dict<string, any> raw): Socket {
 ## the loop and waits for the current handler invocation to finish.
 export func serve(string host, int port, any handler, dict<string, any> opts = {}): Listener {
     let wrapped = func(dict<string, any> raw): any {
-        return handler(socketFromDict(raw));
+        try {
+            return handler(socketFromDict(raw));
+        } catch (Error e) {
+            io.stderrWrite("sockets.serve: handler error: ${e}\n");
+        }
+        return null;
     };
+    if (opts.hasKey("shareHandler")) {
+        throw ValueError("sockets.serve: unknown option \"shareHandler\"");
+    }
     dict<string, any> serveOpts = opts.copy();
-    # shareHandler: sockets deliberately shares the handler so module-global mutations propagate (documented above); the user owns any concurrency discipline.
+    # sockets always shares the handler so module-global mutations propagate (documented above).
     serveOpts["shareHandler"] = true;
-    let raw = net.serve(host, port, wrapped, serveOpts);
+    dict<string, any> raw = {};
+    try {
+        raw = net.serve(host, port, wrapped, serveOpts);
+    } catch (Error e) {
+        throw relabel(e, "net.serve", "sockets.serve");
+    }
     return Listener(
         raw["handle"] as net.NetServerHandle,
         raw["localAddr"] as string

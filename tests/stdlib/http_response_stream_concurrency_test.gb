@@ -67,7 +67,9 @@ class HttpResponseStreamConcurrencyTest extends test.Test {
             });
         });
         let stream = http.requestStream({"url": "http://${http.serverAddr(s)}/"});
-        this.assertThrows(func(): void { stream.read(); }, "line exceeds 1048576 bytes");
+        this.assertThrows(func(): void {
+            stream.read();
+        }, "line exceeds 1048576 bytes");
         let done = stream.done();
         http.close(s);
         this.assertTrue(done);

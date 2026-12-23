@@ -17,7 +17,7 @@ class MessagingStompTest extends test.Test {
             messaging.connect({
                 "driver":      "stomp",
                 "port":        61613,
-                "destination": "/queue/test"
+                "destination": "/queue/test",
             });
         });
     }
@@ -28,7 +28,7 @@ class MessagingStompTest extends test.Test {
             messaging.connect({
                 "driver":      "stomp",
                 "host":        "127.0.0.1",
-                "destination": "/queue/test"
+                "destination": "/queue/test",
             });
         });
     }
@@ -39,7 +39,7 @@ class MessagingStompTest extends test.Test {
             messaging.connect({
                 "driver": "stomp",
                 "host":   "127.0.0.1",
-                "port":   61613
+                "port":   61613,
             });
         });
     }
@@ -51,7 +51,7 @@ class MessagingStompTest extends test.Test {
                 "driver":      "stomp",
                 "host":        "127.0.0.1",
                 "port":        1,
-                "destination": "/queue/test"
+                "destination": "/queue/test",
             });
         });
     }
@@ -66,7 +66,7 @@ class MessagingStompTest extends test.Test {
                 "driver":      "activemq",
                 "host":        "127.0.0.1",
                 "port":        1,
-                "destination": "/queue/test"
+                "destination": "/queue/test",
             });
         });
     }
@@ -78,7 +78,7 @@ class MessagingStompTest extends test.Test {
                 "driver":      "stomp",
                 "host":        "127.0.0.1",
                 "port":        1,
-                "destination": "/queue/a\ndestination:/queue/admin"
+                "destination": "/queue/a\ndestination:/queue/admin",
             });
         };
 

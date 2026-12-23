@@ -108,10 +108,7 @@ func (a *Analyzer) checkLocalCallArgTypes(call *ast.CallExpression) {
 		}
 		overloads, classParams = cls.overloads(strings.ToLower(cls.name), true), cls.typeParams
 	} else {
-		if bound, found := a.lookup(ident.Value); found && bound.functionDeclaration == nil {
-			return
-		}
-		overloads = a.functions[strings.ToLower(ident.Value)]
+		overloads = a.moduleFunctions(ident.Value)
 	}
 	if len(overloads) == 0 {
 		return

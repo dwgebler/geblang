@@ -10,22 +10,22 @@ import (
 
 func registerYAML(r *Registry) {
 	r.Register("yaml", "parse", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "yaml.parse")
+		text, allowDup, err := yamlTextArgs(args, "yaml.parse")
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := ParseYAMLText(text)
+		value, parseErr := ParseYAMLTextOpts(text, allowDup)
 		if parseErr != nil {
 			return nil, ParseFailure(parseErr)
 		}
 		return value, nil
 	})
 	r.Register("yaml", "tryParse", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "yaml.tryParse")
+		text, allowDup, err := yamlTextArgs(args, "yaml.tryParse")
 		if err != nil {
 			return nil, err
 		}
-		value, parseErr := ParseYAMLText(text)
+		value, parseErr := ParseYAMLTextOpts(text, allowDup)
 		if parseErr != nil {
 			return ParseResult(false, runtime.Null{}, parseErr), nil
 		}
@@ -38,19 +38,19 @@ func registerYAML(r *Registry) {
 		return yamlParseAsCtx(ConversionContext{}, args)
 	})
 	r.Register("yaml", "validate", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "yaml.validate")
+		text, allowDup, err := yamlTextArgs(args, "yaml.validate")
 		if err != nil {
 			return nil, err
 		}
-		_, parseErr := ParseYAMLText(text)
+		_, parseErr := ParseYAMLTextOpts(text, allowDup)
 		return runtime.Bool{Value: parseErr == nil}, nil
 	})
 	r.Register("yaml", "validateDetailed", func(args []runtime.Value) (runtime.Value, error) {
-		text, err := singleString(args, "yaml.validateDetailed")
+		text, allowDup, err := yamlTextArgs(args, "yaml.validateDetailed")
 		if err != nil {
 			return nil, err
 		}
-		_, parseErr := ParseYAMLText(text)
+		_, parseErr := ParseYAMLTextOpts(text, allowDup)
 		if parseErr != nil {
 			return ValidationResult(false, parseErr), nil
 		}
@@ -112,6 +112,10 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 			if err := keyNode.Encode(key); err != nil {
 				return nil, err
 			}
+			if key == "<<" {
+				// Quoted so the key reads back as itself, not as a merge.
+				keyNode.Tag, keyNode.Style = "!!str", yamllib.DoubleQuotedStyle
+			}
 			node.Content = append(node.Content, keyNode, child)
 		}
 		return node, nil
@@ -139,13 +143,50 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 }
 
 func yamlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, error) {
+	allowDup := false
+	if len(args) == 3 {
+		var err error
+		if allowDup, err = YAMLParseOptions(args[2], "yaml.parseAs"); err != nil {
+			return nil, err
+		}
+		args = args[:2]
+	}
 	text, class, err := parseAsArgs(args, "yaml.parseAs")
 	if err != nil {
 		return nil, err
 	}
-	value, parseErr := ParseYAMLText(text)
+	value, parseErr := ParseYAMLTextOpts(text, allowDup)
 	if parseErr != nil {
 		return nil, ParseFailure(parseErr)
 	}
+	ctx.exponents = &runtime.ExponentBudget{}
 	return deserializeIntoClassCtx(ctx, class, value)
+}
+
+func yamlTextArgs(args []runtime.Value, label string) (string, bool, error) {
+	if len(args) == 2 {
+		text, ok := args[0].(runtime.String)
+		if !ok {
+			return "", false, fmt.Errorf("%s expects a string argument", label)
+		}
+		allowDup, err := YAMLParseOptions(args[1], label)
+		return text.Value, allowDup, err
+	}
+	if len(args) != 1 {
+		return "", false, fmt.Errorf("%s expects text and an optional options dict", label)
+	}
+	text, err := singleString(args, label)
+	return text, false, err
+}
+
+// YAMLParseOptions reads a YAML parse options dict and returns its allowDuplicateKeys flag.
+func YAMLParseOptions(value runtime.Value, label string) (bool, error) {
+	dict, ok := value.(runtime.Dict)
+	if !ok {
+		return false, fmt.Errorf("%s options must be a dict", label)
+	}
+	if err := rejectUnknownOptions(dict, label, "allowDuplicateKeys"); err != nil {
+		return false, err
+	}
+	return boolOption(dict, label, "allowDuplicateKeys")
 }

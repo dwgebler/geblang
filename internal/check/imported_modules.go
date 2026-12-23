@@ -21,7 +21,9 @@ type ImportedModules struct {
 	walked   map[string]bool
 	// dependency marks modules of other packages, whose parse errors alone are reported.
 	dependency map[string]bool
-	diags      []Diagnostic
+	// inherited holds an imported module's resolver paths: its own directory, then its first importer's, as the runtimes load it.
+	inherited map[string][]string
+	diags     []Diagnostic
 }
 
 type importEdge struct {
@@ -33,7 +35,7 @@ type importEdge struct {
 
 // NewImportedModules starts a walk; options builds the check options for a file.
 func NewImportedModules(options func(file string) Options) *ImportedModules {
-	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}, dependency: map[string]bool{}}
+	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}, dependency: map[string]bool{}, inherited: map[string][]string{}}
 }
 
 // AddChecked records a file the caller checked directly; program is nil when it failed to parse.
@@ -69,7 +71,7 @@ func (w *ImportedModules) walk(key string) {
 		return
 	}
 	file := w.displayPath(key)
-	opts := w.options(file)
+	opts := w.optionsFor(key, file)
 	if opts.Resolver == nil {
 		return
 	}
@@ -91,11 +93,13 @@ func (w *ImportedModules) walk(key string) {
 			continue
 		}
 		w.edges[key] = append(w.edges[key], importEdge{canonical: canonical, target: target, line: tok.Line, column: tok.Column})
+		w.inherit(target, opts)
 		w.visit(target)
 	}
 	// Nested imports load lazily, so they are checked but never close an import cycle.
 	for _, path := range nestedImportPaths(program) {
 		if target, ok := projectModule(file, strings.Join(path, "."), opts); ok {
+			w.inherit(target, opts)
 			w.visit(target)
 		} else {
 			w.visitDependency(strings.Join(path, "."), opts)
@@ -121,6 +125,7 @@ func (w *ImportedModules) visitDependency(canonical string, opts Options) {
 		return
 	}
 	w.dependency[key] = true
+	w.inherit(key, opts)
 	if len(entry.parseErrors) > 0 {
 		w.walked[key] = true
 		w.diags = append(w.diags, ParseDiagnostics(w.displayPath(key), entry.parseErrors)...)
@@ -167,7 +172,7 @@ func (w *ImportedModules) checkImported(key string) {
 		w.diags = append(w.diags, Diagnostic{File: file, Severity: SeverityError, Rule: "read", Message: err.Error()})
 		return
 	}
-	opts := w.options(file)
+	opts := w.optionsFor(key, file)
 	opts.Lint = false
 	program, diags := Source(file, string(source), opts)
 	for _, d := range diags {
@@ -178,6 +183,23 @@ func (w *ImportedModules) checkImported(key string) {
 	if program != nil {
 		w.programs[key] = program
 	}
+}
+
+func (w *ImportedModules) inherit(target string, importer Options) {
+	if _, direct := w.checked[target]; direct || importer.Resolver == nil {
+		return
+	}
+	if _, ok := w.inherited[target]; !ok {
+		w.inherited[target] = append([]string{filepath.Dir(target)}, importer.Resolver.ModulePaths...)
+	}
+}
+
+func (w *ImportedModules) optionsFor(key, file string) Options {
+	opts := w.options(file)
+	if paths, ok := w.inherited[key]; ok && opts.Resolver != nil {
+		opts.Resolver = modules.NewResolver(paths)
+	}
+	return opts
 }
 
 func (w *ImportedModules) displayPath(key string) string {

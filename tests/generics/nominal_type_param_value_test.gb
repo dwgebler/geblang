@@ -1,0 +1,85 @@
+/**
+ * @title A type parameter bound to an interface or enum as a value
+ * @summary `T` bound to an interface or enum evaluates to that interface or
+ * enum, the same value writing its name gives, whether the binding is
+ * explicit or inferred, local or from another module. Constructing such a T
+ * still raises TypeError.
+ */
+import test;
+import nominal_type_param_value_donor as lib;
+from nominal_type_param_value_donor import Shape, Color as Hue;
+
+interface Local {
+    func f(): int;
+}
+
+enum Dir {
+    UP,
+    DOWN
+}
+
+class L1 implements Local {
+    func f(): int {
+        return 1;
+    }
+}
+
+func give<T>(): any {
+    return T;
+}
+
+func held<T>(T x): any {
+    let v = T;
+    return v;
+}
+
+func make<T>(): any {
+    return T();
+}
+
+class NominalTypeParamValueTest extends test.Test {
+    @test
+    func localBindingsGiveTheInterfaceOrEnum(): void {
+        let iface = give<Local>();
+        let inferred = held(Dir.UP);
+
+        this.assertTrue(iface == Local);
+        this.assertTrue(inferred == Dir);
+        this.assertEquals("<interface Local> <enum Dir>", "${iface} ${inferred}");
+    }
+
+    @test
+    func crossModuleBindingsGiveTheInterfaceOrEnum(): void {
+        let imported = give<Shape>();
+        let aliased = give<Hue>();
+        let remoteLocal = lib.give<Local>();
+        let remoteEnum = lib.give<Dir>();
+
+        this.assertTrue(imported == lib.Shape);
+        this.assertTrue(aliased == lib.Color);
+        this.assertTrue(remoteLocal == Local);
+        this.assertTrue(remoteEnum == Dir);
+    }
+
+    @test
+    func enumValueReachesItsVariants(): void {
+        any enumValue = held(Dir.UP);
+
+        let variant = enumValue.DOWN;
+
+        this.assertTrue(variant == Dir.DOWN);
+    }
+
+    @test
+    func constructingStillRaises(): void {
+        let call = func(): void {
+            make<Local>();
+        };
+
+        this.assertThrowsOf(
+            call,
+            "TypeError",
+            "type parameter T is bound to Local, which is not a class"
+        );
+    }
+}

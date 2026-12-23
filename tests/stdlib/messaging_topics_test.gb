@@ -59,7 +59,7 @@ class MessagingTopicsTest extends test.Test {
             messaging.topic({
                 "driver": "stomp",
                 "host":   "localhost",
-                "port":   61613
+                "port":   61613,
             });
         });
     }

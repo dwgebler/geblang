@@ -19,7 +19,11 @@ class DotenvExistingEnvWinsTest extends test.Test {
     func applySkipsVariablesAlreadySet(): void {
         sys.setenv("GEB_DOTENV_SET", "from-shell");
         sys.setenv("GEB_DOTENV_EMPTY", "");
-        dotenv.apply({"GEB_DOTENV_SET": "from-file", "GEB_DOTENV_EMPTY": "from-file", "GEB_DOTENV_NEW": "from-file"});
+        dotenv.apply({
+            "GEB_DOTENV_SET": "from-file",
+            "GEB_DOTENV_EMPTY": "from-file",
+            "GEB_DOTENV_NEW": "from-file",
+        });
         this.assertEquals("from-shell", sys.getenv("GEB_DOTENV_SET"));
         this.assertEquals("", sys.getenv("GEB_DOTENV_EMPTY"));
         this.assertEquals("from-file", sys.getenv("GEB_DOTENV_NEW"));

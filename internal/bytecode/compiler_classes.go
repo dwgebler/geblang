@@ -740,7 +740,9 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 			iface.Defaults[key] = append(iface.Defaults[key], fnIndex)
 		}
 	}
+	iface.DeclMarker = c.globalSlot("interface "+stmt.Name.Value) + 1
 	c.chunk.Interfaces[index] = iface
+	c.emitAt(OpDeclareInterface, stmt.Token.Line, stmt.Token.Column, index)
 	return nil
 }
 

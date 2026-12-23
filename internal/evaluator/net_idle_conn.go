@@ -1,7 +1,7 @@
 package evaluator
 
 import (
-	"fmt"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"net"
 	"sync/atomic"
@@ -63,7 +63,7 @@ func parseNetIdleTimeout(opts runtime.Value, label string) (time.Duration, error
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s opts.idleTimeoutMs must be a non-negative int", label)
+		return 0, native.OptionValueError("%s opts.idleTimeoutMs must be a non-negative int", label)
 	}
 	return time.Duration(n) * time.Millisecond, nil
 }

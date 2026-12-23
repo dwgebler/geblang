@@ -16,7 +16,7 @@ class DataFrameTest extends test.Test {
             "name": ["Ada", "Grace", "Linus", "Ken"],
             "age": [36, 41, null, 55],
             "country": ["UK", "US", "FI", "US"],
-            "active": [true, true, false, true]
+            "active": [true, true, false, true],
         });
     }
 
@@ -56,7 +56,10 @@ class DataFrameTest extends test.Test {
     @test
     func sortHeadUnique(): void {
         let users = this.sample();
-        this.assertEquals(["Ken", "Grace", "Ada", "Linus"], users.sort("age", {"desc": true}).col("name").toList());
+        this.assertEquals(
+            ["Ken", "Grace", "Ada", "Linus"],
+            users.sort("age", {"desc": true}).col("name").toList()
+        );
         this.assertEquals(["Ada"], users.head(1).col("name").toList());
         this.assertEquals(["Ken"], users.tail(1).col("name").toList());
         this.assertEquals(3, users.unique("country").rows());
@@ -65,7 +68,10 @@ class DataFrameTest extends test.Test {
     @test
     func groupByAgg(): void {
         let users = this.sample();
-        let grouped = users.groupBy("country").agg({"age": ["mean", "max"], "name": "count"}).sort("country", {});
+        let grouped = users.groupBy("country").agg({"age": ["mean", "max"], "name": "count"}).sort(
+            "country",
+            {}
+        );
         this.assertEquals(["FI", "UK", "US"], grouped.col("country").toList());
         this.assertEquals([null, 36, 48.0], grouped.col("age_mean").toList());
         this.assertEquals([1, 1, 2], grouped.col("name_count").toList());
@@ -76,7 +82,7 @@ class DataFrameTest extends test.Test {
         let users = this.sample();
         let orders = df.fromRecords([
             {"name": "Ada", "amount": 100},
-            {"name": "Zoe", "amount": 70}
+            {"name": "Zoe", "amount": 70},
         ]);
         let left = orders.join(users, {"on": "name", "how": "left"});
         this.assertEquals(2, left.rows());
@@ -127,7 +133,10 @@ class DataFrameTest extends test.Test {
         let users = this.sample();
         let conn = db.connect("sqlite", ":memory:");
         this.assertEquals(4, df.toTable(users, conn, "users"));
-        let loaded = df.fromQuery(conn, "SELECT name, age FROM users WHERE age IS NOT NULL ORDER BY age");
+        let loaded = df.fromQuery(
+            conn,
+            "SELECT name, age FROM users WHERE age IS NOT NULL ORDER BY age"
+        );
         this.assertEquals(3, loaded.rows());
         this.assertEquals([36, 41, 55], loaded.col("age").toList());
         this.assertEquals("int64", loaded.dtypes()["age"]);
@@ -158,16 +167,18 @@ class DataFrameTest extends test.Test {
         this.assertEquals(["Grace", "Ken"], us.col("name").toList());
 
         let cutoff = 40;
-        let older = users.filterFn(func(any row): bool {
-            return row["age"] != null && (row["age"] as int) > cutoff;
-        });
+        let older = users.filterFn(
+            func(any row): bool { return row["age"] != null && (row["age"] as int) > cutoff; }
+        );
         this.assertEquals(["Grace", "Ken"], older.col("name").toList());
     }
 
     @test
     func filterFnPropagatesThrow(): void {
         try {
-            this.sample().filterFn(func(any row): bool { throw RuntimeError("boom"); });
+            this.sample().filterFn(func(any row): bool {
+                throw RuntimeError("boom");
+            });
             this.fail("a throw in the predicate must propagate");
         } catch (RuntimeError e) {
             this.assertEquals("boom", e.message);

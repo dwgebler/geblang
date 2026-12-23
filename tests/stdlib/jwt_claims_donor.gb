@@ -1,0 +1,18 @@
+module jwt_claims_donor;
+import crypt;
+
+export class ClaimCheck {
+    dict<string, any> opts;
+    func ClaimCheck(dict<string, any> opts) {
+        this.opts = opts;
+    }
+    func verify(string token, any key): any {
+        return crypt.jwtVerify(token, key, this.opts);
+    }
+}
+
+export class IssuerCheck extends ClaimCheck {
+    func IssuerCheck(string issuer) {
+        parent({"issuer": issuer});
+    }
+}

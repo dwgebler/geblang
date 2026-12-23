@@ -42,7 +42,10 @@ class TestRunFilterTest extends test.Test {
 
     @test
     func filtersAreAlternativesAndMethodsNarrowThem(): void {
-        let result = test.run(donor.AccountSuite, {"filter": ["*.login*", "*.reset*"], "methods": ["*works"]});
+        let result = test.run(donor.AccountSuite, {
+            "filter": ["*.login*", "*.reset*"],
+            "methods": ["*works"],
+        });
 
         this.assertEquals(["loginWorks"], this.names(result));
     }
@@ -66,6 +69,8 @@ class TestRunFilterTest extends test.Test {
 
     @test
     func malformedPatternThrows(): void {
-        this.assertThrows(func(): void { test.run(donor.AccountSuite, {"filter": ["["]}); }, "invalid test pattern");
+        this.assertThrows(func(): void {
+            test.run(donor.AccountSuite, {"filter": ["["]});
+        }, "invalid test pattern");
     }
 }

@@ -39,7 +39,11 @@ func parseJSONDirect(text string, allowDuplicateKeys bool) (runtime.Value, *Pars
 
 // parseJSONLimited fails once the document holds more than maxValues values; 0 is unlimited.
 func parseJSONLimited(text string, allowDuplicateKeys bool, maxValues int64) (runtime.Value, *ParseError) {
-	p := jsonParser{src: text, pos: 0, allowDuplicateKeys: allowDuplicateKeys, maxValues: maxValues}
+	return parseJSONBudget(text, allowDuplicateKeys, maxValues, &runtime.ExponentBudget{})
+}
+
+func parseJSONBudget(text string, allowDuplicateKeys bool, maxValues int64, exponents *runtime.ExponentBudget) (runtime.Value, *ParseError) {
+	p := jsonParser{src: text, pos: 0, allowDuplicateKeys: allowDuplicateKeys, maxValues: maxValues, exponents: exponents}
 	p.skipWhitespace()
 	value, err := p.parseValue()
 	if err != nil {
@@ -99,6 +103,7 @@ type jsonParser struct {
 	allowDuplicateKeys bool
 	maxValues          int64
 	values             int64
+	exponents          *runtime.ExponentBudget
 }
 
 // jsonKeyEntry interns both the dict map-key and the boxed runtime.Value
@@ -461,7 +466,7 @@ func (p *jsonParser) parseNumber() (runtime.Value, error) {
 	}
 	text := p.src[start:p.pos]
 	if isFloat {
-		return runtime.ParseDecimalText(text)
+		return p.exponents.ParseDecimal(text)
 	}
 	// Fast path: integers that fit int64 (the JSON common case for
 	// ids, counts, scores) skip the big.Int parse via SetString and

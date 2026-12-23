@@ -22,8 +22,15 @@ func startMock(): dict<string, any> {
         let at = auth.indexOf("SignedHeaders=");
         string signed = at < 0 ? "" : auth.substring(at + 14, auth.indexOf(",Signature="));
         string name = (req["path"] as string).replace("/", "_");
-        io.writeText(path.join(dir, name), ((headers["X-Amz-Security-Token"] ?? "") as string) + "|" + signed);
-        return {"status": 200, "headers": {"Content-Type": "application/json"}, "body": "{\"modelSummaries\": []}"};
+        io.writeText(
+            path.join(dir, name),
+            ((headers["X-Amz-Security-Token"] ?? "") as string) + "|" + signed
+        );
+        return {
+            "status": 200,
+            "headers": {"Content-Type": "application/json"},
+            "body": "{\"modelSummaries\": []}",
+        };
     });
     return {"server": server, "base": "http://" + http.serverAddr(server), "dir": dir};
 }
@@ -33,7 +40,11 @@ func seen(dict<string, any> mock, string requestPath): string {
 }
 
 func creds(?string token): dict<string, any> {
-    dict<string, any> out = {"region": "us-east-1", "accessKey": "AKIDEXAMPLE", "secretKey": "secret-key"};
+    dict<string, any> out = {
+        "region": "us-east-1",
+        "accessKey": "AKIDEXAMPLE",
+        "secretKey": "secret-key",
+    };
     if (token != null) {
         out["sessionToken"] = token;
     }
@@ -48,7 +59,11 @@ class AwsSessionTokenTest extends test.Test {
         let mock = startMock();
         defer http.shutdown(mock["server"]);
         defer io.remove(mock["dir"] as string);
-        let q = messaging.connect({"driver": "sqs", "queueUrl": (mock["base"] as string) + "/123/orders", ...creds("tok-1")});
+        let q = messaging.connect({
+            "driver": "sqs",
+            "queueUrl": (mock["base"] as string) + "/123/orders",
+            ...creds("tok-1"),
+        });
         q.publish("hello");
         this.assertEquals("tok-1|" + SIGNED_WITH_TOKEN, seen(mock, "/123/orders"));
     }
@@ -58,9 +73,16 @@ class AwsSessionTokenTest extends test.Test {
         let mock = startMock();
         defer http.shutdown(mock["server"]);
         defer io.remove(mock["dir"] as string);
-        let q = messaging.connect({"driver": "sqs", "queueUrl": (mock["base"] as string) + "/123/orders", ...creds(null)});
+        let q = messaging.connect({
+            "driver": "sqs",
+            "queueUrl": (mock["base"] as string) + "/123/orders",
+            ...creds(null),
+        });
         q.publish("hello");
-        this.assertEquals("|content-type;host;x-amz-content-sha256;x-amz-date", seen(mock, "/123/orders"));
+        this.assertEquals(
+            "|content-type;host;x-amz-content-sha256;x-amz-date",
+            seen(mock, "/123/orders")
+        );
     }
 
     @test
@@ -74,7 +96,7 @@ class AwsSessionTokenTest extends test.Test {
             "topicArn": "arn:aws:sns:us-east-1:123:events",
             "endpoint": base + "/sns",
             "queueUrl": base + "/123/sub",
-            ...creds("tok-2")
+            ...creds("tok-2"),
         });
         topic.publish({"id": 1});
         this.assertEquals("tok-2|" + SIGNED_WITH_TOKEN, seen(mock, "/sns"));
@@ -90,10 +112,21 @@ class AwsSessionTokenTest extends test.Test {
         defer http.shutdown(mock["server"]);
         defer io.remove(mock["dir"] as string);
         let base = mock["base"] as string;
-        let client = llm.client({"provider": "bedrock", "endpoint": base, "controlEndpoint": base, ...creds("tok-3")});
+        let client = llm.client({
+            "provider": "bedrock",
+            "endpoint": base,
+            "controlEndpoint": base,
+            ...creds("tok-3"),
+        });
         client.invoke("amazon.titan-text", {"inputText": "hi"});
-        this.assertEquals("tok-3|" + SIGNED_WITH_TOKEN, seen(mock, "/model/amazon.titan-text/invoke"));
+        this.assertEquals(
+            "tok-3|" + SIGNED_WITH_TOKEN,
+            seen(mock, "/model/amazon.titan-text/invoke")
+        );
         this.assertEquals(0, client.models().length());
-        this.assertEquals("tok-3|host;x-amz-content-sha256;x-amz-date;x-amz-security-token", seen(mock, "/foundation-models"));
+        this.assertEquals(
+            "tok-3|host;x-amz-content-sha256;x-amz-date;x-amz-security-token",
+            seen(mock, "/foundation-models")
+        );
     }
 }

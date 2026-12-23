@@ -208,3 +208,99 @@ func TestWalkImportsFollowsFromImports(t *testing.T) {
 		}
 	}
 }
+
+func TestFolderEntry_ExtractsAsAnEmptyFolder(t *testing.T) {
+	files := map[string][]byte{"src/main.gb": []byte("func main() {}"), "site/catalog/": nil}
+	var buf bytes.Buffer
+	if err := Write(&buf, Manifest{Version: "test", Entry: "main"}, files); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	raw := buf.Bytes()
+	zipSize := int64(binary.LittleEndian.Uint64(raw[len(raw)-TrailerSize : len(raw)-TrailerSize+8]))
+	b, err := parseZip(raw[int64(len(raw))-int64(TrailerSize)-zipSize : int64(len(raw))-int64(TrailerSize)])
+	if err != nil {
+		t.Fatalf("parseZip: %v", err)
+	}
+	dir := filepath.Join(t.TempDir(), "extract")
+
+	err = b.ExtractTo(dir, nil)
+
+	if err != nil {
+		t.Fatalf("extract: %v", err)
+	}
+	info, err := os.Stat(filepath.Join(dir, "site", "catalog"))
+	if err != nil || !info.IsDir() {
+		t.Fatalf("folder entry: %v %v", info, err)
+	}
+	entries, _ := os.ReadDir(filepath.Join(dir, "site", "catalog"))
+	if len(entries) != 0 {
+		t.Fatalf("folder not empty: %v", entries)
+	}
+}
+
+func TestWalkImports_FindsImportsInEveryPosition(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"app.gb": "import top;\nimport both;\n" +
+			"func f(): void { import infunc; }\n" +
+			"class C { func m(): void { if (true) { for (x in [1]) { import inmethod; } } } }\n" +
+			"let g = () => { import inarrow; return 1; };\n" +
+			"func h(): void { try { import intry; } catch (Error e) { import incatch; } finally { import infinally; } }\n" +
+			"func k(): void { from infrom import v; import both; }\n" +
+			"init { import ininit; }\n",
+		"top.gb":       "module top;\nfunc later(): void { import fromtop; }\n",
+		"infunc.gb":    "module infunc;\nimport chained;\n",
+		"chained.gb":   "module chained;\nfunc deep(): void { import deepest; }\n",
+		"deepest.gb":   "module deepest;\n",
+		"fromtop.gb":   "module fromtop;\n",
+		"both.gb":      "module both;\n",
+		"inmethod.gb":  "module inmethod;\n",
+		"inarrow.gb":   "module inarrow;\n",
+		"intry.gb":     "module intry;\n",
+		"incatch.gb":   "module incatch;\n",
+		"infinally.gb": "module infinally;\n",
+		"infrom.gb":    "module infrom;\nexport func v(): void {}\n",
+		"ininit.gb":    "module ininit;\n",
+	}
+	for name, src := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	resolver := modules.NewResolver([]string{dir})
+
+	got, err := WalkImports("app", filepath.Join(dir, "app.gb"), resolver, func(string) bool { return false })
+
+	if err != nil {
+		t.Fatalf("WalkImports: %v", err)
+	}
+	var missing []string
+	for name := range files {
+		if _, ok := got[strings.TrimSuffix(name, ".gb")]; !ok {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 || len(got) != len(files) {
+		t.Errorf("walk = %v, missing %v", got, missing)
+	}
+}
+
+func TestWalkImports_UnresolvedImportFailsWhereverItSits(t *testing.T) {
+	for name, src := range map[string]string{
+		"top level":     "import nowhere;\n",
+		"function body": "func f(): void { if (true) { import nowhere; } }\n",
+		"init block":    "init { import nowhere; }\n",
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "app.gb"), []byte(src), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		resolver := modules.NewResolver([]string{dir})
+
+		_, err := WalkImports("app", filepath.Join(dir, "app.gb"), resolver, func(string) bool { return false })
+
+		if err == nil || !strings.Contains(err.Error(), `"nowhere"`) {
+			t.Errorf("%s: err = %v, want an unresolved import error", name, err)
+		}
+	}
+}

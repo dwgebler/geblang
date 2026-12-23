@@ -1,0 +1,196 @@
+/**
+ * @title Stored callables called from tasks
+ * @summary A function value stored by running code gives the same results when
+ * tasks call it, by position, by name or with defer, while that code goes on
+ * making calls of its own.
+ */
+import async.sync as sync;
+import reflect;
+import stored_callable_tasks_donor as donor;
+import test;
+
+func work(int x, int y): int {
+    int n = 0;
+    for (i in range(1, 20)) {
+        n = n + i;
+    }
+    return x * 100 + y;
+}
+
+func plain(int x, int y = 7): int {
+    return work(x, y);
+}
+
+class Base {
+    int hits = 0;
+
+    func m(int x, int y = 7): int {
+        return work(x, y);
+    }
+
+    static func s(int x, int y = 7): int {
+        return work(x, y);
+    }
+
+    func ~Base() {
+        this.hits = this.hits + 1;
+    }
+}
+
+class Sub extends Base {}
+
+enum Shade {
+    Light,
+    Dark;
+
+    func pick(int x, int y = 7): int {
+        return work(x, y);
+    }
+
+    func pick(string s): string {
+        return s;
+    }
+
+    func e(int x, int y = 7): int {
+        return work(x, y);
+    }
+}
+
+/** Calls `fn` from a task of this module, so no other module is involved. */
+async func totalHere(any fn): int {
+    int n = 0;
+    for (i in range(1, 10)) {
+        n = n + (fn(1) as int) + (fn(x: 1) as int);
+    }
+    return n;
+}
+
+func callLater(any fn): void {
+    defer fn();
+}
+
+func holdBriefly(sync.Mutex mutex): int {
+    mutex.lock();
+    defer mutex.unlock();
+    return 3;
+}
+
+async func destroy(any destructor, Base target): int {
+    for (i in range(1, 10)) {
+        destructor(target);
+    }
+    return target.hits;
+}
+
+class StoredCallableTasksTest extends test.Test {
+    func check(any fn, list<any> leading = []): void {
+        donor.stash(fn);
+        list<any> tasks = [];
+        for (i in range(1, 4)) {
+            tasks.push(donor.total(leading));
+        }
+        int own = 0;
+        for (i in range(1, 60)) {
+            own = own + Sub().m(i) + donor.plain(i);
+        }
+        this.assertEquals(366840, own);
+        for (task in tasks) {
+            this.assertEquals(2140, await task);
+        }
+    }
+
+    func checkHere(any fn): void {
+        list<any> tasks = [];
+        for (i in range(1, 4)) {
+            tasks.push(totalHere(fn));
+        }
+        int own = 0;
+        for (i in range(1, 60)) {
+            own = own + Sub().m(i);
+        }
+        this.assertEquals(183420, own);
+        for (task in tasks) {
+            this.assertEquals(2140, await task);
+        }
+    }
+
+    @test
+    func functionsAndClosures(): void {
+        this.check(plain);
+        this.check(donor.plain);
+        this.check(donor.makeClosure());
+        int extra = 0;
+        this.check(func(int x, int y = 7): int { return work(x, y) + extra; });
+    }
+
+    @test
+    func methodsStaticsAndEnumMethods(): void {
+        this.check(Sub().m);
+        this.check(donor.Sub().m);
+        this.check(Base.s);
+        this.check(donor.Base.s);
+        this.check(Shade.Light.e);
+        this.check(donor.Shade.Light.e);
+        this.check(Shade.Light.pick);
+        this.check(donor.Shade.Light.pick);
+    }
+
+    @test
+    func reflectedStaticMethods(): void {
+        this.check(reflect.staticMethod(Base, "s"));
+        this.check(reflect.staticMethod(donor.Base, "s"));
+    }
+
+    @test
+    func tasksInTheSameModule(): void {
+        this.checkHere(plain);
+        this.checkHere(Sub().m);
+        this.checkHere(Base.s);
+        this.checkHere(Shade.Light.pick);
+        this.checkHere(donor.Shade.Light.pick);
+        this.checkHere(reflect.staticMethod(Base, "s"));
+        this.checkHere(reflect.staticMethod(donor.Base, "s"));
+    }
+
+    @test
+    func reflectedMethodsTakeTheirReceiverFirst(): void {
+        this.check(reflect.method(Sub, "m"), [Sub()]);
+        this.check(reflect.method(donor.Sub, "m"), [donor.Sub()]);
+        this.check(reflect.method(Shade, "e"), [Shade.Dark]);
+        this.check(reflect.method(donor.Shade, "e"), [donor.Shade.Dark]);
+        this.check(reflect.method(Sub(), "m"));
+    }
+
+    @test
+    func reflectedDestructors(): void {
+        let destructor = reflect.method(Base, "~Base");
+        list<any> tasks = [];
+        for (i in range(1, 4)) {
+            tasks.push(destroy(destructor, Base()));
+        }
+        int own = 0;
+        for (i in range(1, 60)) {
+            own = own + Sub().m(i);
+        }
+        this.assertEquals(183420, own);
+        for (task in tasks) {
+            this.assertEquals(10, await task);
+        }
+    }
+
+    @test
+    func storedAndDeferredMethodsKeepTheirReceiver(): void {
+        let group = sync.WaitGroup();
+        group.add(2);
+        let done = group.done;
+        done();
+        callLater(done);
+        group.wait();
+        let mutex = sync.Mutex();
+        holdBriefly(mutex);
+        let unlock = mutex.unlock;
+        mutex.lock();
+        unlock();
+        this.assertEquals(3, holdBriefly(mutex));
+    }
+}

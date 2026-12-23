@@ -172,6 +172,9 @@ var pureBuiltins = map[string]map[string]struct{}{
 	"unicode": {
 		"normalize": {}, "isNormalized": {},
 	},
+	"semver": {
+		"compare": {}, "satisfies": {}, "isValid": {},
+	},
 	"cron": {
 		"parse": {}, "isValid": {}, "nextAfter": {}, "nextN": {},
 	},
@@ -191,7 +194,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"close": {}, "isClosed": {},
 	},
 	"sys": {
-		"hostname": {}, "pid": {}, "executable": {}, "goroutineId": {}, "platform": {}, "arch": {}, "cpuCount": {}, "setGcPercent": {},
+		"hostname": {}, "pid": {}, "executable": {}, "goroutineId": {}, "platform": {}, "arch": {}, "version": {}, "cpuCount": {}, "setGcPercent": {},
 		"tmpdir": {}, "homedir": {}, "username": {}, "environ": {}, "osVersion": {},
 	},
 	"json": {
@@ -263,6 +266,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 	},
 	"profiler": {
 		"snapshot": {}, "delta": {}, "memory": {}, "cpu": {}, "peak": {},
+		"beginCapture": {}, "endCapture": {}, "captureDepth": {},
 	},
 	"secrets": {
 		"randomBytes": {}, "randomInt": {}, "randomHex": {}, "randomBase64": {},

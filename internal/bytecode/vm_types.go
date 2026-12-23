@@ -207,7 +207,7 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	if arms, ok := vmSplitTopLevelUnion(target); ok {
 		for _, arm := range arms {
 			vm.push(value)
-			vm.push(runtime.String{Value: arm})
+			vm.push(runtime.String{Value: vm.instanceofArm(arm)})
 			if err := vm.instanceOf(instruction); err != nil {
 				return err
 			}
@@ -226,7 +226,7 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	if members, ok := runtime.SplitTopLevelIntersection(target); ok {
 		for _, member := range members {
 			vm.push(value)
-			vm.push(runtime.String{Value: member})
+			vm.push(runtime.String{Value: vm.instanceofArm(member)})
 			if err := vm.instanceOf(instruction); err != nil {
 				return err
 			}
@@ -328,6 +328,24 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	}
 	vm.push(runtime.Bool{Value: value.TypeName() == target})
 	return nil
+}
+
+// instanceofArm pins a union or intersection member naming a class to its module, as a plain target is.
+func (vm *VM) instanceofArm(arm string) string {
+	if vm.canonicalNames {
+		return arm
+	}
+	name, nullable := strings.TrimSpace(arm), ""
+	if strings.HasPrefix(name, "?") {
+		name, nullable = name[1:], "?"
+	}
+	if module, bare, ok := vm.nominalIdentity(name); ok {
+		return nullable + encodeExactInstanceofTarget(module, bare)
+	}
+	if module, bare, ok := splitQualifiedClassName(vm.expandTypeAliases(name)); ok && native.IsNativeType(module, bare) {
+		return nullable + encodeExactInstanceofTarget(module, bare)
+	}
+	return arm
 }
 
 // nominalCollectionTarget parses a collection target naming a class element, each name pinned to its module identity; nil when none or one does not resolve.

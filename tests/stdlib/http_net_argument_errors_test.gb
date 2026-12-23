@@ -1,0 +1,121 @@
+/**
+ * @title http, websocket and net argument errors are ValueError (1.53.3)
+ * @summary An options value that is not a dict, a handler that is not a
+ * function, an address, host or port of the wrong type, websocket.connect
+ * headers and option values, and a wrong-typed Client.setTimeout,
+ * Builder.timeout or Builder.withTimeout argument raise ValueError.
+ */
+import test;
+import http;
+import net;
+import websocket;
+import http_net_argument_errors_callers as callers;
+
+const any FIVE = 5;
+const any TEXT = "x";
+
+class Starter {
+    func serve(any opts): any {
+        return http.serve(
+            "127.0.0.1:0",
+            func(http.Request r): http.Response { return http.response("ok"); },
+            opts
+        );
+    }
+}
+
+class HttpNetArgumentErrorsTest extends test.Test {
+    @test
+    func optionsThatAreNotADict(): void {
+        let newClient = http.newClient;
+        let client = http.newClient();
+
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions(FIVE);
+        }, "ValueError", "http.requestWithOptions options must be dict");
+        this.assertThrowsOf(func(): void {
+            http.requestStream(FIVE);
+        }, "ValueError", "http.requestStream options must be dict");
+        this.assertThrowsOf(func(): void {
+            newClient(FIVE);
+        }, "ValueError", "http.newClient options must be dict");
+        this.assertThrowsOf(func(): void {
+            client.request(FIVE);
+        }, "ValueError", "Client.request options must be dict");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync(FIVE);
+        }, "ValueError", "Client.requestAsync options must be dict");
+        this.assertThrowsOf(func(): void {
+            Starter().serve(FIVE);
+        }, "ValueError", "http.serve opts must be dict");
+        this.assertThrowsOf(func(): void {
+            net.serve("127.0.0.1", 0, func(dict<string, any> s): void {}, FIVE);
+        }, "ValueError", "net.serve opts must be dict");
+    }
+
+    @test
+    func handlersAddressesHostsAndPorts(): void {
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", FIVE);
+        }, "ValueError", "http.listen handler must be a function");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubStarter().listen(
+                FIVE,
+                func(http.Request r): http.Response { return http.response("ok"); }
+            );
+        }, "ValueError", "http.listen address must be string");
+        this.assertThrowsOf(func(): void {
+            http.stream(FIVE);
+        }, "ValueError", "http.stream handler must be function");
+        this.assertThrowsOf(func(): void {
+            websocket.upgrade(FIVE);
+        }, "ValueError", "websocket.upgrade handler must be function");
+        this.assertThrowsOf(func(): void {
+            net.serve("127.0.0.1", 0, FIVE);
+        }, "ValueError", "net.serve handler must be a function");
+        this.assertThrowsOf(func(): void {
+            net.connectTcp(FIVE);
+        }, "ValueError", "net.connectTcp address must be string");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubStarter().dial("127.0.0.1", TEXT);
+        }, "ValueError", "net.dial port must be int");
+        this.assertThrowsOf(func(): void {
+            net.joinHostPort("h", 70000);
+        }, "ValueError", "net.joinHostPort port 70000 is out of range 0-65535");
+    }
+
+    @test
+    func websocketConnectHeadersAndOptions(): void {
+        this.assertThrowsOf(func(): void {
+            websocket.connect("ws://127.0.0.1:9/", FIVE);
+        }, "ValueError", "websocket.connect headers must be dict<string, string>");
+        this.assertThrowsOf(func(): void {
+            websocket.connect("ws://127.0.0.1:9/", {}, FIVE);
+        }, "ValueError", "websocket.connect opts must be dict<string, any>");
+        this.assertThrowsOf(func(): void {
+            websocket.connect("ws://127.0.0.1:9/", {}, {"maxMessageBytes": -1});
+        }, "ValueError", "websocket.connect opts.maxMessageBytes must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            websocket.connect("ws://127.0.0.1:9/", {}, {"pingIntervalMs": TEXT});
+        }, "ValueError", "websocket.connect opts.pingIntervalMs must be a non-negative int");
+    }
+
+    @test
+    func timeoutSettersRejectWrongTypesAndNegatives(): void {
+        let client = http.newClient();
+        let builder = http.build("http://127.0.0.1:9/");
+
+        this.assertThrowsOf(func(): void {
+            client.setTimeout(TEXT);
+        }, "ValueError", "Client.setTimeout argument must be int");
+        this.assertThrowsOf(func(): void {
+            client.setTimeout(-1);
+        }, "ValueError", "Client.setTimeout argument must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            builder.timeout(TEXT);
+        }, "ValueError", "Builder.timeout argument must be int");
+        this.assertThrowsOf(func(): void {
+            builder.withTimeout(TEXT);
+        }, "ValueError", "Builder.withTimeout argument must be int");
+    }
+}

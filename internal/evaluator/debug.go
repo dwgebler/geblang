@@ -73,6 +73,11 @@ func (e *Evaluator) SetDebugSourcePath(path string) {
 	e.debugPath = path
 }
 
+// SetSourcePath names the entry script's file, which its stack frames report.
+func (e *Evaluator) SetSourcePath(path string) {
+	e.debugPath = path
+}
+
 func (e *Evaluator) currentDebugPath() string {
 	if n := len(e.callStack); n > 0 && e.callStack[n-1].path != "" {
 		return e.callStack[n-1].path

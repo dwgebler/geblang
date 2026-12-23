@@ -1,0 +1,6 @@
+/** Shares its route with the static file notes, which wins on an exact match. */
+import http;
+
+export func handle(Request req): Response {
+    return http.response("notes page info=[${req.pathInfo}]");
+}

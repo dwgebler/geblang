@@ -1,0 +1,55 @@
+/**
+ * @title An enum name written before its declaration
+ * @summary A function, closure or method written above an enum may use the
+ * enum's name as a value; called before the declaration runs it raises
+ * "is not declared", afterwards it gives the enum.
+ */
+import test;
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+func plain(): any {
+    return Color;
+}
+
+class Holder {
+    func get(): any {
+        return Color;
+    }
+}
+
+class Sub extends Holder {}
+
+func readAll(): list<string> {
+    return [
+        attempt(plain),
+        attempt(func(): any { return Color; }),
+        attempt(func(): any { return Sub().get(); }),
+    ];
+}
+
+list<string> before = readAll();
+
+enum Color {
+    Red
+}
+
+class EnumNameBeforeDeclarationTest extends test.Test {
+    @test
+    func nameBeforeDeclarationIsNotDeclared(): void {
+        string notDeclared = "\"Color\" is not declared";
+        this.assertEquals([notDeclared, notDeclared, notDeclared], before);
+    }
+
+    @test
+    func nameAfterDeclarationIsTheEnum(): void {
+        this.assertEquals(["<enum Color>", "<enum Color>", "<enum Color>"], readAll());
+        this.assertTrue(plain() == Color);
+    }
+}

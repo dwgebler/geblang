@@ -39,7 +39,7 @@ func TestParityCrossModuleDelDestructorFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, map[string]string{"bmod": boundaryFaultDonor},
 		"import io;\nimport bmod;\nclass LocalRes {\n    func LocalRes() {}\n    func ~LocalRes() { let h = bmod.Helper(); h.blow(); }\n}\nlet r = LocalRes();\ndel r;\nio.println(\"no fault\");\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at Helper.blow (line 4)") {
+	if !strings.Contains(vm, "at Helper.blow (bmod.gb:4)") {
 		t.Fatalf("uncaught render missing cross-module destructor frame:\n%s", vm)
 	}
 }

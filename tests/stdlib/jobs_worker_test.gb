@@ -64,14 +64,18 @@ class JobsWorkerTest extends test.Test {
         let queue = jobs.Queue(conn, {"namespace": "retry"});
         queue.register(
             "work",
-            func(jobs.Job job): void { throw RuntimeError("failure"); },
+            func(jobs.Job job): void {
+                throw RuntimeError("failure");
+            },
             {"maxAttempts": 1}
         );
         let id = queue.enqueue("work", {}, {"dedupeKey": "one"});
         jobs.Worker(queue, {"drainOnce": true}).run();
         let active = queue.enqueue("work", {}, {"dedupeKey": "one"});
 
-        this.assertThrows(func(): void { queue.retry(id); });
+        this.assertThrows(func(): void {
+            queue.retry(id);
+        });
         jobs.Worker(queue, {"drainOnce": true}).run();
         this.assertTrue(queue.retry(id));
         jobs.Worker(queue, {"drainOnce": true}).run();

@@ -1,0 +1,48 @@
+/**
+ * @title Calling an enum held in a variable
+ * @summary An enum is not callable: calling one held in a variable, a list
+ * or a parameter raises RuntimeError naming the callee, with or without
+ * arguments and when the enum comes from another module.
+ */
+import test;
+import held_enum_call_donor as lib;
+from held_enum_call_donor import Color as Hue;
+
+enum Dir {
+    UP,
+    DOWN
+}
+
+class HeldEnumCallTest extends test.Test {
+    @test
+    func heldLocalEnumIsNotCallable(): void {
+        any x = Dir;
+
+        this.assertThrowsOf(func(): void {
+            x();
+        }, "RuntimeError", "x is not callable");
+        this.assertThrowsOf(func(): void {
+            x(1, 2);
+        }, "RuntimeError", "x is not callable");
+    }
+
+    @test
+    func importedEnumIsNotCallable(): void {
+        any y = Hue;
+
+        this.assertThrowsOf(func(): void {
+            y();
+        }, "RuntimeError", "y is not callable");
+        this.assertThrowsOf(func(): void {
+            lib.call(Dir);
+        }, "RuntimeError", "v is not callable");
+    }
+
+    @test
+    func enumStillReachesItsVariants(): void {
+        any x = Dir;
+
+        this.assertTrue(x == Dir);
+        this.assertTrue(x.DOWN == Dir.DOWN);
+    }
+}

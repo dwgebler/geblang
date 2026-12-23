@@ -20,9 +20,15 @@ class JwtTimeClaimsEdgesTest extends test.Test {
         this.assertNull(this.reason({"exp": maxInt}, {"now": 1000, "leewaySeconds": 10}));
         this.assertNull(this.reason({"nbf": minInt}, {"now": 1000, "leewaySeconds": 10}));
         this.assertNull(this.reason({"exp": minInt + 5}, {"now": minInt, "leewaySeconds": 10}));
-        this.assertEquals("not_yet_valid", this.reason({"nbf": maxInt}, {"now": maxInt - 20, "leewaySeconds": 10}));
+        this.assertEquals(
+            "not_yet_valid",
+            this.reason({"nbf": maxInt}, {"now": maxInt - 20, "leewaySeconds": 10})
+        );
         this.assertNull(this.reason({"nbf": maxInt}, {"now": maxInt - 5, "leewaySeconds": 10}));
-        this.assertEquals("expired", this.reason({"exp": minInt}, {"now": maxInt, "leewaySeconds": 10}));
+        this.assertEquals(
+            "expired",
+            this.reason({"exp": minInt}, {"now": maxInt, "leewaySeconds": 10})
+        );
     }
 
     @test

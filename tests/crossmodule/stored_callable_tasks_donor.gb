@@ -1,0 +1,69 @@
+module stored_callable_tasks_donor;
+
+/** Stores callables and calls them from tasks while the code that stored them keeps running. */
+list<any> slot = [null];
+
+export func stash(any fn): void {
+    slot[0] = fn;
+}
+
+func work(int x, int y): int {
+    int n = 0;
+    for (i in range(1, 20)) {
+        n = n + i;
+    }
+    return x * 100 + y;
+}
+
+export func plain(int x, int y = 7): int {
+    return work(x, y);
+}
+
+export func makeClosure(): any {
+    return func(int x, int y = 7): int { return work(x, y); };
+}
+
+export class Base {
+    func m(int x, int y = 7): int {
+        return work(x, y);
+    }
+
+    static func s(int x, int y = 7): int {
+        return work(x, y);
+    }
+}
+
+export class Sub extends Base {}
+
+export enum Shade {
+    Light,
+    Dark;
+
+    func pick(int x, int y = 7): int {
+        return work(x, y);
+    }
+
+    func pick(string s): string {
+        return s;
+    }
+
+    func e(int x, int y = 7): int {
+        return work(x, y);
+    }
+}
+
+func later(any call, list<any> leading): void {
+    defer call(...leading, x: 1);
+}
+
+/** Totals ten positional and ten named calls, after ten deferred ones; `leading` goes first in each. */
+export async func total(list<any> leading): int {
+    let call = slot[0];
+    int n = 0;
+    for (i in range(1, 10)) {
+        n = n + (call(...leading, ...[1]) as int);
+        later(call, leading);
+        n = n + (leading.isEmpty() ? call(x: 1) as int : call(leading[0], x: 1) as int);
+    }
+    return n;
+}

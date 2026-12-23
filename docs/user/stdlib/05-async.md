@@ -469,11 +469,12 @@ set by `async.cancel(t)` / `t.cancel()`.
 ## Sharing state safely: `store.Store`
 
 Tasks and server request handlers run concurrently with each other.
-A plain `dict`, `list`, or object captured and mutated from more than one of
-them at once is NOT safe: concurrent access to a shared container can crash the
-process. The fix is not to lock every access (that would slow down all
-single-threaded code); it is to put shared mutable state behind a primitive
-built for concurrency.
+Each single operation on a shared `dict`, `list` or `set`, and each instance
+field read or write, is safe while they run, but a sequence of them is not
+atomic: two tasks running `hits[k] = (hits.get(k) ?? 0) + 1` at once can lose
+an update. Put shared mutable state behind a primitive built for concurrency,
+or hold an `async.sync` lock around the whole sequence (see
+[Sharing mutable state safely](../09-async-generators.md#sharing-mutable-state-safely)).
 
 `store.Store` is that primitive: a thread-safe key-value store. Every operation
 is serialised internally, and values are deep-copied in and out, so a stored

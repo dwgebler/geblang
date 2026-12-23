@@ -1,0 +1,64 @@
+/**
+ * @title A type parameter bound to a generic interface as a value
+ * @summary `T` bound to a generic interface such as `Holder<int>` evaluates
+ * to the plain interface, as `T.type` gives its name. A generic class binding
+ * still keeps its type arguments, and constructing an interface raises
+ * TypeError.
+ */
+import test;
+import generic_interface_type_param_value_donor as lib;
+from generic_interface_type_param_value_donor import Holder;
+
+interface LocalH<V> {
+    func get(): V;
+}
+
+class Box<V> {}
+
+func give<T>(): any {
+    return T;
+}
+
+func make<T>(): any {
+    return T();
+}
+
+class GenericInterfaceTypeParamValueTest extends test.Test {
+    @test
+    func localGenericInterfaceGivesThePlainInterface(): void {
+        let value = give<LocalH<int>>();
+
+        this.assertTrue(value == LocalH);
+        this.assertEquals("<interface LocalH>", "${value}");
+    }
+
+    @test
+    func crossModuleGenericInterfaceGivesThePlainInterface(): void {
+        let imported = give<Holder<int>>();
+        let remote = lib.give<LocalH<string>>();
+
+        this.assertTrue(imported == lib.Holder);
+        this.assertTrue(remote == LocalH);
+    }
+
+    @test
+    func genericClassKeepsItsArguments(): void {
+        let value = give<Box<int>>();
+
+        this.assertEquals("<class Box<int>>", "${value}");
+        this.assertFalse(value == Box);
+    }
+
+    @test
+    func constructingStillRaises(): void {
+        let call = func(): void {
+            make<LocalH<int>>();
+        };
+
+        this.assertThrowsOf(
+            call,
+            "TypeError",
+            "type parameter T is bound to LocalH<int>, which is not a class"
+        );
+    }
+}

@@ -9,7 +9,6 @@ import test;
 import secureRandom;
 
 class SecureRandomTest extends test.Test {
-
     @test
     func openSessionGeneratesCommitment(): void {
         let s = secureRandom.openSession({"clientSeed": "Alice"});
@@ -44,8 +43,11 @@ class SecureRandomTest extends test.Test {
         let trues = 0;
         let falses = 0;
         for (int i = 0; i < 100; i++) {
-            if (secureRandom.bool(s)) { trues = trues + 1; }
-            else                       { falses = falses + 1; }
+            if (secureRandom.bool(s)) {
+                trues = trues + 1;
+            } else {
+                falses = falses + 1;
+            }
         }
         this.assertTrue(trues > 20);
         this.assertTrue(falses > 20);
@@ -150,7 +152,10 @@ class SecureRandomTest extends test.Test {
         let a = secureRandom.fromSeed(seed, "Alice");
         let b = secureRandom.fromSeed(seed, "Alice");
         for (int i = 0; i < 10; i++) {
-            this.assertEquals(secureRandom.uintRange(a, 1, 1000), secureRandom.uintRange(b, 1, 1000));
+            this.assertEquals(
+                secureRandom.uintRange(a, 1, 1000),
+                secureRandom.uintRange(b, 1, 1000)
+            );
         }
     }
 
@@ -199,10 +204,19 @@ class SecureRandomTest extends test.Test {
         let a = secureRandom.randomInts(secureRandom.fromSeed(seed, "x"), 40, 0, 1000000);
         let b = secureRandom.randomInts(secureRandom.fromSeed(seed, "x"), 40, 0, 1000000);
         this.assertEquals(a, b);
-        this.assertEquals(0, secureRandom.randomInts(secureRandom.fromSeed(seed, "x"), 0, 1, 6).length());
+        this.assertEquals(
+            0,
+            secureRandom.randomInts(secureRandom.fromSeed(seed, "x"), 0, 1, 6).length()
+        );
         let s = secureRandom.fromSeed(seed, "x");
-        this.assertThrows(func(): void { secureRandom.randomInts(s, -1, 1, 6); }, "count");
-        this.assertThrows(func(): void { secureRandom.randomInts(s, 70000, 1, 6); }, "count");
-        this.assertThrows(func(): void { secureRandom.randomInts(s, 3, 6, 1); }, "min");
+        this.assertThrows(func(): void {
+            secureRandom.randomInts(s, -1, 1, 6);
+        }, "count");
+        this.assertThrows(func(): void {
+            secureRandom.randomInts(s, 70000, 1, 6);
+        }, "count");
+        this.assertThrows(func(): void {
+            secureRandom.randomInts(s, 3, 6, 1);
+        }, "min");
     }
 }

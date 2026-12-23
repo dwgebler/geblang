@@ -8,7 +8,6 @@ import test;
 import cron;
 
 class CronTest extends test.Test {
-
     @test
     func parseSimpleSpec(): void {
         let p = cron.parse("0 9 * * 1-5");
@@ -78,7 +77,11 @@ class CronTest extends test.Test {
     @test
     func atRebootRejected(): void {
         let threw = false;
-        try { cron.parse("@reboot"); } catch (Error e) { threw = true; }
+        try {
+            cron.parse("@reboot");
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -86,7 +89,11 @@ class CronTest extends test.Test {
     func malformedSpecThrows(): void {
         for (s in ["", "not a cron", "* * * *", "0 25 * * *", "0 * 0 * *", "0 * * 13 *", "*/0 * * * *"]) {
             let threw = false;
-            try { cron.parse(s); } catch (Error e) { threw = true; }
+            try {
+                cron.parse(s);
+            } catch (Error e) {
+                threw = true;
+            }
             this.assertTrue(threw);
         }
     }

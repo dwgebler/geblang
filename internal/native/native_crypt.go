@@ -117,19 +117,22 @@ func registerCrypt(r *Registry) {
 	})
 	r.Register("crypt", "bcryptHash", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 && len(args) != 2 {
-			return nil, fmt.Errorf("crypt.bcryptHash expects password and optional cost")
+			return nil, OptionValueError("crypt.bcryptHash expects password and optional cost")
 		}
 		password, ok := args[0].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("crypt.bcryptHash password must be string")
+			return nil, OptionValueError("crypt.bcryptHash password must be string, got %s", args[0].TypeName())
 		}
 		cost := bcrypt.DefaultCost
 		if len(args) == 2 {
 			costVal, ok := AsInt64(args[1])
 			if !ok {
-				return nil, fmt.Errorf("crypt.bcryptHash cost must be int")
+				return nil, OptionValueError("crypt.bcryptHash cost must be int, got %s", args[1].TypeName())
 			}
 			cost = int(costVal)
+		}
+		if err := bcryptCostLimit(cost, "crypt.bcryptHash"); err != nil {
+			return nil, err
 		}
 		if err := bcryptPasswordLength(password.Value, "crypt.bcryptHash"); err != nil {
 			return nil, err
@@ -152,8 +155,7 @@ func registerCrypt(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.bcryptVerify hash must be string")
 		}
-		err := bcrypt.CompareHashAndPassword([]byte(hash.Value), []byte(password.Value))
-		return runtime.Bool{Value: err == nil}, nil
+		return runtime.Bool{Value: bcryptMatches(hash.Value, password.Value)}, nil
 	})
 	r.Register("crypt", "argon2idHash", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 && len(args) != 2 {
@@ -167,7 +169,10 @@ func registerCrypt(r *Registry) {
 		if len(args) == 2 {
 			options, ok := args[1].(runtime.Dict)
 			if !ok {
-				return nil, fmt.Errorf("crypt.argon2idHash options must be dict")
+				return nil, OptionValueError("crypt.argon2idHash options must be dict")
+			}
+			if err := CheckOptionKeys(options, "crypt.argon2idHash", argon2OptionKeys); err != nil {
+				return nil, err
 			}
 			if err := applyArgon2idOptions(&params, options); err != nil {
 				return nil, err
@@ -220,22 +225,39 @@ func registerCrypt(r *Registry) {
 		if len(args) == 2 {
 			opts, ok = args[1].(runtime.Dict)
 			if !ok {
-				return nil, fmt.Errorf("crypt.passwordHash opts must be dict")
+				return nil, OptionValueError("crypt.passwordHash opts must be dict")
 			}
 			haveOpts = true
-			if alg := dictString(opts, "algorithm"); alg != "" {
+			alg, err := certString(opts, "algorithm", "crypt.passwordHash")
+			if err != nil {
+				return nil, err
+			}
+			if alg != "" {
 				algorithm = alg
 			} else if _, found := dictLookup(opts, "cost"); found {
 				return nil, runtime.ClassifiedError{Class: "ValueError", Message: `crypt.passwordHash: cost applies to bcrypt; pass "algorithm": "bcrypt"`}
+			}
+		}
+		if haveOpts {
+			allowed := append([]string{"algorithm"}, argon2OptionKeys...)
+			if isBcryptAlgorithm(algorithm) {
+				allowed = []string{"algorithm", "cost"}
+			}
+			if err := CheckOptionKeys(opts, "crypt.passwordHash", allowed); err != nil {
+				return nil, err
 			}
 		}
 		switch algorithm {
 		case "bcrypt", "2y", "PASSWORD_BCRYPT":
 			cost := bcrypt.DefaultCost
 			if haveOpts {
-				if v, ok := dictInt64(opts, "cost"); ok {
-					cost = int(v)
+				var err error
+				if cost, err = certInt(opts, "cost", "crypt.passwordHash", cost); err != nil {
+					return nil, err
 				}
+			}
+			if err := bcryptCostLimit(cost, "crypt.passwordHash"); err != nil {
+				return nil, err
 			}
 			if err := bcryptPasswordLength(password.Value, "crypt.passwordHash"); err != nil {
 				return nil, err
@@ -299,8 +321,7 @@ func registerCrypt(r *Registry) {
 		hash := encoded.Value
 		switch {
 		case strings.HasPrefix(hash, "$2a$"), strings.HasPrefix(hash, "$2b$"), strings.HasPrefix(hash, "$2y$"):
-			err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(password.Value))
-			return runtime.Bool{Value: err == nil}, nil
+			return runtime.Bool{Value: bcryptMatches(hash, password.Value)}, nil
 		case strings.HasPrefix(hash, "$argon2"):
 			params, salt, expected, variant, err := parseArgon2Hash(hash)
 			if err != nil {
@@ -359,20 +380,34 @@ func registerCrypt(r *Registry) {
 		kid := ""
 		var allowed []string
 		if len(args) == 3 {
+			if opts, ok := args[2].(runtime.Dict); ok {
+				if err := CheckOptionKeys(opts, "crypt.jwtSign", jwtSignOptionKeys); err != nil {
+					return nil, err
+				}
+			}
 			a, err := jwtOptsAlg(args[2], "crypt.jwtSign")
 			if err != nil {
-				return nil, err
+				return nil, optionValueErrorFrom(err)
 			}
 			if a != "" {
 				alg = a
 			}
+			if _, _, err := jwtHashForAlg(alg); err != nil {
+				return nil, OptionValueError("crypt.jwtSign opts.alg %q is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384, ES512 or EdDSA, spelled exactly", alg)
+			}
 			al, err := jwtOptsAllowedAlgs(args[2], "crypt.jwtSign")
 			if err != nil {
-				return nil, err
+				return nil, optionValueErrorFrom(err)
 			}
 			allowed = al
 			if opts, ok := args[2].(runtime.Dict); ok {
-				kid = dictString(opts, "kid")
+				if v, found := dictLookup(opts, "kid"); found {
+					s, isString := v.(runtime.String)
+					if !isString {
+						return nil, OptionValueError("crypt.jwtSign opts.kid must be a string")
+					}
+					kid = s.Value
+				}
 			}
 		}
 		return jwtSignWithAlg(args[0], args[1], alg, allowed, kid, "crypt.jwtSign")
@@ -633,37 +668,94 @@ func defaultArgon2idParams() argon2idParams {
 }
 
 func applyArgon2idOptions(params *argon2idParams, options runtime.Dict) error {
-	if value, ok := dictInt64(options, "memory"); ok {
-		if value < 8 || value > 4*1024*1024 {
-			return fmt.Errorf("crypt.argon2idHash memory must be between 8 and 4194304 KiB")
+	if value, ok, err := argon2IntOption(options, "memory"); err != nil {
+		return err
+	} else if ok {
+		if value < 8 || value > maxVerifyArgon2Memory {
+			return argon2RangeError("memory", 8, maxVerifyArgon2Memory, " KiB")
 		}
 		params.memory = uint32(value)
 	}
-	if value, ok := dictInt64(options, "time"); ok {
-		if value < 1 || value > 32 {
-			return fmt.Errorf("crypt.argon2idHash time must be between 1 and 32")
+	if value, ok, err := argon2IntOption(options, "time"); err != nil {
+		return err
+	} else if ok {
+		if value < 1 || value > maxVerifyArgon2Time {
+			return argon2RangeError("time", 1, maxVerifyArgon2Time, "")
 		}
 		params.time = uint32(value)
 	}
-	if value, ok := dictInt64(options, "parallelism"); ok {
-		if value < 1 || value > 255 {
-			return fmt.Errorf("crypt.argon2idHash parallelism must be between 1 and 255")
+	if value, ok, err := argon2IntOption(options, "parallelism"); err != nil {
+		return err
+	} else if ok {
+		if value < 1 || value > maxVerifyArgon2Parallelism {
+			return argon2RangeError("parallelism", 1, maxVerifyArgon2Parallelism, "")
 		}
 		params.parallelism = uint8(value)
 	}
-	if value, ok := dictInt64(options, "keyLength"); ok {
+	if value, ok, err := argon2IntOption(options, "keyLength"); err != nil {
+		return err
+	} else if ok {
 		if value < 16 || value > 1024 {
-			return fmt.Errorf("crypt.argon2idHash keyLength must be between 16 and 1024")
+			return argon2RangeError("keyLength", 16, 1024, "")
 		}
 		params.keyLength = uint32(value)
 	}
-	if value, ok := dictInt64(options, "saltLength"); ok {
+	if value, ok, err := argon2IntOption(options, "saltLength"); err != nil {
+		return err
+	} else if ok {
 		if value < 8 || value > 1024 {
-			return fmt.Errorf("crypt.argon2idHash saltLength must be between 8 and 1024")
+			return argon2RangeError("saltLength", 8, 1024, "")
 		}
 		params.saltLength = int(value)
 	}
 	return nil
+}
+
+var argon2OptionKeys = []string{"memory", "time", "parallelism", "keyLength", "saltLength"}
+
+func isBcryptAlgorithm(algorithm string) bool {
+	return algorithm == "bcrypt" || algorithm == "2y" || algorithm == "PASSWORD_BCRYPT"
+}
+
+func argon2IntOption(options runtime.Dict, key string) (int64, bool, error) {
+	v, ok := dictLookup(options, key)
+	if !ok {
+		return 0, false, nil
+	}
+	n, ok := AsInt64(v)
+	if !ok {
+		return 0, false, OptionValueError("crypt: argon2 %s must be an int", key)
+	}
+	return n, true, nil
+}
+
+func argon2RangeError(name string, lo, hi int, unit string) error {
+	return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("crypt: argon2 %s must be between %d and %d%s", name, lo, hi, unit)}
+}
+
+func bcryptCostLimit(cost int, label string) error {
+	if cost < bcrypt.MinCost {
+		return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: bcrypt cost must be at least %d", label, bcrypt.MinCost)}
+	}
+	if cost > maxVerifyBcryptCost {
+		return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: bcrypt cost must be at most %d", label, maxVerifyBcryptCost)}
+	}
+	return nil
+}
+
+// A stored hash may come from untrusted data, so its cost parameters are capped before any work is done.
+const (
+	maxVerifyArgon2Memory      = 256 * 1024
+	maxVerifyArgon2Time        = 16
+	maxVerifyArgon2Parallelism = 16
+	maxVerifyBcryptCost        = 16
+)
+
+func bcryptMatches(hash, password string) bool {
+	if cost, err := bcrypt.Cost([]byte(hash)); err != nil || cost > maxVerifyBcryptCost {
+		return false
+	}
+	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
 }
 
 func parseArgon2idHash(encoded string) (argon2idParams, []byte, []byte, error) {
@@ -720,6 +812,9 @@ func parseArgon2Hash(encoded string) (argon2idParams, []byte, []byte, string, er
 	}
 	if params.memory == 0 || params.time == 0 || params.parallelism == 0 || len(salt) == 0 || len(hash) == 0 {
 		return argon2idParams{}, nil, nil, "", fmt.Errorf("invalid argon2 hash")
+	}
+	if params.memory > maxVerifyArgon2Memory || params.time > maxVerifyArgon2Time || params.parallelism > maxVerifyArgon2Parallelism {
+		return argon2idParams{}, nil, nil, "", fmt.Errorf("argon2 hash parameters exceed the verification limits")
 	}
 	params.keyLength = uint32(len(hash))
 	return params, salt, hash, variant, nil
@@ -794,6 +889,10 @@ func bytesLike(v runtime.Value, label string) ([]byte, error) {
 	return nil, fmt.Errorf("%s must be string or bytes", label)
 }
 
+var jwtSignOptionKeys = []string{"alg", "allowedAlgs", "kid"}
+
+var jwtVerifyOptionKeys = []string{"allowedAlgs", "leewaySeconds", "now", "issuer", "audience"}
+
 // jwtVerifyArgs runs the shared jwtVerify / jwtVerifyDetailed checks on (token, key, opts?).
 func jwtVerifyArgs(args []runtime.Value, label string) (runtime.Value, string, error) {
 	if len(args) < 2 || len(args) > 3 {
@@ -804,18 +903,23 @@ func jwtVerifyArgs(args []runtime.Value, label string) (runtime.Value, string, e
 		return nil, "", fmt.Errorf("%s token must be string", label)
 	}
 	var allowed []string
-	policy := jwtTimePolicy{now: time.Now().Unix()}
+	policy := jwtClaimPolicy{now: time.Now().Unix()}
 	if len(args) == 3 {
+		if opts, ok := args[2].(runtime.Dict); ok {
+			if err := CheckOptionKeys(opts, label, jwtVerifyOptionKeys); err != nil {
+				return nil, "", err
+			}
+		}
 		a, err := jwtOptsAllowedAlgs(args[2], label)
 		if err != nil {
-			return nil, "", err
+			return nil, "", optionValueErrorFrom(err)
 		}
 		allowed = a
-		if policy, err = jwtTimeOpts(args[2], policy, label); err != nil {
-			return nil, "", err
+		if policy, err = jwtClaimOpts(args[2], policy, label); err != nil {
+			return nil, "", optionValueErrorFrom(err)
 		}
 	}
-	return jwtVerifyTimed(token.Value, args[1], allowed, label, policy)
+	return jwtVerifyClaims(token.Value, args[1], allowed, label, policy)
 }
 
 // bcryptPasswordLength rejects input bcrypt would otherwise truncate or refuse with an untyped error.

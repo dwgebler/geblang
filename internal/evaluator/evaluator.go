@@ -57,10 +57,12 @@ type Result struct {
 const DefaultMaxCallDepth = 10000
 
 type Evaluator struct {
-	moduleStaticChecker   ModuleStaticChecker
-	forwardTypes          *forwardTypeScope
-	typeNameScopes        map[string]func(*ast.TypeRef) *ast.TypeRef
-	typeDeclarations      map[string]func(string) bool
+	moduleStaticChecker ModuleStaticChecker
+	forwardTypes        *forwardTypeScope
+	typeNameScopes      map[string]func(*ast.TypeRef) *ast.TypeRef
+	typeDeclarations    map[string]func(string) bool
+	// ambientTypes resolves the native types a module names without importing them.
+	ambientTypes          map[string]func(string) (string, bool)
 	decoratorTypeBindings map[string]string
 	// boundWrapperCalls pair a bound-method decorator wrapper's own receiver with the decorated call's receiver.
 	boundWrapperCalls []boundWrapperCall
@@ -83,6 +85,7 @@ type Evaluator struct {
 	importNames          map[string]string
 	currentModule        string
 	entryModule          string
+	topModule            string
 	modulePaths          []string
 	modules              map[string]*runtime.Module
 	loading              map[string]bool
@@ -117,6 +120,8 @@ type Evaluator struct {
 	// moduleInterfaces and interfaceModulesByName mirror the class registry for reflect.interface.
 	moduleInterfaces       map[string]*runtime.Interface
 	interfaceModulesByName map[string][]string
+	moduleEnums            map[string]*runtime.EnumDef
+	enumModulesByName      map[string][]string
 	stringAppendMu         sync.Mutex
 	stringAppend           runtime.StringAppender
 	// Cross-module function registry mirroring globalClasses, so
@@ -165,6 +170,8 @@ type Evaluator struct {
 	parent                *Evaluator
 	// detachedID names the task, generator or callback body this child runs, for rethrow tracking.
 	detachedID uint64
+	// detachedCallback marks a child running on its own goroutine, outside any VM call that could forward a receiver.
+	detachedCallback bool
 	// isolation is the isolated server request this evaluator runs inside, nil outside one.
 	isolation *requestIsolation
 	// entryEnv is the entry program's top-level scope.
@@ -241,6 +248,8 @@ type dbRowsHandle struct {
 	streaming bool
 	closed    bool
 	exhausted bool
+	capture   *native.CaptureEvent
+	fetched   int64
 }
 
 type dbStmtHandle struct {
@@ -248,6 +257,7 @@ type dbStmtHandle struct {
 	stmt       *sql.Stmt
 	driver     string
 	paramNames []string
+	sql        string
 }
 
 type dbTxHandle struct {
@@ -331,6 +341,7 @@ type httpServerHandle struct {
 	done     chan error
 	pool     *concurrent.Pool
 	certPEM  []byte // served TLS certificate (PEM); nil for plain HTTP
+	inflight *serverInflight
 }
 
 type httpStreamHandle struct {
@@ -340,10 +351,11 @@ type httpStreamHandle struct {
 }
 
 type jsonStreamReader struct {
-	decoder *json.Decoder
-	stack   []jsonContext
-	pending runtime.Value
-	done    bool
+	decoder   *json.Decoder
+	exponents runtime.ExponentBudget
+	stack     []jsonContext
+	pending   runtime.Value
+	done      bool
 }
 
 type jsonContext struct {
@@ -368,10 +380,11 @@ type csvStreamReader struct {
 }
 
 type yamlStreamReader struct {
-	decoder *yamllib.Decoder
-	pending runtime.Value
-	queue   []runtime.Value
-	done    bool
+	decoder            *yamllib.Decoder
+	pending            runtime.Value
+	queue              []runtime.Value
+	done               bool
+	allowDuplicateKeys bool
 }
 
 type processSpec struct {
@@ -407,6 +420,7 @@ type webApp struct {
 	dynamicRoutes     map[webRouteKey][]webRoute
 	beforeMiddlewares []runtime.Value
 	middlewares       []runtime.Value
+	headerPolicy      *webHeaderPolicy
 }
 
 type webRouteKey struct{ method, path string }
@@ -445,6 +459,7 @@ type deferFrame struct {
 
 type evalFrame struct {
 	path     string
+	module   string
 	name     string
 	line     int
 	callLine int // source line of the call that entered this frame
@@ -497,11 +512,12 @@ func uncaughtFromError(err error) error {
 
 func uncaughtFromThrown(v runtime.Error) *runtime.UncaughtError {
 	return &runtime.UncaughtError{
-		Class:        v.Class,
-		Message:      v.Message,
-		ErrorLine:    v.ErrorLine,
-		Frames:       runtime.CollapseFrames(v.TraceFrames),
-		TopLevelLine: v.TopLevelLine,
+		Class:          v.Class,
+		Message:        v.Message,
+		ErrorLine:      v.ErrorLine,
+		Frames:         runtime.CollapseFrames(v.TraceFrames),
+		TopLevelLine:   v.TopLevelLine,
+		TopLevelSource: v.TopLevelSource,
 	}
 }
 
@@ -576,8 +592,8 @@ func (e *Evaluator) isolatedInstanceInvoker(instance *runtime.Instance, method s
 }
 
 // isolatedClassDeserializer deserializes on a fresh child evaluator for the same reason.
-func (e *Evaluator) isolatedClassDeserializer(classValue runtime.Value, value runtime.Value) (runtime.Value, error) {
-	result, err := e.childInScope().deserializeIntoClass(classValue, value)
+func (e *Evaluator) isolatedClassDeserializer(classValue runtime.Value, value runtime.Value, budget *runtime.ExponentBudget) (runtime.Value, error) {
+	result, err := e.childInScope().deserializeIntoClass(classValue, value, budget)
 	return result, detached(err)
 }
 
@@ -683,7 +699,7 @@ func (e *Evaluator) resolveDeserializeClass(name string) (runtime.Value, bool) {
 	return nil, false
 }
 
-func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime.Value, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	target := classValue
 	var bindings map[string]string
 	if bound, isBound := classValue.(runtime.BoundClass); isBound {
@@ -708,7 +724,7 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 	if err != nil {
 		return nil, err
 	}
-	hydrated, herr := native.HydrateNestedClassFields(class.Name, fieldInfos, dict, e.resolveConversionType, e.deserializeIntoClass)
+	hydrated, herr := native.HydrateNestedClassFields(class.Name, fieldInfos, dict, e.resolveConversionType, e.deserializeIntoClass, budget)
 	if herr != nil {
 		return nil, herr
 	}
@@ -731,10 +747,16 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 			entry, hit := native.LookupDictEntry(dict, key)
 			if hit {
 				value := entry.Value
-				if declared := field.CheckType; declared != nil {
-					value = native.ConvertParsedNumbers(value, declared.String())
-				} else if field.TypeName != "" {
-					value = native.ConvertParsedNumbers(value, field.TypeName)
+				declared := field.TypeName
+				if field.CheckType != nil {
+					declared = field.CheckType.String()
+				}
+				if declared != "" {
+					converted, err := native.ConvertParsedNumbers(value, declared, budget)
+					if err != nil {
+						return nil, err
+					}
+					value = converted
 				}
 				value = widenFieldValue(instance, field.Name, value)
 				if err := checkFieldWrite(instance, field.Name, value); err != nil {
@@ -759,7 +781,7 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 			paramType = param.Type.String()
 		}
 		if ok && param.Variadic {
-			spread, err := native.DeserializeVariadicArgs(class.Name, paramName, paramType, entry.Value)
+			spread, err := native.DeserializeVariadicArgs(class.Name, paramName, paramType, entry.Value, budget)
 			if err != nil {
 				return nil, err
 			}
@@ -767,7 +789,11 @@ func (e *Evaluator) deserializeIntoClass(classValue runtime.Value, value runtime
 			continue
 		}
 		if ok {
-			args = append(args, native.ConvertParsedNumbers(entry.Value, paramType))
+			converted, err := native.ConvertParsedNumbers(entry.Value, paramType, budget)
+			if err != nil {
+				return nil, err
+			}
+			args = append(args, converted)
 			continue
 		}
 		if param.Variadic {
@@ -885,7 +911,15 @@ func (e *Evaluator) CallBuiltin(module, name string, args []runtime.Value, argNa
 	return e.callBuiltinScoped(nil, module, name, args, argNames)
 }
 
+func (e *Evaluator) CallBuiltinHosted(host any, module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
+	return e.callBuiltinHosted(nil, host, module, name, args, argNames)
+}
+
 func (e *Evaluator) callBuiltinScoped(scope *Evaluator, module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
+	return e.callBuiltinHosted(scope, nil, module, name, args, argNames)
+}
+
+func (e *Evaluator) callBuiltinHosted(scope *Evaluator, host any, module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
 	e.ensureBuiltinFunctions()
 	if err := e.ensureBuiltinTypes(); err != nil {
 		return nil, err
@@ -911,6 +945,7 @@ func (e *Evaluator) callBuiltinScoped(scope *Evaluator, module, name string, arg
 	if scope != nil {
 		call.NativeScope = scope
 	}
+	call.NativeHost = host
 	for i := range args {
 		call.Arguments[i].Value = &ast.Literal{Value: nil}
 		if i < len(argNames) && argNames[i] != "" {
@@ -935,6 +970,7 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.input = e.input
 	child.parent = e
 	child.detachedID = runtime.NextTraceBody()
+	child.detachedCallback = true
 	child.messaging = e.messaging
 	child.rowMapCache = e.rowMapCache
 	child.handleStore = e.handleStore
@@ -959,11 +995,13 @@ func (e *Evaluator) childForCallback() *Evaluator {
 	child.dbRowsClass = e.dbRowsClass
 	child.typeNameScopes = maps.Clone(e.typeNameScopes)
 	child.typeDeclarations = maps.Clone(e.typeDeclarations)
+	child.ambientTypes = maps.Clone(e.ambientTypes)
 	child.decoratorTypeBindings = e.decoratorTypeBindings
 	child.boundWrapperCalls = slices.Clone(e.boundWrapperCalls)
 	child.debug = e.debug
 	child.debugPath = e.debugPath
 	child.entryModule = e.entryModule
+	child.topModule = e.topModule
 	child.entryEnv = e.entryEnv
 	child.isolation = e.isolation
 	child.threadID = e.threadID // goroutine spawns override this with a fresh id
@@ -976,6 +1014,7 @@ func (e *Evaluator) childForCallback() *Evaluator {
 func (e *Evaluator) childInScope() *Evaluator {
 	child := e.childForCallback()
 	child.scope = e.scope
+	child.detachedCallback = e.detachedCallback
 	return child
 }
 
@@ -1011,6 +1050,7 @@ func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 	if err := e.staticCheck(program); err != nil {
 		return Result{}, err
 	}
+	desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Result{}, err
 	}
@@ -1375,11 +1415,15 @@ func (e *Evaluator) evalTopLevelStatements(stmts []ast.Statement, env *runtime.E
 	if e.typeNameScopes == nil {
 		e.typeNameScopes = map[string]func(*ast.TypeRef) *ast.TypeRef{}
 	}
+	if e.ambientTypes == nil {
+		e.ambientTypes = map[string]func(string) (string, bool){}
+	}
 	if e.typeDeclarations == nil {
 		e.typeDeclarations = map[string]func(string) bool{}
 	}
 	program := &ast.Program{Statements: stmts}
 	e.typeNameScopes[e.currentModule] = typealias.Canonicalizer(program, e.currentModule)
+	e.ambientTypes[e.currentModule] = native.AmbientTypesInScope(program)
 	e.typeDeclarations[e.currentModule] = typealias.TypeDeclarations(program)
 	if cycles := inheritance.Find(stmts, false); len(cycles) > 0 {
 		return signal{}, cycles[0]
@@ -1795,6 +1839,7 @@ func (e *Evaluator) evalEnumStatement(stmt *ast.EnumStatement, env *runtime.Envi
 	if err != nil {
 		return signal{}, err
 	}
+	e.registerGlobalEnum(enum)
 	return signal{}, env.Define(stmt.Name.Value, enum, true)
 }
 
@@ -1807,7 +1852,11 @@ func (e *Evaluator) evalBlock(block *ast.BlockStatement, outer *runtime.Environm
 		// enclosed environment would only add an empty chain hop.
 		return e.evalStatements(block.Statements, outer)
 	}
-	return e.evalStatements(block.Statements, runtime.NewLocalEnclosedEnvironment(outer))
+	env := runtime.NewLocalEnclosedEnvironment(outer)
+	for _, name := range block.FunctionNames() {
+		env.DeclarePendingFunction(name)
+	}
+	return e.evalStatements(block.Statements, env)
 }
 
 func (e *Evaluator) evalExpression(expr ast.Expression, env *runtime.Environment) (runtime.Value, error) {
@@ -2881,6 +2930,15 @@ func (e *Evaluator) caseModulePrefix(prefix string, env *runtime.Environment) *r
 		}
 	}
 	return e.moduleForPrefix(prefix, env)
+}
+
+// ambientTypeStatics reports an unshadowed string or bytes namespace, whose statics need no import.
+func (e *Evaluator) ambientTypeStatics(module string, env *runtime.Environment) bool {
+	if module != "string" && module != "bytes" {
+		return false
+	}
+	_, bound := env.Get(module)
+	return !bound
 }
 
 func isBuiltinTypeNameForMatch(name string) bool {
@@ -3981,6 +4039,15 @@ func (e *Evaluator) applyCallableValueRaw(callee runtime.Value, call *ast.CallEx
 			}
 		}
 	}
+	if runtime.IsNominalTypeValue(callee) {
+		if ident, isIdent := call.Callee.(*ast.Identifier); isIdent {
+			if _, declared := env.Get(ident.Value); !declared {
+				if bound, isTypeParam := env.GetTypeBinding(ident.Value); isTypeParam {
+					return nil, runtime.TypeParamNotClassError(ident.Value, bound)
+				}
+			}
+		}
+	}
 	if instance, ok := callee.(*runtime.Instance); ok {
 		method, ok := lookupMethod(instance.Class, "__invoke")
 		if !ok {
@@ -4227,7 +4294,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 	// reflect is fully ambient on the VM (compiler special form); an
 	// unshadowed bare `reflect.X(...)` dispatches without an import here too.
 	ambientReflect := strings.EqualFold(module, "reflect")
-	if !e.imports[module] && !ambientReflect {
+	if !e.imports[module] && !ambientReflect && !e.ambientTypeStatics(module, env) {
 		if selector, ok := call.Callee.(*ast.SelectorExpression); ok {
 			if value, handled, err := e.evalParentMethodCall(selector, call, env); handled {
 				return value, err
@@ -4424,19 +4491,113 @@ func (e *Evaluator) callModuleValueExport(module string, userModule *runtime.Mod
 	return nil, fmt.Errorf("%s.%s is not callable", module, name)
 }
 
+// namesBuiltinType reports whether object is a built-in type name written directly, whose statics it reaches.
+func namesBuiltinType(object ast.Expression, env *runtime.Environment) bool {
+	ident, ok := object.(*ast.Identifier)
+	if !ok || !runtime.IsBuiltinTypeName(ident.Value) {
+		return false
+	}
+	_, bound := env.Get(ident.Value)
+	return !bound
+}
+
+// moduleMemberSelector splits mod.Name where mod is an imported user module.
+func moduleMemberSelector(expr ast.Expression, env *runtime.Environment) (*runtime.Module, *ast.Identifier, string, bool) {
+	selector, ok := expr.(*ast.SelectorExpression)
+	if !ok || selector.Optional || selector.Name == nil {
+		return nil, nil, "", false
+	}
+	ident, ok := selector.Object.(*ast.Identifier)
+	if !ok {
+		return nil, nil, "", false
+	}
+	value, ok := env.Get(ident.Value)
+	if !ok {
+		return nil, nil, "", false
+	}
+	module, ok := value.(*runtime.Module)
+	return module, ident, selector.Name.Value, ok
+}
+
+// moduleTypeAliasType is .type of mod.Alias for an exported alias that has no runtime value.
+func (e *Evaluator) moduleTypeAliasType(object ast.Expression, env *runtime.Environment) (runtime.Value, bool, error) {
+	module, ident, member, ok := moduleMemberSelector(object, env)
+	if !ok {
+		return nil, false, nil
+	}
+	if _, exported := module.Exports[member]; exported {
+		return nil, false, nil
+	}
+	if _, isAlias := module.TypeAliases[member]; !isAlias {
+		return nil, false, nil
+	}
+	written := ident.Value + "." + member
+	target := e.resolveTypeRef(&ast.TypeRef{Token: ident.Token, Name: written}, env)
+	if _, plain := typealias.NameExpression(target, ident.Token); plain && runtime.IsBuiltinTypeName(target.Name) {
+		return runtime.Type{Name: strings.ToLower(target.Name)}, true, nil
+	}
+	if kind, className, _ := runtime.ClassifyTypeParamBinding(target); kind == runtime.TypeParamBindingClass {
+		return runtime.Type{Name: className[strings.LastIndexByte(className, '.')+1:]}, true, nil
+	}
+	return nil, true, runtime.TypeAliasNotClassError(written, target.String())
+}
+
+// namesTypeDirectly reports whether object spells a declared or imported type rather than reading a variable.
+func (e *Evaluator) namesTypeDirectly(object ast.Expression, name string, env *runtime.Environment) bool {
+	if ident, ok := object.(*ast.Identifier); ok {
+		return ident.Value == name || env.IsImported(ident.Value)
+	}
+	_, _, _, ok := moduleMemberSelector(object, env)
+	return ok
+}
+
 func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *runtime.Environment) (runtime.Value, error) {
 	if expr.Name.Value == "type" && !expr.Optional {
+		if ident, ok := expr.Object.(*ast.Identifier); ok {
+			if _, bound := env.Get(ident.Value); !bound {
+				if alias, aliased := env.GetTypeAlias(ident.Value); aliased {
+					if target, named := typealias.NameExpression(alias, ident.Token); named {
+						return e.evalSelectorExpression(&ast.SelectorExpression{Token: expr.Token, Object: target, Name: expr.Name}, env)
+					}
+					if kind, className, _ := runtime.ClassifyTypeParamBinding(alias); kind == runtime.TypeParamBindingClass {
+						return runtime.Type{Name: className[strings.LastIndexByte(className, '.')+1:]}, nil
+					}
+					return nil, runtime.TypeAliasNotClassError(ident.Value, alias.String())
+				}
+			}
+		}
+		if value, handled, err := e.moduleTypeAliasType(expr.Object, env); handled {
+			return value, err
+		}
 		obj, err := e.evalExpression(expr.Object, env)
+		var undeclared runtime.TypeNotDeclaredError
+		if (err != nil && !errors.As(err, &undeclared)) || runtime.IsNominalTypeValue(obj) {
+			if nominal, ok := e.nominalTypeParamName(expr.Object, env); ok {
+				return runtime.Type{Name: nominal}, nil
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
 		switch v := obj.(type) {
 		case runtime.Type:
-			return v, nil
+			if ident, ok := expr.Object.(*ast.Identifier); ok {
+				if _, bound := env.Get(ident.Value); !bound {
+					return v, nil
+				}
+			}
+			return runtime.Type{Name: v.TypeName()}, nil
 		case *runtime.Class:
 			return runtime.Type{Name: v.Name}, nil
 		case runtime.BytecodeClass:
 			return runtime.Type{Name: v.Name}, nil
+		case runtime.BoundClass:
+			return runtime.Type{Name: runtime.ClassValueName(v.Class)}, nil
+		case *runtime.Interface:
+			if e.namesTypeDirectly(expr.Object, v.Name, env) {
+				return runtime.Type{Name: v.Name}, nil
+			}
+			return runtime.Type{Name: v.TypeName()}, nil
 		default:
 			return runtime.Type{Name: obj.TypeName()}, nil
 		}
@@ -4504,6 +4665,9 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 	if typeVal, ok := object.(runtime.Type); ok {
 		// Builtin type statics as first-class values (no import):
 		// string.compare, bytes.fromString, ...
+		if !namesBuiltinType(expr.Object, env) {
+			return nil, native.UnknownMethodError("Type", expr.Name.Value)
+		}
 		if v, ok := e.nativeBuiltinValue(typeVal.Name, expr.Name.Value); ok {
 			return v, nil
 		}
@@ -4866,7 +5030,7 @@ func (e *Evaluator) NativeObjectMethod(nativeObject runtime.NativeObject, name s
 	}
 }
 
-func jsonToValue(value any) (runtime.Value, error) {
+func jsonToValue(value any, exponents *runtime.ExponentBudget) (runtime.Value, error) {
 	switch value := value.(type) {
 	case nil:
 		return runtime.Null{}, nil
@@ -4877,7 +5041,7 @@ func jsonToValue(value any) (runtime.Value, error) {
 	case json.Number:
 		text := value.String()
 		if strings.ContainsAny(text, ".eE") {
-			decimal, err := runtime.ParseDecimalText(text)
+			decimal, err := exponents.ParseDecimal(text)
 			if err != nil {
 				return nil, err
 			}
@@ -4887,7 +5051,7 @@ func jsonToValue(value any) (runtime.Value, error) {
 	case []any:
 		elements := make([]runtime.Value, 0, len(value))
 		for _, item := range value {
-			converted, err := jsonToValue(item)
+			converted, err := jsonToValue(item, exponents)
 			if err != nil {
 				return nil, err
 			}
@@ -4897,7 +5061,7 @@ func jsonToValue(value any) (runtime.Value, error) {
 	case map[string]any:
 		entries := map[string]runtime.DictEntry{}
 		for key, item := range value {
-			converted, err := jsonToValue(item)
+			converted, err := jsonToValue(item, exponents)
 			if err != nil {
 				return nil, err
 			}
@@ -5166,6 +5330,12 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 
 //go:noinline
 func (e *Evaluator) evalEnumDefMethodCall(enumDef *runtime.EnumDef, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+	if callHasNamedArgument(call) {
+		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
+			return nil, err
+		}
+		return nil, errors.New(runtime.NamedArgsUnsupported)
+	}
 	args, err := e.evalCallArguments(call, env)
 	if err != nil {
 		return nil, err
@@ -5186,7 +5356,19 @@ func (e *Evaluator) evalEnumDefMethodCall(enumDef *runtime.EnumDef, name string,
 
 //go:noinline
 func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+	if name == "__invoke" {
+		switch receiver.(type) {
+		case runtime.Function, runtime.OverloadedFunction:
+			return e.applyCallableValue(receiver, call, env, nil)
+		}
+	}
 	args, bound, err := e.evalCatalogNamedArguments(receiver, name, call, env)
+	if !bound && callHasNamedArgument(call) && (receiver.TypeName() == "func" || native.UnknownPrimitiveMethod(receiver, name)) {
+		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
+			return nil, err
+		}
+		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+	}
 	if !bound {
 		args, err = e.evalCallArguments(call, env)
 	}
@@ -5281,16 +5463,6 @@ func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, cal
 			return runtime.Bool{Value: task.Cancelled()}, nil
 		default:
 			return nil, fmt.Errorf("Task has no method %s", name)
-		}
-	}
-	// Static methods on a builtin type value (bytes.fromString, string.fromCodePoint)
-	// resolve without an import, matching the bytecode VM.
-	if typeVal, ok := receiver.(runtime.Type); ok {
-		e.ensureBuiltinFunctions()
-		if functions, ok := e.builtins[typeVal.Name]; ok {
-			if fn, ok := functions[name]; ok {
-				return fn(call, args)
-			}
 		}
 	}
 	// Re-stamp: argument evaluation can move currentLine off this call site.
@@ -5722,6 +5894,9 @@ func (e *Evaluator) assignSelector(expr *ast.SelectorExpression, evalValue func(
 			return newValue, err
 		}
 		return nil, fmt.Errorf("unknown static member %s.%s", class.Name, expr.Name.Value)
+	}
+	if _, isType := object.(runtime.Type); isType {
+		return nil, native.UnknownMethodError("Type", expr.Name.Value)
 	}
 	return nil, fmt.Errorf("%s does not support field assignment", object.TypeName())
 }
@@ -7022,6 +7197,9 @@ func (e *Evaluator) applyFunctionWithThis(fn runtime.Function, args []runtime.Va
 	if fn.PrimitiveMethod != "" {
 		return e.evalMethodCall(fn.PrimitiveReceiver, fn.PrimitiveMethod, args)
 	}
+	if fn.NativeFrom != nil {
+		return fn.NativeFrom(e, this, args)
+	}
 	if fn.Native != nil {
 		return fn.Native(this, args)
 	}
@@ -7034,6 +7212,7 @@ func (e *Evaluator) startDecoratedAsync(fn runtime.Function, args []runtime.Valu
 	task := runtime.NewTask()
 	child := e.childInScope()
 	child.pendingEnumThis = e.enumThisForChild
+	child.detachedCallback = true
 	child.callDepth = e.callDepth
 	endThread := child.startDebugThread("async worker")
 	runtime.AsyncEnter()
@@ -7126,6 +7305,9 @@ func (e *Evaluator) applyFunctionWithThisSync(fn runtime.Function, args []runtim
 	}
 	if fn.PrimitiveMethod != "" {
 		return e.evalMethodCall(fn.PrimitiveReceiver, fn.PrimitiveMethod, args)
+	}
+	if fn.NativeFrom != nil {
+		return fn.NativeFrom(e, this, args)
 	}
 	if fn.Native != nil {
 		return fn.Native(this, args)
@@ -7423,6 +7605,7 @@ func (e *Evaluator) lazyGenerator(fn runtime.Function, args []runtime.Value, thi
 		// native callbacks.
 		child := e.childInScope()
 		child.pendingEnumThis = enumThis
+		child.detachedCallback = true
 		child.boundWrapperCalls = wrapperCalls
 		child.callDepth = depth
 		check := newYieldCheck(fn, this)
@@ -7456,6 +7639,7 @@ func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value
 	// package-level native callbacks (InstanceInvoker, ClassDeserializer).
 	child := e.childInScope()
 	child.pendingEnumThis = e.childEnumThis()
+	child.detachedCallback = true
 	child.callDepth = e.callDepth
 	endThread := child.startDebugThread("async worker")
 	runtime.AsyncEnter()
@@ -7557,7 +7741,7 @@ func (e *Evaluator) currentFunction() *runtime.Function {
 }
 
 // captureFrames maps the eval call stack to contract frames: frame i displays the line where it called inward (callStack[i+1].callLine), innermost displays errorLine via CallLine 0.
-func (e *Evaluator) captureFrames() ([]runtime.StackFrame, int, int) {
+func (e *Evaluator) captureFrames() ([]runtime.StackFrame, int, int, runtime.FrameSource) {
 	n := len(e.callStack)
 	frames := make([]runtime.StackFrame, 0, n)
 	for i := n - 1; i >= 0; i-- {
@@ -7565,7 +7749,8 @@ func (e *Evaluator) captureFrames() ([]runtime.StackFrame, int, int) {
 		if i+1 < n {
 			line = e.callStack[i+1].callLine
 		}
-		frames = append(frames, runtime.StackFrame{Name: e.callStack[i].name, CallLine: line})
+		module, entry := e.frameModule(&e.callStack[i])
+		frames = append(frames, runtime.StackFrame{Name: e.callStack[i].name, CallLine: line, FrameSource: runtime.FrameSource{Module: module, File: runtime.TraceSourcePath(frameFile(&e.callStack[i])), Entry: entry}})
 	}
 	topLevelLine := e.topLevelLine
 	if n > 0 {
@@ -7574,12 +7759,44 @@ func (e *Evaluator) captureFrames() ([]runtime.StackFrame, int, int) {
 		// No frames: the throw/fault happened at module top level; show its line.
 		topLevelLine = e.currentLine
 	}
-	return runtime.CollapseFrames(frames), e.currentLine, topLevelLine
+	return runtime.CollapseFrames(frames), e.currentLine, topLevelLine, e.topLevelSource()
+}
+
+// topLevelSource locates the top-level code now running: the entry script or the body of a module being imported.
+func (e *Evaluator) topLevelSource() runtime.FrameSource {
+	file := runtime.TraceSourcePath(e.debugPath)
+	if e.topModule == "" {
+		return runtime.FrameSource{Module: e.entryModule, File: file, Entry: true}
+	}
+	return runtime.FrameSource{Module: e.topModule, File: file}
+}
+
+// frameFile is where the frame's code is declared; a frame's own path follows the caller when the code records none.
+func frameFile(frame *evalFrame) string {
+	if frame.fn != nil {
+		return frame.fn.DefinitionPath
+	}
+	return frame.path
+}
+
+// frameModule names the module that declares the frame's code; the entry script runs as "" and reports its declared name.
+func (e *Evaluator) frameModule(frame *evalFrame) (string, bool) {
+	module := frame.module
+	if module == "" && frame.fn != nil {
+		module = frame.fn.DefinitionModule
+		if module == "" && frame.fn.OwnerClass != nil {
+			module = frame.fn.OwnerClass.DefinitionModule
+		}
+	}
+	if module == "" {
+		return e.entryModule, true
+	}
+	return module, false
 }
 
 func (e *Evaluator) withTrace(err runtime.Error) runtime.Error {
 	if !err.HasStackTrace() {
-		err.TraceFrames, err.ErrorLine, err.TopLevelLine = e.captureFrames()
+		err.TraceFrames, err.ErrorLine, err.TopLevelLine, err.TopLevelSource = e.captureFrames()
 	}
 	return err
 }
@@ -8990,7 +9207,7 @@ func (e *Evaluator) instanceofTarget(left runtime.Value, typeName string, env *r
 	return runtime.Bool{Value: e.valueMatchesType(left, typeName)}, nil
 }
 
-// nominalCollectionInstanceof decides a target holding a collection of class elements by module identity, arm by arm through a union or intersection.
+// nominalCollectionInstanceof decides a union or intersection arm by arm, and a collection of class elements by module identity.
 func (e *Evaluator) nominalCollectionInstanceof(value runtime.Value, typeName string, env *runtime.Environment) (bool, bool) {
 	ref, ok := parsedBoundTypeRef(typeName)
 	if !ok {
@@ -9002,12 +9219,6 @@ func (e *Evaluator) nominalCollectionInstanceof(value runtime.Value, typeName st
 			if arms, ok = runtime.SplitTopLevelIntersection(typeName); !ok {
 				return false, false
 			}
-		}
-		if !slices.ContainsFunc(arms, func(arm string) bool {
-			armRef, ok := parsedBoundTypeRef(arm)
-			return ok && runtime.NominalCollectionTarget(armRef)
-		}) {
-			return false, false
 		}
 		for _, arm := range arms {
 			result, err := e.instanceofTarget(value, arm, env)

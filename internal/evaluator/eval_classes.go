@@ -795,6 +795,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		FieldChecks:          &sync.Map{},
 		Env:                  env.MarkShared(),
 		DefinitionModule:     e.currentModule,
+		DefinitionPath:       e.currentDebugPath(),
 		DefinitionLine:       stmt.Token.Line,
 		DefinitionColumn:     stmt.Token.Column,
 		Declared:             true,
@@ -1257,6 +1258,26 @@ func (e *Evaluator) interfaceInModule(module, name string) (*runtime.Interface, 
 	return nil, false
 }
 
+func (e *Evaluator) registerGlobalEnum(enum *runtime.EnumDef) {
+	key := enum.Module + "." + enum.Name
+	if _, seen := e.moduleEnums[key]; !seen {
+		modules := append(e.enumModulesByName[enum.Name], enum.Module)
+		sort.Strings(modules)
+		ensureMap(&e.enumModulesByName)[enum.Name] = modules
+	}
+	ensureMap(&e.moduleEnums)[key] = enum
+}
+
+func (e *Evaluator) bareEnum(name string) (*runtime.EnumDef, bool) {
+	for cur := e; cur != nil; cur = cur.parent {
+		if modules := cur.enumModulesByName[name]; len(modules) > 0 {
+			enum, ok := cur.moduleEnums[modules[0]+"."+name]
+			return enum, ok
+		}
+	}
+	return nil, false
+}
+
 // bareClass resolves a class by bare name: the entry script, then other modules in alphabetical order, matching the VM loader.
 func (e *Evaluator) bareClass(name string) (*runtime.Class, bool) {
 	for cur := e; cur != nil; cur = cur.parent {
@@ -1475,7 +1496,14 @@ func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, const
 	if constructor.OwnerClass != nil {
 		name = constructor.OwnerClass.Name + "." + name
 	}
-	e.callStack = append(e.callStack, evalFrame{name: name, callLine: e.currentLine, path: e.currentDebugPath()})
+	path, module := constructor.DefinitionPath, constructor.DefinitionModule
+	if path == "" {
+		path = e.currentDebugPath()
+	}
+	if module == "" && constructor.OwnerClass != nil {
+		module = constructor.OwnerClass.DefinitionModule
+	}
+	e.callStack = append(e.callStack, evalFrame{name: name, callLine: e.currentLine, path: path, module: module})
 	defer e.popFunction()
 	if constructor.Body != nil {
 		e.currentLine = constructor.Body.Token.Line
@@ -1841,8 +1869,8 @@ func (e *Evaluator) evalFieldDefault(instance *runtime.Instance, class *runtime.
 		return evaluated, checkFieldWrite(instance, field.Name, evaluated)
 	}
 	// The frame's function marks the class's type parameters as such, so an unbound one reads as any, as in a method.
-	scope := &runtime.Function{Name: class.Name, TypeParameters: class.TypeParameters, ClassTypeParameters: class.TypeParameters, OwnerClass: class}
-	e.callStack = append(e.callStack, evalFrame{name: class.Name, callLine: e.currentLine, env: env, path: e.currentDebugPath(), fn: scope})
+	scope := &runtime.Function{Name: class.Name, TypeParameters: class.TypeParameters, ClassTypeParameters: class.TypeParameters, OwnerClass: class, DefinitionModule: class.DefinitionModule, DefinitionPath: class.DefinitionPath}
+	e.callStack = append(e.callStack, evalFrame{name: class.Name, callLine: e.currentLine, env: env, path: class.DefinitionPath, fn: scope})
 	defer e.popFunction()
 	e.currentLine = field.DefaultLine
 	evaluated, err := e.evalExpressionWithExpectedType(field.Default, env, field.CheckType)
@@ -2067,6 +2095,12 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 	if !ok {
 		if target, exported := e.exportedTypeAlias(out.Name, env); exported {
 			resolved, ok = e.resolveTypeRef(target, env), true
+		} else if ambient := e.ambientTypes[e.currentModule]; ambient != nil {
+			if target, found := ambient(out.Name); found {
+				if _, bound := env.Get(out.Name); !bound {
+					resolved, ok = e.resolveTypeRef(&ast.TypeRef{Token: out.Token, Name: target}, env), true
+				}
+			}
 		}
 	}
 	if ok {

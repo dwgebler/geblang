@@ -20,14 +20,21 @@ func startMockSqs(): dict<string, any> {
         let body = req["body"] as string;
         if (body.contains("Action=ReceiveMessage")) {
             if (io.exists(path.join(dir, "delivered"))) {
-                return {"status": 200, "headers": {}, "body": "<ReceiveMessageResponse><ReceiveMessageResult></ReceiveMessageResult></ReceiveMessageResponse>"};
+                return {
+                    "status": 200,
+                    "headers": {},
+                    "body": "<ReceiveMessageResponse><ReceiveMessageResult></ReceiveMessageResult></ReceiveMessageResponse>",
+                };
             }
             io.writeText(path.join(dir, "delivered"), "1");
-            return {"status": 200, "headers": {}, "body":
-                "<ReceiveMessageResponse><ReceiveMessageResult><Message>" +
-                "<MessageId>m-1</MessageId><ReceiptHandle>h-1</ReceiptHandle>" +
-                "<Body>{\"Type\":\"Notification\",\"Message\":\"hello\"}</Body>" +
-                "</Message></ReceiveMessageResult></ReceiveMessageResponse>"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "<ReceiveMessageResponse><ReceiveMessageResult><Message>"
+                    + "<MessageId>m-1</MessageId><ReceiptHandle>h-1</ReceiptHandle>"
+                    + "<Body>{\"Type\":\"Notification\",\"Message\":\"hello\"}</Body>"
+                    + "</Message></ReceiveMessageResult></ReceiveMessageResponse>",
+            };
         }
         if (body.contains("Action=DeleteMessage")) {
             io.writeText(path.join(dir, "acked"), "1");
@@ -48,7 +55,7 @@ class MessagingSnsTest extends test.Test {
                 "driver":    "sns",
                 "topicArn":  "arn:aws:sns:us-east-1:123:t",
                 "accessKey": "k",
-                "secretKey": "s"
+                "secretKey": "s",
             });
         });
     }
@@ -60,7 +67,7 @@ class MessagingSnsTest extends test.Test {
                 "driver":    "sns",
                 "region":    "us-east-1",
                 "accessKey": "k",
-                "secretKey": "s"
+                "secretKey": "s",
             });
         });
     }
@@ -72,7 +79,7 @@ class MessagingSnsTest extends test.Test {
             "region":    "us-east-1",
             "topicArn":  "arn:aws:sns:us-east-1:123:t",
             "accessKey": "k",
-            "secretKey": "s"
+            "secretKey": "s",
         });
         string seen = "";
         try {
@@ -91,7 +98,7 @@ class MessagingSnsTest extends test.Test {
             "region":    "us-east-1",
             "topicArn":  "arn:aws:sns:us-east-1:123:t",
             "accessKey": "k",
-            "secretKey": "s"
+            "secretKey": "s",
         });
         this.assertThrows(func(): void {
             t.subscribe(func(any msg): void {});
@@ -108,7 +115,7 @@ class MessagingSnsTest extends test.Test {
             "topicArn":  "arn:aws:sns:us-east-1:123:t",
             "queueUrl":  mock["queueUrl"] as string,
             "accessKey": "k",
-            "secretKey": "s"
+            "secretKey": "s",
         });
         list<string> seen = [];
         try {

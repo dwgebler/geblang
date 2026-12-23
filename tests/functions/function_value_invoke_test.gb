@@ -1,0 +1,85 @@
+/**
+ * @title __invoke on function values
+ * @summary Calling `__invoke` on any function value calls it, with
+ * positional, named and spread arguments, on both runtimes.
+ */
+import test;
+import math;
+import function_value_named_method_donor as donor;
+
+func plain(int a, int b = 10): int {
+    return a + b;
+}
+
+func over(int a): int {
+    return a + 1;
+}
+
+func over(string a): string {
+    return a + "!";
+}
+
+class Local {
+    func(int): int cb;
+
+    func Local(func(int): int cb) {
+        this.cb = cb;
+    }
+
+    func m(int a): int {
+        return a * 2;
+    }
+
+    func viaField(int a): int {
+        return this.cb.__invoke(a);
+    }
+}
+
+class FunctionValueInvokeTest extends test.Test {
+    @test
+    func localFunctionValues(): void {
+        any fn = plain;
+        this.assertEquals(11, fn.__invoke(1));
+        this.assertEquals(6, fn.__invoke(1, b: 5));
+        this.assertEquals(7, fn.__invoke(...[3, 4]));
+        any set = over;
+        this.assertEquals(3, set.__invoke(2));
+        this.assertEquals("x!", set.__invoke(a: "x"));
+        any method = Local(func(int a): int { return a; }).m;
+        this.assertEquals(8, method.__invoke(a: 4));
+        any closure = func(int a): int { return a - 1; };
+        this.assertEquals(4, closure.__invoke(5));
+        any abs = math.abs;
+        this.assertEquals(2, abs.__invoke(-2));
+        this.assertEquals(9, Local(func(int a): int { return a * 3; }).viaField(3));
+    }
+
+    @test
+    func importedFunctionValues(): void {
+        any fn = donor.g;
+        this.assertEquals(2, fn.__invoke(a: 2));
+        any method = donor.K().m;
+        this.assertEquals(3, method.__invoke(3));
+        any closure = donor.mk();
+        this.assertEquals(4, closure.__invoke(4));
+    }
+
+    @test
+    func argumentErrorsMatchADirectCall(): void {
+        any fn = plain;
+        string message = "no error";
+        try {
+            fn.__invoke("x");
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("plain expects int for parameter 'a', got string", message);
+        message = "no error";
+        try {
+            fn.__invoke(1, z: 3);
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+        this.assertEquals("plain has no parameter z", message);
+    }
+}

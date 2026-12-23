@@ -15,7 +15,20 @@ class BarcodeTest extends test.Test {
     @test
     func formatsAreSortedAndComplete(): void {
         this.assertEquals(
-            ["aztec", "codabar", "code128", "code39", "code93", "datamatrix", "ean13", "ean8", "itf", "pdf417", "qr", "upca"],
+            [
+                "aztec",
+                "codabar",
+                "code128",
+                "code39",
+                "code93",
+                "datamatrix",
+                "ean13",
+                "ean8",
+                "itf",
+                "pdf417",
+                "qr",
+                "upca",
+            ],
             barcode.formats()
         );
     }
@@ -23,9 +36,18 @@ class BarcodeTest extends test.Test {
     @test
     func everyFormatEncodes(): void {
         let samples = {
-            "aztec": "Hello", "codabar": "A1234B", "code128": "Hello-128", "code39": "HELLO 39",
-            "code93": "HELLO93", "datamatrix": "Hello", "ean13": "590123412345", "ean8": "9638507",
-            "itf": "12345678", "pdf417": "Hello", "qr": "Hello", "upca": "03600029145"
+            "aztec": "Hello",
+            "codabar": "A1234B",
+            "code128": "Hello-128",
+            "code39": "HELLO 39",
+            "code93": "HELLO93",
+            "datamatrix": "Hello",
+            "ean13": "590123412345",
+            "ean8": "9638507",
+            "itf": "12345678",
+            "pdf417": "Hello",
+            "qr": "Hello",
+            "upca": "03600029145",
         };
         for (format in barcode.formats()) {
             let img = barcode.encode(samples[format] as string, {"format": format});
@@ -61,8 +83,13 @@ class BarcodeTest extends test.Test {
     @test
     func encodingIsDeterministic(): void {
         let opts = {"format": "code128", "scale": 2};
-        this.assertEquals(barcode.encode("ABC-123", opts).encode("png"), barcode.encode("ABC-123", opts).encode("png"));
-        this.assertFalse(barcode.encode("ABC-123", opts).encode("png") == barcode.encode("ABC-124", opts).encode("png"));
+        this.assertEquals(
+            barcode.encode("ABC-123", opts).encode("png"),
+            barcode.encode("ABC-123", opts).encode("png")
+        );
+        this.assertFalse(
+            barcode.encode("ABC-123", opts).encode("png") == barcode.encode("ABC-124", opts).encode("png")
+        );
     }
 
     @test
@@ -96,7 +123,12 @@ class BarcodeTest extends test.Test {
 
     @test
     func colorsApply(): void {
-        let qr = barcode.qr("HI", {"scale": 1, "margin": 1, "color": "navy", "background": "#ffff00"});
+        let qr = barcode.qr("HI", {
+            "scale": 1,
+            "margin": 1,
+            "color": "navy",
+            "background": "#ffff00",
+        });
         this.assertEquals("#ffff00ff", qr.getPixel(0, 0));
         this.assertEquals("#000080ff", qr.getPixel(1, 1));
         let clear = barcode.qr("HI", {"background": "transparent"});
@@ -109,7 +141,9 @@ class BarcodeTest extends test.Test {
         this.assertTrue(qr instanceof image.Image);
         this.assertEquals(58 as int, widthOf(qr));
         qr.text("HI", 2, 0, {"size": 8, "color": "red"});
-        let label = image.blank(120, 80, "white").paste(qr, 4, 4).text("scan me", 64, 30, {"size": 10});
+        let label = image.blank(120, 80, "white").paste(qr, 4, 4).text("scan me", 64, 30, {
+            "size": 10,
+        });
         this.assertEquals(qr.getPixel(20, 20), label.getPixel(24, 24));
         this.assertEquals(116 as int, qr.resize(116, 116).width());
     }
@@ -117,24 +151,77 @@ class BarcodeTest extends test.Test {
     @test
     func invalidInputReportsTheRealReason(): void {
         let cases = [
-            [func(): void { barcode.encode("x"); }, "\"format\" must be one of aztec, codabar"],
-            [func(): void { barcode.encode("x", {"format": "nope"}); }, "\"format\" must be one of"],
-            [func(): void { barcode.qr(""); }, "data must not be empty"],
-            [func(): void { barcode.encode("123", {"format": "ean13"}); }, "ean13 data must be 12 digits"],
-            [func(): void { barcode.encode("5901234123450", {"format": "ean13"}); }, "barcode.encode: ean13:"],
-            [func(): void { barcode.encode("1234567", {"format": "itf"}); }, "barcode.encode: itf:"],
-            [func(): void { barcode.qr("x", {"level": "Z"}); }, "\"level\" must be"],
-            [func(): void { barcode.qr("Hello", {"width": 10}); }, "too small"],
-            [func(): void { barcode.qr("x", {"scale": 0}); }, "\"scale\" must be an int"],
-            [func(): void { barcode.qr("x", {"color": "nope"}); }, "invalid color"]
+            [
+                func(): void {
+                    barcode.encode("x");
+                },
+                "\"format\" must be one of aztec, codabar",
+            ],
+            [
+                func(): void {
+                    barcode.encode("x", {"format": "nope"});
+                },
+                "\"format\" must be one of",
+            ],
+            [func(): void {
+                barcode.qr("");
+            }, "data must not be empty"],
+            [
+                func(): void {
+                    barcode.encode("123", {"format": "ean13"});
+                },
+                "ean13 data must be 12 digits",
+            ],
+            [
+                func(): void {
+                    barcode.encode("5901234123450", {"format": "ean13"});
+                },
+                "barcode.encode: ean13:",
+            ],
+            [
+                func(): void {
+                    barcode.encode("1234567", {"format": "itf"});
+                },
+                "barcode.encode: itf:",
+            ],
+            [
+                func(): void {
+                    barcode.qr("x", {"level": "Z"});
+                },
+                "\"level\" must be",
+            ],
+            [
+                func(): void {
+                    barcode.qr("Hello", {"width": 10});
+                },
+                "too small",
+            ],
+            [
+                func(): void {
+                    barcode.qr("x", {"scale": 0});
+                },
+                "\"scale\" must be an int",
+            ],
+            [
+                func(): void {
+                    barcode.qr("x", {"color": "nope"});
+                },
+                "invalid color",
+            ],
         ];
         for (c in cases) {
             let message = "";
-            try { c[0](); } catch (Error e) { message = e.message; }
+            try {
+                c[0]();
+            } catch (Error e) {
+                message = e.message;
+            }
             if (!message.contains(c[1] as string)) {
                 this.fail("expected '${c[1]}' in '${message}'");
             }
         }
-        this.assertThrowsOf(func(): void { barcode.encode("x", {"format": "nope"}); }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            barcode.encode("x", {"format": "nope"});
+        }, "RuntimeError");
     }
 }

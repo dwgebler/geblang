@@ -15,7 +15,7 @@ class MessagingRabbitMQTest extends test.Test {
         this.assertThrows(func(): void {
             messaging.connect({
                 "driver": "rabbitmq",
-                "queue":  "orders"
+                "queue":  "orders",
             });
         });
     }
@@ -25,7 +25,7 @@ class MessagingRabbitMQTest extends test.Test {
         this.assertThrows(func(): void {
             messaging.connect({
                 "driver": "rabbitmq",
-                "url":    "amqp://localhost/"
+                "url":    "amqp://localhost/",
             });
         });
     }
@@ -39,7 +39,7 @@ class MessagingRabbitMQTest extends test.Test {
             messaging.connect({
                 "driver": "rabbitmq",
                 "url":    "amqp://127.0.0.1:1/",
-                "queue":  "test"
+                "queue":  "test",
             });
         });
     }

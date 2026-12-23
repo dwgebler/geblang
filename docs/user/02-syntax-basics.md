@@ -388,6 +388,11 @@ number at run time (`as int`, `as decimal`, `toInt`, data parsers) also rejects 
 exponent outside that range or more than 10000 digits, with `ValueError`
 (`ParseError` in parsers). Source literals have no digit limit.
 
+Text converts to a `decimal` only in plain notation: an optional sign, digits
+with an optional fraction (`12.5`, `.5`, `5.`), `_` separators, and an optional
+`e`/`E` exponent. Other forms, such as `0x10`, `1p5`, `1/3` and `Inf`, are a
+`ValueError` (`toDecimalOrNull` returns `null`).
+
 ### The `decimal` type
 
 `decimal` stores values as exact rational numbers (numerator/denominator

@@ -57,7 +57,9 @@ log.warn(err, "using fallback config", {"path": "config/local.yaml"});
 log.error(file, "request failed", {"status": 500, "path": "/api/users"});
 ```
 
-Built-in loggers emit one JSON object per line. The exact field order is not
+Built-in loggers emit one JSON object per line. Line breaks and other control
+characters in the message and fields are escaped by the JSON encoding, so a
+logged value cannot start a line of its own. The exact field order is not
 part of the API, but entries include at least:
 
 | Field | Type | Description |

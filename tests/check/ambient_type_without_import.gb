@@ -1,0 +1,4 @@
+/* Expected: warning[ambient-type] for a built-in type used without its import. */
+func describe(Request req): string {
+    return req.path;
+}

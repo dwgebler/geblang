@@ -19,18 +19,53 @@ io.println(response["status"]);
 ```
 
 `http.get(url, headers)`, `http.post(url, body, headers)` and
-`http.postJson(url, value, headers)` take an optional last argument of request
+`http.postJson(url, value, headers)` take an optional argument of request
 headers, a dict or an `http.Headers` value:
 
 ```gb
 let me = http.get("https://api.example.com/me", {"Authorization": "Bearer " + token});
 ```
 
+After the headers, `http.get`, `http.post`, `http.postJson` and the
+`http.request(method, url, body, headers)` form take an optional options dict
+with the client options of `requestWithOptions`: `timeoutMs`,
+`connectTimeoutMs`, `readTimeoutMs`, `maxResponseBytes`, `followRedirects`,
+`blockPrivateNetworks` and `tls`, validated the same way (see Client
+configuration and TLS below). `method`, `url`, `body` and `headers` there
+raise `ValueError` because the call takes them as arguments.
+
+```gb
+let page = http.get(userUrl, {}, {"blockPrivateNetworks": true, "timeoutMs": 5000});
+```
+
+A call that passes `blockPrivateNetworks: true` or `tls` closes its connection
+after the response, so every such call opens a new connection. To reuse
+connections across many requests with those options, create one client with
+`http.newClient` and call its methods.
+
+Every HTTP request function, `http.newClient` and the `Client` methods raise
+`ValueError` naming the function and the key for an option they do not
+accept, so a misspelled option fails instead of being ignored:
+
+```text
+http.get: unknown option "blockPrivateNetwork"
+```
+
+A value of the wrong type, in an options dict or a `tls` dict, raises
+`ValueError` too (`blockPrivateNetworks: "true"`, `url: 5`); a missing `url`
+raises `RuntimeError`. Each function's keys are documented with it;
+`requestStream` also takes `idleTimeoutMs` and `maxEventBytes`, and
+`Client.requestAsync` takes no `maxResponseBytes` or retry keys. The same check applies to the `limit` options dict of
+`fetchAll`, `getAll` and `Client.fetchAll`, and to each dict request spec
+given to `fetchAll`, `fetchStream`, `Client.fetchAll` and `Client.fetchStream`
+(`method`, `url`, `body`, `headers`).
+
 Every client call has a 30 second timeout by default and raises
 `TimeoutError` when it expires. A response body larger than 64 MiB
 (67108864 bytes) raises `IOError` instead of being buffered. Change either
-with `timeoutMs` / `maxResponseBytes` on `requestWithOptions`,
-`http.newClient` or `Client.request`; `0` removes the limit. For larger or
+with `timeoutMs` / `maxResponseBytes` on `requestWithOptions`, the options dict
+of `get` / `post` / `postJson` / `request`, `http.newClient` or
+`Client.request`; `0` removes the limit. For larger or
 open-ended bodies use `requestStream`.
 
 `timeoutMs` caps the whole request. Two finer limits are off by default and
@@ -44,8 +79,8 @@ apply under that cap:
 
 Both raise `TimeoutError` with a message naming the option, for example
 `http readTimeoutMs (2s) exceeded awaiting response headers from
-api.example.com`. They are accepted by `requestWithOptions`, `requestStream`,
-`http.newClient` (as client defaults) and `Client.request` /
+api.example.com`. They are accepted by `requestWithOptions`, the options dict of the simple
+calls, `requestStream`, `http.newClient` (as client defaults) and `Client.request` /
 `Client.requestAsync` (overriding the client's defaults for that call; `0`
 turns one off).
 
@@ -461,8 +496,21 @@ shape the underlying connection pool and cookie behaviour:
 | `keepAlive`    | bool                          | `true`  | Reuse the underlying TCP/TLS connection. Set `false` to force a new connection per request (debugging only) |
 | `maxIdleConns` | int                           | Go default | Idle-connection pool size (per host and total) |
 | `proxy`        | string                        | none    | Forward all requests through this HTTP/HTTPS proxy URL |
-| `proxyFromEnv` | bool                          | `false` | Honour `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` environment variables |
-| `tls`          | dict                          | none    | TLS settings (see TLS below): `verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` |
+| `proxyFromEnv` | bool                          | `true`  | Honour the `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` environment variables. Set `false` to send requests directly whatever the environment says; `proxy` overrides both |
+| `tls`          | dict                          | none    | TLS settings (see TLS below): `verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `serverName`, `minVersion`. A `serverName` here applies to every request the client makes, including redirects to other hosts |
+| `blockPrivateNetworks` | bool | `false` | Refuse to connect to loopback, private, link-local, shared, multicast and unspecified addresses. The check runs on the address each connection actually dials, after name resolution, so it also covers redirects. Through a proxy, the client resolves the target host and refuses a non-public address before sending the request; the proxy may itself be on a private address. The proxy resolves the name again, so through a proxy the check does not cover a name that changes address between the two lookups |
+
+`blockPrivateNetworks` is also accepted, with the same meaning, by
+`http.requestWithOptions` and `http.requestStream` (and so by
+`async.http.requestWithOptions`), and by the options dict of `http.get`,
+`http.post`, `http.postJson` and `http.request(method, url, body, headers,
+options)`, per call. Other network calls have no such option and connect to
+any address they are given: the request builder, `http.fetchAll`,
+`http.getAll`, `http.fetchStream`, the other `async.http` functions,
+`websocket.connect`, `sockets`, `ssh`, `smtp` and `mailer`, `redis`, the
+`messaging` brokers, the `llm` providers, the `mcp` HTTP transport, and the
+metrics, tracing and syslog exporters. Use `http.newClient` with the option,
+or `requestWithOptions`, for URLs that come from users.
 
 Per-call options accepted by `Client.request(opts)` cover retries and
 timeouts in addition to the standard `method`, `url`, `body`, and `headers`:
@@ -479,6 +527,22 @@ timeouts in addition to the standard `method`, `url`, `body`, and `headers`:
 | `retryBackoffMaxMs`  | int       | `5000`                 | Upper bound on a single sleep |
 | `retryStatuses`      | list<int> | `[502, 503, 504, 429]` | Status codes that trigger a retry |
 
+These values raise `ValueError`:
+
+- A negative int option in these two tables, a negative `timeoutMs` in
+  `Client.requestAsync`, `http.requestWithOptions` and `http.requestStream`,
+  or a negative `limit` in `fetchAll`, `getAll` and `Client.fetchAll`. Use
+  `0` where the table lists it to turn a limit off.
+- A negative or non-int value for `Client.setTimeout` and the request
+  builder's `timeout` and `withTimeout`.
+- Options that are not a dict, in every HTTP request function and
+  `http.newClient`.
+- An address that is not a string or a handler that is not a function, in
+  `http.serve`, `http.listen`, `http.stream` and `websocket.upgrade`.
+- A URL, method, body, header name or header value of the wrong type, in the
+  request functions, `Client`, the request builder, `http.Headers`, cookie
+  jars, request and response accessors and `web` routing.
+
 ### TLS (HTTPS)
 
 Clients verify TLS certificates against the system trust store by default. The
@@ -488,9 +552,22 @@ Clients verify TLS certificates against the system trust store by default. The
 |---------------|----------------|---------|---------|
 | `verify`      | bool           | `true`  | Set `false` to skip certificate verification (testing / self-signed only) |
 | `caCerts`     | string / bytes | none    | PEM certificate(s) to trust in addition to the system roots |
-| `caCertsOnly` | bool           | `false` | When `true`, trust *only* `caCerts` and ignore the system roots |
+| `caCertsOnly` | bool           | `false` | When `true`, trust *only* `caCerts` and ignore the system roots. `true` without `caCerts` raises `ValueError` |
 | `clientCert`  | string / bytes | none    | PEM client certificate for mutual TLS |
 | `clientKey`   | string / bytes | none    | PEM private key for `clientCert` (the two must be supplied together) |
+| `serverName`  | string         | URL host | Name sent as SNI and that the server certificate must match, for a certificate that does not name the host in the URL (such as dialling by IP); the `Host` header is unchanged. It applies to every connection made with this `tls` block: on `http.newClient`, to every request the client makes, including redirects to other hosts |
+| `minVersion`  | string         | `"1.2"` | Lowest TLS version to accept: `"1.2"` or `"1.3"`; any other value raises `ValueError` |
+
+`http.requestWithOptions`, `http.requestStream` and the options dict of
+`http.get`, `http.post`, `http.postJson` and `http.request` accept the same
+`tls` block per call. The `tls` dict of `net.connectTcp`, `net.dial`,
+`sockets.dial` and `redis.connect` takes `minVersion` too. A key that a
+client, server or socket `tls` dict does not accept raises `ValueError` naming
+the function and the key.
+
+Without `minVersion`, clients and servers accept TLS 1.2 and TLS 1.3 and never
+an older version, with the Go runtime's default cipher suites. Cipher suites
+cannot be chosen.
 
 `http.serve` / `http.listen` serve HTTPS when their opts dict carries a `tls`
 block: pass `{cert, key}` (PEM) for a real certificate, or `{selfSigned: true}`
@@ -500,6 +577,11 @@ covers `localhost`, `127.0.0.1`, `::1`, and the bind host; pass
 returns the served certificate as PEM so a client can trust it precisely
 instead of disabling verification - write it to a file with
 `io.writeText` to add it to a local trust store.
+
+Add `minVersion: "1.3"` to the server's `tls` block (with `cert`/`key`,
+`selfSigned`, `autoCert` or mutual TLS) to refuse clients that offer only TLS
+1.2; the default, `"1.2"`, accepts TLS 1.2 and 1.3. Any other value raises
+`ValueError`.
 
 ```gb
 import http;
@@ -536,7 +618,7 @@ otherwise a dict with `subject`, `issuer`, `serialNumber`, `notBefore`,
 `notAfter`, and `dnsNames`:
 
 ```gb
-let server = http.listen("127.0.0.1:0", func(Request req): Response {
+let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
     let cert = req.clientCert();
     if (cert == null) {
         return http.response("client certificate required", 401);
@@ -663,8 +745,16 @@ let client = http.newClient({
 });
 ```
 
-Set `"proxyFromEnv": true` to defer to `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`
-environment variables instead of hard-coding a URL.
+Without `proxy`, every client, and the module-level calls such as `http.get`,
+use the `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` environment variables when they
+are set; requests to `localhost` and loopback addresses never use them. The
+variables are read once, when the program first sends a request. A client
+that must not go through a proxy set in its environment, such as one that
+calls an internal service directly, turns them off:
+
+```gb
+let direct = http.newClient({"proxyFromEnv": false});
+```
 
 ### User-Agent
 
@@ -728,6 +818,26 @@ disables the deadline.
 simultaneous in-flight handlers and decides what happens when the cap is
 reached. Defaults preserve the unbounded behaviour - the opts dict is
 opt-in.
+
+The server opts dict accepts `maxConcurrent`, `queueSize`, `onOverload`,
+`maxConnections`, `maxStreams`, `tls`, `trustedProxies`, `ipBlocklist`,
+`maxBodyBytes`, `maxBodyValues`, `readHeaderTimeoutMs`, `readBodyTimeoutMs`,
+`idleTimeoutMs`, `writeTimeoutMs`, `maxWebSocketMessageBytes`,
+`webSocketAllowedOrigins`, `webSocketPingIntervalMs`,
+`webSocketIdleTimeoutMs`, `webSocketWriteTimeoutMs`, `shareHandler`, `debug`
+and `onError`. Any other key raises `ValueError` naming the function and the
+key, and the server does not start:
+
+```text
+http.listen: unknown option "maxConcurent"
+```
+
+A value of the wrong type or out of range, such as `"maxBodyBytes": "1k"`,
+a negative limit or timeout, an `onOverload` other than `"reject"`, `"wait"`
+or `"drop"`, or a `trustedProxies` entry that is not an IP or CIDR, raises
+`ValueError` as well. `net.serve` raises `ValueError` for its
+`maxConnections`, `idleTimeoutMs`, `ipBlocklist` and `shareHandler` values in
+the same way.
 
 ```gb
 let id = http.listen(":8080", handler, {
@@ -815,6 +925,13 @@ across all invocations instead - this is how a framework keeps a single
 application graph (one router, one pool, one config). The callback of an
 `http.stream` response or a WebSocket upgrade that a handler returns follows
 the handler: shared when it is shared, the request's copy otherwise.
+The route handlers and `web.before` / `web.after` callbacks that
+`web.handle` runs belong to the request that calls `web.handle`: inside an
+isolated request they use that request's copies, and from a shared handler or
+outside a server they update the program's variables.
+[Request isolation, compared with PHP](../11-web-development.md#request-isolation-compared-with-php)
+sets out what runs once, per request and shared for each way of running a
+server.
 
 A request copies a module variable the first time it reads or writes it, with
 the value the program holds at that moment. A variable the request never uses
@@ -885,7 +1002,7 @@ let stats = store.Store();
 let recentGuard = sync.Mutex();
 list<string> recent = [];
 
-func handle(Request req): Response {
+func handle(http.Request req): http.Response {
     stats.incr("requests");
     recentGuard.lock();
     try {
@@ -955,9 +1072,11 @@ them in.
 ### Server request and response objects
 
 A handler receives a plain request dict by default. To opt into a rich
-`Request` object, declare the handler parameter as `Request`; everything
-else stays the same. The handler may return a `Response` (from
-`http.response`, `http.jsonResponse`, or `http.redirect`) or a plain dict.
+`Request` object, declare the handler's first parameter as `http.Request`,
+`?http.Request` or an imported name for it; everything else stays the same. The
+handler can be a function, a closure, a static method or a bound method such as
+`this.handle`, from this module or another. The handler may return a `Response`
+(from `http.response`, `http.jsonResponse`, or `http.redirect`) or a plain dict.
 
 A response `status` outside 100-999 is answered with `500` and logged as a
 handler error, so a bad value never drops the connection.
@@ -966,6 +1085,16 @@ A response `body` that is a string or bytes is sent as is; any other value,
 including an `int`, is sent as its text. A response body is never read as a
 file: to send one, see
 [Sending and serving files](#sending-and-serving-files).
+
+A response that sets no `Content-Type` is sent as `text/plain;
+charset=utf-8` when its body is written as text (a string, a stream or any
+other value) and as `application/octet-stream` when it is bytes or a served
+file of unknown type; the type is never guessed from the body. Every response
+carries `X-Content-Type-Options: nosniff`, so browsers do not guess either. Set
+`Content-Type` to send HTML or any other type.
+
+Line breaks in a response header value are sent as spaces, so a value cannot
+start a header of its own.
 
 The dict form carries `method`, `path`, `query`, `headers`, `body`, and
 `remoteAddr`, plus the proxy-aware `scheme`, `host`, and `clientIp` keys
@@ -976,7 +1105,7 @@ The dict form carries `method`, `path`, `query`, `headers`, `body`, and
 ```gb
 import http;
 
-let id = http.listen(":8080", func(Request req): Response {
+let id = http.listen(":8080", func(http.Request req): http.Response {
     if (!req.isMethod("GET")) {
         return http.response("method not allowed", 405);
     }
@@ -1010,8 +1139,9 @@ io.println(req.method + " " + req.header("X-Id"));   # POST 7
 |----------|--------|
 | `req.method` | field: "GET", "POST", ... |
 | `req.path` | field: the URL path |
-| `req.routePath` | field set by `web` routing: the path the router matched, without a trailing slash; null otherwise |
-| `req.rawPath` | field: the path as the client sent it, still percent-encoded; null on a request built by hand without one (1.53.0) |
+| `req.routePath` | field set by `web` routing: the path the router matched, without a trailing slash; under `geblang serve` with a folder, the page's own path; null otherwise |
+| `req.pathInfo` | field set by `geblang serve` with a folder: the part of the path after the page (`/7` for `/blog/post/7` on `blog/post.gb`), empty on an exact match; null otherwise |
+| `req.rawPath` | field: the path exactly as the client sent it, still percent-encoded; null on a request built by hand without one (1.53.0) |
 | `req.isMethod("POST")` | Whether the method is POST. |
 | `req.scheme()` | "http" or "https" |
 | `req.isSecure()` | scheme is https |
@@ -1034,10 +1164,29 @@ io.println(req.method + " " + req.header("X-Id"));   # POST 7
 | `req.toDict()` | a plain dict<string, any> snapshot |
 
 `req.path` is percent-decoded and cleaned: dot segments are resolved and
-repeated slashes collapsed, so `/a/%2e%2e/b` arrives as `/b`. `req.rawPath`
-keeps the client's spelling (`/a/%2e%2e/b`), for inspecting requests, logging
-and verifying signatures computed over the URL as sent. Route, serve files and
-make access decisions with `path` or `routePath`, never by decoding `rawPath`
+repeated slashes collapsed, so `/a/x/../b` arrives as `/a/b`. `req.rawPath`
+is the path exactly as the client sent it (`/a/x/../b`), still
+percent-encoded, for inspecting requests, logging and verifying signatures
+computed over the URL as sent. Characters the client did not encode stay as
+they are, so `/a|b` has `rawPath` `/a|b`.
+
+The server answers `400` with the text body `invalid request path`, before
+the handler runs, when the path the client sent contains an encoded slash or
+backslash (`%2F`, `%5C`, in either case), a literal backslash (`\`), or a
+segment that only becomes `.` or `..` once decoded (`%2E%2E`, `.%2e`, `%2e`).
+This stops a path such as `/users/..%2Fadmin/delete` from reaching
+`/admin/delete`. A client that needs a `/` or `\` inside one value, such as
+a file name, sends it in the query string or the body:
+
+```text
+GET /users/a%2Fb/delete          400 invalid request path
+GET /users/delete?name=a%2Fb     200, req.query("name") is "a/b"
+```
+
+Every other encoded character is decoded once as usual:
+`%20`, UTF-8 sequences and `%25` (so `%252F` arrives as the text `%2F`).
+
+Route, serve files and make access decisions with `path` or `routePath`, never by decoding `rawPath`
 yourself: a second decode is how encoded `..` and `/` slip past a check. The
 request dict has the same `rawPath` key.
 
@@ -1101,10 +1250,16 @@ not itself a trusted proxy; an entry may carry a port, as in
 is not an address and uses the nearest trusted proxy, since entries further
 left are client-supplied; when every address is a trusted proxy the leftmost
 one is used, or the peer's own address if there are none), `scheme()`/`isSecure()` from
-`X-Forwarded-Proto`, and `host()` from `X-Forwarded-Host`. A header sent on
-several lines is read as one comma-separated list in line order, so an
-address a proxy appends on its own line is still the rightmost. From an
-untrusted peer the socket values win, so a client cannot spoof its IP.
+the rightmost `X-Forwarded-Proto` entry, and `host()` from the rightmost
+`X-Forwarded-Host` entry. A header sent on several lines is read as one
+comma-separated list in line order, so a value a proxy appends, on its own
+line or at the end of the client's list, is the one used for all three
+headers. The scheme is used only when it is `http` or `https` (any case),
+and the host only when it is a hostname (letters, digits, hyphens and
+underscores, no label starting or ending with a hyphen), an IPv4 address or a
+bracketed IPv6 address, with an optional port from 1 to 65535; otherwise the connection's
+scheme or `Host` is kept. From an untrusted peer the socket values win, so a
+client cannot spoof its IP, scheme or host.
 
 #### Request body limits
 
@@ -1119,6 +1274,10 @@ http.listen(":8080", handler, {"maxBodyBytes": 50 * 1024 * 1024});
 
 `maxBodyValues` is the `maxValues` budget `Request.json()` applies to the
 body (see `json.parse`). The default is 1000000; `0` means unlimited.
+
+Request headers are limited to 1 MiB in total. A larger request line and
+headers are answered `431 Request Header Fields Too Large` before the handler
+runs. The limit is fixed.
 
 #### Read and write timeouts
 
@@ -1268,14 +1427,17 @@ function accepts only the kind it works on:
 
 - address helpers: `joinHostPort`, `splitHostPort`, `lookupHost`.
   `joinHostPort(host, port)` takes the port as an int (0-65535) or a string and
-  brackets IPv6 hosts: `net.joinHostPort("::1", 8080)` is `"[::1]:8080"`
+  brackets IPv6 hosts: `net.joinHostPort("::1", 8080)` is `"[::1]:8080"`.
+  A host, address or port of the wrong type, a port outside 0-65535, and a
+  `net.serve` handler that is not a function raise `ValueError`.
 - TCP: `listenTcp`, `connectTcp`, `accept`, `read`, `write`, `close`,
   `localAddr`, `remoteAddr`, `setDeadline`, `clearDeadline`.
   `connectTcp(address, opts = {})` and `dial(host, port, opts = {})` take
   `timeoutMs` (connect timeout) and `tls`: `true`, or a dict of `verify`,
-  `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` (as the HTTP client's
-  `tls` option) and `serverName`. `close` treats a handle that is already
-  closed, or a TLS connection the peer already reset, as a clean close.
+  `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `serverName` and
+  `minVersion` (as the HTTP client's `tls` option). Opts that are not a dict, a
+  `timeoutMs` that is not a non-negative int, or any other key raise `ValueError`. `close` treats a handle that
+  is already closed, or a TLS connection the peer already reset, as a clean close.
   `connectTcp` returns a `net.SocketHandle`; `dial` returns a dict with the
   socket as `handle`, a `stream` for line and chunk reads, and `localAddr` /
   `remoteAddr`
@@ -1386,9 +1548,15 @@ The optional port defaults to `8000`. The server binds to `127.0.0.1`, serves
 `index.html` for directories when present, and otherwise renders a simple
 directory listing.
 
-The server refuses `..` segments with 403 and does not serve symlinks that
-resolve outside the served directory (404). To serve another directory from
-your own program, pass `http.server.handler(root)` to `http.serve` or
+The request path is cleaned before the handler sees it, so `..` segments
+cannot leave the served directory: such a request, and a symbolic link or
+Windows junction that resolves outside the directory, gets `404`. A
+percent-encoded `..` or slash gets `400` from the server first (see
+[Server request and response objects](#server-request-and-response-objects)).
+A request dict passed to the handler directly whose
+path still contains a `..` segment also gets `404`. File names in directory
+listings are HTML-escaped.
+To serve another directory from your own program, pass `http.server.handler(root)` to `http.serve` or
 `http.listen`:
 
 ```gb
@@ -1598,6 +1766,10 @@ let conn = ws.connect("wss://feed.example.com/live", {
     "pingIntervalMs": 30000,
 });
 ```
+
+A negative or non-int value for one of these, any other key, `opts` that are
+not a dict, or headers that are not a `dict<string, string>` raise
+`ValueError`.
 
 The message limit and write timeout match the server defaults. The idle
 timeout is off by default because many feeds are legitimately quiet for long

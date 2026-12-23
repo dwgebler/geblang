@@ -1,0 +1,92 @@
+/**
+ * @title yaml allowDuplicateKeys option
+ * @summary yaml.parse, parseAs, tryParse, validate, validateDetailed,
+ * reader and stream take opts.allowDuplicateKeys, as json does; when true
+ * the last value of a repeated key wins. config.parse keeps rejecting.
+ */
+import test;
+import yaml;
+import config;
+
+class Box {
+    int a = 0;
+}
+
+class CountingHandler {
+    list<string> types = [];
+
+    func onStartMap(): void {
+        this.types.push("startMap");
+    }
+    func onEndMap(): void {
+        this.types.push("endMap");
+    }
+    func onStartList(): void {
+        this.types.push("startList");
+    }
+    func onEndList(): void {
+        this.types.push("endList");
+    }
+    func onKey(any key): void {
+        this.types.push("key");
+    }
+    func onValue(any value): void {
+        this.types.push("value");
+    }
+    func onError(any error): void {
+        this.types.push("error");
+    }
+}
+
+class YamlAllowDuplicateKeysTest extends test.Test {
+    @test
+    func lastValueWinsWhenAllowed(): void {
+        let opts = {"allowDuplicateKeys": true};
+
+        let doc = yaml.parse("a: 1\nb: 2\na: 3\n", opts) as dict<string, any>;
+
+        this.assertEquals(3, doc["a"]);
+        this.assertEquals(["a", "b"], doc.keys());
+        this.assertEquals(3, (yaml.parseAs("a: 1\na: 3\n", Box, opts) as Box).a);
+        this.assertTrue(yaml.tryParse("k: 1\nk: 2\n", opts)["ok"] as bool);
+        this.assertTrue(yaml.validate("k: 1\nk: 2\n", opts));
+        this.assertTrue(yaml.validateDetailed("k: 1\nk: 2\n", opts)["valid"] as bool);
+    }
+
+    @test
+    func readerAndStreamTakeTheOption(): void {
+        let r = yaml.reader("a: 1\na: 2\n", {"allowDuplicateKeys": true});
+        list<string> types = [];
+        while (r.hasNext()) {
+            types.push(r.next()["type"] as string);
+        }
+        let handler = CountingHandler();
+        yaml.stream("a: 1\na: 2\n", handler, {"allowDuplicateKeys": true});
+
+        this.assertEquals(["startMap", "key", "value", "key", "value", "endMap"], types);
+        this.assertEquals(["startMap", "key", "value", "key", "value", "endMap"], handler.types);
+    }
+
+    @test
+    func defaultsAndConfigStillReject(): void {
+        this.assertThrows(func(): void {
+            yaml.parse("k: 1\nk: 2\n", {"allowDuplicateKeys": false});
+        }, "ParseError");
+        this.assertThrows(func(): void {
+            config.parse("yaml", "k: 1\nk: 2\n");
+        }, "ParseError");
+    }
+
+    @test
+    func optionsAreChecked(): void {
+        this.assertThrows(func(): void {
+            yaml.parse("a: 1", {"allowDuplicates": true});
+        }, "unknown key");
+        this.assertThrows(func(): void {
+            yaml.parse("a: 1", {"allowDuplicateKeys": "yes"});
+        }, "must be bool");
+        this.assertThrows(func(): void {
+            yaml.reader("a: 1", {"x": 1});
+        }, "unknown key");
+    }
+}

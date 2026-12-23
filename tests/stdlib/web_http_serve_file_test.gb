@@ -28,9 +28,10 @@ class WebHttpServeFileTest extends test.Test {
     func serveOne(string path, dict<string, any> opts): dict<string, any> {
         let p = path;
         let o = opts;
-        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-            return nethttp.serveFile(p, o);
-        });
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> req): dict<string, any> { return nethttp.serveFile(p, o); }
+        );
         sys.sleep(20 as int);
         return {"server": server, "base": "http://" + http.serverAddr(server)};
     }

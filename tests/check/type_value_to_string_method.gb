@@ -1,0 +1,4 @@
+# toString called on a typeof result; a Type value has no methods.
+import io;
+
+io.println(typeof(1).toString());

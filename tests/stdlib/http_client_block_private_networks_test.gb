@@ -1,0 +1,62 @@
+/**
+ * @title http.newClient blockPrivateNetworks (1.53.3)
+ * @summary A client with blockPrivateNetworks refuses to connect to a
+ * loopback, private or link-local address, by name or by literal, while a
+ * default client still reaches it; through a proxy, the target is checked before
+ * the request is handed to the proxy, which may itself be on a private address.
+ */
+import test;
+import http;
+import store;
+
+class HttpClientBlockPrivateNetworksTest extends test.Test {
+    @test
+    func blockedClientRefusesLoopbackByNameAndLiteral(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; });
+        defer http.shutdown(server, 2000);
+        string port = http.serverAddr(server).split(":")[1];
+        let open = http.newClient();
+        let blocked = http.newClient({"blockPrivateNetworks": true});
+
+        let reached = open.get("http://127.0.0.1:${port}/").status();
+
+        this.assertEquals(200, reached);
+        for (url in ["http://127.0.0.1:${port}/", "http://localhost:${port}/", "http://[::ffff:127.0.0.1]:${port}/", "http://169.254.169.254:${port}/"]) {
+            this.assertThrows(func(): void {
+                blocked.get(url as string);
+            }, "non-public address");
+        }
+    }
+
+    @test
+    func throughAProxyOnlyPublicTargetsAreSent(): void {
+        let seen = store.Store();
+        seen.set("count", 0);
+        let proxy = http.listen("127.0.0.1:0", func(Request req): any {
+            seen.set("count", (seen.get("count") as int) + 1);
+            return "via proxy";
+        });
+        defer http.shutdown(proxy, 2000);
+        let client = http.newClient({
+            "blockPrivateNetworks": true,
+            "proxy": "http://" + http.serverAddr(proxy),
+        });
+
+        let publicTarget = client.get("http://93.184.216.34/page");
+
+        this.assertEquals("via proxy", publicTarget.text());
+        for (url in ["http://127.0.0.1:9/", "http://localhost:9/", "http://10.0.0.1/", "http://[fe80::1]/"]) {
+            this.assertThrows(func(): void {
+                client.get(url as string);
+            }, "non-public address");
+        }
+        this.assertEquals(1, seen.get("count"));
+    }
+
+    @test
+    func theOptionMustBeABool(): void {
+        this.assertThrows(func(): void {
+            http.newClient({"blockPrivateNetworks": "yes"});
+        }, "must be a bool");
+    }
+}

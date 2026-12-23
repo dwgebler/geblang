@@ -1,0 +1,16 @@
+module type_value_member_read_donor;
+
+export any held = int;
+
+export func give(): any {
+    return typeof("x");
+}
+
+export func readIn(any t): string {
+    try {
+        let h = t.nosuch;
+        return "read";
+    } catch (Error e) {
+        return e.message;
+    }
+}

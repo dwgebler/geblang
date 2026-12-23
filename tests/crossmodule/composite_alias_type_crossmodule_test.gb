@@ -1,0 +1,46 @@
+/**
+ * @title .type on imported aliases of composite types
+ * @summary An imported or from-imported alias of a collection, union or
+ * nullable type raises TypeError on `.type`; an alias of a bound generic
+ * class gives the class.
+ */
+import test;
+import composite_alias_type_donor as lm;
+from composite_alias_type_donor import Lst, Un, Nl, IB;
+
+type RL = lm.Lst;
+
+type RB = lm.Box<string>;
+
+class CompositeAliasTypeCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func importedCompositeAliasesRaiseTypeError(): void {
+        this.assertEquals("type alias Lst is list<int>, which is not a class", this.message(func(): void {
+            any t = Lst.type;
+        }));
+        this.assertEquals("type alias Un is int | string, which is not a class", this.message(func(): void {
+            any t = Un.type;
+        }));
+        this.assertEquals("type alias Nl is ?int, which is not a class", this.message(func(): void {
+            any t = Nl.type;
+        }));
+        this.assertEquals("type alias RL is list<int>, which is not a class", this.message(func(): void {
+            any t = RL.type;
+        }));
+    }
+
+    @test
+    func importedGenericClassAliasesGiveTheClass(): void {
+        this.assertEquals("Box", "${IB.type}");
+        this.assertEquals("Box", "${RB.type}");
+    }
+}

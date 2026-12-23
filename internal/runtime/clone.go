@@ -506,6 +506,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 		Doc:                   class.Doc,
 		Module:                class.Module,
 		DefinitionModule:      class.DefinitionModule,
+		DefinitionPath:        class.DefinitionPath,
 		DefinitionLine:        class.DefinitionLine,
 		DefinitionColumn:      class.DefinitionColumn,
 		ParentArguments:       append([]string(nil), class.ParentArguments...),

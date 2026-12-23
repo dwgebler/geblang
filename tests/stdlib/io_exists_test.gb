@@ -9,7 +9,6 @@ import io;
 import path;
 
 class IoExistsTest extends test.Test {
-
     func tempFile(): string {
         let dir = io.tempDir();
         let file = path.join(dir, "io_exists_probe.txt");

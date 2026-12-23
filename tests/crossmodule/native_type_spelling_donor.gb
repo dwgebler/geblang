@@ -1,0 +1,25 @@
+module native_type_spelling_donor;
+import http;
+from http import Request as Rq;
+from http import Response as Res;
+
+export interface Maker {
+    func make(Response r): list<Response>;
+}
+
+export class Base {
+    list<Res> all = [];
+
+    func make(Res r): list<Res> {
+        this.all.push(r);
+        return this.all;
+    }
+}
+
+export func wrap(Res r): dict<string, Res> {
+    return {"only": r};
+}
+
+export func handle(Rq request): Res {
+    return http.Response("donor ${request.path}", 200);
+}

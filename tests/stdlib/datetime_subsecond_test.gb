@@ -17,9 +17,15 @@ class DatetimeSubsecondTest extends test.Test {
         this.assertEquals(1769854830123, a.toUnixMillis());
         this.assertEquals(1769854830123456789, a.toUnixNanos());
         this.assertEquals(123456789, a.parts()["nanos"]);
-        this.assertEquals("2026-01-31T10:20:30.5Z", datetime.fromUnixMillis(1769854830500).toString());
+        this.assertEquals(
+            "2026-01-31T10:20:30.5Z",
+            datetime.fromUnixMillis(1769854830500).toString()
+        );
         this.assertEquals("1970-01-01T00:00:00.000000005Z", datetime.fromUnixNanos(5).toString());
-        this.assertEquals("[<datetime.Instant 1769854830.5>]", "${[datetime.fromUnixMillis(1769854830500)]}");
+        this.assertEquals(
+            "[<datetime.Instant 1769854830.5>]",
+            "${[datetime.fromUnixMillis(1769854830500)]}"
+        );
     }
 
     @test
@@ -29,7 +35,10 @@ class DatetimeSubsecondTest extends test.Test {
         this.assertEquals("[<datetime.Instant 100>]", "${[w]}");
         this.assertFalse(w.parts().contains("nanos"));
         this.assertEquals("90s", datetime.Duration(90).toString());
-        this.assertEquals({"days": 0, "hours": 0, "minutes": 1, "seconds": 30}, datetime.Duration(90).toDict());
+        this.assertEquals(
+            {"days": 0, "hours": 0, "minutes": 1, "seconds": 30},
+            datetime.Duration(90).toDict()
+        );
     }
 
     @test

@@ -23,7 +23,11 @@ class ParseNumberTest extends test.Test {
 
     @test
     func invalidBasesAreProgrammerErrors(): void {
-        this.assertThrowsOf(func(): void { "12".toIntOrNull(1); }, "ValueError");
-        this.assertThrowsOf(func(): void { "12".toIntOrNull(37); }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            "12".toIntOrNull(1);
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            "12".toIntOrNull(37);
+        }, "ValueError");
     }
 }

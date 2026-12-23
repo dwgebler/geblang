@@ -1,0 +1,65 @@
+/**
+ * @title Named-argument unknown methods on primitive values
+ * @summary Calling an unknown method with named arguments on a primitive or
+ * Type value raises the same unknown-method error as a positional call,
+ * after evaluating the arguments in order, on both runtimes.
+ */
+import test;
+import bytes;
+
+class PrimitiveNamedUnknownMethodTest extends test.Test {
+    func failure(func call): string {
+        try {
+            call();
+        } catch (RuntimeError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    func assertUnknown(any value, string typeName): void {
+        string want = "unknown method ${typeName}.nosuch";
+        this.assertEquals(want, this.failure(func(): void {
+            value.nosuch(2);
+        }));
+        this.assertEquals(want, this.failure(func(): void {
+            value.nosuch(a: 2);
+        }));
+        this.assertEquals(want, this.failure(func(): void {
+            value.nosuch(1, b: 2);
+        }));
+    }
+
+    @test
+    func primitiveReceivers(): void {
+        this.assertUnknown("abc", "string");
+        this.assertUnknown([1], "list");
+        this.assertUnknown({"a": 1}, "dict");
+        this.assertUnknown({1, 2}, "set");
+        this.assertUnknown(3, "int");
+        this.assertUnknown(99999999999999999999999, "int");
+        this.assertUnknown(1.5, "decimal");
+        this.assertUnknown(1.5f, "float");
+        this.assertUnknown(true, "bool");
+        this.assertUnknown(bytes.fromString("ab"), "bytes");
+        this.assertUnknown(0..3, "range");
+        this.assertUnknown(typeof(1), "Type");
+    }
+
+    @test
+    func argumentsAreEvaluatedInOrderFirst(): void {
+        list<string> seen = [];
+        any value = "abc";
+        string message = this.failure(func(): void {
+            value.nosuch(seen.push("first").length(), b: seen.push("second").length());
+        });
+        this.assertEquals("unknown method string.nosuch", message);
+        this.assertEquals(["first", "second"], seen);
+    }
+
+    @test
+    func knownMethodsStillBindNames(): void {
+        any value = "7";
+        this.assertEquals("007", value.padStart(3, pad: "0"));
+    }
+}

@@ -1,0 +1,32 @@
+/**
+ * @title .type on an enum declared later in the file
+ * @summary `.type` on an enum written before its declaration compiles; it
+ * raises "is not declared" until the declaration runs, then gives the enum.
+ */
+import test;
+
+func early(): string {
+    try {
+        return "${Color.type}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+string before = early();
+
+enum Color {
+    Red
+}
+
+class EnumTypeBeforeDeclarationTest extends test.Test {
+    @test
+    func typeBeforeDeclarationIsNotDeclared(): void {
+        this.assertEquals("\"Color\" is not declared", before);
+    }
+
+    @test
+    func typeAfterDeclarationIsTheEnum(): void {
+        this.assertEquals("Color", early());
+    }
+}

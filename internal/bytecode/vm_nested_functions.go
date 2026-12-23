@@ -26,9 +26,11 @@ func (vm *VM) bindNestedFunction(instruction Instruction) error {
 			return err
 		}
 	}
-	previous, err := vm.getLocal(instruction.Operands[0])
-	if err != nil {
-		return err
+	var previous runtime.Value
+	if !vm.localIsPendingFunction(instruction.Operands[0]) {
+		if previous, err = vm.getLocal(instruction.Operands[0]); err != nil {
+			return err
+		}
 	}
 	addition := vm.boundFunctionValue(index, value)
 	if len(info.Decorators) > 0 {
@@ -47,6 +49,19 @@ func (vm *VM) bindNestedFunction(instruction Instruction) error {
 	}
 
 	return vm.setLocal(instruction.Operands[0], bound)
+}
+
+func (vm *VM) localIsPendingFunction(slot int64) bool {
+	idx := vm.currentFrameBP + int(slot)
+	if idx >= len(vm.localsStack) {
+		return false
+	}
+	boxed := vm.localsStack[idx].Boxed
+	if cell, ok := boxed.(*runtime.BytecodeCell); ok {
+		boxed = cell.Value
+	}
+	_, pending := boxed.(runtime.PendingFunction)
+	return pending
 }
 
 func (vm *VM) boundFunctionValue(index int64, value runtime.Value) runtime.OverloadedFunction {

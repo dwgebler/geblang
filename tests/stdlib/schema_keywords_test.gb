@@ -54,7 +54,10 @@ class SchemaKeywordsTest extends test.Test {
     func nullableAllowsNull(): void {
         this.assertEquals([], this.errorsOf(null, {"type": "string", "nullable": true}));
         this.assertEquals(["$: expected string, got null"], this.errorsOf(null, {"type": "string"}));
-        this.assertEquals(["$: expected string, got null"], this.errorsOf(null, {"type": "string", "nullable": false}));
+        this.assertEquals(
+            ["$: expected string, got null"],
+            this.errorsOf(null, {"type": "string", "nullable": false})
+        );
     }
 
     @test
@@ -82,8 +85,14 @@ class SchemaKeywordsTest extends test.Test {
 
     @test
     func malformedBoundsAreReported(): void {
-        this.assertEquals(["$: schema.minimum must be a number"], this.errorsOf(1, {"minimum": "zero"}));
-        this.assertEquals(["$: schema.maxLength must be a non-negative int"], this.errorsOf("x", {"maxLength": -1}));
+        this.assertEquals(
+            ["$: schema.minimum must be a number"],
+            this.errorsOf(1, {"minimum": "zero"})
+        );
+        this.assertEquals(
+            ["$: schema.maxLength must be a non-negative int"],
+            this.errorsOf("x", {"maxLength": -1})
+        );
     }
 
     @test

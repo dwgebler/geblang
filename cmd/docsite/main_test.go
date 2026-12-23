@@ -115,14 +115,17 @@ func TestMarkdownToHTMLSupportsGitHubEmojiAndStyledQuotes(t *testing.T) {
 
 func TestLayoutIncludesGeblangSyntaxHighlighter(t *testing.T) {
 	html := layout([]page{{Output: "index.html", Title: "Home", HTML: `<pre><code class="language-gb">let x = 1;</code></pre>`}}, page{Output: "index.html", Title: "Home", HTML: `<pre><code class="language-gb">let x = 1;</code></pre>`}, nil, nil)
+	if !strings.Contains(html, `<script src="manual.js" defer></script>`) {
+		t.Fatalf("layout does not load manual.js: %q", html)
+	}
 	for _, want := range []string{
 		"highlightGeblang",
 		"pre code.language-gb",
 		"hl-keyword",
 		"hl-string",
 	} {
-		if !strings.Contains(html, want) {
-			t.Fatalf("layout missing %q: %q", want, html)
+		if !strings.Contains(manualScript, want) {
+			t.Fatalf("manual script missing %q", want)
 		}
 	}
 }

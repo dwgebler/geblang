@@ -1,0 +1,2 @@
+# An unknown bytes static without `import bytes;`.
+let b = bytes.nosuch(1);

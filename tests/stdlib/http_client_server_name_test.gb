@@ -1,0 +1,115 @@
+/**
+ * @title HTTP client tls serverName (1.53.3)
+ * @summary A client tls dict's serverName sets the SNI name and the name the
+ * server certificate is verified against, so a client can dial an address
+ * the certificate does not name.
+ */
+import test;
+import http;
+import async.http as ahttp;
+import http_option_callers;
+
+class SubRequester extends http_option_callers.RemoteRequester {
+    func SubRequester(http.Client client) {
+        parent(client);
+    }
+}
+
+class HttpClientServerNameTest extends test.Test {
+    func quiet(string message): void {}
+
+    func startServer(): any {
+        return http.listen("127.0.0.1:0", func(Request req): any { return "hi"; }, {
+            "tls": {"selfSigned": ["api.internal.test"]},
+            "onError": this.quiet,
+        });
+    }
+
+    func tlsFor(any server, ?string name): dict<string, any> {
+        dict<string, any> tls = {"caCerts": http.serverCert(server), "caCertsOnly": true};
+        if (name != null) {
+            tls["serverName"] = name;
+        }
+        return tls;
+    }
+
+    func fetch(dict<string, any> tls, string url): string {
+        return http.newClient({"tls": tls}).get(url).body;
+    }
+
+    @tag("integration")
+    @test
+    func serverNameVerifiesACertificateForAnotherName(): void {
+        let server = this.startServer();
+        string url = "https://" + http.serverAddr(server) + "/";
+        let named = this.tlsFor(server, "api.internal.test");
+        let unnamed = this.tlsFor(server, null);
+        let get = http.get;
+
+        try {
+            this.assertEquals("hi", http.newClient({"tls": named}).get(url).body);
+            this.assertEquals("hi", this.fetch(named, url));
+            this.assertEquals(
+                "hi",
+                http.requestWithOptions({"url": url, "tls": named})["body"] as string
+            );
+            this.assertEquals("hi", get(url, {}, {"tls": named})["body"] as string);
+            this.assertEquals(
+                "hi",
+                (await ahttp.requestWithOptions({"url": url, "tls": named}))["body"] as string
+            );
+            let stream = http.requestStream({"url": url, "tls": named});
+            stream.close();
+
+            this.assertThrowsOf(func(): void {
+                http.newClient({"tls": unnamed}).get(url);
+            }, "TlsError", "");
+            this.assertThrowsOf(func(): void {
+                http.requestWithOptions({"url": url, "tls": unnamed});
+            }, "TlsError", "");
+            this.assertThrowsOf(func(): void {
+                http.requestStream({"url": url, "tls": unnamed});
+            }, "TlsError", "");
+            this.assertThrowsOf(func(): void {
+                get(url, {}, {"tls": this.tlsFor(server, "other.test")});
+            }, "TlsError", "");
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @tag("integration")
+    @test
+    func crossModuleClientsUseTheServerName(): void {
+        let server = this.startServer();
+        string url = "https://" + http.serverAddr(server) + "/";
+
+        try {
+            let base = http_option_callers.RemoteRequester(
+                http.newClient({"tls": this.tlsFor(server, "api.internal.test")})
+            );
+            let sub = SubRequester(
+                http.newClient({"tls": this.tlsFor(server, "api.internal.test")})
+            );
+            let unnamed = SubRequester(http.newClient({"tls": this.tlsFor(server, null)}));
+
+            this.assertEquals("hi", (base.request({"url": url}) as http.Response).body);
+            this.assertEquals("hi", (sub.request({"url": url}) as http.Response).body);
+            this.assertThrowsOf(func(): void {
+                unnamed.request({"url": url});
+            }, "TlsError", "");
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func serverNameMustBeAString(): void {
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": {"serverName": 5}});
+        }, "ValueError", "http.newClient tls.serverName must be string");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": "https://127.0.0.1:9/", "tls": {"serverName": null}});
+        }, "ValueError", "http.requestWithOptions tls.serverName must be string");
+    }
+}

@@ -1,0 +1,221 @@
+/**
+ * @title Decimal text is plain notation with bounded exponents (1.53.3)
+ * @summary Text becomes a decimal only in plain notation, and one parsed
+ * document may not use large exponents past a total budget, whether written
+ * as numbers or as quoted decimal text that typed decoding converts, so a small
+ * request body cannot expand into huge numbers.
+ */
+import test;
+import json;
+import toml;
+import xml;
+import yaml;
+
+class Prices {
+    list<decimal> values = [];
+}
+
+class Codes {
+    list<string> values = [];
+}
+
+class MixedPrices {
+    list<decimal> numbers = [];
+    list<decimal> quoted = [];
+}
+
+class Line {
+    decimal price = 0;
+}
+
+class Order {
+    list<Line> lines = [];
+}
+
+class BuiltPrices {
+    list<decimal> values;
+
+    func BuiltPrices(list<decimal> values) {
+        this.values = values;
+    }
+}
+
+class SpreadPrices {
+    list<decimal> values;
+
+    func SpreadPrices(decimal ... values) {
+        this.values = values;
+    }
+}
+
+func repeated(string item, int count): string {
+    list<string> parts = [];
+    for (i in range(1, count)) {
+        parts.push(item);
+    }
+    return "[" + parts.join(",") + "]";
+}
+
+func pricesXml(string item, int count): string {
+    string body = "";
+    for (i in range(1, count)) {
+        body = body + "<values>" + item + "</values>";
+    }
+    return "<Prices>" + body + "</Prices>";
+}
+
+func castFails(string text): bool {
+    try {
+        let value = text as decimal;
+        return false;
+    } catch (ValueError e) {
+        return true;
+    }
+}
+
+class DecimalTextLimitsTest extends test.Test {
+    @test
+    func plainNotationCastsToDecimal(): void {
+        this.assertEquals(12.50, "12.50" as decimal);
+        this.assertEquals(1.5, "+1.5" as decimal);
+        this.assertEquals(0.5, ".5" as decimal);
+        this.assertEquals(1000.25, "1_000.25" as decimal);
+        this.assertEquals(0.002, "2E-3" as decimal);
+        this.assertEquals(1000.0, "1e+3" as decimal);
+    }
+
+    @test
+    func otherNotationsAreRejected(): void {
+        for (text in ["0x10", "0b1", "1p5", "1p9999999", "1E5e0", "1/3", "Inf", "1e", "1.2.3"]) {
+            this.assertTrue(castFails(text as string));
+            this.assertNull((text as string).toDecimalOrNull());
+        }
+    }
+
+    @test
+    func aSingleValueStillHonoursTheExponentLimit(): void {
+        this.assertTrue(castFails("1e10001"));
+        this.assertGreaterThan(1.0, "1e10000" as decimal);
+    }
+
+    @test
+    func aJsonDocumentWithinTheBudgetParses(): void {
+        let values = json.parse(repeated("1e9999", 10)) as list<any>;
+        let small = json.parse(repeated("1.5e-50", 5000)) as list<any>;
+
+        this.assertEquals(10, values.length());
+        this.assertEquals(5000, small.length());
+    }
+
+    @test
+    func aJsonDocumentPastTheBudgetIsRejected(): void {
+        this.assertThrows(func(): void {
+            json.parse(repeated("1e9999", 11));
+        }, "exponents totalling more than 100000");
+        this.assertThrows(func(): void {
+            json.parse(repeated("1e-501", 200));
+        }, "exponents totalling more than 100000");
+    }
+
+    @test
+    func eachJsonDocumentHasItsOwnBudget(): void {
+        for (i in range(0, 3)) {
+            this.assertEquals(10, (json.parse(repeated("1e9999", 10)) as list<any>).length());
+        }
+    }
+
+    @test
+    func aJsonStreamReaderStopsPastTheBudget(): void {
+        let reader = json.reader(repeated("1e9999", 11));
+        string last = "";
+        let event = reader.next();
+        while (event != null) {
+            last = event["type"] as string;
+            event = reader.next();
+        }
+        reader.close();
+
+        this.assertEquals("error", last);
+    }
+
+    @test
+    func xmlClassDecodingSharesOneBudgetPerDocument(): void {
+        let ok = xml.parseAs(pricesXml("1e9999", 10), Prices) as Prices;
+
+        this.assertEquals(10, ok.values.length());
+        this.assertThrows(func(): void {
+            xml.parseAs(pricesXml("1e9999", 11), Prices);
+        }, "exponents totalling more than 100000");
+    }
+
+    @test
+    func quotedDecimalTextSharesTheDocumentBudget(): void {
+        string quoted = repeated("\"1e9999\"", 11);
+
+        let ok = json.parseAs("{\"values\": " + repeated("\"1e9999\"", 10) + "}", Prices) as Prices;
+
+        this.assertEquals(10, ok.values.length());
+        this.assertThrows(func(): void {
+            json.parseAs("{\"values\": " + quoted + "}", Prices);
+        }, "exponents totalling more than 100000");
+        this.assertThrows(func(): void {
+            yaml.parseAs("values: " + quoted, Prices);
+        }, "exponents totalling more than 100000");
+        this.assertThrows(func(): void {
+            toml.parseAs("values = " + quoted, Prices);
+        }, "exponents totalling more than 100000");
+    }
+
+    @test
+    func exponentShapedTextInStringFieldsIsNotCharged(): void {
+        string quoted = repeated("\"1e9999\"", 11);
+
+        let fromJson = json.parseAs("{\"values\": " + quoted + "}", Codes) as Codes;
+        let fromYaml = yaml.parseAs("values: " + quoted, Codes) as Codes;
+        let fromToml = toml.parseAs("values = " + quoted, Codes) as Codes;
+
+        this.assertEquals(11, fromJson.values.length());
+        this.assertEquals("1e9999", fromJson.values[0]);
+        this.assertEquals(11, fromYaml.values.length());
+        this.assertEquals(11, fromToml.values.length());
+    }
+
+    @test
+    func numbersAndQuotedTextShareOneBudget(): void {
+        string fits = "{\"numbers\": " + repeated("1e9999", 5) + ", \"quoted\": " + repeated("\"1e9999\"", 5) + "}";
+        string over = "{\"numbers\": " + repeated("1e9999", 6) + ", \"quoted\": " + repeated("\"1e9999\"", 5) + "}";
+
+        let ok = json.parseAs(fits, MixedPrices) as MixedPrices;
+
+        this.assertEquals(5, ok.quoted.length());
+        this.assertThrows(func(): void {
+            json.parseAs(over, MixedPrices);
+        }, "exponents totalling more than 100000");
+    }
+
+    @test
+    func quotedTextIsChargedInNestedClassesAndConstructors(): void {
+        list<string> lines = [];
+        for (i in range(1, 11)) {
+            lines.push("{\"price\": \"1e9999\"}");
+        }
+        string quoted = repeated("\"1e9999\"", 11);
+
+        this.assertThrows(func(): void {
+            json.parseAs("{\"lines\": [" + lines.join(",") + "]}", Order);
+        }, "exponents totalling more than 100000");
+        this.assertThrows(func(): void {
+            json.parseAs("{\"values\": " + quoted + "}", BuiltPrices);
+        }, "exponents totalling more than 100000");
+        this.assertThrows(func(): void {
+            yaml.parseAs("values: " + quoted, SpreadPrices);
+        }, "exponents totalling more than 100000");
+    }
+
+    @test
+    func underscoresInAnExponentAreStillCharged(): void {
+        this.assertThrows(func(): void {
+            xml.parseAs(pricesXml("1e9_999", 11), Prices);
+        }, "exponents totalling more than 100000");
+    }
+}

@@ -31,7 +31,10 @@ func work(mcp.Context ctx): string {
 }
 
 func meta(): dict<string, any> {
-    return {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}};
+    return {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    };
 }
 
 func request(int id, string method, dict<string, any> params): string {
@@ -79,16 +82,32 @@ class McpStdioTest extends test.Test {
 
     @test
     func writesNotificationsBeforeTheirResponse(): void {
-        let messages = serve([request(7, "tools/call", {"name": "work", "arguments": {}, "_meta": {"progressToken": "t"}})]);
+        let messages = serve([
+            request(7, "tools/call", {
+                "name": "work",
+                "arguments": {},
+                "_meta": {"progressToken": "t"},
+            }),
+        ]);
 
-        this.assertEquals(["notifications/progress", "notifications/progress"], [messages[0]["method"], messages[1]["method"]]);
-        this.assertEquals([1, 2], [messages[0]["params"]["progress"], messages[1]["params"]["progress"]]);
+        this.assertEquals(["notifications/progress", "notifications/progress"], [
+            messages[0]["method"],
+            messages[1]["method"],
+        ]);
+        this.assertEquals([1, 2], [
+            messages[0]["params"]["progress"],
+            messages[1]["params"]["progress"],
+        ]);
         this.assertEquals(7, messages[2]["id"]);
     }
 
     @test
     func malformedLinesGetErrorsWithoutStopping(): void {
-        let messages = serve(["{not json", "[1, 2]", request(4, "tools/call", {"name": "add", "arguments": {"a": 1, "b": 1}})]);
+        let messages = serve([
+            "{not json",
+            "[1, 2]",
+            request(4, "tools/call", {"name": "add", "arguments": {"a": 1, "b": 1}}),
+        ]);
 
         this.assertEquals(-32700, messages[0]["error"]["code"]);
         this.assertNull(messages[0]["id"]);
@@ -100,7 +119,11 @@ class McpStdioTest extends test.Test {
     func cancelledRequestsSendNoResponse(): void {
         let messages = serve([
             request(1, "tools/call", {"name": "wait", "arguments": {}}),
-            json.stringify({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1, "reason": "user"}}),
+            json.stringify({
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": 1, "reason": "user"},
+            }),
             request(2, "tools/call", {"name": "add", "arguments": {"a": 4, "b": 4}}),
         ]);
 
@@ -111,7 +134,16 @@ class McpStdioTest extends test.Test {
     @test
     func legacyClientsHandshakeOverTheStream(): void {
         let messages = serve([
-            json.stringify({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "c", "version": "1"}}}),
+            json.stringify({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "c", "version": "1"},
+                },
+            }),
             json.stringify({"jsonrpc": "2.0", "method": "notifications/initialized"}),
             json.stringify({"jsonrpc": "2.0", "id": 2, "method": "ping"}),
         ]);

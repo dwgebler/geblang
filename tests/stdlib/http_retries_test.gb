@@ -36,7 +36,7 @@ class HttpRetriesTest extends test.Test {
             "url": url,
             "headers": {"X-Attempt": "3"},
             "retries": 5,
-            "retryBackoffMs": 5
+            "retryBackoffMs": 5,
         });
         http.shutdown(server, 1000);
         http.close(server);
@@ -58,7 +58,7 @@ class HttpRetriesTest extends test.Test {
             "method": "GET",
             "url": url,
             "retries": 3,
-            "retryBackoffMs": 1
+            "retryBackoffMs": 1,
         });
         http.shutdown(server, 1000);
         http.close(server);

@@ -1,0 +1,10 @@
+# A typeof result passed to an overloaded function no overload of which takes a Type.
+func take(string s): string {
+    return "s";
+}
+
+func take(int n): string {
+    return "i";
+}
+
+take(typeof(1));

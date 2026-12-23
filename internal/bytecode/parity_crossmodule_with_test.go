@@ -85,7 +85,7 @@ func TestParityWithCrossModuleEnterFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, withMods(),
 		"import io;\nimport withmod;\nlet s = withmod.EnterFault();\nwith (r = s) { io.println(\"body\"); }\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at EnterFault.__enter (line 4)") {
+	if !strings.Contains(vm, "at EnterFault.__enter (withmod.gb:4)") {
 		t.Fatalf("uncaught render missing cross-module frame:\n%s", vm)
 	}
 }
@@ -95,7 +95,7 @@ func TestParityWithCrossModuleExitFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, withMods(),
 		"import io;\nimport withmod;\nlet s = withmod.ExitFault();\nwith (r = s) { io.println(\"body\"); }\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at ExitFault.__exit (line 15)") {
+	if !strings.Contains(vm, "at ExitFault.__exit (withmod.gb:15)") {
 		t.Fatalf("uncaught render missing cross-module frame:\n%s", vm)
 	}
 }
@@ -105,7 +105,7 @@ func TestParityWithSubclassInheritedEnterFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, withMods(),
 		"import io;\nimport withmod;\nclass SubE extends withmod.EnterFault { func SubE() { parent(); } }\nlet s = SubE();\nwith (r = s) { io.println(\"body\"); }\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at EnterFault.__enter (line 4)") {
+	if !strings.Contains(vm, "at EnterFault.__enter (withmod.gb:4)") {
 		t.Fatalf("uncaught render missing inherited cross-module frame:\n%s", vm)
 	}
 }

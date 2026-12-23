@@ -24,7 +24,17 @@ is a semantic error, reported by `geblang check` and before a program runs.
 The exceptions are `string` and `bytes`, which share their names with primitive
 types: their functions (`string.fromCodePoint`, `bytes.fromHex`, ...) are
 statics of the type and work with or without `import string;` /
-`import bytes;`.
+`import bytes;`. A name they do not have, such as `string.nosuch()`, is an
+error, `string has no exported member nosuch`, reported by `geblang check`
+and before a program runs, with or without the import. The statics belong
+to the type name as written: a `Type` value held in a variable or returned
+by `typeof` has no methods, so `any t = string; t.compare("a", "b");`
+raises `unknown method Type.compare`, and so does reading the static as a
+value (`let h = t.compare;`); `let h = string.compare;` gives the function.
+The other built-in type names (`int`, `float`, `decimal`, `bool`, `list`,
+`dict`, `set`, `any`, ...) have no statics, so reading one, such as
+`int.nosuch`, is the same error (`int has no exported member nosuch`);
+`int.type` is allowed.
 
 ```gb
 import io;
@@ -127,6 +137,23 @@ arguments. With `from store import Holder as RH;`, a class written
 declarations, parameters, returns, fields, casts, `instanceof`, `match` cases
 and collection element types, and `RH<int>` rejects a `Box` in every one of
 them.
+
+The types of a built-in module follow the same rule as any other member: import
+the module and qualify the type, or import the type by name.
+
+```gb
+import http;
+from http import Response as Reply;
+
+func handle(http.Request req): Reply {
+    return http.jsonResponse({"path": req.path});
+}
+```
+
+A few built-in class and interface names, such as `Request` and `Response`, are
+also accepted without an import for compatibility. `geblang check` warns about
+them (`warning[ambient-type]`), and new code should import them.
+Primitive types, the built-in error classes and `Task` need no import.
 
 A from-imported variable refers to the exporting module's own object.
 Importing never freezes or copies it: with `from lm import items;`, the
@@ -423,7 +450,9 @@ Aliases of other types work only in type positions. For example, `Money amount`
 declares a decimal variable, but `Money = decimal` does not introduce a callable
 `Money(...)` constructor. The same restriction applies to a collection alias
 such as `Names = list<string>`. These aliases still work in annotations,
-generic arguments, `instanceof` and `as`.
+generic arguments, `instanceof` and `as`, and `.type` reads them through the
+module: `shop.Money.type` is `decimal`, and `shop.Names.type` raises
+`TypeError` as `.type` on a collection alias does.
 
 #### Re-exporting a class from a facade
 
@@ -758,16 +787,22 @@ lib/shapes.gb:9:12: cannot return string from area returning int
 Warnings in imported modules are printed but never stop the program. A module
 already compiled into the bytecode cache is not checked again.
 
-An `import` inside a function loads when the function runs, so an error there
-raises a `RuntimeError` whose message starts with `parse module NAME:` for a
-parse error or `module NAME:` otherwise, followed by the same `file:line:col`
-lines. The same applies to a module that fails when the program's own compiled
-form is reused from the cache.
+An `import` inside a function, method or block loads when that code runs.
+Under `geblang run` and `geblang test`, an error in such a module raises a
+`RuntimeError` when the import runs, whose message starts with
+`parse module NAME:` for a parse error or `module NAME:` otherwise, followed
+by the same `file:line:col` lines. The same applies to a module that fails
+when the program's own compiled form is reused from the cache.
+`geblang build` checks every imported module, wherever the import is, so an
+error in a module imported only inside a function, or an import there of a
+module that cannot be found, stops the build.
 
 A name imported inside a function, method or block is bound only there, like
 a local variable. Inside that body it hides a same-named top-level function,
 class, enum or constant; outside it the top-level declaration is unchanged,
-so `func late()` may itself do `import late;`.
+so `func late()` may itself do `import late;`. A type imported this way can be
+used in that body wherever a type is written: declarations, nested function
+signatures, casts, `catch` and `instanceof`.
 
 ### Script files
 
@@ -938,6 +973,13 @@ install with an error instead of being ignored.
 Dependency keys may contain only letters, digits, `_`, `.` and `-`, and must not
 start with `.` or `-`, because each names a directory under `vendor/`. A `git`
 value starting with `-` is rejected.
+
+A fetched package must stay inside its own folder. Its `source`, `paths`,
+`path` dependencies, workspace members, `vendor/<name>` git dependencies and module files are checked by real
+path, following symbolic links and Windows junctions. Importing from a package
+with any of these outside its folder fails with an `is outside the package`
+error, and `geblang install` refuses a `path` dependency or workspace member
+outside it.
 
 ## Workspaces
 
@@ -1130,6 +1172,137 @@ stdlib externally and the native internally:
 
 The two surfaces of a bundled dual-name module are always disjoint, so
 a member resolves the same way on both runtimes.
+
+## Supporting several Geblang versions
+
+A program or package can run on several Geblang versions by checking what the
+running version has. Prefer checking for the feature itself; compare version
+numbers only when nothing else tells the versions apart.
+
+### Check whether something exists
+
+| To check for | Use |
+|--------------|-----|
+| a function in an imported module | `reflect.function("math.sqrt") != null` |
+| a class | `reflect.class("http.Client") != null` |
+| an interface | `reflect.interface("log.LogInterface") != null` |
+| an imported module | `reflect.module("math") != null` |
+| any member of an imported module | `dir(math).contains("sqrt")` |
+| a method of a value | `dir(value).contains("upper")` |
+
+<!-- doctest:run -->
+```gb
+import io;
+import math;
+import reflect;
+
+io.println(reflect.function("math.sqrt") != null);
+io.println(reflect.function("math.warpSpeed") != null);
+io.println(reflect.class("Widget") != null);
+io.println(dir(math).contains("sqrt"));
+io.println(dir("text").contains("upper"));
+```
+
+```text
+true
+false
+false
+true
+true
+```
+
+Calling a member that does not exist, as in `math.warpSpeed(1)`, is an error
+before the program runs, even inside an `if` that checks for it. Call the value
+that `reflect.function` returns instead.
+
+### Provide a missing function
+
+`??` picks the built-in function when there is one, and your own when there is
+not. Keep these in one module, so the rest of the program imports that:
+
+<!-- doctest:file compat.gb -->
+```gb
+module compat;
+import math;
+import reflect;
+
+func clampFallback(int value, int low, int high): int {
+    if (value < low) {
+        return low;
+    }
+    return value > high ? high : value;
+}
+
+export let clamp = reflect.function("math.clampInt") ?? clampFallback;
+```
+
+<!-- doctest:run -->
+```gb
+import compat;
+import io;
+
+io.println(compat.clamp(12, 0, 10));
+```
+
+```text
+10
+```
+
+### Use a module that may be missing
+
+An import inside a function runs when the function does, so a missing module can
+be caught:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+func hasModule(): bool {
+    try {
+        import teleport;
+        return true;
+    } catch (Error e) {
+        return false;
+    }
+}
+
+io.println(hasModule());
+```
+
+```text
+false
+```
+
+Code that needs newer syntax goes in its own file. Import that file inside the
+branch that needs it, and older versions never read it. `geblang check` follows
+the import whichever branch it is in, so run the check on the newest version
+you support.
+
+### Compare versions
+
+`sys.version()` is the running Geblang version, and the
+[`semver` module](stdlib/20-utilities.md#semver---version-comparison) compares
+versions by number, so `1.10` is newer than `1.9`:
+
+<!-- doctest:run -->
+```gb
+import io;
+import semver;
+import sys;
+
+if (semver.satisfies(sys.version(), ">=1.54 <2.0")) {
+    io.println("supported");
+}
+io.println(semver.compare("1.9.0", "1.10.0"));
+```
+
+```text
+supported
+-1
+```
+
+Both were added in 1.54.0. From 1.46.0, `sys.appInfo()["runtime"]` holds the same
+version string.
 
 ## Project Layout
 

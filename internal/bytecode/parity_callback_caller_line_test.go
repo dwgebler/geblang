@@ -135,7 +135,7 @@ func TestParityUncaughtBoundMethodCallbackInFunction(t *testing.T) {
 		t.Fatalf("vm output %q, want %q", vm, want)
 	}
 	ev, vm = depthLimitOutputs(t, dir, "import cldonor;\nfunc run(): void {\n    cldonor.Remote().selfMapBoom();\n}\nrun();\n", 10000)
-	want = "uncaught RuntimeError: decimal division by zero\n  at fail (line 11)\n  at Remote.boom (line 15)\n  at Remote.selfMapBoom (line 17)\n  at run (line 3)\n  at <top level> (line 5)"
+	want = "uncaught RuntimeError: decimal division by zero\n  at fail (cldonor.gb:11)\n  at Remote.boom (cldonor.gb:15)\n  at Remote.selfMapBoom (cldonor.gb:17)\n  at run (line 3)\n  at <top level> (line 5)"
 	if ev != want {
 		t.Fatalf("evaluator output %q, want %q", ev, want)
 	}

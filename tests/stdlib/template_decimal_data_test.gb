@@ -24,13 +24,22 @@ class TemplateDecimalDataTest extends test.Test {
         this.assertEquals("true", template.renderString("{{eq .p \"3.14159\"}}", {"p": price}));
         this.assertEquals("3.14159!", template.renderString("{{printf \"%s!\" .p}}", {"p": price}));
         this.assertEquals("string", template.renderString("{{printf \"%T\" .p}}", {"p": price}));
-        this.assertEquals("string", template.renderString("{{printf \"%T\" .item.price}}", {"item": Item("pen", 1.25)}));
+        this.assertEquals(
+            "string",
+            template.renderString("{{printf \"%T\" .item.price}}", {"item": Item("pen", 1.25)})
+        );
     }
 
     @test
     func nestedDecimalsConvertToo(): void {
-        this.assertEquals("0.5;2.0;", template.renderString("{{range .ps}}{{.}};{{end}}", {"ps": [0.5, 2.0]}));
-        this.assertEquals("pen 1.25", template.renderString("{{.item.name}} {{.item.price}}", {"item": Item("pen", 1.25)}));
+        this.assertEquals(
+            "0.5;2.0;",
+            template.renderString("{{range .ps}}{{.}};{{end}}", {"ps": [0.5, 2.0]})
+        );
+        this.assertEquals(
+            "pen 1.25",
+            template.renderString("{{.item.name}} {{.item.price}}", {"item": Item("pen", 1.25)})
+        );
     }
 
     @test

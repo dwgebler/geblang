@@ -1,0 +1,17 @@
+module http_request_handler_callers;
+
+export func remoteFn(Request req): any {
+    return "remoteFn ${typeof(req)}";
+}
+
+export class RemoteHandlers {
+    func ok(Request req): any {
+        return "RemoteHandlers.ok ${typeof(req)} ${req.path}";
+    }
+
+    static func st(Request req): any {
+        return "RemoteHandlers.st ${typeof(req)}";
+    }
+}
+
+export class RemoteSubHandlers extends RemoteHandlers {}

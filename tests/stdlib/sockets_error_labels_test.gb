@@ -1,0 +1,91 @@
+/**
+ * @title sockets errors name sockets.dial and sockets.serve (1.53.3)
+ * @summary An option error from sockets.dial or sockets.serve names the
+ * sockets function, not the net function it wraps, and keeps its error
+ * class; errors without a function label pass through unchanged. A
+ * sockets.serve handler error is logged as sockets.serve.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import io;
+import test;
+import sockets;
+import net_option_callers as callers;
+
+class Dialer {
+    func dial(dict<string, any> opts): any {
+        return sockets.dial("127.0.0.1", 9, opts);
+    }
+}
+
+class AppError extends Error {}
+
+class SocketsErrorLabelsTest extends test.Test {
+    @tag("integration")
+    @test
+    func serveHandlerErrorsLogSocketsServe(): void {
+        let cap = io.captureStderr();
+        for (t in [0, 1, 2]) {
+            let listener = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {
+                if (t == 0) {
+                    throw AppError("x");
+                }
+                if (t == 1) {
+                    throw ValueError("");
+                }
+                any m = {};
+                m.nope();
+            });
+            let c = sockets.dial("127.0.0.1", listener.localAddr().split(":")[1] as int);
+            c.read(1);
+            c.close();
+            listener.close();
+        }
+        let logged = cap.toString();
+        cap.close();
+        this.assertEquals(
+            [
+                "sockets.serve: handler error: AppError: x",
+                "sockets.serve: handler error: ValueError",
+                "sockets.serve: handler error: RuntimeError: unknown method dict.nope",
+                "",
+            ],
+            logged.split("\n")
+        );
+    }
+
+    @tag("integration")
+    @test
+    func dialAndServeErrorsNameSockets(): void {
+        let dial = sockets.dial;
+        this.assertThrowsOf(func(): void {
+            sockets.dial("127.0.0.1", 9, {"timeoutMs": -1});
+        }, "ValueError", "sockets.dial options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            dial("127.0.0.1", 9, {"bogus": 1});
+        }, "ValueError", "sockets.dial: unknown option \"bogus\"");
+        this.assertThrowsOf(func(): void {
+            Dialer().dial({"tls": "yes"});
+        }, "ValueError", "sockets.dial");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubConnector().socket({"timeoutMs": "x"});
+        }, "ValueError", "sockets.dial options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, {"maxConcurrent": -1});
+        }, "ValueError", "sockets.serve opts.maxConcurrent must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, {"queueSize": "x"});
+        }, "ValueError", "sockets.serve");
+    }
+
+    @tag("integration")
+    @test
+    func unlabelledErrorsKeepTheirClass(): void {
+        let listener = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {});
+        int port = listener.localAddr().split(":")[1] as int;
+        listener.close();
+        this.assertThrowsOf(func(): void {
+            sockets.dial("127.0.0.1", port, {"timeoutMs": 500});
+        }, "IOError", "connection refused");
+    }
+}

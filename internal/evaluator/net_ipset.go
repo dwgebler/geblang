@@ -317,7 +317,7 @@ func parseIPBlocklist(opts runtime.Value, label string) (*ipSet, error) {
 	}
 	set, ok := ipSetFromValue(v)
 	if !ok {
-		return nil, fmt.Errorf("%s opts.ipBlocklist must be a net.IpSet", label)
+		return nil, native.OptionValueError("%s opts.ipBlocklist must be a net.IpSet", label)
 	}
 	return set, nil
 }

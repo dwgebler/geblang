@@ -1,0 +1,127 @@
+/**
+ * @title YAML merge cycles
+ * @summary A mapping that merges itself, directly or through another anchor,
+ * is a catchable ParseError on every YAML entry point.
+ */
+import test;
+import yaml;
+import config;
+import http;
+
+class MergeBox {
+    any x = null;
+}
+
+class YamlMergeCycleTest extends test.Test {
+    string direct = "x: &x\n  a: 1\n  <<: *x\n";
+    string listed = "x: &x\n  a: 1\n  <<: [*x]\n";
+    string indirect = "x: &x\n  a: 1\n  y: &y\n    <<: *x\n  <<: *y\n";
+    string inList = "l:\n  - &m\n    a: 1\n    <<: *m\n";
+
+    func cycles(): list<string> {
+        return [this.direct, this.listed, this.indirect, this.inList];
+    }
+
+    func parseMessage(string doc): string {
+        try {
+            yaml.parse(doc);
+        } catch (ParseError e) {
+            return e.message;
+        }
+        return "parsed";
+    }
+
+    @test
+    func parseRejectsEveryCycleShape(): void {
+        list<string> messages = [];
+
+        for (string doc in this.cycles()) {
+            messages.push(this.parseMessage(doc));
+        }
+
+        this.assertEquals(
+            [
+                "yaml: line 3: a merge key refers to a mapping that contains it",
+                "yaml: line 3: a merge key refers to a mapping that contains it",
+                "yaml: line 4: a merge key refers to a mapping that contains it",
+                "yaml: line 4: a merge key refers to a mapping that contains it",
+            ],
+            messages
+        );
+    }
+
+    @test
+    func parseAsRejectsACycle(): void {
+        bool caught = false;
+
+        try {
+            yaml.parseAs(this.direct, MergeBox);
+        } catch (ParseError e) {
+            caught = true;
+        }
+
+        this.assertTrue(caught);
+    }
+
+    @test
+    func tryParseAndValidateReportACycle(): void {
+        let result = yaml.tryParse(this.listed);
+
+        this.assertFalse(result["ok"]);
+        this.assertEquals(3, result["error"]["line"]);
+        this.assertFalse(yaml.validate(this.indirect));
+        this.assertFalse(yaml.validateDetailed(this.inList)["valid"]);
+    }
+
+    @test
+    func readerEndsACycleWithAnError(): void {
+        let reader = yaml.reader(this.direct);
+
+        dict<string, any> last = {};
+        while (reader.hasNext()) {
+            last = reader.next() as dict<string, any>;
+        }
+
+        this.assertEquals("error", last["type"]);
+    }
+
+    @test
+    func configParseRejectsACycle(): void {
+        bool caught = false;
+
+        try {
+            config.parse("yaml", this.direct);
+        } catch (ParseError e) {
+            caught = true;
+        }
+
+        this.assertTrue(caught);
+    }
+
+    @test
+    func repeatedMergesOfOneAnchorStillWork(): void {
+        let value = yaml.parse("base: &b {a: 1}\nx: {<<: *b, c: 2}\ny: {<<: [*b, *b]}\n");
+
+        this.assertEquals({"a": 1, "c": 2}, value["x"]);
+        this.assertEquals({"a": 1}, value["y"]);
+    }
+
+    @test
+    func aServerHandlerSurvivesACycleAndServesTheNextRequest(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any {
+            try {
+                return "${yaml.parse(req.body)}";
+            } catch (ParseError e) {
+                return {"status": 400, "body": "bad yaml"};
+            }
+        });
+        defer http.close(server);
+        string base = "http://" + http.serverAddr(server);
+
+        let bad = http.post(base, this.direct);
+        let good = http.post(base, "a: 1");
+
+        this.assertEquals(400, bad.status());
+        this.assertEquals("{\"a\": 1}", good.text());
+    }
+}

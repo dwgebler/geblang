@@ -9,7 +9,6 @@ import io;
 import path;
 
 class IoHandlesTest extends test.Test {
-
     func workDir(): string {
         return io.tempDir("geb-io-handles-*");
     }
@@ -100,7 +99,9 @@ class IoHandlesTest extends test.Test {
         let dirs = 0;
         for (entry in io.scanDir(dir)) {
             names = names.push(entry["name"]);
-            if (entry["isDir"] as bool) { dirs = dirs + 1; }
+            if (entry["isDir"] as bool) {
+                dirs = dirs + 1;
+            }
         }
         this.assertEquals("a.txt,sub", names.sorted().join(","));
         this.assertEquals(1, dirs);

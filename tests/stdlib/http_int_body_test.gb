@@ -10,7 +10,12 @@ import io;
 import streams;
 import file;
 
-class Forged { any handle; func Forged(any h) { this.handle = h; } }
+class Forged {
+    any handle;
+    func Forged(any h) {
+        this.handle = h;
+    }
+}
 
 class HttpIntBodyTest extends test.Test {
     @test
@@ -19,7 +24,9 @@ class HttpIntBodyTest extends test.Test {
         io.writeText(path, "secret-api-key");
         let secret = io.open(path, "r");
         let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-            if (req["path"] == "/handle") { return {"status": 200, "body": secret}; }
+            if (req["path"] == "/handle") {
+                return {"status": 200, "body": secret};
+            }
             return {"status": 200, "body": (req["query"] as string) as int};
         });
         string base = "http://" + http.serverAddr(server);
@@ -41,8 +48,12 @@ class HttpIntBodyTest extends test.Test {
         let secret = io.open(path, "r");
         any number = "3" as int;
 
-        this.assertThrows(func(): void { http.post("http://127.0.0.1:9/", number); }, "body must be string, bytes, or IOStream (got int)");
-        this.assertThrows(func(): void { http.requestWithOptions({"method": "PUT", "url": "http://127.0.0.1:9/", "body": 7}); }, "(got int)");
+        this.assertThrows(func(): void {
+            http.post("http://127.0.0.1:9/", number);
+        }, "body must be string, bytes, or IOStream (got int)");
+        this.assertThrows(func(): void {
+            http.requestWithOptions({"method": "PUT", "url": "http://127.0.0.1:9/", "body": 7});
+        }, "(got int)");
 
         io.close(secret);
     }
@@ -63,7 +74,9 @@ class HttpIntBodyTest extends test.Test {
         let sentFile = http.post(url, wrapped).text();
         wrapped.close();
         let sentRaw = http.post(url, raw).text();
-        let forged = func(): void { http.requestWithOptions({"method": "POST", "url": url, "body": Forged(3)}); };
+        let forged = func(): void {
+            http.requestWithOptions({"method": "POST", "url": url, "body": Forged(3)});
+        };
 
         this.assertEquals("got payload", sent);
         this.assertEquals("got payload", sentFile);

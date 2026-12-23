@@ -74,6 +74,7 @@ func xmlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, 
 	if !ok || ctx.ClassFields == nil {
 		return deserializeIntoClassCtx(ctx, class, value)
 	}
+	ctx.exponents = &runtime.ExponentBudget{}
 	fields, err := xmlElementFields(ctx, class, element, 0)
 	if err != nil {
 		return nil, err

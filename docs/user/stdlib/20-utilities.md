@@ -3,8 +3,9 @@
 Small general-purpose modules that do not belong to a larger area:
 immutability (`freeze`), deep copies (`clone`), dict-like objects (`maps`),
 explicit success and optional values (`result`, `option`), seeded random
-numbers (`random`) and function composition (`functools`). Some are native and
-some are written in Geblang under `stdlib/`; all are imported by name.
+numbers (`random`), function composition (`functools`) and version comparison
+(`semver`). Some are native and some are written in Geblang under `stdlib/`; all
+are imported by name.
 
 ---
 
@@ -214,7 +215,7 @@ A class can finish its copies with a `__clone` hook, which runs on every
 copied object once the whole value is copied, children first; throwing from it
 refuses the copy. A copy of an object whose class has a destructor is destroyed
 like a constructed one. See
-[Copy Hook](../06-classes-interfaces.md#copy-hook-__clone).
+[Copy Hook](../06-classes-interfaces.md#copy-hook---clone).
 
 A copy of an instance of an error class is still an error of that class: it
 keeps its message and fields, matches `instanceof` and `catch` for its
@@ -434,7 +435,7 @@ shuffling, procedural generation, fuzz inputs, and tests where
 reproducibility matters. **It is not cryptographically secure**. For
 security tokens, session IDs, salts, OTPs, and anything an attacker
 shouldn't be able to predict, use the `secrets` module instead (see
-`12-security`).
+[Secure random values](12-security.md#secure-random-values)).
 
 ### Module-level helpers
 
@@ -539,3 +540,52 @@ of classes, generators, callables) write a thin wrapper that converts
 to a key explicitly.
 
 For binding arguments in any position (not just leading), use the native `_` placeholder syntax described in the [Functions and Callables](../05-functions-callables.md#partial-application) chapter.
+
+---
+
+## semver - Version Comparison
+
+Import: `import semver;` (1.54.0)
+
+Compares version strings by number, following
+[Semantic Versioning](https://semver.org).
+
+| Function | Returns | Description |
+|----------|---------|-------------|
+| `semver.compare(a, b)` | `int` | `-1` when `a` is older than `b`, `0` when they are equal, `1` when `a` is newer. |
+| `semver.satisfies(version, range)` | `bool` | Whether `version` meets every condition in `range`. |
+| `semver.isValid(version)` | `bool` | Whether `version` can be compared. |
+
+A version is `MAJOR.MINOR.PATCH` with an optional leading `v`, pre-release
+(`-rc.1`) and build (`+5`). Missing parts count as zero, so `1.54` is `1.54.0`. A
+pre-release is older than its release, and the build is ignored.
+
+A range is one or more conditions separated by spaces, all of which must hold.
+Each is a version with one of `=`, `!=`, `<`, `<=`, `>` or `>=` before it; a
+version alone means `=`. `^`, `~` and `||` are not supported. Pre-releases follow
+the same order, so `1.54.0-rc.1` does not satisfy `>=1.54`.
+
+An invalid version or range raises `ValueError`, except in `isValid`.
+
+<!-- doctest:run -->
+```gb
+import io;
+import semver;
+
+io.println(semver.compare("1.9.0", "1.10.0"));
+io.println(semver.compare("1.54.0-rc.1", "1.54"));
+io.println(semver.satisfies("1.54.2", ">=1.50 <2.0"));
+io.println(semver.isValid("latest"));
+
+list<string> tags = ["v1.10.0", "v1.9.2", "v1.9.10"];
+tags.sort((string a, string b) => semver.compare(a, b));
+io.println(tags);
+```
+
+```text
+-1
+-1
+true
+false
+["v1.9.2", "v1.9.10", "v1.10.0"]
+```

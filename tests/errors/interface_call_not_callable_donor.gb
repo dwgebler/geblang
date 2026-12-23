@@ -1,0 +1,5 @@
+module interface_call_not_callable_donor;
+
+export interface Shape {
+    func area(): int;
+}

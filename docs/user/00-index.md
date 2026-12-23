@@ -404,6 +404,9 @@ chapter covers the full surface.
 - [Reflection](17-reflection.md): `typeof`, `.type`, `instanceof`, reified
   generics, and the `reflect` module for inspecting classes, functions,
   decorators, and modules at runtime.
+- [Security](17a-security.md): what the runtime and standard library protect
+  against by default, the options that change it, and what is left to your
+  program.
 - [Release notes](18-release-notes.md): changes in each release, with older
   entries in the
   [archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).
@@ -412,7 +415,7 @@ chapter covers the full surface.
 
 ## Status
 
-Geblang is at version 1.53.3 and under active development, with
+Geblang is at version 1.54.0 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
 the full history). The bytecode VM is the default execution path,
 including for `geblang test`; the tree-walking evaluator is a

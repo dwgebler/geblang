@@ -17,7 +17,9 @@ class WebSocketTimeoutsTest extends test.Test {
     func serverWith(dict<string, any> opts, callable onConn): http.ServerHandle {
         opts["shareHandler"] = true;
         return http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
-            return ws.upgrade(func(ws.Connection conn): void { onConn(conn); });
+            return ws.upgrade(func(ws.Connection conn): void {
+                onConn(conn);
+            });
         }, opts);
     }
 
@@ -48,15 +50,14 @@ class WebSocketTimeoutsTest extends test.Test {
             try {
                 results.send(conn.readText());
             } catch (Error e) {
-                results.send(typeof(e));
+                results.send("${typeof(e)}");
             }
         });
         let c = ws.connect("ws://${http.serverAddr(server)}/");
         let pump = async.run(func(): void {
             try {
                 c.readText();
-            } catch (IOError e) {
-            }
+            } catch (IOError e) {}
         });
         await async.sleep(1000);
         c.sendText("late message");

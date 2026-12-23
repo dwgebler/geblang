@@ -1,5 +1,4 @@
 module web.session;
-
 import bytes;
 import crypt;
 import datetime;
@@ -50,11 +49,12 @@ export func withSession(dict<string, any> response, dict<string, any> data, stri
         throw ValueError("session ttl must be positive");
     }
     let token = crypt.jwtSign({"session": data, "exp": datetime.nowUnix() + ttl}, secret);
-    let cookieOptions = sessionCookieOptions(options, ttl);
-    if (!cookieOptions.hasKey("secure") && request.hasKey("scheme") && (request["scheme"] as string) == "https") {
-        cookieOptions["secure"] = true;
-    }
-    return http.withCookieOptions(response, "geb_session", token, cookieOptions);
+    return http.withCookieOptions(
+        response,
+        "geb_session",
+        token,
+        sessionCookieOptions(options, ttl, request)
+    );
 }
 
 ## Clears the signed cookie-backed session cookie.
@@ -62,8 +62,8 @@ export func clearSession(dict<string, any> response): dict<string, any> {
     return http.deleteCookie(response, "geb_session");
 }
 
-# Session cookies default to HttpOnly and SameSite=Lax unless the caller sets them.
-func sessionCookieOptions(dict<string, any> options, int ttl): dict<string, any> {
+# Session cookies default to HttpOnly, SameSite=Lax and, on https requests, Secure unless the caller sets them.
+func sessionCookieOptions(dict<string, any> options, int ttl, dict<string, any> request): dict<string, any> {
     let out = options.copy();
     if (!out.hasKey("path")) {
         out["path"] = "/";
@@ -76,6 +76,9 @@ func sessionCookieOptions(dict<string, any> options, int ttl): dict<string, any>
     }
     if (!out.hasKey("sameSite")) {
         out["sameSite"] = "Lax";
+    }
+    if (!out.hasKey("secure") && request.hasKey("scheme") && request["scheme"] == "https") {
+        out["secure"] = true;
     }
     return out;
 }
@@ -188,7 +191,12 @@ export class RedisSessionStore implements SessionStore {
         string key = this.key(id);
         this.client.set(key, json.stringify(data));
         this.client.expire(key, this.ttl);
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
@@ -206,7 +214,12 @@ export class RedisSessionStore implements SessionStore {
         } else {
             this.client.eval(redisRotateScript, keys, [json.stringify(data), this.ttl as string]);
         }
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
@@ -301,7 +314,12 @@ export class FileSessionStore implements SessionStore {
         }
         io.writeText(this.path(id), sessionPayload(data, this.ttl));
         io.chmod(this.path(id), 384);
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
@@ -313,7 +331,12 @@ export class FileSessionStore implements SessionStore {
                 io.remove(this.path(old));
             }
         }
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
@@ -363,7 +386,11 @@ export class DatabaseSessionStore implements SessionStore {
         if (id.isEmpty()) {
             return {};
         }
-        let rows = db.query(this.conn, "select data, expires_at from " + this.table + " where id = ?", id);
+        let rows = db.query(
+            this.conn,
+            "select data, expires_at from " + this.table + " where id = ?",
+            id
+        );
         if (rows.length() == 0) {
             return {};
         }
@@ -380,16 +407,37 @@ export class DatabaseSessionStore implements SessionStore {
         int expiresAt = datetime.nowUnix() + this.ttl;
         bool live = false;
         if (!id.isEmpty()) {
-            let rows = db.query(this.conn, "select expires_at from " + this.table + " where id = ?", id);
+            let rows = db.query(
+                this.conn,
+                "select expires_at from " + this.table + " where id = ?",
+                id
+            );
             live = rows.length() > 0 && ((rows[0] as dict<string, any>)["expires_at"] as int) > datetime.nowUnix();
         }
         if (live) {
-            db.exec(this.conn, "update " + this.table + " set data = ?, expires_at = ? where id = ?", json.stringify(data), expiresAt, id);
+            db.exec(
+                this.conn,
+                "update " + this.table + " set data = ?, expires_at = ? where id = ?",
+                json.stringify(data),
+                expiresAt,
+                id
+            );
         } else {
             id = secrets.randomHex(32);
-            db.exec(this.conn, "insert into " + this.table + " (id, data, expires_at) values (?, ?, ?)", id, json.stringify(data), expiresAt);
+            db.exec(
+                this.conn,
+                "insert into " + this.table + " (id, data, expires_at) values (?, ?, ?)",
+                id,
+                json.stringify(data),
+                expiresAt
+            );
         }
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
@@ -399,13 +447,24 @@ export class DatabaseSessionStore implements SessionStore {
             for (old in previousSessionIds(this.cookieName, response, request)) {
                 db.txExec(tx, "delete from " + this.table + " where id = ?", old);
             }
-            db.txExec(tx, "insert into " + this.table + " (id, data, expires_at) values (?, ?, ?)", id, json.stringify(data), datetime.nowUnix() + this.ttl);
+            db.txExec(
+                tx,
+                "insert into " + this.table + " (id, data, expires_at) values (?, ?, ?)",
+                id,
+                json.stringify(data),
+                datetime.nowUnix() + this.ttl
+            );
             db.commit(tx);
         } catch (Error e) {
             db.rollback(tx);
             throw e;
         }
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
@@ -449,7 +508,10 @@ export class MemorySessionStore implements SessionStore {
         }
         this.ttl = positiveInt("MemorySessionStore ttl", ttl);
         this.maxSessions = positiveInt("MemorySessionStore maxSessions", maxSessions);
-        this.sweepIntervalSeconds = positiveInt("MemorySessionStore sweepIntervalSeconds", sweepIntervalSeconds);
+        this.sweepIntervalSeconds = positiveInt(
+            "MemorySessionStore sweepIntervalSeconds",
+            sweepIntervalSeconds
+        );
         this.cookieName = cookieName;
         this.records = store.Store();
         this.order = store.Store();
@@ -491,9 +553,18 @@ export class MemorySessionStore implements SessionStore {
             }
             id = this._create(data);
         } else {
-            this.records.set(id, {"data": data, "expiresAt": time.monotonic() + this.ttl * 1000, "seq": (record as dict<string, any>)["seq"]});
+            this.records.set(id, {
+                "data": data,
+                "expiresAt": time.monotonic() + this.ttl * 1000,
+                "seq": (record as dict<string, any>)["seq"],
+            });
         }
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
@@ -504,7 +575,12 @@ export class MemorySessionStore implements SessionStore {
             }
         }
         string id = this._create(data);
-        return http.withCookieOptions(response, this.cookieName, id, sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            id,
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
@@ -542,9 +618,12 @@ export class MemorySessionStore implements SessionStore {
         string id = secrets.randomHex(32);
         int seq = this.state.incr("next");
         this.order.set(seq, id);
-        this.records.set(id, {"data": data, "expiresAt": time.monotonic() + this.ttl * 1000, "seq": seq});
-        while (this.records.len() > this.maxSessions && this._evictOldest()) {
-        }
+        this.records.set(id, {
+            "data": data,
+            "expiresAt": time.monotonic() + this.ttl * 1000,
+            "seq": seq,
+        });
+        while (this.records.len() > this.maxSessions && this._evictOldest()) {}
         return id;
     }
 
@@ -692,7 +771,12 @@ export class CookieSessionStore implements SessionStore {
     }
 
     func save(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
-        return http.withCookieOptions(response, this.cookieName, this._encode(data), sessionCookieOptions(options, this.ttl));
+        return http.withCookieOptions(
+            response,
+            this.cookieName,
+            this._encode(data),
+            sessionCookieOptions(options, this.ttl, request)
+        );
     }
 
     func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
@@ -764,7 +848,12 @@ export func storeFromConfig(dict<string, any> config): SessionStore {
         return FileSessionStore(configString(config, "directory", ""), ttl, cookieName);
     }
     if (driver == "memory") {
-        return MemorySessionStore(ttl, configInt(config, "maxSessions", 10000), cookieName, configInt(config, "sweepIntervalSeconds", 60));
+        return MemorySessionStore(
+            ttl,
+            configInt(config, "maxSessions", 10000),
+            cookieName,
+            configInt(config, "sweepIntervalSeconds", 60)
+        );
     }
     if (driver == "redis") {
         any client = config["client"] ?? null;
@@ -782,7 +871,12 @@ export func storeFromConfig(dict<string, any> config): SessionStore {
         } else if (!connectOpts.isEmpty()) {
             throw ValueError("session config: 'tls' and 'timeoutMs' apply only with 'address', not 'client'");
         }
-        return RedisSessionStore(client, configString(config, "prefix", "session:"), ttl, cookieName);
+        return RedisSessionStore(
+            client,
+            configString(config, "prefix", "session:"),
+            ttl,
+            cookieName
+        );
     }
     if (driver == "database") {
         if (!(config["connection"] instanceof db.Connection)) {

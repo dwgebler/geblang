@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag arguments passed to a constructor-less
+ * class whose parent comes from a donor that imports its own parent
+ * through the importer's directory (`donors.constructorless_root_donor`).
+ */
+import donors.constructorless_nested_mid_donor as mid;
+
+class Leaf extends mid.Mid {}
+
+let leaf = Leaf(3);

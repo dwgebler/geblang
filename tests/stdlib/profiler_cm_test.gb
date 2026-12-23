@@ -13,7 +13,9 @@ class ProfilerTimerTest extends test.Test {
         let t = profiler.timer();
         with (t) {
             let x = 0;
-            for (i in range(0, 200000)) { x = x + i; }
+            for (i in range(0, 200000)) {
+                x = x + i;
+            }
         }
         /* strictly positive proves __exit ran (a 200k loop is never 0 ns) */
         this.assertTrue(t.elapsedNs() > 0);
@@ -32,7 +34,9 @@ class ProfilerTimerTest extends test.Test {
         let p = profiler.profile();
         with (p) {
             let xs = [];
-            for (i in range(0, 50000)) { xs = xs.push(i); }
+            for (i in range(0, 50000)) {
+                xs = xs.push(i);
+            }
         }
         /* strictly positive proves __exit ran (a 50k-item build is never 0 ns) */
         this.assertTrue(p.elapsedMs() > 0.0f);

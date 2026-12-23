@@ -41,7 +41,9 @@ class IoLockModesTest extends test.Test {
     @test
     func unknownModeIsRejected(): void {
         let a = io.open(this.path, "r");
-        this.assertThrows(func(): void { io.lock(a, "both"); }, "mode must be \"exclusive\" or \"shared\"");
+        this.assertThrows(func(): void {
+            io.lock(a, "both");
+        }, "mode must be \"exclusive\" or \"shared\"");
         io.close(a);
     }
 

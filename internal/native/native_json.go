@@ -143,7 +143,8 @@ func jsonParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	if err != nil {
 		return nil, err
 	}
-	value, parseErr := parseJSONLimited(text, opts.allowDuplicateKeys, opts.maxValues)
+	ctx.exponents = &runtime.ExponentBudget{}
+	value, parseErr := parseJSONBudget(text, opts.allowDuplicateKeys, opts.maxValues, ctx.exponents)
 	if parseErr != nil {
 		return nil, ParseFailure(parseErr)
 	}

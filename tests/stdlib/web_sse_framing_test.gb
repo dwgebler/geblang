@@ -9,9 +9,15 @@ import web.sse as sse;
 class WebSseFramingTest extends test.Test {
     @test
     func dataSplitsOnEveryLineBreakForm(): void {
-        this.assertEquals("data: a\ndata: id: 9\ndata: b\ndata: c\n\n", sse.data("a\rid: 9\r\nb\nc"));
+        this.assertEquals(
+            "data: a\ndata: id: 9\ndata: b\ndata: c\n\n",
+            sse.data("a\rid: 9\r\nb\nc")
+        );
         this.assertEquals("data: plain\n\n", sse.data("plain"));
-        this.assertEquals("event: e\ndata: x\ndata: event: evil\n\n", sse.named("e", "x\revent: evil"));
+        this.assertEquals(
+            "event: e\ndata: x\ndata: event: evil\n\n",
+            sse.named("e", "x\revent: evil")
+        );
     }
 
     @test
@@ -22,22 +28,32 @@ class WebSseFramingTest extends test.Test {
     }
 
     func rejects(callable f): string {
-        try { f(); return "accepted"; }
-        catch (ValueError e) { return e.message; }
+        try {
+            f();
+            return "accepted";
+        } catch (ValueError e) {
+            return e.message;
+        }
     }
 
     @test
     func eventNameWithLineBreakIsRejected(): void {
         for (name in ["ok\ndata: evil", "ok\rdata: evil", "ok\r\n"]) {
-            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void { sse.named(name as string, "x"); }));
-            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void { sse.event(name as string, "x", {}); }));
+            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void {
+                sse.named(name as string, "x");
+            }));
+            this.assertEquals("SSE event name must not contain CR or LF", this.rejects(func(): void {
+                sse.event(name as string, "x", {});
+            }));
         }
     }
 
     @test
     func idWithLineBreakIsRejected(): void {
         for (id in ["1\ndata: evil", "1\revent: evil"]) {
-            this.assertEquals("SSE id must not contain CR or LF", this.rejects(func(): void { sse.event("ok", "x", {"id": id}); }));
+            this.assertEquals("SSE id must not contain CR or LF", this.rejects(func(): void {
+                sse.event("ok", "x", {"id": id});
+            }));
         }
         this.assertEquals("id: 42\nevent: ok\ndata: x\n\n", sse.event("ok", "x", {"id": "42"}));
     }

@@ -74,7 +74,10 @@ class NamedCtorCrossModuleTest extends test.Test {
 
     @test
     func dictSpreadDropsUnknownKey(): void {
-        this.assertEquals("Point(1, 2)", named_ctor_donor.Point(...{"x": 1, "y": 2, "junk": 9}).show());
+        this.assertEquals(
+            "Point(1, 2)",
+            named_ctor_donor.Point(...{"x": 1, "y": 2, "junk": 9}).show()
+        );
     }
 
     @test
@@ -116,7 +119,8 @@ class NamedCtorCrossModuleTest extends test.Test {
     @test
     func noConstructorRejected(): void {
         this.assertThrows(func(): void {
-            named_ctor_donor.Zero(bx: 7).showzero();
+            any make = named_ctor_donor.Zero;
+            make(bx: 7).showzero();
         });
     }
 }

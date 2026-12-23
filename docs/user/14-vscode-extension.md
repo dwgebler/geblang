@@ -117,6 +117,13 @@ The language server runs `geblang lsp` as a subprocess. It re-analyses the
 file on every change and sends results back to VS Code without touching the
 file on disk.
 
+Some problems have a quick fix (Ctrl+. / Cmd+. on the underline):
+
+- A mistyped import offers the closest module names.
+- A built-in type used without its import (`ambient-type`) offers the qualified
+  name, such as `http.Request`, and adds the import when the file lacks it.
+  `Pattern` offers one fix for `re` and one for `pcre`.
+
 ### Completion And Signature Help
 
 The language server exposes the bundled standard library to VS Code:
@@ -130,6 +137,13 @@ The language server exposes the bundled standard library to VS Code:
 
 Completion metadata is provided by the `geblang lsp` process, so it works with
 the same executable configured for diagnostics and debugging.
+
+Typing `r.` completes the methods of the type `r` is declared with, whether `r`
+is a variable, a parameter (`func handle(http.Request r)`), a loop variable or a
+`case` binding. Nullable and generic types such as `?http.Request` and
+`list<string>` work too, and so does an aliased (`h.Response`), imported or
+renamed type name. Hovering any of these names describes the type. A variable
+declared with `let` and no type gets no method list.
 
 For explicitly typed primitive variables, completion and hover distinguish
 fields from methods. Range fields appear as `start: int`, `end: int`, and

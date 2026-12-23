@@ -1,0 +1,67 @@
+/**
+ * @title Negative HTTP client limits raise ValueError (1.53.3)
+ * @summary A negative timeout, retry count, backoff, idle-connection cap or
+ * batch limit raises ValueError instead of silently turning the limit off.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import http_option_callers as callers;
+
+class HttpClientNegativeOptionsTest extends test.Test {
+    func clientWith(dict<string, any> opts): any {
+        return http.newClient(opts);
+    }
+
+    @test
+    func negativesAreRefusedOnEveryCallPath(): void {
+        string url = "http://127.0.0.1:9/";
+        let client = http.newClient({"timeoutMs": 1000});
+        let newClient = http.newClient;
+        let remote = callers.RemoteSubRequester(client);
+
+        this.assertThrows(func(): void {
+            http.newClient({"timeoutMs": -1});
+        }, "http.newClient options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            newClient({"maxIdleConns": -1});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            this.clientWith({"timeoutMs": -1});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            remote.request({"url": url, "retries": -1});
+        }, "Client.request options.retries must be a non-negative int");
+        this.assertThrows(func(): void {
+            remote.requestAsync({"url": url, "timeoutMs": -1});
+        }, "Client.requestAsync options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": url, "retryBackoffMs": -1});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            http.getAll([url], {"limit": -1});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            client.setTimeout(-1);
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            http.request(url).withTimeout(-1);
+        }, "ValueError");
+    }
+
+    @tag("integration")
+    @test
+    func zeroStillMeansNoLimit(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; });
+        defer http.shutdown(server, 2000);
+        string url = "http://" + http.serverAddr(server) + "/";
+        let client = http.newClient({"timeoutMs": 0, "maxIdleConns": 0});
+
+        let text = client.request({"url": url, "timeoutMs": 0, "retries": 0}).text();
+        let batch = await http.getAll([url, url], {"limit": 0});
+
+        this.assertEquals("ok", text);
+        this.assertEquals(2, batch.length());
+    }
+}

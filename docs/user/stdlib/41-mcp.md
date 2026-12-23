@@ -254,7 +254,11 @@ arguments (or only an `mcp.Context`) and returns a string (sent as text),
 `server.resourceTemplate(uriTemplate, fn, opts)` serves every URI that
 matches a template. `{name}` matches one path segment and `{+name}` may span
 several; matched values are percent-decoded and passed to the parameter of
-the same name, which must be a `string`. The other expression forms of
+the same name, which must be a `string`. A `{name}` value that decodes to text
+with a `.` or `..` segment, a leading `/` or drive letter (`C:`), a `\` or a
+NUL character does not match, so `customers://..%2Fsecret` is not found;
+`customers://a%2Fb` still matches as `a/b`. A `{+name}` value can hold any path,
+including `..` segments: check it before using it as a file path. The other expression forms of
 RFC 6570 are not supported. A template's name defaults to the function's.
 When `opts` has no `description`, the function's doc comment supplies it.
 

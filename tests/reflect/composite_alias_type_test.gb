@@ -1,0 +1,83 @@
+/**
+ * @title .type on aliases of composite types
+ * @summary An alias of a collection, union or nullable type has no class
+ * to name, so `.type` raises the TypeError a type parameter bound to
+ * that type raises; an alias of a bound generic class gives the class.
+ */
+import test;
+
+class Box<T> {}
+
+type Num = int;
+
+type L = list<Num>;
+
+type GB = Box<int>;
+
+type NB = ?Box<int>;
+
+type D = dict<string, int>;
+
+type U = int | string;
+
+type N = ?int;
+
+func kind<T>(): string {
+    return "${T.type}";
+}
+
+func dictType<T>(): string {
+    return "${D.type}";
+}
+
+class CompositeAliasTypeTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func compositeAliasesRaiseTypeError(): void {
+        this.assertEquals("type alias L is list<int>, which is not a class", this.message(func(): void {
+            any t = L.type;
+        }));
+        this.assertEquals("type alias NB is ?Box<int>, which is not a class", this.message(func(): void {
+            any t = NB.type;
+        }));
+        this.assertEquals("type alias D is dict<string, int>, which is not a class", this.message(func(): void {
+            any t = D.type;
+        }));
+        this.assertEquals("type alias U is int | string, which is not a class", this.message(func(): void {
+            any t = U.type;
+        }));
+        this.assertEquals("type alias N is ?int, which is not a class", this.message(func(): void {
+            any t = N.type;
+        }));
+        this.assertEquals("type alias D is dict<string, int>, which is not a class", this.message(func(): void {
+            dictType<int>();
+        }));
+    }
+
+    @test
+    func matchesTypeParameterBoundToTheSameType(): void {
+        this.assertEquals("type parameter T is bound to list<int>, which is not a class", this.message(func(): void {
+            kind<L>();
+        }));
+    }
+
+    @test
+    func genericClassAliasGivesTheClass(): void {
+        this.assertEquals("Box", "${GB.type}");
+        this.assertEquals(kind<Box<int>>(), "${GB.type}");
+    }
+
+    @test
+    func shadowingValueTakesPrecedence(): void {
+        list<int> L = [1];
+        this.assertEquals("list", "${L.type}");
+    }
+}

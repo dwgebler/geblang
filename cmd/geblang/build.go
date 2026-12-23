@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -22,6 +23,7 @@ import (
 	"geblang/internal/notices"
 	"geblang/internal/parser"
 	"geblang/internal/profiling"
+	"geblang/internal/runtime"
 )
 
 func runBuild(args []string) {
@@ -37,6 +39,7 @@ func runBuild(args []string) {
 	cliAllowOnnx := false
 	cliAllowProcessControl := false
 	cliAllowBrowser := false
+	serve := false
 
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -85,6 +88,8 @@ func runBuild(args []string) {
 			extraResources = append(extraResources, parseResourceSpec(args[i]))
 		case "--no-assert":
 			bytecode.AssertionsDisabled = true
+		case "--serve":
+			serve = true
 		case "--docker":
 			withDocker = true
 		case "--docker-port":
@@ -110,7 +115,8 @@ func runBuild(args []string) {
 		}
 	}
 
-	if entry == "" {
+	docRoot := serve && entry == ""
+	if entry == "" && !docRoot {
 		fmt.Fprintln(os.Stderr, "geblang build: --entry is required")
 		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
 		profiling.Exit(2)
@@ -134,7 +140,26 @@ func runBuild(args []string) {
 
 	resolver := modules.NewResolver([]string{absPkgDir})
 
-	entryPath, err := resolver.Resolve(entry)
+	var docRootFiles map[string][]byte
+	var entryPath string
+	if docRoot {
+		if emitNative {
+			fmt.Fprintln(os.Stderr, "geblang build: --serve cannot be combined with --native")
+			profiling.Exit(2)
+		}
+		if real, err := native.RealPath(absPkgDir); err == nil {
+			absPkgDir = real
+		}
+		resolver = modules.NewResolver([]string{absPkgDir})
+		entryPath, docRootFiles, err = prepareDocRootBuild(absPkgDir)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", strings.TrimPrefix(err.Error(), "geblang serve: "))
+			profiling.Exit(1)
+		}
+		entry = docRootEntryModule
+	} else {
+		entryPath, err = resolver.Resolve(entry)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: cannot resolve entry module %q: %v\n", entry, err)
 		profiling.Exit(1)
@@ -151,10 +176,26 @@ func runBuild(args []string) {
 		fmt.Fprintf(os.Stderr, "geblang build: parse entry %s: %s\n", entryPath, strings.Join(errs, "; "))
 		profiling.Exit(1)
 	}
-	entrySig, err := validateEntryMain(entryProg, entry)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
-		profiling.Exit(1)
+	var entrySig entryMainSig
+	if serve && !docRoot {
+		if emitNative {
+			fmt.Fprintln(os.Stderr, "geblang build: --serve cannot be combined with --native")
+			profiling.Exit(2)
+		}
+		if _, err := serveEntryExports(entry, entryProg); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", strings.TrimPrefix(err.Error(), "geblang serve: "))
+			profiling.Exit(1)
+		}
+		if native.IsNativeModule(entry) {
+			fmt.Fprintf(os.Stderr, "geblang build: entry module %s shares its name with a native module; rename it\n", entry)
+			profiling.Exit(1)
+		}
+	} else if !docRoot {
+		entrySig, err = validateEntryMain(entryProg, entry)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
+			profiling.Exit(1)
+		}
 	}
 
 	if emitNative {
@@ -250,11 +291,13 @@ func runBuild(args []string) {
 		})
 	}
 
-	entryChunk, err := compileBundleEntry(entryPath, entrySrc, resolver)
-	if err != nil {
-		reportBuildCompileError(entry, err)
-	} else if encoded, err := bytecode.Encode(entryChunk); err == nil {
-		files["src/"+strings.ReplaceAll(entry, ".", "/")+bundle.EntryChunkSuffix] = encoded
+	if !serve || docRoot {
+		entryChunk, err := compileBundleEntry(entryPath, entrySrc, resolver)
+		if err != nil {
+			reportBuildCompileError(entry, err)
+		} else if encoded, err := bytecode.Encode(entryChunk); err == nil {
+			files["src/"+strings.ReplaceAll(entry, ".", "/")+bundle.EntryChunkSuffix] = encoded
+		}
 	}
 
 	for _, p := range pending {
@@ -291,7 +334,13 @@ func runBuild(args []string) {
 			appName = pkgManifest.Name
 		}
 		appVersion = pkgManifest.Version
-		manifestPerm = pkgManifest.Permissions
+		permEntry := entryPath
+		if docRoot {
+			permEntry = absPkgDir
+		}
+		if perms := modules.ManifestPermissionsFor(pkgManifest, permEntry, modules.ScopeModuleRoots, os.Stderr); perms != nil {
+			manifestPerm = *perms
+		}
 	}
 	if len(specs) > 0 {
 		resources, err := collectResources(resourceRoot, specs)
@@ -306,9 +355,23 @@ func runBuild(args []string) {
 		sort.Strings(resourcePaths)
 	}
 
+	for zipPath, data := range docRootFiles {
+		files[zipPath] = data
+		if !strings.HasSuffix(zipPath, "/") {
+			resourcePaths = append(resourcePaths, zipPath)
+		}
+	}
+	sort.Strings(resourcePaths)
+
 	appRoot := ""
+	var extensions json.RawMessage
 	if pkgManifest, err := resolver.FindManifest(absPkgDir); err == nil && pkgManifest != nil {
 		appRoot = pkgManifest.Root
+		extensions, err = bundledExtensionConfig(pkgManifest.Path)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
+			profiling.Exit(1)
+		}
 	}
 	var packages []bundle.PackageVersion
 	for root, m := range moduleManifests {
@@ -325,9 +388,12 @@ func runBuild(args []string) {
 		Name:          appName,
 		AppVersion:    appVersion,
 		EntryMainArgs: entrySig.WantsArgs,
+		Serve:         serve,
+		ServeDocRoot:  docRoot,
 		Modules:       records,
 		Resources:     resourcePaths,
 		Permissions:   resolveBundlePermissions(manifestPerm, cliAllowFFI, cliAllowOnnx, cliAllowProcessControl, cliAllowBrowser),
+		Extensions:    extensions,
 	}
 
 	exe := runtimePath
@@ -393,7 +459,7 @@ func runBuild(args []string) {
 	fmt.Fprintf(os.Stdout, "wrote %s\n", noticesPath)
 
 	if withDocker {
-		if err := writeBuildDockerfile(absOut, dockerPort, dockerForce); err != nil {
+		if err := writeBuildDockerfile(absOut, dockerPort, dockerForce, serve); err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 			profiling.Exit(1)
 		}
@@ -469,7 +535,7 @@ func isVoidTypeRef(t *ast.TypeRef) bool {
 // enough. EXPOSE is only added when --docker-port is given (a built
 // binary is not necessarily a server). Existing Dockerfiles are
 // preserved unless --force.
-func writeBuildDockerfile(absOut string, port int, force bool) error {
+func writeBuildDockerfile(absOut string, port int, force bool, serve bool) error {
 	dir := filepath.Dir(absOut)
 	name := filepath.Base(absOut)
 	path := filepath.Join(dir, "Dockerfile")
@@ -486,10 +552,16 @@ func writeBuildDockerfile(absOut string, port int, force bool) error {
 	sb.WriteString("FROM gcr.io/distroless/base-debian12\n")
 	sb.WriteString("COPY " + name + " /app\n")
 	sb.WriteString("COPY " + name + ".NOTICES.txt /app.NOTICES.txt\n")
+	if serve && port == 0 {
+		port = 8080
+	}
 	if port > 0 {
 		sb.WriteString("EXPOSE " + strconv.Itoa(port) + "\n")
 	}
 	sb.WriteString("ENTRYPOINT [\"/app\"]\n")
+	if serve {
+		sb.WriteString("CMD [\"--host\", \"0.0.0.0\", \"--port\", \"" + strconv.Itoa(port) + "\"]\n")
+	}
 	if err := os.WriteFile(path, []byte(sb.String()), 0o644); err != nil {
 		return err
 	}
@@ -527,6 +599,21 @@ func runBundled(b *bundle.Bundle) int {
 			fmt.Print(licenseText)
 			return 0
 		}
+	}
+	if b.Manifest.Serve {
+		inv, err := parseServeArgs(args, true)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, strings.Replace(err.Error(), "geblang serve", filepath.Base(os.Args[0]), 1))
+			return 2
+		}
+		cfg, err := inv.flags.configJSON("")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		native.SetServeConfig(cfg)
+		stopOnSignals()
+		args = inv.scriptArgs
 	}
 	return runBundledWithArgs(b, args)
 }
@@ -582,10 +669,13 @@ Runtime flags (recognised only as the first argument):
   --geblang-help      show this help
   --geblang-version   show the application, runtime and bundled package versions
   --geblang-notices   print third-party licence notices
-%s`, bin, bundledHelpTail(b.Manifest.EntryMainArgs))
+%s`, bin, bundledHelpTail(b.Manifest.EntryMainArgs, b.Manifest.Serve))
 }
 
-func bundledHelpTail(mainTakesArgs bool) string {
+func bundledHelpTail(mainTakesArgs bool, serve bool) string {
+	if serve {
+		return "\nThe application is a server: it accepts the geblang serve flags (--host, --port,\n--https-port, --tls-cert/--tls-key, --self-signed, --autocert, --redirect-https,\n--no-http); arguments after -- go to the application.\n"
+	}
 	if mainTakesArgs {
 		return "\nAll other arguments, including --help and --version, go to the application.\n"
 	}
@@ -656,9 +746,15 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	}
 	evictStaleBundleDirs(tempRoot, filepath.Base(tempDir), bundleOwner(), time.Now())
 	bundleCacheRoot = filepath.Join(tempDir, cacheDirName)
+	runtime.SetTraceSourceRoot(tempDir)
 
 	stdlibDir := filepath.Join(tempDir, "stdlib")
 	modules.UseBundledStdlib(stdlibDir)
+	modules.ConfineToBundle(tempDir)
+	if err := useBundledExtensions(b.Manifest.Extensions, tempDir); err != nil {
+		fmt.Fprintf(os.Stderr, "geblang: bundle extensions: %v\n", err)
+		return 1
+	}
 	if info, err := os.Stat(stdlibDir); err == nil && info.IsDir() {
 		if err := os.Setenv("GEBLANG_STDLIB", stdlibDir); err != nil {
 			fmt.Fprintf(os.Stderr, "geblang: set GEBLANG_STDLIB: %v\n", err)
@@ -674,6 +770,21 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	var allowFFI []string
 	if p := b.Manifest.Permissions; p != nil {
 		allowFFI = p.FFI
+	}
+	if b.Manifest.ServeDocRoot {
+		static := filepath.Join(tempDir, docRootBundleDir)
+		if err := os.MkdirAll(static, 0o755); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang: %v\n", err)
+			return 1
+		}
+		if err := setServeRoot(static); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang: %v\n", err)
+			return 1
+		}
+		return runBundledEntry(b.Manifest.Entry, args, filepath.Join(tempDir, "src"), allowFFI)
+	}
+	if b.Manifest.Serve {
+		return runBundledServe(b.Manifest.Entry, args, filepath.Join(tempDir, "src"), allowFFI)
 	}
 	return runBundledEntry(b.Manifest.Entry, args, filepath.Join(tempDir, "src"), allowFFI)
 }
@@ -769,7 +880,7 @@ func resolveBundlePermissions(m modules.ManifestPermissions, cliFFI []string, cl
 // treated as a glob.
 func collectResources(root string, specs []resourceSpec) (map[string][]byte, error) {
 	out := map[string][]byte{}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
+	resolvedRoot, err := native.RealPath(root)
 	if err != nil {
 		return nil, fmt.Errorf("resource root %q: %w", root, err)
 	}
@@ -782,7 +893,7 @@ func collectResources(root string, specs []resourceSpec) (map[string][]byte, err
 		if bundlePath == "BUNDLE.json" || bundlePath == "src" || strings.HasPrefix(bundlePath, "src/") || bundlePath == "stdlib" || strings.HasPrefix(bundlePath, "stdlib/") {
 			return fmt.Errorf("resource path %q collides with a reserved bundle directory", bundlePath)
 		}
-		resolvedPath, err := filepath.EvalSymlinks(diskPath)
+		resolvedPath, err := native.RealPath(diskPath)
 		if err != nil {
 			return fmt.Errorf("resource %q: %w", diskPath, err)
 		}
@@ -827,7 +938,7 @@ func collectResources(root string, specs []resourceSpec) (map[string][]byte, err
 	addPath := func(diskPath, dest string, explicitExternal bool) error {
 		allowedRoot := resolvedRoot
 		if explicitExternal {
-			resolvedSource, resolveErr := filepath.EvalSymlinks(diskPath)
+			resolvedSource, resolveErr := native.RealPath(diskPath)
 			if resolveErr != nil {
 				return fmt.Errorf("resource %q: %w", diskPath, resolveErr)
 			}
@@ -921,4 +1032,25 @@ func buildModuleOrder(all map[string]string, entry string) []string {
 		order = append([]string{entry}, order...)
 	}
 	return order
+}
+
+// bundledExtensionConfig is the manifest's extensions section as stored in a bundle, or nil when it has none.
+func bundledExtensionConfig(manifestPath string) (json.RawMessage, error) {
+	configs, err := evaluator.ManifestExtensions(manifestPath)
+	if err != nil || len(configs) == 0 {
+		return nil, err
+	}
+	return json.Marshal(configs)
+}
+
+// useBundledExtensions runs extension commands in the bundle root, where resources keep their project paths.
+func useBundledExtensions(raw json.RawMessage, root string) error {
+	configs := map[string]*evaluator.ExtensionConfig{}
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &configs); err != nil {
+			return err
+		}
+	}
+	evaluator.UseBundledExtensions(root, configs)
+	return nil
 }

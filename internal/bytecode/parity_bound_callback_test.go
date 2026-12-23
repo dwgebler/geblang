@@ -93,7 +93,7 @@ func TestParityUncaughtBoundMethodCallbackTrace(t *testing.T) {
 		t.Fatalf("vm output %q, want %q", vm, want)
 	}
 	ev, vm = depthLimitOutputs(t, dir, "import cbdonor;\nlet s = cbdonor.Scaler(1);\n[1, 2, 3].map(s.boom);\n", 10000)
-	want = "uncaught ValueError: boom 2\n  at Scaler.boom (line 23)\n  at <top level> (line 3)"
+	want = "uncaught ValueError: boom 2\n  at Scaler.boom (cbdonor.gb:23)\n  at <top level> (line 3)"
 	if ev != want {
 		t.Fatalf("evaluator output %q, want %q", ev, want)
 	}

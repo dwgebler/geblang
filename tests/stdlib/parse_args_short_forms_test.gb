@@ -44,7 +44,10 @@ class ParseArgsShortFormsTest extends test.Test {
     @test
     func problemsAreReportedThroughError(): void {
         this.assertEquals("unknown option: -z", cli.parseArgs(["-vz"], spec)["error"]);
-        this.assertEquals("option -n: expected integer, got \"five\"", cli.parseArgs(["-nfive"], spec)["error"]);
+        this.assertEquals(
+            "option -n: expected integer, got \"five\"",
+            cli.parseArgs(["-nfive"], spec)["error"]
+        );
         this.assertEquals("option -c requires a value", cli.parseArgs(["-vc"], spec)["error"]);
     }
 
@@ -58,7 +61,10 @@ class ParseArgsShortFormsTest extends test.Test {
 
     @test
     func floatWordsAreOptionLettersNotNumbers(): void {
-        this.assertEquals("option -n: expected integer, got \"an\"", cli.parseArgs(["-nan"], spec)["error"]);
+        this.assertEquals(
+            "option -n: expected integer, got \"an\"",
+            cli.parseArgs(["-nan"], spec)["error"]
+        );
         this.assertEquals(["-.5"], cli.parseArgs(["-.5"], spec)["_"]);
     }
 

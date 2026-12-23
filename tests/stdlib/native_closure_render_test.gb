@@ -10,8 +10,12 @@ import websocket;
 class NativeClosureRenderTest extends test.Test {
     @test
     func anonymousHandlerRendersAsFunc(): void {
-        dict<string, any> s = http.stream(func(http.StreamHandle s): void { http.streamWrite(s, "x"); });
-        dict<string, any> w = websocket.upgrade(func(websocket.WebSocketHandle conn): void { websocket.close(conn); });
+        dict<string, any> s = http.stream(func(http.StreamHandle s): void {
+            http.streamWrite(s, "x");
+        });
+        dict<string, any> w = websocket.upgrade(func(websocket.WebSocketHandle conn): void {
+            websocket.close(conn);
+        });
         this.assertEquals("<func>", "${s["stream"]}");
         this.assertEquals("<func>", s["stream"] as string);
         this.assertEquals("{\"websocket\": <func>}", "${w}");

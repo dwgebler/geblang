@@ -1,0 +1,20 @@
+module imported_alias_type_args_defs_donor;
+import imported_alias_type_args_lib_donor as lib;
+
+export type Num = int;
+
+export class Pt {
+    int x;
+
+    func Pt(int x) {
+        this.x = x;
+    }
+}
+
+export type P = Pt;
+
+export type IntHolder = lib.Holder<int>;
+
+export type Chain = lib.Num;
+
+export type Lst = list<Num>;

@@ -59,7 +59,11 @@ class ImageTest extends test.Test {
     func rotateRejectsNonQuarterTurns(): void {
         let img = image.blank(4, 4);
         let threw = false;
-        try { img.rotate(45); } catch (Error e) { threw = true; }
+        try {
+            img.rotate(45);
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

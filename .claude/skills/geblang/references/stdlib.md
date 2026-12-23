@@ -24,6 +24,7 @@ Import every module you use (`import io;`, `import async.channel as ch;`).
 | `watch` | filesystem change notifications | [watch](https://geblang.com/docs/stdlib/watch.html) |
 | `time` | wall-clock ms, monotonic clocks, `sleep` | [math-datetime](https://geblang.com/docs/stdlib/math-datetime.html) |
 | `datetime` | `Instant`, `Duration`, `Zone`, parse/format, calendar arithmetic | [math-datetime](https://geblang.com/docs/stdlib/math-datetime.html) |
+| `semver` | `compare`, `satisfies(v, ">=1.50 <2")`, `isValid`; `sys.version()` is the running version | [utilities](https://geblang.com/docs/stdlib/utilities.html) |
 | `uuid`, `cron` | UUID generation; cron schedule expressions | [math-datetime](https://geblang.com/docs/stdlib/math-datetime.html) |
 
 ### Data formats, text and bytes
@@ -244,7 +245,7 @@ func fetchUser(int id, string token): ?dict<string, any> {
     return r.json() as dict<string, any>;
 }
 
-func handler(Request req): Response {
+func handler(http.Request req): http.Response {
     if (req.path == "/health") {
         return http.jsonResponse({"ok": true});
     }

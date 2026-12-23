@@ -27,9 +27,8 @@ class HttpForwardedLinesTest extends test.Test {
             return {"status": 200, "body": "${r["clientIp"]} ${r["scheme"]} ${r["host"]}"};
         }, {"trustedProxies": ["127.0.0.1"]});
         try {
-            string headers = "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9, 127.0.0.1\r\n"
-                + "X-Forwarded-Proto: https\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: api.example.com\r\n";
-            this.assertEquals("198.51.100.9 https api.example.com", this.rawGet(server, headers));
+            string headers = "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9, 127.0.0.1\r\n" + "X-Forwarded-Proto: https\r\nX-Forwarded-Proto: http\r\nX-Forwarded-Host: api.example.com\r\n";
+            this.assertEquals("198.51.100.9 http api.example.com", this.rawGet(server, headers));
         } finally {
             http.close(server);
         }
@@ -38,11 +37,19 @@ class HttpForwardedLinesTest extends test.Test {
     @tag("integration")
     @test
     func requestObjectJoinsRepeatedLines(): void {
-        let server = http.listen("127.0.0.1:0", func(Request req): Response {
-            return http.jsonResponse(req.clientIp());
-        }, {"trustedProxies": ["127.0.0.1"]});
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(Request req): Response { return http.jsonResponse(req.clientIp()); },
+            {"trustedProxies": ["127.0.0.1"]}
+        );
         try {
-            this.assertEquals("\"198.51.100.9\"", this.rawGet(server, "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"));
+            this.assertEquals(
+                "\"198.51.100.9\"",
+                this.rawGet(
+                    server,
+                    "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"
+                )
+            );
         } finally {
             http.close(server);
         }
@@ -55,7 +62,13 @@ class HttpForwardedLinesTest extends test.Test {
             return {"status": 200, "body": r["clientIp"] as string};
         });
         try {
-            this.assertEquals("127.0.0.1", this.rawGet(server, "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"));
+            this.assertEquals(
+                "127.0.0.1",
+                this.rawGet(
+                    server,
+                    "X-Forwarded-For: 203.0.113.66\r\nX-Forwarded-For: 198.51.100.9\r\n"
+                )
+            );
         } finally {
             http.close(server);
         }
@@ -68,7 +81,10 @@ class HttpForwardedLinesTest extends test.Test {
             return {"status": 200, "body": r["clientIp"] as string};
         }, {"trustedProxies": ["127.0.0.1", "10.0.0.0/8"]});
         try {
-            this.assertEquals("10.0.0.5", this.rawGet(server, "X-Forwarded-For: spoofed, 10.0.0.5\r\n"));
+            this.assertEquals(
+                "10.0.0.5",
+                this.rawGet(server, "X-Forwarded-For: spoofed, 10.0.0.5\r\n")
+            );
             this.assertEquals("127.0.0.1", this.rawGet(server, "X-Forwarded-For: spoofed\r\n"));
         } finally {
             http.close(server);

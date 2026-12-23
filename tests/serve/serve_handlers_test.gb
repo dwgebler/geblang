@@ -1,0 +1,39 @@
+/**
+ * @title Serve-mode entry handlers
+ * @summary The fixtures that `geblang serve` runs are ordinary modules: their
+ * exported handle, serverOptions and shutdown can be called directly.
+ */
+import test;
+import http;
+import basic.app as basicApp;
+import shared.counter as counterApp;
+import routed.site as routedSite;
+
+class ServeHandlersTest extends test.Test {
+    @test
+    func requestHandlerAnswersWithAResponse(): void {
+        let res = basicApp.handle(http.Request({"method": "GET", "path": "/a"}));
+        this.assertEquals(200, res.status());
+        this.assertTrue(res.text().startsWith("hello /a hits="));
+    }
+
+    @test
+    func requestHandlerErrorsPropagate(): void {
+        this.assertThrows(func(): void {
+            basicApp.handle(http.Request({"method": "GET", "path": "/boom"}));
+        }, "boom");
+    }
+
+    @test
+    func serverOptionsAreListenOptions(): void {
+        this.assertEquals({"maxBodyBytes": 4, "debug": false}, basicApp.serverOptions());
+        this.assertEquals({"shareHandler": true}, counterApp.serverOptions());
+    }
+
+    @test
+    func callableValueHandleTakesARequestDict(): void {
+        let res = routedSite.handle({"method": "POST", "path": "/items"}) as dict<string, any>;
+        this.assertEquals(201, res["status"]);
+        this.assertEquals("routed POST /items", res["body"]);
+    }
+}

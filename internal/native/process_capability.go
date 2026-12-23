@@ -8,6 +8,8 @@ var processControlEnabled atomic.Bool
 
 func SetProcessControlEnabled(on bool) { processControlEnabled.Store(on) }
 
+func ProcessControlEnabled() bool { return processControlEnabled.Load() }
+
 // permissionError surfaces as a catchable Geblang PermissionError via
 // the runtime.TypedError contract.
 type permissionError struct{ msg string }

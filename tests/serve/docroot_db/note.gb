@@ -1,0 +1,14 @@
+/* doctest:region file */
+import http;
+import _lib.db as db;
+import _lib.layout as layout;
+
+export func handle(http.Request req): http.Response {
+    string id = req.pathInfo.substring(1);
+    let note = db.conn().queryOne("select title, body from notes where id = ?", id);
+    if (note == null) {
+        return http.response("no such note", 404);
+    }
+    return layout.page(note["title"] as string, "<p>${layout.e(note["body"])}</p>");
+}
+/* doctest:endregion */

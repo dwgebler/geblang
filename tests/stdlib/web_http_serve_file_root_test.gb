@@ -1,0 +1,58 @@
+/**
+ * @title web.http.serveFile root confinement (1.53.3)
+ * @summary With opts.root, serveFile sends a file only when its real location,
+ * after following links, lies inside root; a dot-dot path or a link leading
+ * out of root answers 404, and a link to another file inside root still works.
+ */
+import test;
+import http;
+import io;
+import path;
+import web.http as wh;
+
+class WebHttpServeFileRootTest extends test.Test {
+    func status(string root, string file): int {
+        let r = root;
+        let f = file;
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(Request req): any { return wh.serveFile(f, {"root": r}); }
+        );
+        defer http.shutdown(server, 2000);
+        return http.get("http://" + http.serverAddr(server) + "/").status();
+    }
+
+    @test
+    func onlyFilesResolvingInsideTheRootAreServed(): void {
+        let base = io.tempDir("serve-root-*");
+        defer io.remove(base);
+        let root = path.join(base, "public");
+        io.mkdir(root, 0o755);
+        io.writeText(path.join(root, "page.txt"), "ok");
+        io.writeText(path.join(base, "secret.txt"), "secret");
+        io.symlink(path.join(base, "secret.txt"), path.join(root, "leak.txt"));
+        io.symlink(path.join(root, "page.txt"), path.join(root, "alias.txt"));
+
+        this.assertEquals(200, this.status(root, path.join(root, "page.txt")));
+        this.assertEquals(200, this.status(root, path.join(root, "alias.txt")));
+        this.assertEquals(404, this.status(root, root + "/../secret.txt"));
+        this.assertEquals(404, this.status(root, path.join(root, "leak.txt")));
+        this.assertEquals(404, this.status(root, path.join(base, "secret.txt")));
+        this.assertEquals(404, this.status(root, path.join(root, "missing.txt")));
+    }
+
+    @test
+    func relativeAndAbsolutePathsMixFreely(): void {
+        let base = io.tempDir("serve-root-mix-*");
+        defer io.remove(base);
+        let root = path.join(base, "public");
+        io.mkdir(root, 0o755);
+        io.writeText(path.join(root, "page.txt"), "ok");
+        string relativeRoot = path.rel(path.abs("."), root);
+        string relativeFile = path.join(relativeRoot, "page.txt");
+
+        this.assertEquals(200, this.status(relativeRoot, path.join(root, "page.txt")));
+        this.assertEquals(200, this.status(root, relativeFile));
+        this.assertEquals(200, this.status(relativeRoot, relativeFile));
+    }
+}

@@ -1,0 +1,12 @@
+/** A named page: takes path info and imports a private helper. */
+import _lib.greet as greet;
+import http;
+
+int hits = 0;
+
+export func handle(Request req): Response {
+    hits = hits + 1;
+    return http.response(
+        "${greet.word()} route=${req.routePath} info=[${req.pathInfo}] hits=${hits}"
+    );
+}

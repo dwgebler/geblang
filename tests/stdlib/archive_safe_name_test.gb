@@ -36,12 +36,33 @@ list<dict<string, any>> mixedEntries = [
 ];
 
 list<string> unsafeNames = [
-    "../evil.txt", "/abs.txt", "a/../../x", "C:/win.txt", "dir\\file.txt",
-    "trail./x.txt", "a/.. /x", "a/.../x", "space /x", "file.txt ", "stream.txt:ads",
-    "CON", "logs/con.txt", "Nul.tar.gz", "com1", "LPT9.log", "aux /x",
+    "../evil.txt",
+    "/abs.txt",
+    "a/../../x",
+    "C:/win.txt",
+    "dir\\file.txt",
+    "trail./x.txt",
+    "a/.. /x",
+    "a/.../x",
+    "space /x",
+    "file.txt ",
+    "stream.txt:ads",
+    "CON",
+    "logs/con.txt",
+    "Nul.tar.gz",
+    "com1",
+    "LPT9.log",
+    "aux /x",
 ];
 
-list<string> safeNames = ["ok/file.txt", "console.txt", "com10.txt", "lpt0", ".hidden", "a.b/c..d.txt"];
+list<string> safeNames = [
+    "ok/file.txt",
+    "console.txt",
+    "com10.txt",
+    "lpt0",
+    ".hidden",
+    "a.b/c..d.txt",
+];
 
 class ArchiveSafeNameTest extends test.Test {
     func verdicts(list<dict<string, any>> entries): dict<string, bool> {
@@ -93,8 +114,11 @@ class ArchiveSafeNameTest extends test.Test {
             let location = root + "/in.tar";
             io.writeBytes(location, archive.tarWrite([{"name": bad, "data": "z"}]));
             bool rejected = false;
-            try { archive.extract(location, root + "/out"); }
-            catch (Error e) { rejected = e.message.contains("invalid entry name"); }
+            try {
+                archive.extract(location, root + "/out");
+            } catch (Error e) {
+                rejected = e.message.contains("invalid entry name");
+            }
             this.assertEquals([bad, true], [bad, rejected]);
             io.remove(root);
         }

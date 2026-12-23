@@ -1,0 +1,87 @@
+/**
+ * @title smtp config and message values raise ValueError (1.53.3)
+ * @summary A wrong-typed smtp config username, password, from, hello or
+ * insecureSkipVerify, or a wrong-typed or malformed message field, raises
+ * ValueError naming the function and the field. A missing required field
+ * still raises RuntimeError.
+ */
+import test;
+import smtp;
+import smtp_value_callers as callers;
+
+class Renderer {
+    func render(dict<string, any> message): string {
+        return smtp.message(message) as string;
+    }
+}
+
+class SmtpValueErrorsTest extends test.Test {
+    func message(): dict<string, any> {
+        return {"from": "a@example.com", "to": "b@example.com", "text": "hi"};
+    }
+
+    @test
+    func wrongTypedConfigIsAValueError(): void {
+        let config = {"host": "127.0.0.1", "port": 9};
+        let send = smtp.send;
+
+        this.assertThrows(func(): void {
+            smtp.send({...config, "password": 1234}, this.message());
+        }, "smtp.send config.password must be a string");
+        this.assertThrowsOf(func(): void {
+            send({...config, "insecureSkipVerify": "true"}, this.message());
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            smtp.send({...config, "username": null}, this.message());
+        }, "ValueError");
+    }
+
+    @test
+    func wrongTypedMessageIsAValueErrorOnEveryCallPath(): void {
+        let render = smtp.message;
+
+        this.assertThrows(func(): void {
+            smtp.message({...this.message(), "subject": 5});
+        }, "smtp.message message.subject must be a string");
+        this.assertThrowsOf(func(): void {
+            render({...this.message(), "headers": {"X-A": 1}});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            Renderer().render({...this.message(), "cc": [1]});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteRenderer().render({
+                ...this.message(),
+                "attachments": [{"filename": "f", "content": 1}],
+            });
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            callers.RemoteSubRenderer().render({...this.message(), "to": "not an address"});
+        }, "invalid to address");
+    }
+
+    @test
+    func missingRequiredFieldsKeepRuntimeError(): void {
+        this.assertThrowsOf(func(): void {
+            smtp.message({"to": "b@example.com"});
+        }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 9}, {"to": "b@example.com", "text": "hi"});
+        }, "RuntimeError");
+    }
+
+    @test
+    func wellTypedMessagesStillRender(): void {
+        let text = smtp.message({
+            ...this.message(),
+            "subject": "Hello",
+            "headers": {"X-A": "1"},
+            "attachments": [
+                {"filename": "a.txt", "content": "c", "contentType": "text/plain", "inline": false},
+            ],
+        }) as string;
+
+        this.assertTrue(text.contains("Subject: Hello"));
+        this.assertTrue(text.contains("X-A: 1"));
+    }
+}

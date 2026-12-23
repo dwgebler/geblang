@@ -45,17 +45,34 @@ func instanceHeaderValues(this *runtime.Instance, method string, args []runtime.
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s name must be string", method)
+		return nil, native.OptionValueError("%s name must be string", method)
 	}
-	canonical := http.CanonicalHeaderKey(name.Value)
 	source := this.Field("headers")
 	if raw, ok := this.Field("_headerValues").(runtime.Dict); ok {
 		source = raw
 	}
-	if headers, ok := httpHeaderValue(source); ok {
-		return stringListValue(headers.Values[canonical]), nil
+	switch headers := source.(type) {
+	case runtime.HTTPHeaders:
+		return stringListValue(headers.Values[http.CanonicalHeaderKey(name.Value)]), nil
+	case runtime.Dict:
+		scan := scanDictHeader(headers, name.Value, func(dictHeaderScan) bool { return true })
+		if scan.valid {
+			return headerValuesList(scan.last), nil
+		}
 	}
 	return stringListValue(nil), nil
+}
+
+func headerValuesList(value runtime.Value) runtime.Value {
+	switch value := value.(type) {
+	case runtime.String:
+		return &runtime.List{Elements: []runtime.Value{value}}
+	case *runtime.List:
+		elements := make([]runtime.Value, len(value.Elements))
+		copy(elements, value.Elements)
+		return &runtime.List{Elements: elements}
+	}
+	return stringListValue(nil)
 }
 
 func setCookieName(line string) string {
@@ -111,7 +128,7 @@ func httpHeadersFromValue(value runtime.Value) (runtime.HTTPHeaders, error) {
 			entry, _ := value.GetEntry(__dk)
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
-				return out, fmt.Errorf("headers keys must be strings")
+				return out, native.OptionValueError("headers keys must be strings")
 			}
 			switch headerValue := entry.Value.(type) {
 			case runtime.String:
@@ -121,18 +138,18 @@ func httpHeadersFromValue(value runtime.Value) (runtime.HTTPHeaders, error) {
 				for _, element := range headerValue.Elements {
 					text, ok := element.(runtime.String)
 					if !ok {
-						return out, fmt.Errorf("headers list values must be strings")
+						return out, native.OptionValueError("headers list values must be strings")
 					}
 					values = append(values, text.Value)
 				}
 				out.Values[http.CanonicalHeaderKey(key.Value)] = values
 			default:
-				return out, fmt.Errorf("headers values must be strings or list<string>")
+				return out, native.OptionValueError("headers values must be strings or list<string>")
 			}
 		}
 		return out, nil
 	default:
-		return runtime.HTTPHeaders{}, fmt.Errorf("headers must be dict or http.Headers")
+		return runtime.HTTPHeaders{}, native.OptionValueError("headers must be dict or http.Headers")
 	}
 }
 
@@ -186,6 +203,138 @@ func httpHeadersToSpelledDict(headers runtime.HTTPHeaders, spellings map[string]
 		entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
 	}
 	return runtime.DictFromEntries(entries, nil)
+}
+
+// spelledHeaders is a header dict rendered for a new dict: one entry per canonical name, spelled as the dict last spelled it.
+type spelledHeaders struct {
+	entries map[string]runtime.DictEntry
+	names   []spelledName
+}
+
+type spelledName struct{ canonical, key string }
+
+func newSpelledHeaders(n int) spelledHeaders {
+	return spelledHeaders{entries: make(map[string]runtime.DictEntry, n), names: make([]spelledName, 0, n)}
+}
+
+// find returns the dict key holding canonical; header dicts are small, so a scan beats a second map.
+func (h *spelledHeaders) find(canonical string) (int, bool) {
+	for i := range h.names {
+		if h.names[i].canonical == canonical {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+func (h *spelledHeaders) remove(i int) {
+	delete(h.entries, h.names[i].key)
+	h.names = append(h.names[:i], h.names[i+1:]...)
+}
+
+// spelledHeaderEntries matches httpHeadersToSpelledDict(httpHeadersFromValue(dict), headerSpellings(dict)) in one pass; spare sizes for later additions.
+func spelledHeaderEntries(dict runtime.Dict, spare int) (spelledHeaders, bool) {
+	out, ok, collided := fillSpelledHeaders(dict, spare, false)
+	if collided {
+		out, ok, _ = fillSpelledHeaders(dict, spare, true)
+	}
+	return out, ok
+}
+
+// fillSpelledHeaders walks unordered unless two names share a canonical form, where the later entry wins.
+func fillSpelledHeaders(dict runtime.Dict, spare int, ordered bool) (spelledHeaders, bool, bool) {
+	out := newSpelledHeaders(dict.Len() + spare)
+	ok, collided := true, false
+	walk := dict.RangeEntries
+	if ordered {
+		walk = dict.ForEachEntry
+	}
+	walk(func(dk string, entry runtime.DictEntry) bool {
+		key, isString := entry.Key.(runtime.String)
+		if !isString {
+			ok = false
+			return false
+		}
+		value, valid := spelledHeaderValue(entry.Value)
+		if !valid {
+			ok = false
+			return false
+		}
+		canonical := http.CanonicalHeaderKey(key.Value)
+		if i, seen := out.find(canonical); seen {
+			if !ordered {
+				collided = true
+				return false
+			}
+			out.remove(i)
+		}
+		out.names = append(out.names, spelledName{canonical: canonical, key: dk})
+		out.entries[dk] = runtime.DictEntry{Key: entry.Key, Value: value}
+		return true
+	})
+	if collided {
+		return out, false, true
+	}
+	return out, ok, false
+}
+
+func spelledHeaderValue(value runtime.Value) (runtime.Value, bool) {
+	switch list := value.(type) {
+	case runtime.String:
+		return value, true
+	case *runtime.List:
+		elements := make([]runtime.Value, len(list.Elements))
+		for i, element := range list.Elements {
+			if _, ok := element.(runtime.String); !ok {
+				return nil, false
+			}
+			elements[i] = element
+		}
+		if len(elements) == 1 {
+			return elements[0], true
+		}
+		return &runtime.List{Elements: elements}, true
+	}
+	return nil, false
+}
+
+// headerLines lists the values of one spelled header entry.
+func headerLines(value runtime.Value) []string {
+	switch value := value.(type) {
+	case runtime.String:
+		return []string{value.Value}
+	case *runtime.List:
+		lines := make([]string, len(value.Elements))
+		for i, element := range value.Elements {
+			lines[i] = element.(runtime.String).Value
+		}
+		return lines
+	}
+	return nil
+}
+
+func headerLinesValue(lines []string) runtime.Value {
+	if len(lines) == 1 {
+		return runtime.String{Value: lines[0]}
+	}
+	elements := make([]runtime.Value, len(lines))
+	for i, line := range lines {
+		elements[i] = runtime.String{Value: line}
+	}
+	return &runtime.List{Elements: elements}
+}
+
+// normalizedHeaders renders a headers value as a new spelled dict, leaving a dict that is not valid headers as it is.
+func normalizedHeaders(value runtime.Value) runtime.Value {
+	switch headers := value.(type) {
+	case runtime.HTTPHeaders:
+		return httpHeadersToSpelledDict(headers, nil)
+	case runtime.Dict:
+		if spelled, ok := spelledHeaderEntries(headers, 0); ok {
+			return runtime.DictFromEntries(spelled.entries, nil)
+		}
+	}
+	return value
 }
 
 func httpHeaderValue(value runtime.Value) (runtime.HTTPHeaders, bool) {
@@ -288,7 +437,7 @@ func singleHeaderName(method string, args []runtime.Value) (string, error) {
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return "", fmt.Errorf("http.Headers.%s name must be string", method)
+		return "", native.OptionValueError("http.Headers.%s name must be string", method)
 	}
 	return http.CanonicalHeaderKey(name.Value), nil
 }
@@ -296,11 +445,11 @@ func singleHeaderName(method string, args []runtime.Value) (string, error) {
 func headerNameValue(method string, args []runtime.Value) (string, string, error) {
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("http.Headers.%s name must be string", method)
+		return "", "", native.OptionValueError("http.Headers.%s name must be string", method)
 	}
 	value, ok := args[1].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("http.Headers.%s value must be string", method)
+		return "", "", native.OptionValueError("http.Headers.%s value must be string", method)
 	}
 	return http.CanonicalHeaderKey(name.Value), value.Value, nil
 }
@@ -313,6 +462,7 @@ func httpObjectClasses(env *runtime.Environment) []*runtime.Class {
 			{Name: "path"},
 			{Name: "routePath"},
 			{Name: "rawPath"},
+			{Name: "pathInfo"},
 			{Name: "query"},
 			{Name: "remoteAddr"},
 			{Name: "body"},
@@ -406,17 +556,22 @@ func nativeRequestHeader(this *runtime.Instance, args []runtime.Value) (runtime.
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.header name must be string")
+		return nil, native.OptionValueError("Request.header name must be string")
 	}
-	headers, ok := httpHeaderValue(this.Field("headers"))
-	if !ok {
-		return runtime.Null{}, nil
+	switch headers := this.Field("headers").(type) {
+	case runtime.HTTPHeaders:
+		values := headers.Values[http.CanonicalHeaderKey(name.Value)]
+		if len(values) == 0 {
+			return runtime.Null{}, nil
+		}
+		return runtime.String{Value: values[0]}, nil
+	case runtime.Dict:
+		scan := scanDictHeader(headers, name.Value, func(dictHeaderScan) bool { return true })
+		if scan.valid {
+			return firstHeaderValue(scan.last), nil
+		}
 	}
-	values := headers.Values[http.CanonicalHeaderKey(name.Value)]
-	if len(values) == 0 {
-		return runtime.Null{}, nil
-	}
-	return runtime.String{Value: values[0]}, nil
+	return runtime.Null{}, nil
 }
 
 func nativeRequestJSON(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -461,7 +616,7 @@ func nativeRequestBodyBytes(this *runtime.Instance, args []runtime.Value) (runti
 	case runtime.Null:
 		return runtime.Bytes{}, nil
 	default:
-		return nil, fmt.Errorf("Request.body must be string or bytes")
+		return nil, native.OptionValueError("Request.body must be string or bytes")
 	}
 }
 
@@ -474,7 +629,7 @@ func requestBodyText(this *runtime.Instance) (string, error) {
 	case runtime.Null:
 		return "", nil
 	default:
-		return "", fmt.Errorf("Request.body must be string or bytes")
+		return "", native.OptionValueError("Request.body must be string or bytes")
 	}
 }
 
@@ -483,18 +638,16 @@ func nativeRequestToDict(this *runtime.Instance, args []runtime.Value) (runtime.
 		return nil, fmt.Errorf("Request.toDict expects no arguments")
 	}
 	entries := map[string]runtime.DictEntry{}
-	for _, name := range []string{"method", "path", "routePath", "rawPath", "query", "remoteAddr", "body", "headers"} {
+	for _, name := range []string{"method", "path", "routePath", "rawPath", "pathInfo", "query", "remoteAddr", "body", "headers"} {
 		value, ok := this.GetField(name)
 		if !ok || value == nil {
 			value = runtime.Null{}
 		}
-		if _, isNull := value.(runtime.Null); isNull && (name == "routePath" || name == "rawPath") {
+		if _, isNull := value.(runtime.Null); isNull && (name == "routePath" || name == "rawPath" || name == "pathInfo") {
 			continue
 		}
 		if name == "headers" {
-			if headers, ok := httpHeaderValue(value); ok {
-				value = httpHeadersToSpelledDict(headers, headerSpellings(value))
-			}
+			value = normalizedHeaders(value)
 		}
 		putDict(entries, name, value)
 	}
@@ -532,19 +685,25 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 	if !nameOK || !valueOK {
 		return nil, fmt.Errorf("Response.withHeader expects string name and value")
 	}
-	headers := runtime.HTTPHeaders{Values: map[string][]string{}}
-	if existing, ok := httpHeaderValue(this.Field("headers")); ok {
-		headers = copyHTTPHeaders(existing)
+	headers := newSpelledHeaders(1)
+	switch existing := this.Field("headers").(type) {
+	case runtime.HTTPHeaders:
+		headers, _ = spelledHeaderEntries(httpHeadersToSpelledDict(existing, nil), 1)
+	case runtime.Dict:
+		if spelled, ok := spelledHeaderEntries(existing, 1); ok {
+			headers = spelled
+		}
 	}
 	key := http.CanonicalHeaderKey(name.Value)
-	if key == "Set-Cookie" {
-		headers.Values[key] = appendSetCookie(headers.Values[key], value.Value)
-	} else {
-		headers.Values[key] = []string{value.Value}
+	headerValue := args[1]
+	if i, ok := headers.find(key); ok {
+		if key == "Set-Cookie" {
+			headerValue = headerLinesValue(appendSetCookie(headerLines(headers.entries[headers.names[i].key].Value), value.Value))
+		}
+		headers.remove(i)
 	}
-	spellings := headerSpellings(this.Field("headers"))
-	spellings[key] = name.Value
-	return newResponseInstance(this.Class, this.Field("status"), this.Field("body"), httpHeadersToSpelledDict(headers, spellings), this.Field("url")), nil
+	headers.entries[native.DictKey(name)] = runtime.DictEntry{Key: args[0], Value: headerValue}
+	return responseInstance(this.Class, this.Field("status"), this.Field("body"), runtime.DictFromEntries(headers.entries, nil), this.Field("url")), nil
 }
 
 func withRawHeaderValues(from, to *runtime.Instance) *runtime.Instance {
@@ -574,7 +733,7 @@ func nativeResponseWithStatus(this *runtime.Instance, args []runtime.Value) (run
 		return nil, fmt.Errorf("Response.withStatus expects one argument")
 	}
 	if _, ok := toInt64(args[0]); !ok {
-		return nil, fmt.Errorf("Response.withStatus status must be int")
+		return nil, native.OptionValueError("Response.withStatus status must be int")
 	}
 	return withRawHeaderValues(this, newResponseInstance(this.Class, args[0], this.Field("body"), this.Field("headers"), this.Field("url"))), nil
 }
@@ -697,30 +856,86 @@ func nativeResponseHeader(this *runtime.Instance, args []runtime.Value) (runtime
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Response.header name must be string")
+		return nil, native.OptionValueError("Response.header name must be string")
 	}
-	if headers, ok := httpHeaderValue(this.Field("headers")); ok {
+	switch headers := this.Field("headers").(type) {
+	case runtime.HTTPHeaders:
 		values := headers.Values[http.CanonicalHeaderKey(name.Value)]
 		if len(values) == 0 {
 			return runtime.Null{}, nil
 		}
 		return runtime.String{Value: values[0]}, nil
-	}
-	if dict, ok := this.Field("headers").(runtime.Dict); ok {
-		canonical := http.CanonicalHeaderKey(name.Value)
-		var found runtime.Value
-		dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-			if key, ok := entry.Key.(runtime.String); ok && http.CanonicalHeaderKey(key.Value) == canonical {
-				found = entry.Value
-				return false
-			}
-			return true
-		})
-		if found != nil {
-			return found, nil
-		}
+	case runtime.Dict:
+		return dictHeaderLookup(headers, name.Value), nil
 	}
 	return runtime.Null{}, nil
+}
+
+// dictHeaderLookup gives the first value of the last entry named like name, or for a dict that is not valid headers the first such entry as stored.
+func dictHeaderLookup(dict runtime.Dict, name string) runtime.Value {
+	scan := scanDictHeader(dict, name, func(scan dictHeaderScan) bool { return scan.first != nil })
+	if scan.valid {
+		return firstHeaderValue(scan.last)
+	}
+	if scan.first == nil {
+		return runtime.Null{}
+	}
+	return scan.first
+}
+
+type dictHeaderScan struct {
+	first, firstString, last runtime.Value
+	valid                    bool
+}
+
+// scanDictHeader matches httpHeadersFromValue's validity and casing rules without building the headers; stop ends the walk once the dict is known invalid.
+func scanDictHeader(dict runtime.Dict, name string, stop func(dictHeaderScan) bool) dictHeaderScan {
+	canonical := http.CanonicalHeaderKey(name)
+	scan := dictHeaderScan{valid: true}
+	dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
+		key, isString := entry.Key.(runtime.String)
+		if scan.valid && (!isString || !validHeaderValue(entry.Value)) {
+			scan.valid = false
+		}
+		if isString && strings.EqualFold(key.Value, name) && http.CanonicalHeaderKey(key.Value) == canonical {
+			if scan.first == nil {
+				scan.first = entry.Value
+			}
+			if _, ok := entry.Value.(runtime.String); ok && scan.firstString == nil {
+				scan.firstString = entry.Value
+			}
+			scan.last = entry.Value
+		}
+		return scan.valid || !stop(scan)
+	})
+	return scan
+}
+
+func firstHeaderValue(value runtime.Value) runtime.Value {
+	switch value := value.(type) {
+	case runtime.String:
+		return value
+	case *runtime.List:
+		if len(value.Elements) > 0 {
+			return value.Elements[0]
+		}
+	}
+	return runtime.Null{}
+}
+
+func validHeaderValue(value runtime.Value) bool {
+	switch value := value.(type) {
+	case runtime.String:
+		return true
+	case *runtime.List:
+		for _, element := range value.Elements {
+			if _, ok := element.(runtime.String); !ok {
+				return false
+			}
+		}
+		return true
+	}
+	return false
 }
 
 func nativeResponseIndex(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -729,7 +944,7 @@ func nativeResponseIndex(this *runtime.Instance, args []runtime.Value) (runtime.
 	}
 	key, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Response index key must be string")
+		return nil, native.OptionValueError("Response index key must be string")
 	}
 	switch key.Value {
 	case "status", "body", "headers":
@@ -851,9 +1066,7 @@ func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 	if !ok {
 		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
 	}
-	if headerValue, ok := httpHeaderValue(headers); ok {
-		headers = httpHeadersToSpelledDict(headerValue, headerSpellings(headers))
-	}
+	headers = normalizedHeaders(headers)
 	putDict(entries, "status", status)
 	putDict(entries, "body", body)
 	putDict(entries, "headers", headers)
@@ -864,6 +1077,16 @@ func responseInstanceDict(instance *runtime.Instance) runtime.Dict {
 }
 
 func newResponseInstance(class *runtime.Class, status runtime.Value, body runtime.Value, headers runtime.Value, url runtime.Value) *runtime.Instance {
+	if headers == nil {
+		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
+	} else if dict, ok := headers.(runtime.Dict); ok {
+		headers = normalizedHeaders(dict)
+	}
+	return responseInstance(class, status, body, headers, url)
+}
+
+// responseInstance takes headers already in their stored form.
+func responseInstance(class *runtime.Class, status runtime.Value, body runtime.Value, headers runtime.Value, url runtime.Value) *runtime.Instance {
 	if status == nil {
 		status = runtime.NewInt64(http.StatusOK)
 	}
@@ -872,13 +1095,6 @@ func newResponseInstance(class *runtime.Class, status runtime.Value, body runtim
 	}
 	if body == nil {
 		body = runtime.String{}
-	}
-	if headers == nil {
-		headers = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
-	} else if dict, ok := headers.(runtime.Dict); ok {
-		if parsed, err := httpHeadersFromValue(dict); err == nil {
-			headers = httpHeadersToSpelledDict(parsed, headerSpellings(dict))
-		}
 	}
 	if url == nil {
 		url = runtime.String{}
@@ -908,7 +1124,7 @@ func (e *Evaluator) httpJSONResponseObject(call *ast.CallExpression, args []runt
 	status := runtime.Value(runtime.NewInt64(http.StatusOK))
 	if len(args) == 2 {
 		if _, ok := toInt64(args[1]); !ok {
-			return nil, fmt.Errorf("%s status must be int", call.Callee.String())
+			return nil, native.OptionValueError("%s status must be int", call.Callee.String())
 		}
 		status = args[1]
 	}
@@ -927,12 +1143,12 @@ func (e *Evaluator) httpRedirectObject(call *ast.CallExpression, args []runtime.
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s url must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s url must be string", call.Callee.String())
 	}
 	status := runtime.Value(runtime.NewInt64(http.StatusFound))
 	if len(args) == 2 {
 		if _, ok := toInt64(args[1]); !ok {
-			return nil, fmt.Errorf("%s status must be int", call.Callee.String())
+			return nil, native.OptionValueError("%s status must be int", call.Callee.String())
 		}
 		status = args[1]
 	}

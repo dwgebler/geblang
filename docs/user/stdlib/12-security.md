@@ -1,4 +1,7 @@
-# Security
+# Security modules: crypt, secrets and secureRandom
+
+For what the runtime and standard library protect against by default, by
+attack, see the [Security](../17a-security.md) chapter.
 
 ## Crypt
 
@@ -127,7 +130,14 @@ password (counted in UTF-8 bytes) raises `ValueError`. `opts.cost` tunes bcrypt
 and needs `"algorithm": "bcrypt"`: a `cost` without an `algorithm` raises
 `ValueError` rather than silently hashing with argon2id. `opts.memory` / `opts.time` /
 `opts.parallelism` / `opts.keyLength` / `opts.saltLength` tune the argon2
-variants (same shape as `crypt.argon2idHash`).
+variants (same shape as `crypt.argon2idHash`). An `algorithm` that is not a
+string, or a `cost` or argon2 option that is not an int, raises `ValueError`.
+So does a key the chosen algorithm does not read: `passwordHash` takes
+`algorithm` plus `cost` for bcrypt, or plus `memory`, `time`, `parallelism`,
+`keyLength` and `saltLength` for argon2id and argon2i, and `argon2idHash`
+takes those five argon2 keys. Options that are not a dict raise `ValueError`
+from these, from `crypt.jwk` and the JWT and JWE functions, and from
+`generateSelfSignedCert`, `generateCsr` and `signCertificate`.
 
 ```gb
 let bcrypt12 = crypt.passwordHash("hunter2", {"algorithm": "bcrypt", "cost": 12});
@@ -137,6 +147,15 @@ let argon    = crypt.passwordHash("hunter2", {"algorithm": "argon2id", "memory":
 `passwordVerify` auto-detects the algorithm from the hash prefix
 (`$2a$`, `$2b$`, `$2y$` for bcrypt; `$argon2id$`, `$argon2i$` for argon2)
 and returns `false` for any unknown or malformed input rather than throwing.
+
+`passwordVerify`, `argon2idVerify` and `bcryptVerify` read the cost from the
+stored hash, and return `false` without computing anything when it is over
+these limits: argon2 memory above 262144 KiB (256 MiB), time above 16 or
+parallelism above 16; bcrypt cost above 16. Creating a hash above the same
+limits (`passwordHash`, `argon2idHash`, `bcryptHash`) raises `ValueError`, so
+every hash Geblang creates also verifies. The defaults are within the limits.
+A bcrypt cost below 4, or one that is not an `int`, also raises `ValueError`;
+use a cost from 4 to 16.
 
 #### Argon2id (preferred)
 
@@ -163,9 +182,9 @@ Default parameters: `memory=65536 KiB`, `time=3`, `parallelism=4`,
 
 ```gb
 let hash = crypt.argon2idHash("hunter2", {
-    "memory":      131072,   # KiB (128 MiB)
-    "time":        4,        # iterations (1-32)
-    "parallelism": 2,        # threads (1-255)
+    "memory":      131072,   # KiB (8-262144)
+    "time":        4,        # iterations (1-16)
+    "parallelism": 2,        # threads (1-16)
     "keyLength":   32,       # output bytes (16-1024)
     "saltLength":  32,        # salt bytes (8-1024)
 });
@@ -173,7 +192,8 @@ let hash = crypt.argon2idHash("hunter2", {
 
 Increase `memory` and `time` to make brute-force attacks more expensive. A
 good starting point for interactive logins is `memory=65536, time=3`; for
-high-security offline storage, use `memory=256000, time=4` or higher.
+high-security offline storage, use `memory=256000, time=4`. A value outside
+the ranges above raises `ValueError`.
 
 #### Bcrypt
 
@@ -184,12 +204,14 @@ default). `crypt.bcryptVerify(password, hash)` verifies it:
 let hash = crypt.bcryptHash("hunter2");
 io.println(crypt.bcryptVerify("hunter2", hash));   # true
 
-# Custom cost (4-31; higher = slower)
+# Custom cost from 4 to 16 (higher = slower; outside that range raises ValueError)
 let strongHash = crypt.bcryptHash("hunter2", 12);
 ```
 
 Bcrypt is well-supported but limited to 72-byte passwords (a longer password
-raises `ValueError`) and has lower memory-hardness than Argon2id. Prefer Argon2id for new code. Note that
+raises `ValueError`) and has lower memory-hardness than Argon2id. Calling
+`crypt.bcryptHash` with a password that is not a `string`, or with other than
+one or two arguments, also raises `ValueError`. Prefer Argon2id for new code. Note that
 `crypt.bcryptHash` emits Go's `$2a$` prefix; use `crypt.passwordHash`
 (above) when you need PHP-style `$2y$` output for cross-language interop.
 
@@ -204,9 +226,20 @@ argument is optional; when omitted, signing defaults to HS256 and verify
 accepts the algorithms that match the key's type (see "Algorithm-confusion
 defence" below).
 
+`jwtVerify` and `jwtVerifyDetailed` read five option keys: `allowedAlgs`,
+`leewaySeconds`, `now`, `issuer` and `audience`. Any other key raises
+`ValueError` naming the function and the key, for example
+`crypt.jwtVerify: unknown option "audiance"`, so a misspelled option cannot
+silently drop a check. `jwtSign` reads `alg`, `allowedAlgs` and `kid` and
+rejects any other key the same way, so a misspelled `alg` cannot fall back to
+HS256. A value of the wrong type for one of these options, such as
+`issuer: null` or `leewaySeconds: "30"`, raises `ValueError` too.
+
 Supported algorithms: `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`,
 `ES256`, `ES384`, `ES512`, `EdDSA` (Ed25519), plus `none` (only when
-explicitly opted in - see "The `none` algorithm" below). The default
+explicitly opted in - see "The `none` algorithm" below). Algorithm names are
+case-sensitive, as in the JWT standard: `jwtSign` with any other `alg`, such
+as `"hs256"`, raises `ValueError` naming it. Write `{"alg": "HS256"}`. The default
 sign and verify policy never accepts `none` unless the caller passes
 it inside `opts.allowedAlgs`.
 
@@ -214,10 +247,15 @@ The key shape depends on the algorithm:
 
 | Algorithm family | Key for sign | Key for verify |
 |------------------|--------------|----------------|
-| HS256 / HS384 / HS512 | shared secret (string or bytes) | same shared secret |
+| HS256 / HS384 / HS512 | shared secret (string or bytes, not empty, not a PEM) | same shared secret |
 | RS256 / RS384 / RS512 | RSA private key PEM | RSA public key PEM (or certificate PEM) |
 | ES256 / ES384 / ES512 | EC private key PEM (P-256 / P-384 / P-521 respectively) | EC public key PEM (or certificate PEM) |
 | EdDSA | Ed25519 private key PEM | Ed25519 public key PEM |
+
+`jwtSign` with an HS algorithm raises `ValueError` for an empty secret and for
+a key containing `-----BEGIN` (a PEM key is never an HMAC secret).
+`jwtVerify` returns `null` for an HS token when the secret is empty, and
+`jwtVerifyDetailed` reports `bad_signature`.
 
 #### Symmetric example (HS256)
 
@@ -251,16 +289,19 @@ let claims = crypt.jwtVerify(token, pub);
 
 #### Algorithm-confusion defence
 
-When `opts.allowedAlgs` is not given, the verify policy is pinned to
-the key type: a raw secret verifies only the HS family, an RSA public
-key (a PEM given as a string or as bytes) only RS256/384/512, an EC public key only ES256/384/512, and an
-Ed25519 key only EdDSA (`none` is always excluded). A token whose
-header names an algorithm outside the key's family fails verification,
-which closes the classic forgery where an HS token is minted using a
-verifier's public PEM text as the HMAC secret. To narrow the policy
-further (for example to a single algorithm), pass `opts.allowedAlgs`
-and the dispatcher rejects anything outside the allow-list before
-loading the key:
+The verify policy is always pinned to the key type: a raw secret
+verifies only the HS family, an RSA public key (a PEM given as a string
+or as bytes) only RS256/384/512, an EC public key only ES256/384/512, an
+Ed25519 key only EdDSA, and a JWK or JWKS key only its own `alg` or key
+type (`none` is excluded unless listed in `opts.allowedAlgs`). A token
+whose header names an algorithm outside the key's family fails
+verification, which closes the classic forgery where an HS token is
+minted using a verifier's public PEM text as the HMAC secret.
+`opts.allowedAlgs` only narrows this policy: the accepted algorithms are
+the ones in both `allowedAlgs` and the key's family, plus `none` when
+listed. Listing `HS256` with a PEM key, for example, accepts no HS
+token. To accept a single algorithm, pass it alone; anything outside the
+list is rejected before the key is loaded:
 
 ```gb
 let claims = crypt.jwtVerify(token, pubPem, {"allowedAlgs": ["ES256"]});
@@ -269,7 +310,8 @@ let claims = crypt.jwtVerify(token, pubPem, {"allowedAlgs": ["ES256"]});
 The same `allowedAlgs` field is enforced on the sign side, so a
 shared "this service only uses ES256" constant can flow through both
 calls and a typo on either side raises immediately instead of
-producing tokens the matching verifier rejects.
+producing tokens the matching verifier rejects. `jwtSign` with an `alg`
+that is not in `allowedAlgs` raises `ValueError` naming the algorithm.
 
 #### JWK and JWKS
 
@@ -302,7 +344,8 @@ let claims = crypt.jwtVerify(token, set);
 purpose. Symmetric `oct` JWKs (`k` member) verify the HS family.
 
 `jwtVerify` returns `null` for any invalid token - bad format, disallowed
-algorithm, wrong key, or corrupted signature.
+algorithm, wrong key, corrupted signature, or a time, issuer or audience check
+that fails.
 
 #### The `none` algorithm
 
@@ -312,7 +355,7 @@ arbitrary input, so the default policy on both sides rejects it:
 
 ```gb
 crypt.jwtSign({"u": "x"}, "shh", {"alg": "none"});
-# throws: alg "none" rejected by default; pass opts.allowedAlgs
+# ValueError: alg "none" rejected by default; pass opts.allowedAlgs
 # containing "none" to opt in
 ```
 
@@ -361,6 +404,32 @@ if (payload == null) {
 
 `jwtVerifyRS256` and `jwtVerifyES256` apply the same checks.
 
+#### Issuer and audience
+
+Without options, `jwtVerify` does not look at the `iss` or `aud` claims. Two
+options require them:
+
+| Option | Effect |
+|--------|--------|
+| `issuer` | The token's `iss` must be a string equal to this value |
+| `audience` | The token's `aud` must be a string equal to this value, or a list of strings that contains it |
+
+A token missing the claim fails, as does an `iss` that is not a string or an
+`aud` that is neither a string nor a list of strings. So does a token whose
+payload is not a dict. Both options must be non-empty strings; any other value
+raises `ValueError`. Comparison is exact and
+case-sensitive.
+
+```gb
+let payload = crypt.jwtVerify(token, publicKeys, {
+    "issuer":   "https://auth.example.com",
+    "audience": "orders-api",
+});
+```
+
+The deprecated `jwtVerifyRS256` and `jwtVerifyES256` take no options and never
+check `iss` or `aud`.
+
 #### Why verification failed: `crypt.jwtVerifyDetailed`
 
 `jwtVerify` returns `null` for every failure. When the reason matters, for
@@ -383,6 +452,8 @@ takes the same options, and returns a dict:
 | `expired` | The current time is at or after `exp` (plus leeway) |
 | `not_yet_valid` | The current time is before `nbf` (minus leeway) |
 | `invalid_claim` | `exp` or `nbf` is present but not a number |
+| `invalid_issuer` | `opts.issuer` is set and `iss` is missing or different |
+| `invalid_audience` | `opts.audience` is set and `aud` is missing, different or does not contain it |
 
 ```gb
 import crypt;
@@ -435,7 +506,8 @@ The earlier per-algorithm API remains as a shim. Prefer the unified surface:
 #### RSA keys
 
 `crypt.generateRsaKey(bits)` generates an RSA private key and returns it as a
-PKCS#8 PEM string. The default bit size is 2048; valid range is 1024-8192:
+PKCS#8 PEM string. The default bit size is 2048; valid range is 1024-8192,
+and other sizes, or a `bits` that is not an int, raise `ValueError`:
 
 ```gb
 let rsaPem  = crypt.generateRsaKey();      # 2048-bit
@@ -555,9 +627,9 @@ let leafPem = crypt.signCertificate({
 ```
 
 The certificate's serial number is random. `serialBits` (default 128) sets its
-size: the serial is below 2^`serialBits`, and values below 32 fall back to 128.
-RFC 5280 limits serial numbers to 20 bytes, so keep `serialBits` at 159 or less
-for certificates that other tools must accept.
+size: the serial is below 2^`serialBits`. It must be between 32 and 159: a
+value outside that range raises `ValueError`. 159 bits is the largest size that
+keeps every serial within the 20 bytes RFC 5280 allows.
 
 `isCA: true` issues an intermediate CA certificate (sets `BasicConstraints
 isCA=true` and adds `KeyUsageCertSign`). The default is a leaf certificate
@@ -567,6 +639,25 @@ Both `generateSelfSignedCert` and `signCertificate` make a certificate valid
 from five minutes before it is issued, so a verifier whose clock is slightly
 behind the issuer's still accepts it; `validDays` counts from issuance. Pass
 `"notBefore": "2026-01-01T00:00:00Z"` (RFC 3339) to set the start yourself.
+`validDays` must be from 1 to 36500 (about 100 years); any other value raises
+`ValueError`. A `notBefore` that is not an RFC 3339 time, such as
+`"yesterday"`, or one that falls after the end of the validity period raises
+`ValueError`. So does a `keyType` other than `RSA2048`, `RSA4096`, `EC-P256`,
+`EC-P384`, `EC-P521` and `Ed25519`.
+
+In `generateSelfSignedCert`, `generateCsr` and `signCertificate`, an option of
+the wrong type raises `ValueError` naming the function and the option: a
+`key`, `keyType`, `csr`, `caCert`, `caKey` or `notBefore` that is not a
+string, a `subject` that is not a dict of strings, `dnsNames` or `ipAddresses`
+that are not a list of strings, an `ipAddresses` entry that is not an IP
+address, a `validDays` or `serialBits` that is not an int, and an `isCA` that
+is not a bool. A key the function does not read also raises `ValueError`:
+`generateSelfSignedCert` takes `subject`, `dnsNames`, `ipAddresses`,
+`notBefore`, `validDays`, `key` and `keyType`; `generateCsr` takes `key`,
+`subject`, `dnsNames` and `ipAddresses`; `signCertificate` takes `csr`,
+`caCert`, `caKey`, `notBefore`, `validDays`, `isCA`, `serialBits`, `dnsNames`
+and `ipAddresses`; and a `subject` takes `commonName`, `organization`,
+`country`, `state` and `locality`.
 
 #### Parsing certificates
 

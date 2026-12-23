@@ -13,11 +13,12 @@ import async.atomic as atomic;
 import time;
 
 class AsyncChannelTest extends test.Test {
-
     @test
     func bufferedSendRecv(): void {
         let c = ch.Channel<int>(3);
-        c.send(1); c.send(2); c.send(3);
+        c.send(1);
+        c.send(2);
+        c.send(3);
         this.assertEquals(1, c.recv());
         this.assertEquals(2, c.recv());
         this.assertEquals(3, c.recv());
@@ -54,7 +55,11 @@ class AsyncChannelTest extends test.Test {
         let c = ch.Channel<int>(1);
         c.close();
         let threw = false;
-        try { c.send(1); } catch (Error e) { threw = true; }
+        try {
+            c.send(1);
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -63,7 +68,11 @@ class AsyncChannelTest extends test.Test {
         let c = ch.Channel<int>(1);
         c.close();
         let threw = false;
-        try { c.close(); } catch (Error e) { threw = true; }
+        try {
+            c.close();
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -78,7 +87,11 @@ class AsyncChannelTest extends test.Test {
     @test
     func negativeBufferRejected(): void {
         let threw = false;
-        try { ch.Channel<int>(-1); } catch (Error e) { threw = true; }
+        try {
+            ch.Channel<int>(-1);
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -102,7 +115,9 @@ class AsyncChannelTest extends test.Test {
     @test
     func forInDrainsAndExits(): void {
         let c = ch.Channel<string>(4);
-        c.send("a"); c.send("b"); c.send("c");
+        c.send("a");
+        c.send("b");
+        c.send("c");
         c.close();
         let out = ([] as list<string>);
         for (v in c) {
@@ -139,7 +154,8 @@ class AsyncChannelTest extends test.Test {
     @test
     func tryRecvAfterCloseDrainsThenNull(): void {
         let c = ch.Channel<int>(3);
-        c.send(1); c.send(2);
+        c.send(1);
+        c.send(2);
         c.close();
         this.assertEquals(1, c.tryRecv());
         this.assertEquals(2, c.tryRecv());
@@ -152,7 +168,11 @@ class AsyncChannelTest extends test.Test {
         let observed = atomic.AtomicInt(0);
         let consumer = async.run(func(): void {
             let v = c.recv();
-            if (v == null) { observed.store(-1); } else { observed.store(v); }
+            if (v == null) {
+                observed.store(-1);
+            } else {
+                observed.store(v);
+            }
         });
         time.sleep(50);
         c.close();

@@ -9,7 +9,7 @@ import async;
  * handshake.  The session goroutine releases its slot when the
  * handler returns (client disconnects or write fails).
  */
-let id = http.listen(":8080", func(Request req): any {
+let id = http.listen(":8080", func(http.Request req): any {
     if (req.path == "/ws") {
         return websocket.upgrade(func(websocket.WebSocketHandle conn): void {
             while (true) {

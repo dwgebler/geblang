@@ -10,37 +10,54 @@ import bytes;
 
 class ClibMagicTest extends test.Test {
     func available(): bool {
-        try { magic.detect("go.mod"); return true; }
-        catch (Error e) { io.println("skipping: libmagic not available"); return false; }
+        try {
+            magic.detect("go.mod");
+            return true;
+        } catch (Error e) {
+            io.println("skipping: libmagic not available");
+            return false;
+        }
     }
 
     @test
     func detectTextFile(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let result = magic.detect("go.mod");
-        this.assertTrue(result.contains("text") || result.contains("ASCII") || result.contains("UTF-8"));
+        this.assertTrue(
+            result.contains("text") || result.contains("ASCII") || result.contains("UTF-8")
+        );
     }
 
     @test
     func mimeTextFile(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let result = magic.mime("go.mod");
         this.assertTrue(result.contains("text/"));
     }
 
     @test
     func detectBuffer(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let data = bytes.fromString("hello world\n");
         let m = magic.Magic(magic.NONE);
         let result = m.detectBuffer(data);
-        this.assertTrue(result.contains("text") || result.contains("ASCII") || result.contains("UTF-8"));
+        this.assertTrue(
+            result.contains("text") || result.contains("ASCII") || result.contains("UTF-8")
+        );
         m.close();
     }
 
     @test
     func detectMimeBuffer(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let data = bytes.fromString("hello world\n");
         let m = magic.Magic(magic.MIME_TYPE);
         let result = m.detectBuffer(data);
@@ -50,14 +67,20 @@ class ClibMagicTest extends test.Test {
 
     @test
     func detectSourceFile(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let result = magic.detect("tests/stdlib/clib_magic_test.gb");
-        this.assertTrue(result.contains("text") || result.contains("ASCII") || result.contains("UTF-8"));
+        this.assertTrue(
+            result.contains("text") || result.contains("ASCII") || result.contains("UTF-8")
+        );
     }
 
     @test
     func closeIsIdempotent(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let m = magic.Magic(magic.NONE);
         m.close();
         m.close();

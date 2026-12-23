@@ -1,0 +1,36 @@
+/**
+ * @title Class values in parameters
+ * @summary A class passed by name goes where `any` or a type parameter is
+ * expected; static methods and construction through it work on both
+ * runtimes.
+ */
+import test;
+import reflect;
+
+class Shape {
+    static func label(): string {
+        return "shape";
+    }
+}
+
+class Circle extends Shape {}
+
+func build(any cls): any {
+    return cls();
+}
+
+func nameOf<T>(T value): string {
+    return "${value}";
+}
+
+class ClassValueParametersTest extends test.Test {
+    @test
+    func classValuesGoWhereAnyIsExpected(): void {
+        let cls = Circle;
+        this.assertTrue(build(Circle) instanceof Circle);
+        this.assertTrue(build(cls) instanceof Shape);
+        this.assertEquals("<class Circle>", nameOf(Circle));
+        this.assertEquals("shape", Shape.label());
+        this.assertEquals("Shape", reflect.parent(Circle));
+    }
+}

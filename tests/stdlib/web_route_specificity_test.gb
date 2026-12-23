@@ -56,4 +56,3 @@ class WebRouteSpecificityTest extends test.Test {
         this.assertEquals(404, this.call(app, "POST", "/missing")["status"]);
     }
 }
-

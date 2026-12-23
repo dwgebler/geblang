@@ -33,17 +33,17 @@ func netJoinHostPort(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	}
 	host, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s host must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s host must be string", call.Callee.String())
 	}
 	if n, isInt := native.AsInt64(args[1]); isInt {
 		if n < 0 || n > 65535 {
-			return nil, fmt.Errorf("%s port %d is out of range 0-65535", call.Callee.String(), n)
+			return nil, native.OptionValueError("%s port %d is out of range 0-65535", call.Callee.String(), n)
 		}
 		return runtime.String{Value: net.JoinHostPort(host.Value, strconv.FormatInt(n, 10))}, nil
 	}
 	port, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s port must be int or string", call.Callee.String())
+		return nil, native.OptionValueError("%s port must be int or string", call.Callee.String())
 	}
 	return runtime.String{Value: net.JoinHostPort(host.Value, port.Value)}, nil
 }
@@ -98,7 +98,7 @@ func (e *Evaluator) netConnectTCP(call *ast.CallExpression, args []runtime.Value
 	}
 	addr, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s address must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
 	host, _, err := net.SplitHostPort(addr.Value)
 	if err != nil {
@@ -122,7 +122,10 @@ func dialTCPWithOptions(label, host, addr string, optsVal runtime.Value) (net.Co
 	if optsVal != nil {
 		opts, ok := optsVal.(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s options must be a dict", label)
+			return nil, native.OptionValueError("%s options must be a dict", label)
+		}
+		if err := native.CheckOptionKeys(opts, label, netDialOptionKeys); err != nil {
+			return nil, err
 		}
 		if v, found := dictField(opts, "tls"); found {
 			cfg, err := netClientTLSConfig(v, host, label)
@@ -134,7 +137,7 @@ func dialTCPWithOptions(label, host, addr string, optsVal runtime.Value) (net.Co
 		if v, found := dictField(opts, "timeoutMs"); found {
 			n, ok := native.AsInt64(v)
 			if !ok || n < 0 {
-				return nil, fmt.Errorf("%s options.timeoutMs must be a non-negative int", label)
+				return nil, native.OptionValueError("%s options.timeoutMs must be a non-negative int", label)
 			}
 			dialer.Timeout = time.Duration(n) * time.Millisecond
 		}
@@ -154,24 +157,22 @@ func netClientTLSConfig(v runtime.Value, host, label string) (*tls.Config, error
 		}
 		return &tls.Config{ServerName: host}, nil
 	case runtime.Dict:
-		cfg, err := buildHTTPClientTLSConfig(x, label)
+		if err := native.CheckOptionKeys(x, label+" tls", clientTLSKeys); err != nil {
+			return nil, err
+		}
+		cfg, err := clientTLSConfig(x, label)
 		if err != nil {
 			return nil, err
 		}
 		if cfg == nil {
 			cfg = &tls.Config{}
 		}
-		cfg.ServerName = host
-		if name, ok := dictField(x, "serverName"); ok {
-			s, ok := name.(runtime.String)
-			if !ok {
-				return nil, fmt.Errorf("%s tls.serverName must be string", label)
-			}
-			cfg.ServerName = s.Value
+		if _, ok := dictField(x, "serverName"); !ok {
+			cfg.ServerName = host
 		}
 		return cfg, nil
 	default:
-		return nil, fmt.Errorf("%s options.tls must be bool or dict", label)
+		return nil, native.OptionValueError("%s options.tls must be bool or dict", label)
 	}
 }
 
@@ -254,7 +255,7 @@ func (e *Evaluator) netSetDeadline(call *ast.CallExpression, args []runtime.Valu
 		return nil, err
 	}
 	if timeoutMs < 0 {
-		return nil, fmt.Errorf("%s timeout milliseconds must be >= 0", call.Callee.String())
+		return nil, native.OptionValueError("%s timeout milliseconds must be >= 0", call.Callee.String())
 	}
 	return runtime.Null{}, setNetHandleDeadline(handle, time.Now().Add(time.Duration(timeoutMs)*time.Millisecond))
 }
@@ -391,7 +392,7 @@ func (e *Evaluator) netWriteTo(call *ast.CallExpression, args []runtime.Value) (
 	}
 	addr, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s address must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
 	udpAddr, err := net.ResolveUDPAddr("udp", addr.Value)
 	if err != nil {
@@ -448,11 +449,11 @@ func (e *Evaluator) netDial(call *ast.CallExpression, args []runtime.Value) (run
 	}
 	host, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s host must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s host must be string", call.Callee.String())
 	}
 	port, ok := native.AsInt64(args[1])
 	if !ok {
-		return nil, fmt.Errorf("%s port must be int", call.Callee.String())
+		return nil, native.OptionValueError("%s port must be int", call.Callee.String())
 	}
 	var opts runtime.Value
 	if len(args) == 3 {
@@ -481,21 +482,26 @@ func (e *Evaluator) netDial(call *ast.CallExpression, args []runtime.Value) (run
 // is used on the VM side. Returns a server handle for shutdown.
 const defaultNetMaxConnections = 10000
 
+var (
+	netDialOptionKeys  = []string{"tls", "timeoutMs"}
+	netServeOptionKeys = []string{"maxConcurrent", "queueSize", "onOverload", "shareHandler", "ipBlocklist", "idleTimeoutMs", "maxConnections"}
+)
+
 func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 3 || len(args) > 4 {
 		return nil, fmt.Errorf("%s expects (host, port, handler, opts?)", call.Callee.String())
 	}
 	host, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s host must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s host must be string", call.Callee.String())
 	}
 	port, ok := native.AsInt64(args[1])
 	if !ok {
-		return nil, fmt.Errorf("%s port must be int", call.Callee.String())
+		return nil, native.OptionValueError("%s port must be int", call.Callee.String())
 	}
 	handler, ok := args[2].(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s handler must be a function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
 	pool, err := serverPoolFromArgs(args, 3, call.Callee.String())
 	if err != nil {
@@ -504,6 +510,9 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 	var optsArg runtime.Value = runtime.Null{}
 	if len(args) == 4 {
 		optsArg = args[3]
+		if err := native.CheckOptionKeys(optsArg.(runtime.Dict), call.Callee.String(), netServeOptionKeys); err != nil {
+			return nil, err
+		}
 	}
 	share, err := parseShareHandler(optsArg, call.Callee.String())
 	if err != nil {

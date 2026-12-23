@@ -11,7 +11,6 @@ import sys;
 import vectorstore as vs;
 
 class PgVectorIntegrationTest extends test.Test {
-
     func dsn(): string {
         let v = sys.getenv("GEBLANG_PG_DSN");
         if (v == null) {
@@ -75,11 +74,17 @@ class PgVectorIntegrationTest extends test.Test {
         store.add("b", [0.12, 0.22, 0.88], {"lang": "fr", "year": 2021});
         store.add("c", [0.11, 0.21, 0.89], {"lang": "en", "year": 2023});
         this.assertEquals(2, store.searchFilter([0.1, 0.2, 0.8], 5, {"lang": "en"}).length());
-        this.assertEquals(2, store.searchFilter([0.1, 0.2, 0.8], 5, {"year": {"gte": 2021}}).length());
+        this.assertEquals(
+            2,
+            store.searchFilter([0.1, 0.2, 0.8], 5, {"year": {"gte": 2021}}).length()
+        );
         let r = store.searchFilter([0.1, 0.2, 0.8], 5, {"lang": "en", "year": {"gt": 2020}});
         this.assertEquals(1, r.length());
         this.assertEquals("c", r[0].record.id);
-        this.assertEquals("b", store.searchFilter([0.1, 0.2, 0.8], 5, {"lang": {"in": ["fr"]}})[0].record.id);
+        this.assertEquals(
+            "b",
+            store.searchFilter([0.1, 0.2, 0.8], 5, {"lang": {"in": ["fr"]}})[0].record.id
+        );
     }
 
     @test
@@ -88,8 +93,14 @@ class PgVectorIntegrationTest extends test.Test {
             this.skip("GEBLANG_PG_DSN unset");
         }
         let conn = db.connect("postgres", this.dsn());
-        this.assertThrows(func(): void { vs.PgVectorStore(conn, "ok_name", 0); });
-        this.assertThrows(func(): void { vs.PgVectorStore(conn, "bad; drop", 3); });
-        this.assertThrows(func(): void { vs.PgVectorStore(conn, "ok_name", 3, "manhattan"); });
+        this.assertThrows(func(): void {
+            vs.PgVectorStore(conn, "ok_name", 0);
+        });
+        this.assertThrows(func(): void {
+            vs.PgVectorStore(conn, "bad; drop", 3);
+        });
+        this.assertThrows(func(): void {
+            vs.PgVectorStore(conn, "ok_name", 3, "manhattan");
+        });
     }
 }

@@ -73,14 +73,20 @@ class CloneImmutableTest extends test.Test {
         let p = clone.deep(Point(1, 2));
         this.assertTrue(freeze.isFrozen(p));
         this.assertEquals(3, p.x + p.y);
-        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            p.x = 5;
+        }, ImmutableError);
     }
 
     @test
     func subclassOwnAndInheritedFieldsStayFrozen(): void {
         let p = clone.deep(Point3(1, 2, 3));
-        this.assertThrowsOf(func(): void { p.z = 5; }, ImmutableError);
-        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            p.z = 5;
+        }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            p.x = 5;
+        }, ImmutableError);
     }
 
     @test
@@ -88,42 +94,64 @@ class CloneImmutableTest extends test.Test {
         let a = clone.deep(Account("a1", "Ada"));
         a.owner = "Bob";
         this.assertEquals("Bob", a.owner);
-        this.assertThrowsOf(func(): void { a.id = "a2"; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            a.id = "a2";
+        }, ImmutableError);
         let s = clone.deep(Savings("s1", "Sam"));
         s.rate = 2;
-        this.assertThrowsOf(func(): void { s.id = "s2"; }, ImmutableError);
-        this.assertThrowsOf(func(): void { s.branch = "east"; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            s.id = "s2";
+        }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            s.branch = "east";
+        }, ImmutableError);
     }
 
     @test
     func crossModuleClassesKeepImmutability(): void {
         let p = clone.deep(donor.Point(1, 2));
-        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            p.x = 5;
+        }, ImmutableError);
         let lp = clone.deep(LocalPoint(1, 2, 3));
-        this.assertThrowsOf(func(): void { lp.z = 5; }, ImmutableError);
-        this.assertThrowsOf(func(): void { lp.y = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            lp.z = 5;
+        }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            lp.y = 5;
+        }, ImmutableError);
         let a = clone.deep(LocalAccount("l1", "Lee"));
         a.owner = "Lou";
-        this.assertThrowsOf(func(): void { a.id = "l2"; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            a.id = "l2";
+        }, ImmutableError);
     }
 
     @test
     func nestedCopiesKeepImmutability(): void {
         let xs = [Point(1, 1)].deepCopy();
-        this.assertThrowsOf(func(): void { xs[0].x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            xs[0].x = 5;
+        }, ImmutableError);
         let d = {"p": Point(1, 1)}.deepCopy();
-        this.assertThrowsOf(func(): void { d["p"].x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            d["p"].x = 5;
+        }, ImmutableError);
     }
 
     @test
     func storeSnapshotsKeepImmutability(): void {
         let s = store.Store();
         s.set("p", Point(1, 1));
-        this.assertThrowsOf(func(): void { s.get("p").x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            s.get("p").x = 5;
+        }, ImmutableError);
         s.set("a", Account("a1", "Ada"));
         let a = s.get("a");
         a.owner = "Bob";
-        this.assertThrowsOf(func(): void { a.id = "x"; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            a.id = "x";
+        }, ImmutableError);
     }
 
     @test

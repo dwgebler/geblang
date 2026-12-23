@@ -31,16 +31,22 @@ class WebSocketErrorsTest extends test.Test {
         let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
             return ws.upgrade(func(ws.Connection conn): void {
                 if (request["path"] == "/peer") {
-                    results.send(this.raisesIOError(func(): void { conn.readText(); }));
+                    results.send(this.raisesIOError(func(): void {
+                        conn.readText();
+                    }));
                     return;
                 }
                 let closer = async.run(func(): void {
                     await async.sleep(20);
                     conn.close();
                 });
-                string read = this.raisesIOError(func(): void { conn.readText(); });
+                string read = this.raisesIOError(func(): void {
+                    conn.readText();
+                });
                 async.await(closer);
-                results.send(read + " " + this.raisesIOError(func(): void { conn.close(); }));
+                results.send(read + " " + this.raisesIOError(func(): void {
+                    conn.close();
+                }));
             });
         }, {"shareHandler": true});
         let addr = http.serverAddr(server);
@@ -61,15 +67,20 @@ class WebSocketErrorsTest extends test.Test {
             return ws.upgrade(func(ws.Connection conn): void {
                 try {
                     conn.readText();
-                } catch (IOError e) {
-                }
+                } catch (IOError e) {}
             });
         }, {"shareHandler": true});
         let c = ws.connect("ws://${http.serverAddr(server)}/");
         c.close();
-        this.assertEquals("IOError", this.raisesIOError(func(): void { c.sendText("x"); }));
-        this.assertEquals("IOError", this.raisesIOError(func(): void { c.readText(); }));
-        this.assertEquals("IOError", this.raisesIOError(func(): void { c.close(); }));
+        this.assertEquals("IOError", this.raisesIOError(func(): void {
+            c.sendText("x");
+        }));
+        this.assertEquals("IOError", this.raisesIOError(func(): void {
+            c.readText();
+        }));
+        this.assertEquals("IOError", this.raisesIOError(func(): void {
+            c.close();
+        }));
         http.close(server);
     }
 
@@ -80,9 +91,13 @@ class WebSocketErrorsTest extends test.Test {
             return {"status": 200, "body": "not a websocket"};
         });
         let addr = http.serverAddr(server);
-        this.assertEquals("IOError", this.raisesIOError(func(): void { ws.connect("ws://${addr}/"); }));
+        this.assertEquals("IOError", this.raisesIOError(func(): void {
+            ws.connect("ws://${addr}/");
+        }));
         http.close(server);
-        this.assertEquals("IOError", this.raisesIOError(func(): void { ws.connect("ws://${addr}/"); }));
+        this.assertEquals("IOError", this.raisesIOError(func(): void {
+            ws.connect("ws://${addr}/");
+        }));
     }
 
     @tag("integration")
@@ -91,13 +106,17 @@ class WebSocketErrorsTest extends test.Test {
         let results = ch.Channel<string>(1);
         let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
             return ws.upgrade(func(ws.Connection conn): void {
-                results.send(this.raisesIOError(func(): void { conn.readText(); }));
+                results.send(this.raisesIOError(func(): void {
+                    conn.readText();
+                }));
             });
         }, {"shareHandler": true, "maxWebSocketMessageBytes": 8});
         let c = ws.connect("ws://${http.serverAddr(server)}/");
         c.sendText("more than eight bytes");
         let serverOutcome = results.recv();
-        let clientOutcome = this.raisesIOError(func(): void { c.readText(); });
+        let clientOutcome = this.raisesIOError(func(): void {
+            c.readText();
+        });
         http.close(server);
         this.assertEquals("IOError", serverOutcome);
         this.assertEquals("IOError", clientOutcome);

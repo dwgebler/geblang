@@ -45,7 +45,8 @@ q.publish({"orderId": 42, "amount": 100});
 ## Receiving
 
 `receive(timeoutMs)` blocks up to the timeout. Returns the message
-dict or `null` when the window expires with no message. Each dict
+dict or `null` when the window expires with no message. A negative
+`timeoutMs` raises `ValueError`. Each dict
 carries:
 
 | Key | Type | Notes |
@@ -277,10 +278,17 @@ Optional:
 | `login` | `""` | Broker username. |
 | `passcode` | `""` | Broker password. |
 | `virtualHost` | `"/"` | STOMP `host` header. |
-| `ackMode` | `"client-individual"` | STOMP subscription ack mode. |
+| `ackMode` | `"client-individual"` | STOMP subscription ack mode: `"auto"`, `"client"` or `"client-individual"`. |
 | `tls` | none | `true`, or a TLS dict (`verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `serverName`) as for `sockets.dial`. Connects to the broker's STOMP-over-TLS port (`stomp+ssl`). |
 | `timeoutMs` | `30000` | Bounds connecting and the `CONNECTED` reply, and reading the rest of a frame once it starts. Raises `TimeoutError`. `0` for no limit. |
 | `maxFrameBytes` | `16777216` (16 MiB) | A received frame larger than this, counting the command, headers and body, raises `IOError`. `0` for no limit. |
+
+Any other key raises `ValueError` naming it, before connecting. So does a
+value of the wrong kind: a `port` that is not an int from 1 to 65535, a
+`host`, `destination`, `login`, `passcode`, `virtualHost` or `ackMode` that is
+not a string, or an `ackMode` other than the three above. A missing `host`,
+`port` or `destination` raises `RuntimeError`, as for the other drivers'
+required options.
 
 ```gb
 let q = messaging.connect({
@@ -417,12 +425,12 @@ Required options:
 | `topicArn` | Full ARN of the SNS topic. |
 | `accessKey` | IAM access key ID with `sns:Publish` (and `sqs:ReceiveMessage` on the subscription queue if subscribing). |
 | `secretKey` | IAM secret access key. |
-| `queueUrl` | Optional. SQS queue subscribed to the topic. Required to call `subscribe()`; omit if you only publish. |
+| `queueUrl` | Optional. SQS queue subscribed to the topic. Required to call `subscribe()` or `subscribeUntil()`; omit if you only publish. |
 | `sessionToken` | Optional. Session token for temporary credentials, sent as the signed `X-Amz-Security-Token` header on SNS and paired SQS requests. |
 | `endpoint` | Optional. SNS endpoint URL, for a VPC endpoint or a local emulator (default `https://sns.<region>.amazonaws.com/`). |
 
-Publish-only setups can skip `queueUrl`; calling `subscribe()`
-without one throws with a clear error. The implementation is in
+Publish-only setups can skip `queueUrl`; calling `subscribe()` or
+`subscribeUntil()` without one raises `RuntimeError` naming `opts.queueUrl`. The implementation is in
 `stdlib/messaging/sns.gb`.
 
 ## Adding a backend

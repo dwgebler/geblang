@@ -1,0 +1,10 @@
+# A Type value passed to a constructor's string parameter.
+class Named {
+    string name;
+
+    func Named(string name) {
+        this.name = name;
+    }
+}
+
+Named(typeof(1));

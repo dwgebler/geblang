@@ -1,0 +1,12 @@
+# A nested overloaded function called with an argument no overload takes.
+func outer(): void {
+    func over(int a): int {
+        return a;
+    }
+    func over(string a): string {
+        return a;
+    }
+    over(1.5f);
+}
+
+outer();

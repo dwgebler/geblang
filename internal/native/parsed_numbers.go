@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"math/big"
 	"regexp"
 	"strconv"
@@ -11,58 +12,66 @@ import (
 	"geblang/internal/runtime"
 )
 
-// ConvertParsedNumbers converts parsed numbers, including numeric collection elements, to a declared field type.
-func ConvertParsedNumbers(value runtime.Value, declared string) runtime.Value {
+// ConvertParsedNumbers converts parsed numbers, including numeric collection elements, to a declared field type; text that becomes a decimal is charged to budget when one is given.
+func ConvertParsedNumbers(value runtime.Value, declared string, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	declared = strings.TrimPrefix(strings.TrimSpace(declared), "?")
 	switch declared {
 	case "int", "float", "decimal":
-		return convertParsedNumber(value, declared)
+		return convertParsedNumber(value, declared, budget)
 	}
 	// The declared name may carry an import alias (dt.Instant), which cannot be resolved here.
 	if declared == "Instant" || strings.HasSuffix(declared, ".Instant") {
 		if text, ok := value.(runtime.String); ok {
 			if parsed, err := time.Parse(time.RFC3339Nano, text.Value); err == nil {
-				return instantFromTime(parsed)
+				return instantFromTime(parsed), nil
 			}
 		}
-		return value
+		return value, nil
 	}
 	if strings.HasSuffix(declared, "[]") {
-		return convertParsedList(value, strings.TrimSuffix(declared, "[]"))
+		return convertParsedList(value, strings.TrimSuffix(declared, "[]"), budget)
 	}
 	name, args, ok := splitGenericType(declared)
 	if !ok {
-		return value
+		return value, nil
 	}
 	switch {
 	case name == "list" && len(args) == 1:
-		return convertParsedList(value, args[0])
+		return convertParsedList(value, args[0], budget)
 	case name == "dict" && len(args) == 2:
 		dict, isDict := value.(runtime.Dict)
 		if !isDict {
-			return value
+			return value, nil
 		}
 		out := runtime.NewDictHint(dict.Len())
+		var err error
 		dict.ForEachEntry(func(key string, entry runtime.DictEntry) bool {
-			entry.Value = ConvertParsedNumbers(entry.Value, args[1])
+			entry.Value, err = ConvertParsedNumbers(entry.Value, args[1], budget)
 			out.PutEntry(key, entry)
-			return true
+			return err == nil
 		})
-		return out
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
 	}
-	return value
+	return value, nil
 }
 
-func convertParsedList(value runtime.Value, element string) runtime.Value {
+func convertParsedList(value runtime.Value, element string, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	list, ok := value.(*runtime.List)
 	if !ok {
-		return value
+		return value, nil
 	}
 	elements := make([]runtime.Value, len(list.Elements))
 	for i, item := range list.Elements {
-		elements[i] = ConvertParsedNumbers(item, element)
+		converted, err := ConvertParsedNumbers(item, element, budget)
+		if err != nil {
+			return nil, err
+		}
+		elements[i] = converted
 	}
-	return &runtime.List{Elements: elements}
+	return &runtime.List{Elements: elements}, nil
 }
 
 // decimalText is plain decimal notation; yaml and toml write decimals as such strings to keep their precision.
@@ -70,43 +79,51 @@ var decimalText = sync.OnceValue(func() *regexp.Regexp {
 	return regexp.MustCompile(`^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$`)
 })
 
-func convertParsedNumber(value runtime.Value, target string) runtime.Value {
+func convertParsedNumber(value runtime.Value, target string, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	if text, isString := value.(runtime.String); isString && target == "decimal" && decimalText().MatchString(text.Value) {
-		if parsed, err := runtime.ParseDecimalText(text.Value); err == nil {
-			return parsed
+		parse := runtime.ParseDecimalText
+		if budget != nil {
+			parse = budget.ParseDecimal
+		}
+		parsed, err := parse(text.Value)
+		if errors.Is(err, runtime.ErrExponentBudget) {
+			return nil, err
+		}
+		if err == nil {
+			return parsed, nil
 		}
 	}
 	rat, ok := parsedNumberRat(value)
 	if !ok {
-		return value
+		return value, nil
 	}
 	switch target {
 	case "float":
 		if _, isFloat := value.(runtime.Float); isFloat {
-			return value
+			return value, nil
 		}
 		f, _ := rat.Float64()
-		return runtime.Float{Value: f}
+		return runtime.Float{Value: f}, nil
 	case "decimal":
 		if _, isDecimal := value.(runtime.Decimal); isDecimal {
-			return value
+			return value, nil
 		}
-		return runtime.Decimal{Value: rat}
+		return runtime.Decimal{Value: rat}, nil
 	case "int":
 		switch value.(type) {
 		case runtime.Int, runtime.SmallInt:
-			return value
+			return value, nil
 		}
 		if !rat.IsInt() {
-			return value
+			return value, nil
 		}
 		n := new(big.Int).Set(rat.Num())
 		if n.IsInt64() {
-			return runtime.SmallInt{Value: n.Int64()}
+			return runtime.SmallInt{Value: n.Int64()}, nil
 		}
-		return runtime.Int{Value: n}
+		return runtime.Int{Value: n}, nil
 	}
-	return value
+	return value, nil
 }
 
 func parsedNumberRat(value runtime.Value) (*big.Rat, bool) {

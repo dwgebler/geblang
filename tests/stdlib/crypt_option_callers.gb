@@ -1,0 +1,10 @@
+module crypt_option_callers;
+import crypt;
+
+export class RemoteIssuer {
+    func selfSigned(dict<string, any> opts): any {
+        return crypt.generateSelfSignedCert(opts);
+    }
+}
+
+export class RemoteSubIssuer extends RemoteIssuer {}

@@ -1,0 +1,62 @@
+/**
+ * @title jwtVerify rejects unknown option keys
+ * @summary crypt.jwtVerify and crypt.jwtVerifyDetailed raise ValueError naming
+ * the function and the key when opts holds a key they do not read, so a typo
+ * cannot silently drop a check.
+ */
+import test;
+import crypt;
+import jwt_claims_donor as donor;
+
+class JwtUnknownOptionTest extends test.Test {
+    func token(): string {
+        return crypt.jwtSign({"iss": "a", "aud": "api"}, "k");
+    }
+
+    @test
+    func misspeltKeyRaisesValueError(): void {
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(this.token(), "k", {"audiance": "api"});
+        }, ValueError, "crypt.jwtVerify: unknown option \"audiance\"");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerifyDetailed(this.token(), "k", {"issuer": "a", "kid": "k1"});
+        }, ValueError, "crypt.jwtVerifyDetailed: unknown option \"kid\"");
+    }
+
+    @test
+    func nonStringKeyRaisesValueError(): void {
+        dict<any, any> opts = {7: "x"};
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(this.token(), "k", opts);
+        }, ValueError, "crypt.jwtVerify: unknown option 7");
+    }
+
+    @test
+    func everyDocumentedKeyIsAccepted(): void {
+        let opts = {
+            "allowedAlgs": ["HS256"],
+            "leewaySeconds": 5,
+            "now": 1000,
+            "issuer": "a",
+            "audience": "api",
+        };
+        this.assertNotNull(crypt.jwtVerify(this.token(), "k", opts));
+        this.assertNull(crypt.jwtVerifyDetailed(this.token(), "k", opts)["reason"]);
+        this.assertNotNull(crypt.jwtVerify(this.token(), "k", {}));
+    }
+
+    @test
+    func unknownKeyRaisesAcrossModulesAndSubclasses(): void {
+        this.assertThrowsOf(func(): void {
+            donor.ClaimCheck({"issuer": "a", "maxAge": 60}).verify(this.token(), "k");
+        }, ValueError, "unknown option \"maxAge\"");
+        this.assertNotNull(donor.IssuerCheck("a").verify(this.token(), "k"));
+    }
+
+    @test
+    func unknownKeyRaisesBeforeSignatureCheck(): void {
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify("not-a-token", "k", {"typo": true});
+        }, ValueError, "unknown option \"typo\"");
+    }
+}

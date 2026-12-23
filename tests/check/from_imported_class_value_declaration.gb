@@ -1,0 +1,4 @@
+# A from-imported class assigned to a variable typed as an instance of it.
+from donors.class_value_donor import Base;
+
+Base b = Base;

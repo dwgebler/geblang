@@ -5,6 +5,7 @@ import (
 	"geblang/internal/ast"
 	argbinding "geblang/internal/binding"
 	"geblang/internal/native"
+	"geblang/internal/parser"
 	"geblang/internal/runtime"
 	"geblang/internal/token"
 	"geblang/internal/typealias"
@@ -14,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 func (c *Compiler) compileExpression(expr ast.Expression) error {
@@ -335,6 +337,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}, expr.Token.Line, expr.Token.Column)
 				return nil
 			}
+			if enumConstIndex, found := c.enums[strings.ToLower(expr.Value)]; found && c.namesEnum(enumConstIndex, expr.Value) {
+				c.emitEnumValue(enumConstIndex, expr.Token.Line, expr.Token.Column)
+				return nil
+			}
 			// A named top-level function used as a value: one overload becomes a zero-upvalue closure; several become an OverloadedFunction so call-time selection sees every overload.
 			if indices, found := c.funcs[strings.ToLower(expr.Value)]; found && len(indices) > 0 && int(indices[0]) < len(c.chunk.Functions) && c.chunk.Functions[indices[0]].Name == expr.Value {
 				if len(indices) > 1 {
@@ -345,6 +351,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return nil
 			}
 			if index, found := c.interfaces[strings.ToLower(expr.Value)]; found && int(index) < len(c.chunk.Interfaces) && c.chunk.Interfaces[index].Name == expr.Value {
+				c.emitAt(OpCheckInterfaceDeclared, expr.Token.Line, expr.Token.Column, index)
 				c.emitAt(OpLoadInterface, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}))
 				return nil
 			}
@@ -858,7 +865,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if isVar || isTypeParam {
 				switch {
 				case isTypeParam:
-					c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.Value}), c.addConstant(runtime.String{Value: typeParamOwner}), 1)
+					c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.Value}), c.addConstant(runtime.String{Value: typeParamOwner}), typeParamLoadConstruct)
 				case resolved.kind == "local":
 					c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
 				default:
@@ -1295,16 +1302,53 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 	case *ast.SelectorExpression:
 		if expr.Name.Value == "type" && !expr.Optional {
 			if ident, ok := expr.Object.(*ast.Identifier); ok {
-				if _, resolvedName := c.resolveName(ident.Value); !resolvedName {
-					c.emitConstant(runtime.Type{Name: ident.Value}, expr.Token.Line, expr.Token.Column)
+				if c.compileCompositeAliasType(expr, ident) {
 					return nil
 				}
+				if builtin, ok := c.fromImportedBuiltinAlias(ident.Value); ok {
+					c.emitConstant(runtime.Type{Name: builtin}, expr.Token.Line, expr.Token.Column)
+					return nil
+				}
+				if _, resolvedName := c.resolveName(ident.Value); !resolvedName {
+					if owner, isTypeParam := c.typeParamOwner(ident.Value); isTypeParam {
+						c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.Value}), c.addConstant(runtime.String{Value: owner}), typeParamLoadTypeOf)
+						return nil
+					}
+					if target, isAlias := c.aliasTypeTarget(ident); isAlias {
+						return c.compileExpression(&ast.SelectorExpression{Token: expr.Token, Object: target, Name: expr.Name})
+					}
+					if enumConstIndex, ok := c.enums[strings.ToLower(ident.Value)]; ok && c.namesEnum(enumConstIndex, ident.Value) {
+						c.emitEnumValue(enumConstIndex, expr.Token.Line, expr.Token.Column)
+						c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column)
+						return nil
+					}
+					if !c.namesUnresolvedDeclaration(ident.Value) {
+						return c.unknownNameError(ident.Value)
+					}
+					if !c.namesFunctionDeclaration(ident.Value) {
+						if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && int(classIndex) < len(c.chunk.Classes) && c.chunk.Classes[classIndex].Name == ident.Value {
+							c.emitAt(OpCheckClassDeclared, expr.Token.Line, expr.Token.Column, classIndex)
+						}
+						if ifaceIndex, ok := c.interfaces[strings.ToLower(ident.Value)]; ok && int(ifaceIndex) < len(c.chunk.Interfaces) && c.chunk.Interfaces[ifaceIndex].Name == ident.Value {
+							c.emitAt(OpCheckInterfaceDeclared, expr.Token.Line, expr.Token.Column, ifaceIndex)
+						}
+						c.emitConstant(runtime.Type{Name: ident.Value}, expr.Token.Line, expr.Token.Column)
+						return nil
+					}
+				}
+			}
+			if c.compileModuleAliasType(expr) {
+				return nil
 			}
 			// Resolved variable or non-identifier: evaluate and get type at runtime.
 			if err := c.compileExpression(expr.Object); err != nil {
 				return err
 			}
-			c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column)
+			if c.namesImportedType(expr.Object) {
+				c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column, typeOfNamedType)
+			} else {
+				c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column)
+			}
 			return nil
 		}
 		if !expr.Optional {
@@ -1347,6 +1391,8 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			endJump := c.emitJump(OpOptionalChain, expr.Token.Line, expr.Token.Column)
 			c.emitAt(OpGetField, expr.Token.Line, expr.Token.Column, nameIndex)
 			c.patchJump(endJump)
+		} else if c.namesBuiltinType(expr.Object) {
+			c.emitAt(OpGetField, expr.Token.Line, expr.Token.Column, nameIndex, getFieldTypeNamespace)
 		} else {
 			c.emitAt(OpGetField, expr.Token.Line, expr.Token.Column, nameIndex)
 		}
@@ -1418,6 +1464,8 @@ func (c *Compiler) compileTernaryExpression(node *ast.TernaryExpression) error {
 type freeVarSet struct {
 	defined map[string]bool
 	free    map[string]bool
+	// sameFrame skips nested function bodies, collecting only names the scanned code reads directly.
+	sameFrame bool
 }
 
 func newFreeVarSet(params []ast.Parameter) *freeVarSet {
@@ -1466,6 +1514,9 @@ func (s *freeVarSet) scanBlock(block *ast.BlockStatement) {
 		s.defined[name] = true
 	}
 	defer func() { s.defined = outer }()
+	for _, name := range block.FunctionNames() {
+		s.defined[name] = true
+	}
 	for _, stmt := range block.Statements {
 		s.scanStatement(stmt)
 	}
@@ -1541,7 +1592,7 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 		s.scanBlock(stmt.Body)
 		for _, catch := range stmt.Catches {
 			if catch.Name != nil {
-				inner := &freeVarSet{defined: map[string]bool{catch.Name.Value: true}, free: map[string]bool{}}
+				inner := &freeVarSet{defined: map[string]bool{catch.Name.Value: true}, free: map[string]bool{}, sameFrame: s.sameFrame}
 				for k := range s.defined {
 					inner.defined[k] = true
 				}
@@ -1559,6 +1610,9 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 	case *ast.FunctionStatement:
 		if stmt.Name != nil {
 			s.defined[stmt.Name.Value] = true
+		}
+		if s.sameFrame {
+			return
 		}
 		inner := newFreeVarSet(stmt.Parameters)
 		inner.scanFunction(stmt.Parameters, stmt.Body)
@@ -1582,7 +1636,7 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 			}
 			// A recv binding is a fresh local scoped to its case body.
 			if sc.Kind == "recv" && sc.Binding != "" {
-				inner := &freeVarSet{defined: map[string]bool{sc.Binding: true}, free: map[string]bool{}}
+				inner := &freeVarSet{defined: map[string]bool{sc.Binding: true}, free: map[string]bool{}, sameFrame: s.sameFrame}
 				for k := range s.defined {
 					inner.defined[k] = true
 				}
@@ -1604,7 +1658,7 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 	case *ast.WithStatement:
 		s.scanExpr(stmt.Value)
 		if stmt.Name != nil {
-			inner := &freeVarSet{defined: map[string]bool{stmt.Name.Value: true}, free: map[string]bool{}}
+			inner := &freeVarSet{defined: map[string]bool{stmt.Name.Value: true}, free: map[string]bool{}, sameFrame: s.sameFrame}
 			for k := range s.defined {
 				inner.defined[k] = true
 			}
@@ -1662,6 +1716,9 @@ func (s *freeVarSet) scanExpr(expr ast.Expression) {
 			s.free[name] = true
 		}
 	case *ast.FunctionLiteral:
+		if s.sameFrame {
+			return
+		}
 		inner := newFreeVarSet(expr.Parameters)
 		inner.scanFunction(expr.Parameters, expr.Body)
 		for name := range inner.free {
@@ -2240,31 +2297,24 @@ func (c *Compiler) compileReflectCall(expr *ast.CallExpression, name string) err
 		if err := c.compileExpression(expr.Arguments[0].Value); err != nil {
 			return err
 		}
-		argc := int64(1)
-		// A computed name reads locals at runtime, so pass the ones in scope by name.
-		if locals := c.visibleLocals(); len(locals) > 0 {
-			for _, local := range locals {
-				c.emitConstant(runtime.String{Value: local}, expr.Token.Line, expr.Token.Column)
-				if err := c.compileExpression(&ast.Identifier{Token: expr.Token, Value: local}); err != nil {
-					return err
-				}
-			}
-			c.emitAt(OpBuildDict, expr.Token.Line, expr.Token.Column, int64(len(locals)))
-			argc = 2
+		argc, err := c.emitReflectLocals(expr)
+		if err != nil {
+			return err
 		}
 		nameIndex := int64(len(c.chunk.Constants))
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect." + name})
 		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, argc)
 		return nil
 	case "module":
-		if err := c.compileReflectModuleLookup(expr); err != nil {
+		argc, err := c.compileReflectModuleLookup(expr)
+		if err != nil {
 			return err
 		}
 		nameIndex := int64(len(c.chunk.Constants))
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "reflect.module"})
-		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, 1)
+		c.emitAt(OpNativeCall, expr.Token.Line, expr.Token.Column, nameIndex, argc)
 		return nil
-	case "method", "staticMethod", "getField", "setField", "resolveClass", "typeParameters", "parentType", "resolveEnum", "enumCases", "enumBacking":
+	case "method", "staticMethod", "getField", "setField", "reaches", "resolveClass", "typeParameters", "parentType", "resolveEnum", "enumCases", "enumBacking":
 		for _, arg := range expr.Arguments {
 			if err := c.compileExpression(arg.Value); err != nil {
 				return err
@@ -2339,35 +2389,44 @@ func reflectSingleValueCall(name string) bool {
 	}
 }
 
-func (c *Compiler) compileReflectModuleLookup(expr *ast.CallExpression) error {
-	if len(expr.Arguments) != 1 {
-		return fmt.Errorf("reflect.module expects exactly one name")
+// emitReflectLocals passes the locals in scope by name, since a computed name reads them at runtime; it returns the argument count.
+func (c *Compiler) emitReflectLocals(expr *ast.CallExpression) (int64, error) {
+	locals := c.visibleLocals()
+	modules := c.bodyNativeAliases()
+	if len(locals)+len(modules) == 0 {
+		return 1, nil
 	}
-	nameLiteral, ok := expr.Arguments[0].Value.(*ast.StringLiteral)
-	if !ok {
-		return fmt.Errorf("reflect.module name must be a string literal in bytecode")
+	for _, alias := range modules {
+		c.emitConstant(runtime.String{Value: alias}, expr.Token.Line, expr.Token.Column)
+		c.emitModuleValue(c.moduleAliases[alias], expr.Token.Line, expr.Token.Column)
 	}
-	if strings.Contains(nameLiteral.Value, ".") {
-		return fmt.Errorf("reflect.module bytecode name must be an imported module alias")
-	}
-	resolved, ok := c.resolveName(nameLiteral.Value)
-	if !ok {
-		// Native modules are imported via the fast path (no global slot) but
-		// recorded in moduleAliases; load the module value so reflect.module
-		// resolves them like the evaluator does.
-		if canonical, isModule := c.moduleAliases[nameLiteral.Value]; isModule {
-			c.emitModuleValue(canonical, expr.Token.Line, expr.Token.Column)
-			return nil
+	for _, local := range locals {
+		c.emitConstant(runtime.String{Value: local}, expr.Token.Line, expr.Token.Column)
+		if err := c.compileExpression(&ast.Identifier{Token: expr.Token, Value: local}); err != nil {
+			return 0, err
 		}
-		c.emitConstant(runtime.Null{}, expr.Token.Line, expr.Token.Column)
-		return nil
 	}
-	if resolved.kind == "local" {
-		c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
-	} else {
-		c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
+	c.emitAt(OpBuildDict, expr.Token.Line, expr.Token.Column, int64(len(locals)+len(modules)))
+	return 2, nil
+}
+
+func (c *Compiler) compileReflectModuleLookup(expr *ast.CallExpression) (int64, error) {
+	if len(expr.Arguments) != 1 {
+		return 0, fmt.Errorf("reflect.module expects exactly one argument")
 	}
-	return nil
+	if literal, ok := expr.Arguments[0].Value.(*ast.StringLiteral); ok && !strings.Contains(literal.Value, ".") {
+		if _, bound := c.resolveName(literal.Value); !bound {
+			if canonical, isModule := c.moduleAliases[literal.Value]; isModule {
+				c.emitModuleValue(canonical, expr.Token.Line, expr.Token.Column)
+				c.emitConstant(runtime.String{Value: literal.Value}, expr.Token.Line, expr.Token.Column)
+				return 2, nil
+			}
+		}
+	}
+	if err := c.compileExpression(expr.Arguments[0].Value); err != nil {
+		return 0, err
+	}
+	return c.emitReflectLocals(expr)
 }
 
 // emitModuleValue emits an OpLoadModuleValue for the canonical module name.
@@ -3126,9 +3185,17 @@ func (c *Compiler) orderFunctionArguments(function FunctionInfo, args []ast.Call
 func (c *Compiler) selectFunctionCall(name string, args []ast.CallArgument, paramOffset int) (int64, []ast.Expression, error) {
 	indices := c.funcs[strings.ToLower(name)]
 	if len(indices) == 0 {
+		if c.namesLocalInterface(name) {
+			return 0, nil, fmt.Errorf("%s is not callable", name)
+		}
 		return 0, nil, fmt.Errorf("unknown bytecode function %s", name)
 	}
 	return c.selectFunctionIndicesCall(name, indices, args, paramOffset)
+}
+
+func (c *Compiler) namesLocalInterface(name string) bool {
+	index, ok := c.interfaces[strings.ToLower(name)]
+	return ok && index >= 0 && int(index) < len(c.chunk.Interfaces) && c.chunk.Interfaces[index].Name == name
 }
 
 func (c *Compiler) selectFunctionIndicesCall(name string, indices []int64, args []ast.CallArgument, paramOffset int) (int64, []ast.Expression, error) {
@@ -3806,11 +3873,50 @@ func (c *Compiler) compileOrderedArguments(function FunctionInfo, args []ast.Exp
 				expectedParamType = t
 			}
 		}
+		expectedParamType = eraseTypeParams(expectedParamType, function)
 		if err := c.compileExpressionWithExpected(arg, expectedParamType); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// eraseTypeParams widens unbound type parameters to any, so a hint like T never filters an argument's own overloads.
+func eraseTypeParams(typ string, function FunctionInfo) string {
+	if typ == "" || len(function.TypeParameters)+len(function.OuterTypeParameters) == 0 {
+		return typ
+	}
+	params := functionTypeParameterSet(function)
+	for _, name := range function.OuterTypeParameters {
+		params[strings.ToLower(name)] = true
+	}
+	var out strings.Builder
+	changed := false
+	for i := 0; i < len(typ); {
+		j := i
+		for j < len(typ) && (typ[j] == '_' || typ[j] == '.' || unicode.IsLetter(rune(typ[j])) || unicode.IsDigit(rune(typ[j]))) {
+			j++
+		}
+		if j == i {
+			out.WriteByte(typ[i])
+			i++
+			continue
+		}
+		if word := typ[i:j]; params[strings.ToLower(word)] {
+			out.WriteString("any")
+			changed = true
+		} else {
+			out.WriteString(word)
+		}
+		i = j
+	}
+	if !changed {
+		return typ
+	}
+	if erased := strings.TrimPrefix(out.String(), "?"); erased == "any" {
+		return ""
+	}
+	return out.String()
 }
 
 // errorMessageArguments orders the arguments to an error class that takes only the optional message, accepting message: as its one name.
@@ -4477,6 +4583,9 @@ func (c *Compiler) compileSetLiteralWithSpread(expr *ast.SetLiteral) error {
 func (c *Compiler) selectFunctionCallSpread(name string) (int64, error) {
 	indices := c.funcs[strings.ToLower(name)]
 	if len(indices) == 0 {
+		if c.namesLocalInterface(name) {
+			return 0, fmt.Errorf("%s is not callable", name)
+		}
 		return 0, fmt.Errorf("unknown function %s", name)
 	}
 	if len(indices) > 1 {
@@ -4800,10 +4909,8 @@ func withoutNullable(ref *ast.TypeRef) (*ast.TypeRef, bool) {
 func (c *Compiler) emitInstanceofTarget(typeName string, rightType *ast.TypeRef, line, col int) {
 	// The `?` is applied by the VM ahead of alias expansion, which drops it from a nullable union.
 	rightType, nullable := withoutNullable(rightType)
-	if nullable {
-		typeName = rightType.String()
-	}
 	if rightType != nil {
+		typeName = rightType.String()
 		if resolved := c.resolveTypeRef(rightType); resolved.String() != rightType.String() {
 			var resolvedNullable bool
 			rightType, resolvedNullable = withoutNullable(resolved)
@@ -4852,4 +4959,170 @@ func (c *Compiler) signatureStaticallyAssignable(sig *ast.TypeRef, actual string
 		return true
 	}
 	return c.staticTypeHasInvoke(bare, map[string]bool{})
+}
+
+// aliasTypeTarget names the type a same-module alias of a class or plain type stands for.
+func (c *Compiler) aliasTypeTarget(ident *ast.Identifier) (ast.Expression, bool) {
+	alias, ok := c.typeAliases[strings.ToLower(ident.Value)]
+	if !ok {
+		return nil, false
+	}
+	return typealias.NameExpression(alias, ident.Token)
+}
+
+// fromImportedBuiltinAlias names the built-in type a from-imported alias stands for; it has no runtime value to take .type of.
+func (c *Compiler) fromImportedBuiltinAlias(name string) (string, bool) {
+	if _, imported := c.chunk.FromImports[name]; !imported || c.typeAliasLookup == nil {
+		return "", false
+	}
+	if resolved, ok := c.resolveName(name); ok && resolved.kind != "global" {
+		return "", false
+	}
+	expanded := typealias.ExpandString(name, c.typeAliasLookup)
+	if expanded == name || !runtime.IsBuiltinTypeName(expanded) {
+		return "", false
+	}
+	return strings.ToLower(expanded), true
+}
+
+// compileCompositeAliasType compiles .type of an alias of a composite type.
+func (c *Compiler) compileCompositeAliasType(expr *ast.SelectorExpression, ident *ast.Identifier) bool {
+	target, ok := c.expandedAliasTarget(ident.Value)
+	if !ok {
+		return false
+	}
+	if _, plain := typealias.NameExpression(target, ident.Token); plain {
+		return false
+	}
+	line, col := expr.Token.Line, expr.Token.Column
+	c.emitCompositeAliasType(ident.Value, target, line, col)
+	return true
+}
+
+// expandedAliasTarget is the target of a same-module or from-imported alias with imported aliases expanded.
+func (c *Compiler) expandedAliasTarget(name string) (*ast.TypeRef, bool) {
+	resolved, bound := c.resolveName(name)
+	if _, imported := c.chunk.FromImports[name]; imported {
+		if c.typeAliasLookup == nil || (bound && resolved.kind != "global") {
+			return nil, false
+		}
+		expanded := typealias.ExpandString(name, c.typeAliasLookup)
+		if expanded == name {
+			return nil, false
+		}
+		ref, err := parser.ParseTypeRef(expanded)
+		return ref, err == nil
+	}
+	alias, ok := c.typeAliases[strings.ToLower(name)]
+	if !ok || bound {
+		return nil, false
+	}
+	if c.typeAliasLookup == nil {
+		return alias, true
+	}
+	return typealias.Expand(alias, c.typeAliasLookup), true
+}
+
+// namesUnresolvedDeclaration reports whether a name with no binding still names something, as the identifier path accepts it.
+func (c *Compiler) namesUnresolvedDeclaration(name string) bool {
+	lower := strings.ToLower(name)
+	if index, ok := c.classes[lower]; ok && int(index) < len(c.chunk.Classes) && c.chunk.Classes[index].Name == name {
+		return true
+	}
+	if c.namesFunctionDeclaration(name) {
+		return true
+	}
+	if index, ok := c.interfaces[lower]; ok && int(index) < len(c.chunk.Interfaces) && c.chunk.Interfaces[index].Name == name {
+		return true
+	}
+	return runtime.IsBuiltinErrorClass(name) || runtime.IsBuiltinTypeName(name)
+}
+
+func (c *Compiler) namesEnum(enumConstIndex int64, name string) bool {
+	enumDef, ok := c.chunk.Constants[enumConstIndex].(*runtime.EnumDef)
+	return ok && enumDef.Name == name
+}
+
+func (c *Compiler) namesFunctionDeclaration(name string) bool {
+	indices := c.funcs[strings.ToLower(name)]
+	return len(indices) > 0 && int(indices[0]) < len(c.chunk.Functions) && c.chunk.Functions[indices[0]].Name == name
+}
+
+// moduleMember splits mod.Name where mod is an unshadowed import alias.
+func (c *Compiler) moduleMember(expr ast.Expression) (*ast.Identifier, string, bool) {
+	selector, ok := expr.(*ast.SelectorExpression)
+	if !ok || selector.Optional || selector.Name == nil {
+		return nil, "", false
+	}
+	ident, ok := selector.Object.(*ast.Identifier)
+	if !ok {
+		return nil, "", false
+	}
+	if _, imported := c.moduleAliases[ident.Value]; !imported {
+		return nil, "", false
+	}
+	if resolved, bound := c.resolveName(ident.Value); bound && (resolved.kind != "global" || !c.sourceModuleAliases[ident.Value]) {
+		return nil, "", false
+	}
+	return ident, selector.Name.Value, true
+}
+
+// namesImportedType reports whether object spells an imported type rather than reading a variable.
+func (c *Compiler) namesImportedType(object ast.Expression) bool {
+	if ident, ok := object.(*ast.Identifier); ok {
+		_, imported := c.chunk.FromImports[ident.Value]
+		resolved, bound := c.resolveName(ident.Value)
+		return imported && bound && resolved.kind == "global"
+	}
+	_, _, ok := c.moduleMember(object)
+	return ok
+}
+
+// compileModuleAliasType compiles .type of mod.Alias for an exported alias that has no runtime value.
+func (c *Compiler) compileModuleAliasType(expr *ast.SelectorExpression) bool {
+	ident, member, ok := c.moduleMember(expr.Object)
+	if !ok || c.typeAliasLookup == nil {
+		return false
+	}
+	written := ident.Value + "." + member
+	expanded := typealias.ExpandString(written, c.typeAliasLookup)
+	if expanded == written {
+		return false
+	}
+	target, err := parser.ParseTypeRef(expanded)
+	if err != nil {
+		return false
+	}
+	line, col := expr.Token.Line, expr.Token.Column
+	if _, plain := typealias.NameExpression(target, ident.Token); plain {
+		if !runtime.IsBuiltinTypeName(target.Name) {
+			return false
+		}
+		c.emitConstant(runtime.Type{Name: strings.ToLower(target.Name)}, line, col)
+		return true
+	}
+	c.emitCompositeAliasType(written, target, line, col)
+	return true
+}
+
+// emitCompositeAliasType gives what T.type of the same binding gives: the class of a bound generic class, else a TypeError.
+func (c *Compiler) emitCompositeAliasType(alias string, target *ast.TypeRef, line, col int) {
+	if kind, className, _ := runtime.ClassifyTypeParamBinding(target); kind == runtime.TypeParamBindingClass {
+		c.emitConstant(runtime.Type{Name: className[strings.LastIndexByte(className, '.')+1:]}, line, col)
+		return
+	}
+	c.emitConstant(runtime.String{Value: runtime.TypeAliasNotClassError(alias, target.String()).Error()}, line, col)
+	c.emitAt(OpMakeError, line, col, c.addConstant(runtime.String{Value: "TypeError"}), 1)
+	c.emitAt(OpThrow, line, col)
+	c.emitConstant(runtime.Null{}, line, col)
+}
+
+// namesBuiltinType reports whether object is a built-in type name written directly, whose statics it reaches.
+func (c *Compiler) namesBuiltinType(object ast.Expression) bool {
+	ident, ok := object.(*ast.Identifier)
+	if !ok || !runtime.IsBuiltinTypeName(ident.Value) {
+		return false
+	}
+	_, bound := c.resolveName(ident.Value)
+	return !bound
 }

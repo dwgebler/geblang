@@ -7,6 +7,7 @@
  */
 import test;
 import crypt;
+import encoding;
 import bytes;
 
 class JwtUnifiedTest extends test.Test {
@@ -135,10 +136,8 @@ class JwtUnifiedTest extends test.Test {
          * its HMAC secret must not verify against that PEM. */
         let priv = crypt.generateRsaKey(2048);
         let pub = crypt.publicKey(priv);
-        let forged = crypt.jwtSign({"u": "mallory"}, pub, {
-            "alg": "HS256",
-            "allowedAlgs": ["HS256"],
-        });
+        let forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"u\":\"mallory\"}");
+        let forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pub, forgedInput));
         this.assertNull(crypt.jwtVerify(forged, pub));
         /* And a raw secret never verifies asymmetric tokens. */
         let rsToken = crypt.jwtSign({"u": "x"}, priv, {"alg": "RS256"});
@@ -288,7 +287,8 @@ class JwtUnifiedTest extends test.Test {
     func bytesPublicKeyRejectsForgedHmacTokens(): void {
         string priv = crypt.generateRsaKey(2048);
         bytes pub = bytes.fromString(crypt.publicKey(priv));
-        string forged = crypt.jwtSign({"sub": "admin"}, pub, {"alg": "HS256"});
+        string forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"admin\"}");
+        string forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pub, forgedInput));
         string real = crypt.jwtSign({"sub": "user"}, priv, {"alg": "RS256"});
 
         let forgedClaims = crypt.jwtVerify(forged, pub);

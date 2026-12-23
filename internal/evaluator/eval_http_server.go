@@ -8,6 +8,7 @@ import (
 	"io"
 	"log"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	neturl "net/url"
@@ -43,7 +44,7 @@ func (e *Evaluator) serverErrorLog(opts runtime.Value, label string) (*log.Logge
 	}
 	fn, ok := v.(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s opts.onError must be a function", label)
+		return nil, native.OptionValueError("%s opts.onError must be a function", label)
 	}
 	return log.New(&serverErrorWriter{e: e, fn: fn}, "", 0), nil
 }
@@ -82,11 +83,11 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	addr, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s address must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
 	handler, ok := args[1].(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s handler must be a function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
 	pool, err := serverPoolFromArgs(args, 2, call.Callee.String())
 	if err != nil {
@@ -95,6 +96,9 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	var serverOpts runtime.Value = runtime.Null{}
 	if len(args) >= 3 {
 		serverOpts = args[2]
+		if err := native.CheckOptionKeys(serverOpts.(runtime.Dict), call.Callee.String(), httpServerOptionKeys); err != nil {
+			return nil, err
+		}
 	}
 	tlsCfg, _, err := buildHTTPServerTLSConfig(serverOpts, addr.Value, call.Callee.String())
 	if err != nil {
@@ -193,11 +197,11 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	}
 	addr, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s address must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s address must be string", call.Callee.String())
 	}
 	handler, ok := args[1].(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s handler must be a function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be a function", call.Callee.String())
 	}
 	pool, err := serverPoolFromArgs(args, 2, call.Callee.String())
 	if err != nil {
@@ -206,6 +210,9 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	var serverOpts runtime.Value = runtime.Null{}
 	if len(args) >= 3 {
 		serverOpts = args[2]
+		if err := native.CheckOptionKeys(serverOpts.(runtime.Dict), call.Callee.String(), httpServerOptionKeys); err != nil {
+			return nil, err
+		}
 	}
 	tlsCfg, certPEM, err := buildHTTPServerTLSConfig(serverOpts, addr.Value, call.Callee.String())
 	if err != nil {
@@ -265,10 +272,11 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	}
 	native.ShrinkHeapFloorForServer()
 	listener = withConnLimit(withIPBlocklist(listener, blocklist), maxConns)
-	server := &http.Server{Handler: e.httpHandler(handler, pool, tp, maxBody, debug, share, limits), ErrorLog: errLog}
+	limits.inflight = newServerInflight()
+	server := &http.Server{Handler: limits.inflight.wrap(e.httpHandler(handler, pool, tp, maxBody, debug, share, limits)), ErrorLog: errLog}
 	timeouts.apply(server)
 	closeUnstartedConnsOnShutdown(server)
-	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), pool: pool, certPEM: certPEM}
+	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), pool: pool, certPEM: certPEM, inflight: limits.inflight}
 	e.httpServerMu.Lock()
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpServers)[id] = handle
@@ -312,13 +320,13 @@ func serverPoolFromArgs(args []runtime.Value, optsIndex int, label string) (*con
 	}
 	opts, ok := args[optsIndex].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s opts must be dict", label)
+		return nil, native.OptionValueError("%s opts must be dict", label)
 	}
 	maxConcurrent := 0
 	if v, ok := dictField(opts, "maxConcurrent"); ok {
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return nil, fmt.Errorf("%s opts.maxConcurrent must be a non-negative int", label)
+			return nil, native.OptionValueError("%s opts.maxConcurrent must be a non-negative int", label)
 		}
 		maxConcurrent = int(n)
 	}
@@ -326,7 +334,7 @@ func serverPoolFromArgs(args []runtime.Value, optsIndex int, label string) (*con
 	if v, ok := dictField(opts, "queueSize"); ok {
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return nil, fmt.Errorf("%s opts.queueSize must be a non-negative int", label)
+			return nil, native.OptionValueError("%s opts.queueSize must be a non-negative int", label)
 		}
 		queueSize = int(n)
 	}
@@ -334,13 +342,13 @@ func serverPoolFromArgs(args []runtime.Value, optsIndex int, label string) (*con
 	if v, ok := dictField(opts, "onOverload"); ok {
 		s, ok := v.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("%s opts.onOverload must be string", label)
+			return nil, native.OptionValueError("%s opts.onOverload must be string", label)
 		}
 		switch s.Value {
 		case "reject", "wait", "drop":
 			policy = concurrent.ParsePolicy(s.Value)
 		default:
-			return nil, fmt.Errorf("%s opts.onOverload must be \"reject\", \"wait\", or \"drop\"", label)
+			return nil, native.OptionValueError("%s opts.onOverload must be \"reject\", \"wait\", or \"drop\"", label)
 		}
 	}
 	if maxConcurrent == 0 && queueSize == 0 {
@@ -442,7 +450,7 @@ func (e *Evaluator) httpShutdown(call *ast.CallExpression, args []runtime.Value)
 			return nil, err
 		}
 		if timeout < 0 {
-			return nil, fmt.Errorf("%s timeoutMs must be non-negative", call.Callee.String())
+			return nil, native.OptionValueError("%s timeoutMs must be non-negative", call.Callee.String())
 		}
 	}
 	handle, ok := e.takeHTTPServerHandle(id)
@@ -546,6 +554,7 @@ type handlerLimits struct {
 	shared        bool
 	maxBodyValues int64
 	streams       chan struct{}
+	inflight      *serverInflight
 }
 
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
@@ -558,6 +567,10 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 				dropConnection(w)
 				return
 			}
+		}
+		if encodedPathEscapesRoute(clientRawPath(r.URL)) || strings.Contains(r.URL.Path, `\`) {
+			http.Error(w, "invalid request path", http.StatusBadRequest)
+			return
 		}
 		if maxBody > 0 {
 			if r.ContentLength > maxBody {
@@ -675,7 +688,7 @@ func parseMaxStreams(opts runtime.Value, label string) (int, error) {
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s opts.maxStreams must be a non-negative int", label)
+		return 0, native.OptionValueError("%s opts.maxStreams must be a non-negative int", label)
 	}
 	return int(n), nil
 }
@@ -758,10 +771,32 @@ func (iso *requestIsolation) adopt(fn runtime.Function) runtime.Function {
 
 func (e *Evaluator) callbackEvaluator(handler runtime.Function) (*Evaluator, runtime.Function) {
 	if handler.Native != nil {
-		return e, handler
+		return e, e.detachedBridge(handler)
 	}
 	child := e.childForCallback()
 	return child, runtime.CloneFunction(handler)
+}
+
+// detachedBridge makes a bridged callback run as arriving from its own goroutine, never inside its VM's current call.
+func (e *Evaluator) detachedBridge(handler runtime.Function) runtime.Function {
+	scoped := handler.ScopedInvoke
+	if scoped == nil {
+		return handler
+	}
+	caller := e.nativeScopeCaller()
+	caller.detached = true
+	handler.NativeFrom = nil
+	handler.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		return scoped(caller, args)
+	}
+	handler.ScopedInvoke = func(c any, args []runtime.Value) (runtime.Value, error) {
+		if sc, ok := c.(scopedNativeCaller); ok {
+			sc.detached = true
+			return scoped(sc, args)
+		}
+		return scoped(caller, args)
+	}
+	return handler
 }
 
 // sharedCallbackEvaluator runs a callback outside the call that registered it; shared ones keep program state, as on the VM.
@@ -791,6 +826,38 @@ func httpRequestDict(request *http.Request, body []byte, tp *trustedProxies) run
 	return runtime.DictFromEntries(entries, nil)
 }
 
+// clientRawPath returns the path bytes the client sent; EscapedPath re-encodes them when they hold a character such as | or {.
+func clientRawPath(u *neturl.URL) string {
+	if u.RawPath != "" {
+		return u.RawPath
+	}
+	return u.EscapedPath()
+}
+
+// encodedPathEscapesRoute reports a raw path whose decoding adds a separator or a dot segment, which cleaning would let reach another route.
+func encodedPathEscapesRoute(raw string) bool {
+	if !strings.Contains(raw, "%") {
+		return false
+	}
+	for i := 0; i+2 < len(raw); i++ {
+		if raw[i] != '%' {
+			continue
+		}
+		if code := strings.ToUpper(raw[i+1 : i+3]); code == "2F" || code == "5C" {
+			return true
+		}
+	}
+	for _, segment := range strings.Split(raw, "/") {
+		if segment == "." || segment == ".." || !strings.Contains(segment, "%") {
+			continue
+		}
+		if decoded, err := neturl.PathUnescape(segment); err == nil && (decoded == "." || decoded == "..") {
+			return true
+		}
+	}
+	return false
+}
+
 // Canonicalize the request path so a non-canonical form (leading //, dot segments) cannot slip past a path-prefix check that a trimmed route still matches.
 func cleanRequestPath(p string) string {
 	if p == "" {
@@ -814,7 +881,7 @@ func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.D
 	}
 	put("method", runtime.String{Value: request.Method})
 	put("path", runtime.String{Value: cleanRequestPath(request.URL.Path)})
-	put("rawPath", runtime.String{Value: request.URL.EscapedPath()})
+	put("rawPath", runtime.String{Value: clientRawPath(request.URL)})
 	put("query", runtime.String{Value: request.URL.RawQuery})
 	put("remoteAddr", runtime.String{Value: request.RemoteAddr})
 	put("body", runtime.String{Value: string(body)})
@@ -836,7 +903,7 @@ func parseMaxBodyBytes(opts runtime.Value, label string) (int64, error) {
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s opts.maxBodyBytes must be a non-negative int", label)
+		return 0, native.OptionValueError("%s opts.maxBodyBytes must be a non-negative int", label)
 	}
 	return n, nil
 }
@@ -855,7 +922,7 @@ func parseMaxBodyValues(opts runtime.Value, label string) (int64, error) {
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s opts.maxBodyValues must be a non-negative int", label)
+		return 0, native.OptionValueError("%s opts.maxBodyValues must be a non-negative int", label)
 	}
 	return n, nil
 }
@@ -910,7 +977,7 @@ func parseWebSocketOptions(opts runtime.Value, label string) (wsOptions, error) 
 	if v, ok := dictField(dict, "maxWebSocketMessageBytes"); ok {
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return wsOptions{}, fmt.Errorf("%s opts.maxWebSocketMessageBytes must be a non-negative int", label)
+			return wsOptions{}, native.OptionValueError("%s opts.maxWebSocketMessageBytes must be a non-negative int", label)
 		}
 		ws.maxMessageBytes = n
 	}
@@ -929,14 +996,14 @@ func parseWebSocketOptions(opts runtime.Value, label string) (wsOptions, error) 
 		}
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return wsOptions{}, fmt.Errorf("%s opts.%s must be a non-negative int", label, field.name)
+			return wsOptions{}, native.OptionValueError("%s opts.%s must be a non-negative int", label, field.name)
 		}
 		*field.target = time.Duration(n) * time.Millisecond
 	}
 	if v, ok := dictField(dict, "webSocketAllowedOrigins"); ok {
 		origins, err := parseAllowedOrigins(v)
 		if err != nil {
-			return wsOptions{}, fmt.Errorf("%s opts.webSocketAllowedOrigins %s", label, err)
+			return wsOptions{}, native.OptionValueError("%s opts.webSocketAllowedOrigins %s", label, err)
 		}
 		ws.allowedOrigins = origins
 	}
@@ -1018,7 +1085,7 @@ func parseServerTimeouts(opts runtime.Value, label string) (serverTimeouts, erro
 		}
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return serverTimeouts{}, fmt.Errorf("%s opts.%s must be a non-negative int", label, field.name)
+			return serverTimeouts{}, native.OptionValueError("%s opts.%s must be a non-negative int", label, field.name)
 		}
 		*field.target = time.Duration(n) * time.Millisecond
 	}
@@ -1037,7 +1104,7 @@ func parseDebugFlag(opts runtime.Value, label string) (bool, error) {
 	}
 	b, ok := v.(runtime.Bool)
 	if !ok {
-		return false, fmt.Errorf("%s opts.debug must be a bool", label)
+		return false, native.OptionValueError("%s opts.debug must be a bool", label)
 	}
 	return b.Value, nil
 }
@@ -1054,7 +1121,7 @@ func parseShareHandler(opts runtime.Value, label string) (bool, error) {
 	}
 	b, ok := v.(runtime.Bool)
 	if !ok {
-		return false, fmt.Errorf("%s opts.shareHandler must be a bool", label)
+		return false, native.OptionValueError("%s opts.shareHandler must be a bool", label)
 	}
 	return b.Value, nil
 }
@@ -1119,13 +1186,13 @@ func parseTrustedProxies(opts runtime.Value, label string) (*trustedProxies, err
 	}
 	list, ok := v.(*runtime.List)
 	if !ok {
-		return nil, fmt.Errorf("%s opts.trustedProxies must be a list of strings", label)
+		return nil, native.OptionValueError("%s opts.trustedProxies must be a list of strings", label)
 	}
 	tp := &trustedProxies{}
 	for _, el := range list.Elements {
 		s, ok := el.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("%s opts.trustedProxies entries must be strings", label)
+			return nil, native.OptionValueError("%s opts.trustedProxies entries must be strings", label)
 		}
 		entry := strings.TrimSpace(s.Value)
 		if strings.EqualFold(entry, "private") {
@@ -1139,14 +1206,14 @@ func parseTrustedProxies(opts runtime.Value, label string) (*trustedProxies, err
 		if strings.Contains(entry, "/") {
 			_, n, err := net.ParseCIDR(entry)
 			if err != nil {
-				return nil, fmt.Errorf("%s invalid trustedProxies CIDR %q", label, entry)
+				return nil, native.OptionValueError("%s invalid trustedProxies CIDR %q", label, entry)
 			}
 			tp.nets = append(tp.nets, n)
 			continue
 		}
 		ip := net.ParseIP(entry)
 		if ip == nil {
-			return nil, fmt.Errorf("%s invalid trustedProxies IP %q", label, entry)
+			return nil, native.OptionValueError("%s invalid trustedProxies IP %q", label, entry)
 		}
 		bits := 32
 		if ip.To4() == nil {
@@ -1164,11 +1231,57 @@ func ipFromRemoteAddr(addr string) string {
 	return addr
 }
 
-func firstForwardedValue(v string) string {
-	if i := strings.IndexByte(v, ','); i >= 0 {
-		return strings.TrimSpace(v[:i])
+// lastForwardedValue is the entry the nearest proxy added; entries to its left may come from the client.
+func lastForwardedValue(v string) string {
+	if i := strings.LastIndexByte(v, ','); i >= 0 {
+		return strings.TrimSpace(v[i+1:])
 	}
 	return strings.TrimSpace(v)
+}
+
+// validForwardedHost accepts a hostname (underscores allowed), IPv4 address or bracketed IPv6 address with an optional port 1-65535.
+func validForwardedHost(v string) bool {
+	if strings.HasPrefix(v, "[") {
+		end := strings.IndexByte(v, ']')
+		if end < 0 {
+			return false
+		}
+		if ip := net.ParseIP(v[1:end]); ip == nil || ip.To4() != nil {
+			return false
+		}
+		rest := v[end+1:]
+		return rest == "" || strings.HasPrefix(rest, ":") && validForwardedPort(rest[1:])
+	}
+	host := v
+	if i := strings.LastIndexByte(v, ':'); i >= 0 {
+		if !validForwardedPort(v[i+1:]) {
+			return false
+		}
+		host = v[:i]
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(host, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func validForwardedPort(port string) bool {
+	if port == "" || len(port) > 5 || strings.TrimLeft(port, "0123456789") != "" {
+		return false
+	}
+	n, _ := strconv.Atoi(port)
+	return n >= 1 && n <= 65535
 }
 
 // forwardedList joins repeated header lines into one list, as RFC 9110 defines them, so a proxy-appended line is not ignored.
@@ -1189,10 +1302,10 @@ func resolveRequestMeta(request *http.Request, tp *trustedProxies) (scheme, host
 	if !tp.trusts(net.ParseIP(clientIP)) {
 		return scheme, host, clientIP
 	}
-	if xfp := firstForwardedValue(forwardedList(request, "X-Forwarded-Proto")); xfp != "" {
-		scheme = strings.ToLower(xfp)
+	if xfp := strings.ToLower(lastForwardedValue(forwardedList(request, "X-Forwarded-Proto"))); xfp == "http" || xfp == "https" {
+		scheme = xfp
 	}
-	if xfh := firstForwardedValue(forwardedList(request, "X-Forwarded-Host")); xfh != "" {
+	if xfh := lastForwardedValue(forwardedList(request, "X-Forwarded-Host")); validForwardedHost(xfh) {
 		host = xfh
 	}
 	if xff := forwardedList(request, "X-Forwarded-For"); xff != "" {
@@ -1246,26 +1359,19 @@ func requestStringField(this *runtime.Instance, name string) string {
 }
 
 func requestHeaderValue(this *runtime.Instance, name string) string {
-	if hv, ok := httpHeaderValue(this.Field("headers")); ok {
-		if vals := hv.Values[http.CanonicalHeaderKey(name)]; len(vals) > 0 {
+	switch headers := this.Field("headers").(type) {
+	case runtime.HTTPHeaders:
+		if vals := headers.Values[http.CanonicalHeaderKey(name)]; len(vals) > 0 {
 			return vals[0]
 		}
-		return ""
-	}
-	if dict, ok := this.Field("headers").(runtime.Dict); ok {
-		canonical := http.CanonicalHeaderKey(name)
-		result := ""
-		dict.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
-			if k, ok := entry.Key.(runtime.String); ok && http.CanonicalHeaderKey(k.Value) == canonical {
-				if val, ok := entry.Value.(runtime.String); ok {
-					result = val.Value
-					return false
-				}
-			}
-			return true
-		})
-		if result != "" {
-			return result
+	case runtime.Dict:
+		scan := scanDictHeader(headers, name, func(scan dictHeaderScan) bool { return scan.firstString != nil })
+		value := scan.firstString
+		if scan.valid {
+			value = firstHeaderValue(scan.last)
+		}
+		if text, ok := value.(runtime.String); ok {
+			return text.Value
 		}
 	}
 	return ""
@@ -1338,7 +1444,7 @@ func nativeRequestIsMethod(this *runtime.Instance, args []runtime.Value) (runtim
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.isMethod argument must be string")
+		return nil, native.OptionValueError("Request.isMethod argument must be string")
 	}
 	return runtime.Bool{Value: strings.EqualFold(requestStringField(this, "method"), name.Value)}, nil
 }
@@ -1357,7 +1463,7 @@ func nativeRequestCookie(this *runtime.Instance, args []runtime.Value) (runtime.
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.cookie name must be string")
+		return nil, native.OptionValueError("Request.cookie name must be string")
 	}
 	cookieHeader := requestHeaderValue(this, "Cookie")
 	if cookieHeader == "" {
@@ -1379,7 +1485,7 @@ func nativeRequestQuery(this *runtime.Instance, args []runtime.Value) (runtime.V
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.query name must be string")
+		return nil, native.OptionValueError("Request.query name must be string")
 	}
 	values := requestQueryValues(this)
 	if !values.Has(name.Value) {
@@ -1394,7 +1500,7 @@ func nativeRequestQueryInt(this *runtime.Instance, args []runtime.Value) (runtim
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.queryInt name must be string")
+		return nil, native.OptionValueError("Request.queryInt name must be string")
 	}
 	values := requestQueryValues(this)
 	if !values.Has(name.Value) {
@@ -1417,7 +1523,7 @@ func nativeRequestQueryBool(this *runtime.Instance, args []runtime.Value) (runti
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.queryBool name must be string")
+		return nil, native.OptionValueError("Request.queryBool name must be string")
 	}
 	values := requestQueryValues(this)
 	if !values.Has(name.Value) {
@@ -1438,7 +1544,7 @@ func nativeRequestQueryAll(this *runtime.Instance, args []runtime.Value) (runtim
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.queryAll name must be string")
+		return nil, native.OptionValueError("Request.queryAll name must be string")
 	}
 	values := requestQueryValues(this)[name.Value]
 	elements := make([]runtime.Value, len(values))
@@ -1454,7 +1560,7 @@ func nativeRequestRouteParam(this *runtime.Instance, args []runtime.Value) (runt
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("Request.routeParam name must be string")
+		return nil, native.OptionValueError("Request.routeParam name must be string")
 	}
 	params, ok := this.Field("params").(runtime.Dict)
 	if !ok {
@@ -1502,11 +1608,21 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 }
 
 func handlerWantsRequestObject(handler runtime.Function) bool {
-	if len(handler.Parameters) == 0 || handler.Parameters[0].Type == nil {
-		return false
+	if len(handler.Parameters) > 0 {
+		typ := handler.Parameters[0].Type
+		return typ != nil && typ.Operator == "" && !typ.ListAlias && isRequestTypeName(typ.Name)
 	}
-	typ := handler.Parameters[0].Type
-	return typ.Operator == "" && !typ.ListAlias && typeNamesEqual(typ.Name, "Request")
+	// VM method values keep their signature only in metadata.
+	if handler.Metadata != nil && len(handler.Metadata.Parameters) > 0 {
+		return isRequestTypeName(handler.Metadata.Parameters[0].Type)
+	}
+	return false
+}
+
+// isRequestTypeName also accepts the nullable spelling a VM type string keeps.
+func isRequestTypeName(name string) bool {
+	name = strings.TrimPrefix(name, "?")
+	return !strings.ContainsAny(name, "?|&<>[] ") && typeNamesEqual(name, "Request")
 }
 
 func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, limits handlerLimits) {
@@ -1515,7 +1631,7 @@ func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, re
 		return
 	}
 	if handler, ok := websocketResponseHandler(response); ok {
-		e.writeWebSocketResponse(w, r, response, handler, limits.ws, limits.shared)
+		e.writeWebSocketResponse(w, r, response, handler, limits.ws, limits.shared, limits.inflight)
 		return
 	}
 	if limits.writeTimeout > 0 {
@@ -1600,6 +1716,9 @@ func serveFileDescriptor(response runtime.Value) (runtime.Dict, runtime.Dict, bo
 // Serves the marker file via http.ServeContent (HEAD/Range/conditional/Content-Length); any open or stat failure is a 404 that never leaks the path.
 func writeHTTPServeFile(w http.ResponseWriter, r *http.Request, outer runtime.Dict, desc runtime.Dict, stderr io.Writer) {
 	path, _ := dictStringField(desc, "path")
+	if root, ok := dictStringField(desc, "root"); ok && path != "" {
+		path = servableWithin(root, path)
+	}
 	if path == "" {
 		http.Error(w, "Not Found", http.StatusNotFound)
 		return
@@ -1627,6 +1746,11 @@ func writeHTTPServeFile(w http.ResponseWriter, r *http.Request, outer runtime.Di
 	}
 	if ct, ok := dictStringField(desc, "contentType"); ok && ct != "" && w.Header().Get("Content-Type") == "" {
 		w.Header().Set("Content-Type", ct)
+	}
+	if mime.TypeByExtension(filepath.Ext(name)) == "" {
+		defaultContentType(w.Header(), "application/octet-stream")
+	} else {
+		defaultContentType(w.Header(), "")
 	}
 	// Default validator so If-None-Match yields a 304 for callers that set no ETag.
 	if w.Header().Get("Etag") == "" {
@@ -1689,7 +1813,10 @@ func websocketResponseHandler(response runtime.Value) (runtime.Function, bool) {
 	return handler, ok
 }
 
-func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions, shared bool) {
+// afterWebSocketUpgrade lets tests act between the upgrade and the connection's tracking.
+var afterWebSocketUpgrade func()
+
+func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions, shared bool, inflight *serverInflight) {
 	if dict, ok := response.(runtime.Dict); ok {
 		if value, ok := dictField(dict, "headers"); ok {
 			writeHTTPHeaders(w.Header(), value)
@@ -1700,6 +1827,10 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return
 	}
+	if afterWebSocketUpgrade != nil {
+		afterWebSocketUpgrade()
+	}
+	defer inflight.track(conn.NetConn())()
 	if opts.maxMessageBytes > 0 {
 		conn.SetReadLimit(opts.maxMessageBytes)
 	}
@@ -1740,6 +1871,7 @@ func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runt
 			writeHTTPHeaders(w.Header(), value)
 		}
 	}
+	defaultContentType(w.Header(), "text/plain; charset=utf-8")
 	flusher, _ := w.(http.Flusher)
 	w.WriteHeader(checkedStatus(e.stderr, status))
 	if flusher != nil {
@@ -1811,6 +1943,22 @@ func (e *Evaluator) writeHTTPResponseValue(w http.ResponseWriter, response runti
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	switch body.(type) {
+	case runtime.Null:
+		defaultContentType(w.Header(), "")
+	case runtime.Bytes, runtime.NativeObject:
+		if httpBodyByteLen(body) == 0 {
+			defaultContentType(w.Header(), "")
+		} else {
+			defaultContentType(w.Header(), "application/octet-stream")
+		}
+	default:
+		if httpBodyByteLen(body) == 0 {
+			defaultContentType(w.Header(), "")
+		} else {
+			defaultContentType(w.Header(), "text/plain; charset=utf-8")
+		}
+	}
 	// A known-length body gets an explicit Content-Length so the response is not chunked and the connection can be kept alive (the cached-page and static-asset hot paths).
 	if n := httpBodyByteLen(body); n >= 0 && w.Header().Get("Content-Length") == "" {
 		w.Header().Set("Content-Length", strconv.Itoa(n))
@@ -1822,6 +1970,38 @@ func (e *Evaluator) writeHTTPResponseValue(w http.ResponseWriter, response runti
 	}
 	w.WriteHeader(status)
 	_ = e.writeHTTPBody(w, body)
+}
+
+// servableWithin returns the real path of target when it lies inside root, or "".
+func servableWithin(root, target string) string {
+	absRoot, rootErr := filepath.Abs(root)
+	absTarget, targetErr := filepath.Abs(target)
+	if rootErr != nil || targetErr != nil {
+		return ""
+	}
+	realRoot, err := native.RealPath(absRoot)
+	if err != nil {
+		return ""
+	}
+	realTarget, err := native.RealPath(absTarget)
+	if err != nil {
+		return ""
+	}
+	rel, err := filepath.Rel(realRoot, realTarget)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		return ""
+	}
+	return realTarget
+}
+
+// defaultContentType keeps net/http from sniffing a body into text/html; an empty fallback only adds nosniff.
+func defaultContentType(h http.Header, fallback string) {
+	if fallback != "" && h.Get("Content-Type") == "" {
+		h.Set("Content-Type", fallback)
+	}
+	if h.Get("X-Content-Type-Options") == "" {
+		h.Set("X-Content-Type-Options", "nosniff")
+	}
 }
 
 func isResourceHandle(obj runtime.NativeObject) bool {

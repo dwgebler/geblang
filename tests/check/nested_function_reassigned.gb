@@ -1,0 +1,10 @@
+# A nested function name reassigned with a closure.
+func outer(): int {
+    func f(): int {
+        return 1;
+    }
+    f = func(): int { return 2; };
+    return f();
+}
+
+outer();

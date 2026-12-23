@@ -46,7 +46,7 @@ class NativeTypeAliasTest extends test.Test {
     func aliasedNamesAcceptValuesInEveryPosition(): void {
         dt.Instant now = dt.nowInstant();
         ?dt.Instant maybe = now;
-        dt.Instant|string either = now;
+        dt.Instant | string either = now;
         dict<string, dt.Instant> byName = {"now": now};
         set<dt.Duration> spans = {dt.Duration(5)};
         let holder = Holder(now);

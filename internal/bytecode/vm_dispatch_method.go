@@ -555,7 +555,7 @@ func (vm *VM) linkedTail(linked bool, n int) int {
 	if link := vm.peekWrapperLink(); link.host != nil {
 		tail = link.host
 	}
-	frames, _, _ := tail.snapshotTrace()
+	frames, _, _, _ := tail.snapshotTrace()
 	return min(len(frames), n)
 }
 
@@ -611,10 +611,18 @@ func (vm *VM) methodCall(instruction Instruction, ip int) (int, error) {
 		return 0, vm.fatalError(instruction, "method call instruction has invalid operands")
 	}
 	if base := len(vm.stack) - 1 - int(instruction.Operands[1]); base >= 0 && vm.stack[base].Kind == runtime.VMKindBoxed {
-		switch vm.stack[base].Boxed.(type) {
+		switch callee := vm.stack[base].Boxed.(type) {
 		case runtime.BytecodeClosure:
 			if next, ok := vm.leanClosureCall(&instruction, ip); ok {
 				return next, nil
+			}
+		case runtime.Function:
+			// A bridge back into bytecode is called as the callable it stands for.
+			if origin, ok := callee.BridgeOrigin.(runtime.BytecodeClosure); ok && !callee.BridgeIsolated {
+				vm.stack[base] = runtime.VMValueFromValue(origin)
+				if next, ok := vm.leanClosureCall(&instruction, ip); ok {
+					return next, nil
+				}
 			}
 		}
 	}
@@ -732,7 +740,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if literalArgs != nil {
 			vm.typeValueCallLiterals(function, args, nil, literalArgs)
 		}
-		result, err := vm.callCallable(function, args)
+		result, err := vm.callCallableAt(int(instruction.Line), function, args)
 		if err != nil {
 			return vm.propagateModuleError(instruction, ip, err)
 		}
@@ -1123,7 +1131,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		value, ok := vm.moduleExport(module, nameValue.Value)
 		if !ok {
 			if module.Canonical != "" && vm.statefulNative != nil {
-				result, err := vm.statefulNative.CallBuiltin(module.Canonical, nameValue.Value, vm.wrapStatefulNativeArgs(module.Canonical, nameValue.Value, args), nil)
+				result, err := vm.callStatefulBuiltin(module.Canonical, nameValue.Value, vm.wrapStatefulNativeArgs(module.Canonical, nameValue.Value, args), nil)
 				err = bridgedError(err)
 				if err == nil {
 					vm.push(result)
@@ -1241,7 +1249,7 @@ func (vm *VM) dispatchMethodCall(instruction Instruction, ip int, callTypeArgs [
 		if literalArgs != nil {
 			vm.typeValueCallLiterals(function, args, nil, literalArgs)
 		}
-		result, err := vm.callCallable(function, args)
+		result, err := vm.callCallableAt(int(instruction.Line), function, args)
 		if err != nil {
 			return vm.propagateModuleError(instruction, ip, err)
 		}
@@ -1850,6 +1858,10 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		}
 		return vm.methodCall(Instruction{Op: OpMethodCall, Operands: []int64{instruction.Operands[0], int64(len(ordered))}, Line: instruction.Line, Column: instruction.Column}, ip)
 	}
+	if methodName != "__invoke" && native.HasNames(names) && native.UnknownPrimitiveMethod(receiver, methodName) {
+		vm.pendingCallTypeArgs = nil
+		return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError(receiver.TypeName(), methodName).Error())
+	}
 	callTypeArgs := vm.pendingCallTypeArgs
 	vm.pendingCallTypeArgs = nil
 	previousTypeArgs := vm.typeArgHandoff
@@ -1894,12 +1906,18 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		vm.push(result)
 		return ip, nil
 	}
+	switch receiver.(type) {
+	case runtime.Function, runtime.OverloadedFunction:
+		if methodName != "__invoke" {
+			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", methodName).Error())
+		}
+	}
 
 	if target, ok := receiver.(runtime.DecoratorTarget); ok && target.Callable != nil {
 		if methodName == "__invoke" {
 			// A reflected method callable binds names against its home signature, engaging a default for an omitted middle parameter that positional ordering cannot express.
 			if fn, isFn := target.Callable.(runtime.Function); isFn && fn.NativeNamed != nil {
-				result, cerr := fn.NativeNamed(nil, args, names)
+				result, cerr := fn.NativeNamed(vm, args, names)
 				if cerr != nil {
 					return vm.propagateModuleError(instruction, ip, cerr)
 				}
@@ -1984,7 +2002,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		value, found := module.Exports[methodName]
 		if !found {
 			if module.Canonical != "" && vm.statefulNative != nil && native.IsNativeModule(module.Canonical) {
-				result, err := vm.statefulNative.CallBuiltin(module.Canonical, methodName, vm.wrapStatefulNativeArgs(module.Canonical, methodName, args), names)
+				result, err := vm.callStatefulBuiltin(module.Canonical, methodName, vm.wrapStatefulNativeArgs(module.Canonical, methodName, args), names)
 				err = bridgedError(err)
 				if err == nil {
 					vm.push(result)
@@ -2109,7 +2127,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 				if bridged.NativeTyped != nil {
 					result, cerr = bridged.NativeTyped(vm, args, names, callTypeArgs)
 				} else {
-					result, cerr = bridged.NativeNamed(nil, args, names)
+					result, cerr = vm.callNamedAt(int(instruction.Line), bridged, args, names)
 				}
 				if cerr != nil {
 					return vm.propagateModuleError(instruction, ip, cerr)

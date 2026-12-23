@@ -31,7 +31,10 @@ func handler(dict<string, any> request): dict<string, any> {
     for (int v in tally.items) {
         sum = sum + v;
     }
-    return {"status": 200, "body": "${entries.length() >= 2} ${counts.length() >= 1} ${seen.length() >= 1} ${sum >= 0} ${sideLog.length() >= 0}"};
+    return {
+        "status": 200,
+        "body": "${entries.length() >= 2} ${counts.length() >= 1} ${seen.length() >= 1} ${sum >= 0} ${sideLog.length() >= 0}",
+    };
 }
 
 func fire(string base): list {
@@ -82,9 +85,7 @@ func capturedState(): list {
         n++;
         items.push(i);
     };
-    let read = func(): string {
-        return "${n} ${items.length()} ${items.contains(-1)}";
-    };
+    let read = func(): string { return "${n} ${items.length()} ${items.contains(-1)}"; };
     return [serve, bump, read];
 }
 

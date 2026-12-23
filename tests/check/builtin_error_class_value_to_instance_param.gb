@@ -1,0 +1,6 @@
+# A built-in error class passed where an instance of it is expected.
+func take(RuntimeError e): string {
+    return "e";
+}
+
+take(RuntimeError);

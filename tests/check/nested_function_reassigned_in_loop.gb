@@ -1,0 +1,14 @@
+# A nested function reassigned inside a loop after a call to it.
+func outer(): int {
+    func f(int n): int {
+        return n;
+    }
+    int total = 0;
+    for (int i in range(2)) {
+        total += f(i);
+        f = func(int n): int { return n * 2; };
+    }
+    return total;
+}
+
+outer();

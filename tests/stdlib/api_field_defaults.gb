@@ -1,4 +1,5 @@
 module api_field_defaults;
+
 export class BaseDefaults {
     list<list<int>> items = [];
     dict<string, list<int>> mapping = {};
@@ -6,7 +7,13 @@ export class BaseDefaults {
     any unset;
     string shared = "base";
 }
-export class MiddleDefaults extends BaseDefaults { string shared = "middle"; }
+
+export class MiddleDefaults extends BaseDefaults {
+    string shared = "middle";
+}
+
 export class ConstructorDefaults extends BaseDefaults {
-    func ConstructorDefaults() { this.items.push([5]); }
+    func ConstructorDefaults() {
+        this.items.push([5]);
+    }
 }

@@ -22,22 +22,46 @@ class StatsDescriptiveTest extends test.Test {
     @test
     func errors(): void {
         let threw = false;
-        try { stats.skewness([5, 5, 5]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.skewness([5, 5, 5]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
         let threw2 = false;
-        try { stats.covariance([1, 2, 3], [1, 2]); } catch (RuntimeError e) { threw2 = true; }
+        try {
+            stats.covariance([1, 2, 3], [1, 2]);
+        } catch (RuntimeError e) {
+            threw2 = true;
+        }
         this.assertTrue(threw2);
         let threw3 = false;
-        try { stats.corrcoef([1, 2, 3], [5, 5, 5]); } catch (RuntimeError e) { threw3 = true; }
+        try {
+            stats.corrcoef([1, 2, 3], [5, 5, 5]);
+        } catch (RuntimeError e) {
+            threw3 = true;
+        }
         this.assertTrue(threw3);
         let threw4 = false;
-        try { stats.kurtosis([5, 5, 5]); } catch (RuntimeError e) { threw4 = true; }
+        try {
+            stats.kurtosis([5, 5, 5]);
+        } catch (RuntimeError e) {
+            threw4 = true;
+        }
         this.assertTrue(threw4);
         let threw5 = false;
-        try { stats.skewness([1]); } catch (RuntimeError e) { threw5 = true; }
+        try {
+            stats.skewness([1]);
+        } catch (RuntimeError e) {
+            threw5 = true;
+        }
         this.assertTrue(threw5);
         let threw6 = false;
-        try { stats.corrcoef([1, 2, 3], [1, 2]); } catch (RuntimeError e) { threw6 = true; }
+        try {
+            stats.corrcoef([1, 2, 3], [1, 2]);
+        } catch (RuntimeError e) {
+            threw6 = true;
+        }
         this.assertTrue(threw6);
     }
 }

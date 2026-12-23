@@ -25,6 +25,7 @@ type preparedTest struct {
 	program *ast.Program
 	source  []byte
 	dir     string
+	path    string
 }
 
 // prepareTestProgram builds the merged runner program; a nil result (no error) means a class filter matched no test class in the file.
@@ -75,15 +76,16 @@ func prepareTestProgram(path string, sel testSelection, format string) (*prepare
 		return nil, err
 	}
 	program := &ast.Program{Statements: append(append([]ast.Statement{}, base.Statements...), runnerProgram.Statements...), MergedModule: base.MergedModule}
-	return &preparedTest{program: program, source: source, dir: filepath.Dir(path)}, nil
+	return &preparedTest{program: program, source: source, dir: filepath.Dir(path), path: path}, nil
 }
 
 func runTestFileEvaluator(prep *preparedTest, allowFFI []string) (int64, int64, int64, error) {
 	var out strings.Builder
 	ev := evaluator.NewWithArgsAndModulePaths(&out, nil, []string{prep.dir})
 	ev.SetModuleStaticChecker(cachedModuleStaticCheck)
-	applyManifestCapabilities(prep.dir)
-	if policy, perr := ev.BuildFFIPolicy(prep.dir, allowFFI); perr == nil {
+	ev.SetSourcePath(prep.path)
+	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
+	if policy, perr := ev.BuildFFIPolicy(prep.path, modules.ScopeManifestDir, allowFFI); perr == nil {
 		ev.SetFFIPolicy(policy)
 	} else {
 		return 0, 0, 0, perr
@@ -125,8 +127,8 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 	stateful := evaluator.NewWithArgsAndModulePaths(&out, nil, basePaths)
 	stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 	defer stateful.Cleanup()
-	applyManifestCapabilities(prep.dir)
-	if policy, perr := stateful.BuildFFIPolicy(prep.dir, allowFFI); perr == nil {
+	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
+	if policy, perr := stateful.BuildFFIPolicy(prep.path, modules.ScopeManifestDir, allowFFI); perr == nil {
 		stateful.SetFFIPolicy(policy)
 	} else {
 		return 0, 0, 0, perr
@@ -149,6 +151,7 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 	}
 	loader := bcloader.New(&out, basePaths, stateful, loaderOpts)
 	bytecode.ResolveClassTypeAliases(&chunk, bcloader.SourceTypeAliasLookup(prep.program, "", basePaths))
+	chunk.SetTraceSource("", prep.path)
 	loader.SetMainChunk(chunk)
 	vm := bytecode.NewVMWithModuleLoader(chunk, &out, loader)
 	defer vm.Cleanup()

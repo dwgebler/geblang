@@ -1,0 +1,4 @@
+module constructorless_nested_mid_donor;
+import donors.constructorless_root_donor as root;
+
+export class Mid extends root.Root {}

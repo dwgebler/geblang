@@ -1,0 +1,22 @@
+/* doctest:region file */
+import http;
+import web.forms as forms;
+import _lib.db as db;
+import _lib.layout as layout;
+
+export func handle(http.Request req): http.Response {
+    if (req.isMethod("POST")) {
+        let form = forms.bind(req.toDict());
+        let result = db.conn().exec(
+            "insert into notes (title, body) values (?, ?)",
+            form["title"],
+            form["body"]
+        );
+        return http.redirect("/note/${result["lastInsertId"]}");
+    }
+    return layout.page(
+        "New note",
+        "<form method=\"post\"><input name=\"title\"><textarea name=\"body\"></textarea><button>Save</button></form>"
+    );
+}
+/* doctest:endregion */

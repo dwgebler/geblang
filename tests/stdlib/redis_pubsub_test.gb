@@ -32,10 +32,12 @@ func serveScript(list<dict<string, any>> steps): string {
             }
             if (!(steps.length() > 0 && steps[steps.length() - 1].contains("hangup"))) {
                 net.setDeadline(conn, 5000);
-                while (!(net.read(conn, 65536) as bytes).isEmpty()) { }
+                while (!(net.read(conn, 65536) as bytes).isEmpty()) {}
             }
-        } catch { }
-        try { net.close(conn); } catch { }
+        } catch {}
+        try {
+            net.close(conn);
+        } catch {}
         net.close(listener);
     });
     return addr;
@@ -56,11 +58,15 @@ func push(list<string> parts): string {
 class RedisPubSubTest extends test.Test {
     @test
     func deliversMessagesCoalescedWithConfirmations(): void {
-        let addr = serveScript([{
-            "read": true,
-            "write": push(["subscribe", "a", ":1"]) + push(["subscribe", "b", ":2"])
-                + push(["message", "a", "one"]) + push(["message", "b", "two"])
-        }]);
+        let addr = serveScript([
+            {
+                "read": true,
+                "write": push(["subscribe", "a", ":1"])
+                    + push(["subscribe", "b", ":2"])
+                    + push(["message", "a", "one"])
+                    + push(["message", "b", "two"]),
+            },
+        ]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a", "b");
         this.assertEquals(2, sub.count());
@@ -77,10 +83,12 @@ class RedisPubSubTest extends test.Test {
 
     @test
     func patternMessageCarriesPattern(): void {
-        let addr = serveScript([{
-            "read": true,
-            "write": push(["psubscribe", "news.*", ":1"]) + push(["pmessage", "news.*", "news.uk", "hello"])
-        }]);
+        let addr = serveScript([
+            {
+                "read": true,
+                "write": push(["psubscribe", "news.*", ":1"]) + push(["pmessage", "news.*", "news.uk", "hello"]),
+            },
+        ]);
         let c = redis.connect(addr);
         let sub = c.psubscribe("news.*");
         let m = sub.next(1000) as dict<string, any>;
@@ -92,8 +100,13 @@ class RedisPubSubTest extends test.Test {
 
     @test
     func binaryPayloadStaysBytes(): void {
-        let head = bytes.fromString(push(["subscribe", "a", ":1"]) + "*3\r\n$7\r\nmessage\r\n$1\r\na\r\n$2\r\n");
-        let frame = bytes.concat(head, bytes.concat(bytes.fromHex("ff00"), bytes.fromString("\r\n")));
+        let head = bytes.fromString(
+            push(["subscribe", "a", ":1"]) + "*3\r\n$7\r\nmessage\r\n$1\r\na\r\n$2\r\n"
+        );
+        let frame = bytes.concat(
+            head,
+            bytes.concat(bytes.fromHex("ff00"), bytes.fromString("\r\n"))
+        );
         let addr = serveScript([{"read": true, "write": frame}]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a");
@@ -105,8 +118,11 @@ class RedisPubSubTest extends test.Test {
     @test
     func iterationEndsWhenNothingIsSubscribed(): void {
         let addr = serveScript([
-            {"read": true, "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "x"]) + push(["message", "a", "y"])},
-            {"read": true, "write": push(["unsubscribe", "a", ":0"])}
+            {
+                "read": true,
+                "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "x"]) + push(["message", "a", "y"]),
+            },
+            {"read": true, "write": push(["unsubscribe", "a", ":0"])},
         ]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a");
@@ -122,18 +138,18 @@ class RedisPubSubTest extends test.Test {
 
     @test
     func consumeUntilStopsOnRequest(): void {
-        let addr = serveScript([{
-            "read": true,
-            "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "1"]) + push(["message", "a", "2"]) + push(["message", "a", "3"])
-        }]);
+        let addr = serveScript([
+            {
+                "read": true,
+                "write": push(["subscribe", "a", ":1"]) + push(["message", "a", "1"]) + push(["message", "a", "2"]) + push(["message", "a", "3"]),
+            },
+        ]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a");
         list<string> got = [];
         sub.consumeUntil(func(dict<string, any> m): void {
             got.push(m["message"] as string);
-        }, func(): bool {
-            return got.length() >= 2;
-        });
+        }, func(): bool { return got.length() >= 2; });
         this.assertEquals("1,2", got.join(","));
         this.assertEquals("3", (sub.next(1000) as dict<string, any>)["message"] as string);
         c.close();
@@ -144,7 +160,7 @@ class RedisPubSubTest extends test.Test {
         let addr = serveScript([
             {"read": true, "write": push(["subscribe", "a", ":1"])},
             {"read": true, "write": push(["unsubscribe", "a", ":0"])},
-            {"read": true, "write": "+PONG\r\n"}
+            {"read": true, "write": "+PONG\r\n"},
         ]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a");
@@ -185,7 +201,10 @@ class RedisPubSubTest extends test.Test {
 
     @test
     func serverHangupRaises(): void {
-        let addr = serveScript([{"read": true, "write": push(["subscribe", "a", ":1"])}, {"hangup": true}]);
+        let addr = serveScript([
+            {"read": true, "write": push(["subscribe", "a", ":1"])},
+            {"hangup": true},
+        ]);
         let c = redis.connect(addr);
         let sub = c.subscribe("a");
         string seen = "";

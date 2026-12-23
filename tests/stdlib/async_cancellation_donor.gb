@@ -1,5 +1,4 @@
 module async_cancellation_donor;
-
 import async;
 import async.sync as sync;
 import store;

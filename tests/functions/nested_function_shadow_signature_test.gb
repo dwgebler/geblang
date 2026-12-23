@@ -1,0 +1,105 @@
+/**
+ * @title Nested functions shadowing top-level functions
+ * @summary A nested function with the same name as a top-level or imported
+ * function is called with its own signature, whether it is declared before or
+ * after the call.
+ */
+import test;
+from nested_function_shadow_signature_donor import label, Base;
+
+func pick(string s): int {
+    return 0;
+}
+
+func scale(float x): string {
+    return "float";
+}
+
+func shadowAfter(): int {
+    func caller(): int {
+        return pick(5);
+    }
+    func pick(int n): int {
+        return n * 2;
+    }
+    return caller();
+}
+
+class Sub extends Base {
+    func more(): string {
+        func first(): string {
+            return label(2);
+        }
+        func label(int n): string {
+            return "sub ${n}";
+        }
+        return first();
+    }
+}
+
+class NestedFunctionShadowSignatureTest extends test.Test {
+    @test
+    func declaredBeforeTheCall(): void {
+        func pick(int a, int b): int {
+            return a + b;
+        }
+        this.assertEqual(3, pick(1, 2));
+    }
+
+    @test
+    func declaredAfterTheCaller(): void {
+        this.assertEqual(10, shadowAfter());
+    }
+
+    @test
+    func ownReturnType(): void {
+        func pick(int n): string {
+            return "n${n}";
+        }
+        string s = pick(4);
+        this.assertEqual("n4", s);
+    }
+
+    @test
+    func ternaryArgumentAndLargeLiteral(): void {
+        func pick(int n): int {
+            return n + 1;
+        }
+        func scale(int n): string {
+            return "int";
+        }
+        bool flag = true;
+        this.assertEqual(5, pick(flag ? 4 : 0));
+        this.assertEqual(
+            "int",
+            scale(
+                1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000
+            )
+        );
+    }
+
+    @test
+    func asFunctionValueAndCallbackHint(): void {
+        func pick(int n): int {
+            return n * 3;
+        }
+        func(int): int f = pick;
+        this.assertEqual(6, f(2));
+        func apply(func(string): int fn): int {
+            return fn("abcd");
+        }
+        this.assertEqual(4, apply((s) => s.length()));
+    }
+
+    @test
+    func importedFunctionAndInheritedMethod(): void {
+        func label(int n): string {
+            return "local ${n}";
+        }
+        this.assertEqual("local 7", label(7));
+        this.assertEqual("base 1", Sub().run());
+        this.assertEqual("sub 2", Sub().more());
+        this.assertEqual(0, pick("x"));
+        this.assertEqual("float", scale(1.5f));
+    }
+}

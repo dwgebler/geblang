@@ -52,7 +52,11 @@ class JwtTimeClaimsTest extends test.Test {
     @test
     func badOptionsAreRejected(): void {
         let token = crypt.jwtSign({"sub": "x"}, "secret");
-        this.assertThrows(func(): void { crypt.jwtVerify(token, "secret", {"leewaySeconds": -1}); }, "leewaySeconds must be a non-negative int");
-        this.assertThrows(func(): void { crypt.jwtVerify(token, "secret", {"now": "noon"}); }, "opts.now must be an int");
+        this.assertThrows(func(): void {
+            crypt.jwtVerify(token, "secret", {"leewaySeconds": -1});
+        }, "leewaySeconds must be a non-negative int");
+        this.assertThrows(func(): void {
+            crypt.jwtVerify(token, "secret", {"now": "noon"});
+        }, "opts.now must be an int");
     }
 }

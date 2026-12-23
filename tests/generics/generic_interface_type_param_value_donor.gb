@@ -1,0 +1,9 @@
+module generic_interface_type_param_value_donor;
+
+export interface Holder<V> {
+    func get(): V;
+}
+
+export func give<T>(): any {
+    return T;
+}

@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method called on a typed
+ * instance of a class from a source-backed standard library module.
+ */
+import strings;
+
+func render(strings.StringBuilder b): string {
+    return b.toText();
+}
+
+render(strings.StringBuilder("x"));

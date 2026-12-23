@@ -47,7 +47,7 @@ func TestUncaughtFaultCleanupAcrossLanes(t *testing.T) {
 	mainFile := filepath.Join(dir, "main.gb")
 	cases := []struct{ name, out string }{
 		{"local", "gen finally\ngen defer\nmain defer\nuncaught RuntimeError: integer division by zero\n  at main (line 22)\n  at <top level> (line 15)"},
-		{"cross", "donor defer\ngen finally\ngen defer\nmain defer\nuncaught ValueError: list index out of range\n  at fault (line 6)\n  at main (line 19)\n  at <top level> (line 15)"},
+		{"cross", "donor defer\ngen finally\ngen defer\nmain defer\nuncaught ValueError: list index out of range\n  at fault (faultdonor.gb:6)\n  at main (line 19)\n  at <top level> (line 15)"},
 	}
 	for _, c := range cases {
 		exitLanes(t, bin, dir, app, mainFile, []string{c.name}, 1, c.out)

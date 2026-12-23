@@ -12,7 +12,7 @@ let s = http.listen("127.0.0.1:0", func(http.Request r): http.Response {
     return http.response("${r.path} ${r.rawPath} ${r.toDict()["rawPath"]}", 200);
 });
 let port = http.serverAddr(s).split(":")[1] as int;
-for (string target in ["/a/%2e%2e/b", "/x//y/./z", "/files/..%2fsecret", "/caf%C3%A9", "/plain"]) {
+for (string target in ["/a/x/../b", "/x//y/./z", "/files/..%252fsecret", "/caf%C3%A9", "/plain"]) {
     let c = sockets.dial("127.0.0.1", port);
     c.write("GET ${target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
     let reply = c.readAll();
@@ -28,9 +28,9 @@ io.println(wh.Context({"method": "GET", "path": "/p", "rawPath": "/%70", "header
 	ev, vm := parityOutputsStdlib(t, source)
 
 	// Assert
-	want := "/b /a/%2e%2e/b /a/%2e%2e/b\n" +
+	want := "/a/b /a/x/../b /a/x/../b\n" +
 		"/x/y/z /x//y/./z /x//y/./z\n" +
-		"/secret /files/..%2fsecret /files/..%2fsecret\n" +
+		"/files/..%2fsecret /files/..%252fsecret /files/..%252fsecret\n" +
 		"/café /caf%C3%A9 /caf%C3%A9\n" +
 		"/plain /plain /plain\n" +
 		"/built\n" +

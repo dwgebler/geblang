@@ -16,16 +16,25 @@ func captureSend(callable publishTo): string {
         let conn = net.accept(listener);
         net.setDeadline(conn, 5000);
         string seen = "";
-        while (!seen.contains("CONNECT")) { seen = seen + bytes.toString(net.read(conn, 65536) as bytes); }
+        while (!seen.contains("CONNECT")) {
+            seen = seen + bytes.toString(net.read(conn, 65536) as bytes);
+        }
         net.write(conn, "CONNECTED\nversion:1.2\n\n\u{0}");
         string sent = "";
-        while (!sent.contains("SEND") || !sent.endsWith("\u{0}")) { sent = sent + bytes.toString(net.read(conn, 65536) as bytes); }
+        while (!sent.contains("SEND") || !sent.endsWith("\u{0}")) {
+            sent = sent + bytes.toString(net.read(conn, 65536) as bytes);
+        }
         net.close(conn);
         net.close(listener);
         return sent.substring(sent.indexOf("SEND"), sent.length());
     });
     let parts = net.splitHostPort(net.localAddr(listener) as string);
-    let q = messaging.connect({"driver": "stomp", "host": parts["host"], "port": (parts["port"] as string).toInt(), "destination": "/queue/q"});
+    let q = messaging.connect({
+        "driver": "stomp",
+        "host": parts["host"],
+        "port": (parts["port"] as string).toInt(),
+        "destination": "/queue/q",
+    });
     publishTo(q);
     return await server;
 }
@@ -42,7 +51,9 @@ func headerValue(string frame, string name): string {
 class MessagingStompPublishIdTest extends test.Test {
     @test
     func publishWithIdSendsTheGivenId(): void {
-        let frame = captureSend(func(any q): void { q.publishWithId("hello", "order-42"); });
+        let frame = captureSend(func(any q): void {
+            q.publishWithId("hello", "order-42");
+        });
 
         this.assertEquals("order-42", headerValue(frame, "geblang-message-id"));
         this.assertEquals("5", headerValue(frame, "content-length"));
@@ -50,8 +61,12 @@ class MessagingStompPublishIdTest extends test.Test {
 
     @test
     func publishSendsARandomId(): void {
-        let first = headerValue(captureSend(func(any q): void { q.publish("a"); }), "geblang-message-id");
-        let second = headerValue(captureSend(func(any q): void { q.publish("a"); }), "geblang-message-id");
+        let first = headerValue(captureSend(func(any q): void {
+            q.publish("a");
+        }), "geblang-message-id");
+        let second = headerValue(captureSend(func(any q): void {
+            q.publish("a");
+        }), "geblang-message-id");
 
         this.assertEquals(32, first.length());
         this.assertNotEquals(first, second);

@@ -1,0 +1,55 @@
+/**
+ * @title sockets.serve rejects the shareHandler option (1.53.3)
+ * @summary sockets.serve always shares its handler, so a shareHandler key
+ * raises ValueError naming sockets.serve instead of being overridden; the
+ * shared handler still sees module-level state.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import sockets;
+import async.channel as ch;
+import net_option_callers as callers;
+
+class Starter {
+    func start(dict<string, any> opts): any {
+        return sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, opts);
+    }
+}
+
+class SocketsServeShareHandlerTest extends test.Test {
+    @tag("integration")
+    @test
+    func shareHandlerKeyIsRejected(): void {
+        let serve = sockets.serve;
+        string want = "sockets.serve: unknown option \"shareHandler\"";
+
+        this.assertThrowsOf(func(): void {
+            sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, {"shareHandler": true});
+        }, "ValueError", want);
+        this.assertThrowsOf(func(): void {
+            serve("127.0.0.1", 0, func(sockets.Socket s): void {}, {"shareHandler": false});
+        }, "ValueError", want);
+        this.assertThrowsOf(func(): void {
+            Starter().start({"shareHandler": true});
+        }, "ValueError", want);
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubConnector().listen({"shareHandler": false});
+        }, "ValueError", want);
+    }
+
+    @tag("integration")
+    @test
+    func handlerStillRunsShared(): void {
+        let results = ch.Channel<string>(1);
+        let server = sockets.serve("127.0.0.1", 0, func(sockets.Socket conn): void {
+            results.send(conn.readLine() as string);
+        }, {"maxConcurrent": 4});
+        let client = sockets.dial("127.0.0.1", server.localAddr().split(":")[1] as int);
+        client.writeln("hello");
+        let got = results.recv();
+        client.close();
+        server.close();
+        this.assertEquals("hello", got);
+    }
+}

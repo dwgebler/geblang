@@ -8,7 +8,6 @@ import transformers;
 import ndarray;
 
 class TransformersTest extends test.Test {
-
     @test
     func poolMeanWithMask(): void {
         let hidden = ndarray.array([[[1.0, 2.0], [3.0, 4.0]]]);

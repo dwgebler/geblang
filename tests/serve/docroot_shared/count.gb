@@ -1,0 +1,9 @@
+/** Counts requests; _serve.gb opts into one shared module graph. */
+import http;
+
+int hits = 0;
+
+export func handle(Request req): Response {
+    hits = hits + 1;
+    return http.response("hits=${hits}");
+}

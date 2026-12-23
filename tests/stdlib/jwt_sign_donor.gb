@@ -1,0 +1,18 @@
+module jwt_sign_donor;
+import crypt;
+
+export class TokenSigner {
+    dict<string, any> opts;
+    func TokenSigner(dict<string, any> opts) {
+        this.opts = opts;
+    }
+    func sign(dict<string, any> claims, any key): string {
+        return crypt.jwtSign(claims, key, this.opts);
+    }
+}
+
+export class KeyedSigner extends TokenSigner {
+    func KeyedSigner(string kid) {
+        parent({"alg": "HS256", "kid": kid});
+    }
+}

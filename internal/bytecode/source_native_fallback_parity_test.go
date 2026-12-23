@@ -55,8 +55,8 @@ func TestSourceModuleNativeFallback_EveryAccessPath_MatchesEvaluator(t *testing.
 	ev, vm := parityOutputsStdlib(t, sourceNativeFallbackProgram)
 
 	want := "dict\nfunc\ndict\ndict\ndict\ndict\n3\n3\n3\n" +
-		`["Profile", "Timer", "cpu", "delta", "memory", "peak", "profile", "snapshot", "timer"]` + "\n" +
-		`["Profile", "Timer", "cpu", "delta", "memory", "peak", "profile", "snapshot", "timer"]` + "\n" +
+		`["Profile", "Timer", "beginCapture", "captureDepth", "cpu", "delta", "endCapture", "memory", "peak", "profile", "snapshot", "timer"]` + "\n" +
+		`["Profile", "Timer", "beginCapture", "captureDepth", "cpu", "delta", "endCapture", "memory", "peak", "profile", "snapshot", "timer"]` + "\n" +
 		"true\nmodule profiler has no export nosuch\n"
 	if ev != want {
 		t.Fatalf("evaluator output:\n%s\nwant:\n%s", ev, want)

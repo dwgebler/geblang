@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a class that implements a native
+ *          interface without its method.
+ */
+import log;
+
+class Quiet implements log.LogInterface {}

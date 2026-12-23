@@ -1,5 +1,4 @@
 module messaging.rabbitmq;
-
 import messaging.contract;
 import messaging.managed as managed;
 import amqp;
@@ -38,7 +37,7 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
         amqp.publish(this.ch, this.exchange, this.routingKey, body, {
             "contentType": contentTypeOf(payload),
             "persistent":  true,
-            "messageId":   secrets.randomHex(16)
+            "messageId":   secrets.randomHex(16),
         });
     }
 
@@ -46,6 +45,9 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
         /* AMQP basic.get is non-blocking. For a timeoutMs budget we
          * poll with a short sleep loop rather than wiring a separate
          * consumer goroutine. */
+        if (timeoutMs < 0) {
+            throw ValueError("messaging.rabbitmq: receive timeoutMs must be a non-negative int");
+        }
         int deadline = timeoutMs;
         while (deadline >= 0) {
             let msg = amqp.get(this.ch, this.queue, false);
@@ -55,12 +57,16 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
                     "id":            msg["messageId"] != "" ? msg["messageId"] : (msg["deliveryTag"] as string),
                     "handle":        msg["deliveryTag"],
                     "redelivered":   msg["redelivered"],
-                    "deliveryCount": msg["deliveryCount"]
+                    "deliveryCount": msg["deliveryCount"],
                 };
             }
-            if (deadline == 0) { break; }
+            if (deadline == 0) {
+                break;
+            }
             int step = 50;
-            if (step > deadline) { step = deadline; }
+            if (step > deadline) {
+                step = deadline;
+            }
             async.await(async.sleep(step));
             deadline = deadline - step;
         }
@@ -90,18 +96,24 @@ export class RabbitQueue implements contract.MessageQueue, contract.ManagedMessa
     func consume(callable handler): void {
         while (this._closed == false) {
             let msg = this.receive(1000);
-            if (msg == null) { continue; }
+            if (msg == null) {
+                continue;
+            }
             managed.handle(this, handler, msg);
         }
     }
 
     func consumeUntil(callable handler, callable shouldStop): void {
         let queue = this;
-        managed.consume(this, handler, shouldStop, func(): void { amqp.close(queue.conn); });
+        managed.consume(this, handler, shouldStop, func(): void {
+            amqp.close(queue.conn);
+        });
     }
 
     func close(): void {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         this._closed = true;
         amqp.close(this.ch);
         amqp.close(this.conn);
@@ -182,19 +194,29 @@ export class RabbitTopic implements contract.MessageTopic, contract.ManagedMessa
         let body = payloadToBytes(payload);
         amqp.publish(this.ch, this.exchange, "", body, {
             "contentType": contentTypeOf(payload),
-            "persistent":  false
+            "persistent":  false,
         });
     }
 
     func subscribeUntil(callable handler, callable shouldStop): void {
-        let declared = amqp.declareQueue(this.ch, "", {"durable": false, "autoDelete": true, "exclusive": true});
+        let declared = amqp.declareQueue(this.ch, "", {
+            "durable": false,
+            "autoDelete": true,
+            "exclusive": true,
+        });
         let queue = RabbitQueue();
-        queue.conn = this.conn; queue.ch = this.ch;
+        queue.conn = this.conn;
+        queue.ch = this.ch;
         queue.queue = declared["name"] as string;
-        queue.exchange = this.exchange; queue.routingKey = ""; queue._closed = false;
+        queue.exchange = this.exchange;
+        queue.routingKey = "";
+        queue._closed = false;
         amqp.queueBind(this.ch, queue.queue, this.exchange, "");
-        try { queue.consumeUntil(handler, shouldStop); }
-        finally { this._closed = true; }
+        try {
+            queue.consumeUntil(handler, shouldStop);
+        } finally {
+            this._closed = true;
+        }
     }
 
     func subscribe(callable handler): void {
@@ -203,7 +225,7 @@ export class RabbitTopic implements contract.MessageTopic, contract.ManagedMessa
         let q = amqp.declareQueue(this.ch, "", {
             "durable":    false,
             "autoDelete": true,
-            "exclusive":  true
+            "exclusive":  true,
         });
         let queueName = q["name"] as string;
         amqp.queueBind(this.ch, queueName, this.exchange, "");
@@ -216,14 +238,16 @@ export class RabbitTopic implements contract.MessageTopic, contract.ManagedMessa
             handler({
                 "body":   msg["body"],
                 "id":     (msg["deliveryTag"] as string),
-                "handle": msg["deliveryTag"]
+                "handle": msg["deliveryTag"],
             });
             amqp.ack(this.ch, msg["deliveryTag"] as int);
         }
     }
 
     func close(): void {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         this._closed = true;
         amqp.close(this.ch);
         amqp.close(this.conn);
@@ -263,7 +287,11 @@ export func topic(dict<string, any> opts): RabbitTopic {
 }
 
 func contentTypeOf(any payload): string {
-    if (payload instanceof string) { return "text/plain"; }
-    if (payload instanceof bytes) { return "application/octet-stream"; }
+    if (payload instanceof string) {
+        return "text/plain";
+    }
+    if (payload instanceof bytes) {
+        return "application/octet-stream";
+    }
     return "application/json";
 }

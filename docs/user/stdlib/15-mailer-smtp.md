@@ -202,7 +202,12 @@ Every address field must parse as an address and may not contain a line
 break, and a custom header name must be an RFC 5322 field name (printable
 ASCII without `:`), and an attachment `contentType` must be a valid media
 type such as `text/csv; charset=UTF-8`; otherwise `smtp.message` and
-`smtp.send` raise. Line breaks
+`smtp.send` raise `ValueError`. A message or attachment field of the wrong
+type, such as `"subject": 5` or `"inline": "yes"`, or a key the message or
+attachment tables do not list, raises `ValueError` too. A
+message with no `text`, `html` or attachments, no recipients, or no sender in
+the message or config, and an attachment with neither `path` nor `content`, or
+direct content without a `filename`, raise `RuntimeError`. Line breaks
 in header values are replaced with spaces. Data from a form can therefore not
 add headers such as `Bcc`.
 
@@ -226,14 +231,22 @@ Config dictionary keys:
 | `username` | `string` | SMTP username. Optional. |
 | `password` | `string` | SMTP password. Optional. |
 | `from` | `string` | Default sender. |
-| `startTLS` | `bool` | Upgrade with STARTTLS when available. Defaults to `true`. |
-| `tls` | `bool` | Use implicit TLS from connection start. Defaults to `false`. |
+| `startTLS` | `bool` or `dict` | Upgrade with STARTTLS when available. Defaults to `true`. A dict turns it on and sets TLS options (see below). |
+| `tls` | `bool` or `dict` | Use implicit TLS from connection start. Defaults to `false`. A dict turns it on and sets TLS options (see below). |
 | `requireTLS` | `bool` | Fail rather than send unencrypted to a non-loopback host. Defaults to `true`. |
 | `hello` | `string` | Custom HELO/EHLO hostname. |
 | `insecureSkipVerify` | `bool` | Skip certificate verification. Defaults to `false`. |
 | `timeoutMs` | `int` | Bounds connecting and the whole session. Defaults to `30000`; `0` for no limit. A timeout raises `TimeoutError`. |
 
-A server reply longer than 1 MiB (1048576 bytes) raises `IOError`.
+A config that is not a dict, a key this table does not list, or a config
+value of the wrong type for any key in it, raises `ValueError`; a missing or
+empty `host` raises
+`RuntimeError`.
+
+A server reply longer than 1 MiB (1048576 bytes) raises `IOError`, as does a
+refused connection, a host name that does not resolve or a server that closes
+the connection; a failed TLS handshake raises `TlsError`, a subclass of
+`IOError`.
 
 ### Encryption
 
@@ -242,6 +255,17 @@ Mail is only sent over an encrypted connection unless you say otherwise. With
 upgrades with STARTTLS. If the session would stay unencrypted, because the
 server does not offer STARTTLS or `startTLS` is `false`, `smtp.send` raises an
 error before sending your credentials or the message.
+
+The dict form of `tls` or `startTLS` takes `minVersion`, `"1.2"` (the
+default) or `"1.3"`; any other value, or any other key, raises `ValueError`. With `"1.3"` a
+server that offers only TLS 1.2 is refused during the handshake. The options
+of the mode in use apply: those of `tls` when it is on, otherwise those of
+`startTLS`.
+
+```gb
+smtp.send({"host": "smtp.example.com", "port": 587, "startTLS": {"minVersion": "1.3"}}, message);
+smtp.send({"host": "smtp.example.com", "port": 465, "tls": {"minVersion": "1.3"}}, message);
+```
 
 Connections to `localhost` or a loopback address (`127.0.0.1`, `::1`) are
 exempt, so a local relay or development mail catcher works without
@@ -274,6 +298,11 @@ order), case-insensitive `header(name)` and `headerAll(name)`, `subject()`,
 `from()`, `to()`, `cc()`, `date()`, `textBody()`, `htmlBody()`, and
 `attachments()`. Missing bodies and dates return `null`. An attachment has
 `filename`, `contentType`, `disposition`, `contentId`, and exact `data` bytes.
+`filename` is the sender's name, taken from the `Content-Disposition`
+`filename` or else the `Content-Type` `name`, with RFC 2047 encoded words
+(`=?UTF-8?B?...?=`) and RFC 2231 values (`filename*=UTF-8''...`) decoded, then
+without any directory part, control characters (C0, DEL, C1) or the bidi
+override and isolate characters U+202A to U+202E and U+2066 to U+2069.
 Display names and quoted commas are parsed as mailboxes.
 
 ```gb

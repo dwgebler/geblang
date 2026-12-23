@@ -57,7 +57,11 @@ class AsyncTaskHandlesTest extends test.Test {
         let received = ch.Channel<string>(1);
         let other = http.listen(
             "127.0.0.1:0",
-            func(dict<string, any> request): dict<string, any> { return ws.upgrade(func(ws.Connection conn): void { received.send(conn.readText()); }); },
+            func(dict<string, any> request): dict<string, any> {
+                return ws.upgrade(func(ws.Connection conn): void {
+                    received.send(conn.readText());
+                });
+            },
             {"shareHandler": true}
         );
         let otherAddr = http.serverAddr(other);
@@ -85,8 +89,12 @@ class AsyncTaskHandlesTest extends test.Test {
     @test
     func handlesCrossTheTaskBoundaryBothWays(): void {
         let parentOwned = net.listenTcp("127.0.0.1:0");
-        async.await(async.run(func(): void { net.close(parentOwned); }));
-        this.assertThrows(func(): void { net.localAddr(parentOwned); });
+        async.await(async.run(func(): void {
+            net.close(parentOwned);
+        }));
+        this.assertThrows(func(): void {
+            net.localAddr(parentOwned);
+        });
 
         let taskOwned = async.await(async.run(func(): any { return net.listenTcp("127.0.0.1:0"); }));
         this.assertTrue(net.localAddr(taskOwned) != "");

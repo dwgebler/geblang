@@ -18,7 +18,9 @@ import redis;
 func sourceFrom(list<bytes> chunks): callable {
     int idx = 0;
     return func(): bytes {
-        if (idx >= chunks.length()) { return bytes.fromString(""); }
+        if (idx >= chunks.length()) {
+            return bytes.fromString("");
+        }
         let c = chunks[idx];
         idx = idx + 1;
         return c;
@@ -50,7 +52,9 @@ func chunksOf(bytes data, int size): list<bytes> {
     int total = data.length();
     while (pos < total) {
         int end = pos + size;
-        if (end > total) { end = total; }
+        if (end > total) {
+            end = total;
+        }
         out.push(data.slice(pos, end));
         pos = end;
     }
@@ -64,7 +68,9 @@ func serveOnce(bytes reply): string {
     let _ = async.run(func(): void {
         let conn = net.accept(listener);
         net.setDeadline(conn, 1000);
-        try { let _ = net.read(conn, 65536); } catch { }
+        try {
+            let _ = net.read(conn, 65536);
+        } catch {}
         net.write(conn, reply);
         net.close(conn);
         net.close(listener);
@@ -118,10 +124,15 @@ class RedisRespReaderTest extends test.Test {
 
     @test
     func binaryBulkReturnsRawBytes(): void {
-        let payload = bytes.concat(frame("$2\r\n"), bytes.concat(bytes.fromHex("ff00"), frame("\r\n")));
+        let payload = bytes.concat(
+            frame("$2\r\n"),
+            bytes.concat(bytes.fromHex("ff00"), frame("\r\n"))
+        );
         let value = redis.decodeReply(source1(payload));
         bool isBytes = false;
-        if (value instanceof bytes) { isBytes = true; }
+        if (value instanceof bytes) {
+            isBytes = true;
+        }
         this.assertTrue(isBytes);
         this.assertEquals("ff00", bytes.toHex(value as bytes));
     }
@@ -137,11 +148,16 @@ class RedisRespReaderTest extends test.Test {
 
     @test
     func arrayElementCanBeBinary(): void {
-        let payload = bytes.concat(frame("*1\r\n$2\r\n"), bytes.concat(bytes.fromHex("ff00"), frame("\r\n")));
+        let payload = bytes.concat(
+            frame("*1\r\n$2\r\n"),
+            bytes.concat(bytes.fromHex("ff00"), frame("\r\n"))
+        );
         let value = redis.decodeReply(source1(payload)) as list<any>;
         this.assertEquals(1, value.length());
         bool isBytes = false;
-        if (value[0] instanceof bytes) { isBytes = true; }
+        if (value[0] instanceof bytes) {
+            isBytes = true;
+        }
         this.assertTrue(isBytes);
     }
 
@@ -162,7 +178,7 @@ class RedisRespReaderTest extends test.Test {
             frame("$"),
             frame("5\r\n"),
             bytes.concat(frame("caf"), bytes.fromHex("c3")),
-            bytes.concat(bytes.fromHex("a9"), frame("\r\n"))
+            bytes.concat(bytes.fromHex("a9"), frame("\r\n")),
         ];
         this.assertEquals("café", redis.decodeReply(sourceFrom(chunks)));
     }
@@ -171,7 +187,10 @@ class RedisRespReaderTest extends test.Test {
     func largeBulkReplySpanningManyChunksReconstructsExactly(): void {
         int n = 300007;
         bytes pattern = patternBytes(n);
-        bytes full = bytes.concat(frame("$" + (n as string) + "\r\n"), bytes.concat(pattern, frame("\r\n")));
+        bytes full = bytes.concat(
+            frame("$" + (n as string) + "\r\n"),
+            bytes.concat(pattern, frame("\r\n"))
+        );
         let value = redis.decodeReply(sourceFrom(chunksOf(full, 4001)));
         bytes got = value as bytes;
         this.assertEquals(n, got.length());
@@ -182,8 +201,14 @@ class RedisRespReaderTest extends test.Test {
     func largeBulkFollowedBySiblingValueStaysConsistentAfterCompaction(): void {
         # pins that compacting the first (large) element leaves the sibling reply intact
         bytes big = patternBytes(150013);
-        bytes bigFrame = bytes.concat(frame("$" + (big.length() as string) + "\r\n"), bytes.concat(big, frame("\r\n")));
-        bytes reply = bytes.concat(frame("*2\r\n"), bytes.concat(bigFrame, frame("$5\r\nhello\r\n")));
+        bytes bigFrame = bytes.concat(
+            frame("$" + (big.length() as string) + "\r\n"),
+            bytes.concat(big, frame("\r\n"))
+        );
+        bytes reply = bytes.concat(
+            frame("*2\r\n"),
+            bytes.concat(bigFrame, frame("$5\r\nhello\r\n"))
+        );
         let value = redis.decodeReply(sourceFrom(chunksOf(reply, 4096))) as list<any>;
         this.assertEquals(2, value.length());
         this.assertEquals(bytes.toHex(big), bytes.toHex(value[0] as bytes));
@@ -201,7 +226,10 @@ class RedisBinaryValueTest extends test.Test {
 
     @test
     func getRaisesClearErrorOnBinaryValue(): void {
-        let reply = bytes.concat(frame("$2\r\n"), bytes.concat(bytes.fromHex("ff00"), frame("\r\n")));
+        let reply = bytes.concat(
+            frame("$2\r\n"),
+            bytes.concat(bytes.fromHex("ff00"), frame("\r\n"))
+        );
         let c = redis.connect(serveOnce(reply));
         string seen = "";
         try {
@@ -216,7 +244,10 @@ class RedisBinaryValueTest extends test.Test {
 
     @test
     func getBytesReturnsRawBinary(): void {
-        let reply = bytes.concat(frame("$2\r\n"), bytes.concat(bytes.fromHex("ff00"), frame("\r\n")));
+        let reply = bytes.concat(
+            frame("$2\r\n"),
+            bytes.concat(bytes.fromHex("ff00"), frame("\r\n"))
+        );
         let c = redis.connect(serveOnce(reply));
         let raw = c.getBytes("k");
         c.close();
@@ -234,7 +265,10 @@ class RedisBinaryValueTest extends test.Test {
     func getBytesByteIdenticalOnValidUtf8Payload(): void {
         # getBytes must not decode/re-encode a valid-UTF-8 value; result must match the wire bytes exactly
         bytes original = frame("hello world, café résumé");
-        let reply = bytes.concat(frame("$" + (original.length() as string) + "\r\n"), bytes.concat(original, frame("\r\n")));
+        let reply = bytes.concat(
+            frame("$" + (original.length() as string) + "\r\n"),
+            bytes.concat(original, frame("\r\n"))
+        );
         let c = redis.connect(serveOnce(reply));
         bytes got = c.getBytes("k") as bytes;
         c.close();
@@ -244,7 +278,10 @@ class RedisBinaryValueTest extends test.Test {
     @test
     func getBytesByteIdenticalOnLargerBinaryPayload(): void {
         bytes original = patternBytes(50021);
-        let reply = bytes.concat(frame("$" + (original.length() as string) + "\r\n"), bytes.concat(original, frame("\r\n")));
+        let reply = bytes.concat(
+            frame("$" + (original.length() as string) + "\r\n"),
+            bytes.concat(original, frame("\r\n"))
+        );
         let c = redis.connect(serveOnce(reply));
         bytes got = c.getBytes("k") as bytes;
         c.close();

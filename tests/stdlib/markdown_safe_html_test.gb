@@ -23,14 +23,27 @@ class MarkdownSafeHtmlTest extends test.Test {
             this.assertContains(markdown.renderHtml(source), "href=\"\"");
         }
         this.assertTrue(markdown.renderHtml("![i](data:text/html;base64,AA)").contains("src=\"\""));
-        this.assertTrue(markdown.renderHtml("![i](data:image/png;base64,AA)").contains("src=\"data:image/png;base64,AA\""));
-        this.assertTrue(markdown.renderHtml("[ok](https://example.com)").contains("href=\"https://example.com\""));
+        this.assertTrue(
+            markdown.renderHtml("![i](data:image/png;base64,AA)").contains(
+                "src=\"data:image/png;base64,AA\""
+            )
+        );
+        this.assertTrue(
+            markdown.renderHtml("[ok](https://example.com)").contains(
+                "href=\"https://example.com\""
+            )
+        );
     }
 
     @test
     func unsafeOptionRendersAsWritten(): void {
-        this.assertEquals("<p><b>bold</b> <a href=\"javascript:x\">a</a></p>\n", markdown.renderHtml("<b>bold</b> [a](javascript:x)", {"unsafe": true}));
+        this.assertEquals(
+            "<p><b>bold</b> <a href=\"javascript:x\">a</a></p>\n",
+            markdown.renderHtml("<b>bold</b> [a](javascript:x)", {"unsafe": true})
+        );
         this.assertTrue(markdown.renderHtml("<b>x</b>", {"unsafe": false}).contains("&lt;b&gt;"));
-        this.assertThrows(func(): void { markdown.renderHtml("x", {"unsafe": "yes"}); }, "options.unsafe must be bool");
+        this.assertThrows(func(): void {
+            markdown.renderHtml("x", {"unsafe": "yes"});
+        }, "options.unsafe must be bool");
     }
 }

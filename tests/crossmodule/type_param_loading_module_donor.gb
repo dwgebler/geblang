@@ -1,0 +1,34 @@
+module type_param_loading_module_donor;
+
+import type_param_loading_generic_donor as generic;
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+}
+
+export func readAll(): list<string> {
+    return [
+        attempt(func(): any { return generic.val<Shape>(); }),
+        attempt(func(): any { return generic.kind<Shape>(); }),
+        attempt(func(): any { return generic.val<Plain>(); }),
+        attempt(func(): any { return generic.make<Plain>(); }),
+        attempt(func(): any { return generic.val<Dir>(); }),
+        attempt(func(): any { return Shape.type; }),
+    ];
+}
+
+export list<string> seen = readAll();
+
+export interface Shape {
+    func area(): int;
+}
+
+export class Plain {}
+
+export enum Dir {
+    Up
+}

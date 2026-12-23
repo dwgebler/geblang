@@ -1,0 +1,6 @@
+module enum_unknown_method_args_donor;
+
+export enum Tint {
+    Warm,
+    Cool
+}

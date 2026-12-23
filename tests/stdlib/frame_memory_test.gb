@@ -8,7 +8,9 @@ func consumeDiscarded(string value): void {}
 func discardLargeLocal(bool fail): void {
     let discarded = "x".repeat(20000000);
     defer consumeDiscarded(discarded);
-    if (fail) { throw ValueError("unwind"); }
+    if (fail) {
+        throw ValueError("unwind");
+    }
 }
 
 func keepSmallJSONValue(): string {
@@ -33,7 +35,9 @@ class FrameMemoryTest extends test.Test {
         for (fail in [false, true]) {
             profile.gc();
             let before = profiler.memory()["heap_alloc"];
-            try { discardLargeLocal(fail); } catch (ValueError e) {}
+            try {
+                discardLargeLocal(fail);
+            } catch (ValueError e) {}
             profile.gc();
             let retained = profiler.memory()["heap_alloc"] - before;
             this.assertTrue(retained < 5000000);

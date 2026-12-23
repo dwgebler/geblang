@@ -68,12 +68,12 @@ func selectMagicHook(hooks []runtime.Function, args []runtime.Value) runtime.Fun
 // evalEnumNamedMethodCall binds named arguments against the enum method's declared parameters.
 func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
 	methods := variant.Enum.Methods[strings.ToLower(name)]
-	if len(methods) == 0 {
-		return nil, native.UnknownMethodError(variant.Enum.Name, name)
-	}
 	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, nil)
 	if err != nil {
 		return nil, err
+	}
+	if len(methods) == 0 {
+		return nil, native.UnknownMethodError(variant.Enum.Name, name)
 	}
 	if call.Token.Line > 0 {
 		e.currentLine = call.Token.Line

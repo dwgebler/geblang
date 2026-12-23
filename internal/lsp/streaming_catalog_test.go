@@ -25,6 +25,9 @@ func TestStreamingSignatureHelpShowsEventCountsAndReaderTypes(t *testing.T) {
 					result = strings.ToUpper(module[:1]) + module[1:] + "Reader"
 					params = "any source"
 				}
+				if module == "yaml" {
+					params += ", dict<string, any> opts = {}"
+				}
 				want := function + "(" + params + "): " + result
 				if len(help.Signatures) != 1 || !strings.Contains(help.Signatures[0].Label, want) {
 					t.Fatalf("signature help = %+v, want %q", help, want)

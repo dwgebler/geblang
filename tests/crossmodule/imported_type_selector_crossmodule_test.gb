@@ -1,0 +1,62 @@
+/**
+ * @title .type on imported interfaces and module aliases
+ * @summary An imported interface named directly or through its module
+ * gives its name, as a local interface does, and an exported alias read
+ * through its module gives its target.
+ */
+import test;
+import imported_type_selector_donor as lib;
+from imported_type_selector_donor import Shape, Shape as S, Shaped;
+
+func shadow(any lib): string {
+    return "${lib.type}";
+}
+
+class ImportedTypeSelectorCrossmoduleTest extends test.Test {
+    func message(any action): string {
+        try {
+            action();
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func importedInterfacesGiveTheirName(): void {
+        this.assertEquals("Shape", "${lib.Shape.type}");
+        this.assertEquals("Shape", "${Shape.type}");
+        this.assertEquals("Shape", "${S.type}");
+        this.assertEquals("Shape", "${Shaped.type}");
+        this.assertEquals("Shape", "${lib.Shaped.type}");
+    }
+
+    @test
+    func heldInterfaceValuesStayInterface(): void {
+        any i = lib.Shape;
+        any j = S;
+        this.assertEquals("interface", "${i.type}");
+        this.assertEquals("interface", "${j.type}");
+    }
+
+    @test
+    func moduleAliasesGiveTheirTarget(): void {
+        this.assertEquals("int", "${lib.Num.type}");
+        this.assertTrue(lib.Num.type == int);
+        this.assertEquals("int", "${lib.Chain.type}");
+        this.assertEquals("User", "${lib.Gadget.type}");
+        this.assertEquals("Box", "${lib.IB.type}");
+        this.assertEquals("Color", "${lib.Color.type}");
+        this.assertEquals("int", shadow(1));
+    }
+
+    @test
+    func moduleCompositeAliasesRaiseTypeError(): void {
+        this.assertEquals("type alias lib.Lst is list<int>, which is not a class", this.message(func(): void {
+            any t = lib.Lst.type;
+        }));
+        this.assertEquals("type alias lib.ChainL is list<string>, which is not a class", this.message(func(): void {
+            any t = lib.ChainL.type;
+        }));
+    }
+}

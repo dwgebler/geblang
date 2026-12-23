@@ -1,0 +1,8 @@
+# An imported class passed by module member where an instance of it is expected.
+import donors.class_value_donor as lib;
+
+func take(lib.Base b): string {
+    return "b";
+}
+
+take(lib.Kid);

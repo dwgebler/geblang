@@ -1,0 +1,15 @@
+module argument_type_errors_callers;
+import crypt;
+import http;
+
+export class RemoteHasher {
+    func hash(any opts): any {
+        return crypt.passwordHash("p", opts);
+    }
+
+    func fetch(any url): any {
+        return http.newClient().get(url);
+    }
+}
+
+export class RemoteSubHasher extends RemoteHasher {}

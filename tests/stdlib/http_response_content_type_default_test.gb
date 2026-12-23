@@ -1,0 +1,121 @@
+/**
+ * @title Responses without a Content-Type are never sniffed as HTML (1.53.3)
+ * @summary A response that sets no Content-Type is sent as text/plain (text,
+ * and other values written as text) or application/octet-stream (bytes,
+ * unknown file types), and every response
+ * carries X-Content-Type-Options: nosniff, so reflected markup cannot run.
+ */
+import test;
+import http;
+import bytes;
+import io;
+import web.http as wh;
+
+class HttpResponseContentTypeDefaultTest extends test.Test {
+    func fetch(callable handler, string path): any {
+        let server = http.listen("127.0.0.1:0", handler);
+        defer http.shutdown(server, 2000);
+        return http.requestWithOptions({
+            "method": "GET",
+            "url": "http://" + http.serverAddr(server) + path,
+            "followRedirects": false,
+        });
+    }
+
+    @test
+    func aStringReturnIsPlainText(): void {
+        let r = this.fetch(func(Request req): any { return "<script>alert(1)</script>"; }, "/");
+
+        this.assertEquals("text/plain; charset=utf-8", r.header("Content-Type"));
+        this.assertEquals("nosniff", r.header("X-Content-Type-Options"));
+    }
+
+    @test
+    func aDictBodyWithoutATypeIsPlainText(): void {
+        let r = this.fetch(
+            func(Request req): any { return wh.badRequest("<script>alert(1)</script>"); },
+            "/"
+        );
+
+        this.assertEquals(400, r.status());
+        this.assertEquals("text/plain; charset=utf-8", r.header("Content-Type"));
+        this.assertEquals("nosniff", r.header("X-Content-Type-Options"));
+    }
+
+    @test
+    func aDeclaredTypeIsKept(): void {
+        let r = this.fetch(func(Request req): any {
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "text/html; charset=utf-8"},
+                "body": "<p>hi</p>",
+            };
+        }, "/");
+
+        this.assertEquals("text/html; charset=utf-8", r.header("Content-Type"));
+        this.assertEquals("nosniff", r.header("X-Content-Type-Options"));
+    }
+
+    @test
+    func aBytesBodyIsOctetStream(): void {
+        let r = this.fetch(
+            func(Request req): any { return {"status": 200, "body": bytes.fromString("<html>")}; },
+            "/"
+        );
+
+        this.assertEquals("application/octet-stream", r.header("Content-Type"));
+    }
+
+    @test
+    func nonByteBodiesWrittenAsTextArePlainText(): void {
+        for (body in [42, [1, 2], {"a": 1}]) {
+            let value = body;
+            let r = this.fetch(
+                func(Request req): any { return {"status": 200, "body": value}; },
+                "/"
+            );
+
+            this.assertEquals("text/plain; charset=utf-8", r.header("Content-Type"));
+        }
+    }
+
+    @test
+    func anEmptyBodyGetsNoType(): void {
+        let r = this.fetch(func(Request req): any {
+            return {"status": 302, "headers": {"Location": "/next"}, "body": ""};
+        }, "/");
+
+        this.assertEquals(302, r.status());
+        this.assertNull(r.header("Content-Type"));
+        this.assertEquals("nosniff", r.header("X-Content-Type-Options"));
+    }
+
+    @test
+    func aStreamWithoutATypeIsPlainText(): void {
+        let r = this.fetch(func(Request req): any {
+            return http.stream(func(any stream): void {
+                http.streamWrite(stream, "<script>alert(1)</script>");
+            });
+        }, "/");
+
+        this.assertEquals("text/plain; charset=utf-8", r.header("Content-Type"));
+        this.assertEquals("nosniff", r.header("X-Content-Type-Options"));
+    }
+
+    @test
+    func aServedFileOfUnknownTypeIsOctetStream(): void {
+        let dir = io.tempDir("content-type-*");
+        defer io.remove(dir);
+        io.writeText(dir + "/upload", "<html><script>alert(1)</script>");
+        io.writeText(dir + "/site.css", "body {}");
+        let unknown = dir + "/upload";
+        let css = dir + "/site.css";
+
+        let raw = this.fetch(func(Request req): any { return wh.serveFile(unknown); }, "/");
+        let styled = this.fetch(func(Request req): any { return wh.serveFile(css); }, "/");
+
+        this.assertEquals("application/octet-stream", raw.header("Content-Type"));
+        this.assertEquals("nosniff", raw.header("X-Content-Type-Options"));
+        this.assertEquals("text/css; charset=utf-8", styled.header("Content-Type"));
+    }
+}

@@ -2,7 +2,7 @@ package bytecode_test
 
 import "testing"
 
-// Only the first X-Forwarded-* line was read, so a client-sent line hid the address a trusted proxy appended.
+// Only the first X-Forwarded-* line was read, so a client-sent line hid the value a trusted proxy appended.
 func TestParityHTTPForwardedHeaderLinesJoin(t *testing.T) {
 	ev, vm := parityOutputsStdlib(t, `import io;
 import http;
@@ -17,7 +17,7 @@ c.close();
 io.println(reply.split("\r\n\r\n")[1]);
 http.close(s);
 `)
-	want := "198.51.100.9 https a.example\n"
+	want := "198.51.100.9 http a.example\n"
 	if ev != want || vm != want {
 		t.Fatalf("evaluator=%q VM=%q want %q", ev, vm, want)
 	}

@@ -1,0 +1,40 @@
+/**
+ * @title Static members through a class value
+ * @summary A class held in a variable reaches its static methods and fields,
+ * inherited ones included, for same-module and imported classes.
+ */
+import test;
+import class_value_static_access_donor as donor;
+
+class Base {
+    static int count = 3;
+
+    static func make(): string {
+        return "made";
+    }
+}
+
+class Kid extends Base {}
+
+class ClassValueStaticAccessTest extends test.Test {
+    @test
+    func localClassValue(): void {
+        let x = Base;
+        let k = Kid;
+        x.count = 5;
+        this.assertEquals("made", x.make());
+        this.assertEquals("made", k.make());
+        this.assertEquals(5, x.count);
+        this.assertEquals(5, Base.count);
+        Base.count = 3;
+    }
+
+    @test
+    func importedClassValue(): void {
+        let c = donor.Counter;
+        c.count = 2;
+        this.assertEquals("counter", c.label());
+        this.assertEquals(2, donor.Counter.count);
+        donor.Counter.count = 1;
+    }
+}

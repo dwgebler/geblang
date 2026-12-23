@@ -207,7 +207,7 @@ func (m *RowMapper) Map(row runtime.Value) (runtime.Value, error) {
 	if m.deserialize == nil {
 		return nil, fmt.Errorf("db: class mapping is unavailable: no active interpreter")
 	}
-	return m.deserialize(m.class, out)
+	return m.deserialize(m.class, out, nil)
 }
 
 func (m *RowMapper) convert(field RowMapField, column string, value runtime.Value) (runtime.Value, error) {

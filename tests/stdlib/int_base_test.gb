@@ -32,9 +32,15 @@ class IntBaseTest extends test.Test {
 
     @test
     func toStringRejectsBadBase(): void {
-        this.assertThrows(func(): void { (10).toString(1); });
-        this.assertThrows(func(): void { (10).toString(37); });
-        this.assertThrows(func(): void { (10).toString(-2); });
+        this.assertThrows(func(): void {
+            (10).toString(1);
+        });
+        this.assertThrows(func(): void {
+            (10).toString(37);
+        });
+        this.assertThrows(func(): void {
+            (10).toString(-2);
+        });
     }
 
     @test
@@ -58,15 +64,25 @@ class IntBaseTest extends test.Test {
 
     @test
     func toIntRejectsInvalidDigit(): void {
-        this.assertThrows(func(): void { "g".toInt(16); });
-        this.assertThrows(func(): void { "2".toInt(2); });
-        this.assertThrows(func(): void { "".toInt(10); });
+        this.assertThrows(func(): void {
+            "g".toInt(16);
+        });
+        this.assertThrows(func(): void {
+            "2".toInt(2);
+        });
+        this.assertThrows(func(): void {
+            "".toInt(10);
+        });
     }
 
     @test
     func toIntRejectsBadBase(): void {
-        this.assertThrows(func(): void { "10".toInt(1); });
-        this.assertThrows(func(): void { "10".toInt(37); });
+        this.assertThrows(func(): void {
+            "10".toInt(1);
+        });
+        this.assertThrows(func(): void {
+            "10".toInt(37);
+        });
     }
 
     @test

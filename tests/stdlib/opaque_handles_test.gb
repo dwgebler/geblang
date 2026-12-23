@@ -20,7 +20,12 @@ import file;
 import streams;
 import opaque_handles_donor as donor;
 
-class Holder { any handle; func Holder(any handle) { this.handle = handle; } }
+class Holder {
+    any handle;
+    func Holder(any handle) {
+        this.handle = handle;
+    }
+}
 
 class OpaqueHandlesTest extends test.Test {
     string path = "";
@@ -65,8 +70,12 @@ class OpaqueHandlesTest extends test.Test {
         any handle = io.open(this.path, "r");
         any number = "3" as int;
 
-        this.assertThrowsOf(func(): void { int n = handle as int; }, "TypeError");
-        this.assertThrowsOf(func(): void { io.FileHandle h = number as io.FileHandle; }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            int n = handle as int;
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            io.FileHandle h = number as io.FileHandle;
+        }, "TypeError");
 
         io.close(handle);
     }
@@ -75,13 +84,27 @@ class OpaqueHandlesTest extends test.Test {
     func intsAreRejectedWithATypeErrorNamingTheHandleType(): void {
         any number = "3" as int;
 
-        this.assertThrows(func(): void { io.read(number, 1); }, "io.read expects io.FileHandle, got int");
-        this.assertThrows(func(): void { io.close(number); }, "io.close expects io.FileHandle, got int");
-        this.assertThrows(func(): void { db.query(number, "select 1"); }, "db.query expects db.ConnectionHandle, got int");
-        this.assertThrows(func(): void { http.close(number); }, "http.close expects http.ServerHandle, got int");
-        this.assertThrows(func(): void { net.read(number, 1); }, "net.read expects net.SocketHandle, got int");
-        this.assertThrows(func(): void { trace.end(number); }, "trace.end expects trace.SpanHandle, got int");
-        this.assertThrowsOf(func(): void { io.read(number, 1); }, "TypeError");
+        this.assertThrows(func(): void {
+            io.read(number, 1);
+        }, "io.read expects io.FileHandle, got int");
+        this.assertThrows(func(): void {
+            io.close(number);
+        }, "io.close expects io.FileHandle, got int");
+        this.assertThrows(func(): void {
+            db.query(number, "select 1");
+        }, "db.query expects db.ConnectionHandle, got int");
+        this.assertThrows(func(): void {
+            http.close(number);
+        }, "http.close expects http.ServerHandle, got int");
+        this.assertThrows(func(): void {
+            net.read(number, 1);
+        }, "net.read expects net.SocketHandle, got int");
+        this.assertThrows(func(): void {
+            trace.end(number);
+        }, "trace.end expects trace.SpanHandle, got int");
+        this.assertThrowsOf(func(): void {
+            io.read(number, 1);
+        }, "TypeError");
     }
 
     @test
@@ -89,10 +112,18 @@ class OpaqueHandlesTest extends test.Test {
         any handle = io.open(this.path, "r");
         any conn = db.open("sqlite", ":memory:");
 
-        this.assertThrows(func(): void { net.read(handle, 1); }, "net.read expects net.SocketHandle, got FileHandle");
-        this.assertThrows(func(): void { db.query(handle, "select 1"); }, "db.query expects db.ConnectionHandle, got FileHandle");
-        this.assertThrows(func(): void { io.read(conn, 1); }, "io.read expects io.FileHandle, got ConnectionHandle");
-        this.assertThrows(func(): void { db.commit(conn); }, "db.commit expects db.TransactionHandle, got ConnectionHandle");
+        this.assertThrows(func(): void {
+            net.read(handle, 1);
+        }, "net.read expects net.SocketHandle, got FileHandle");
+        this.assertThrows(func(): void {
+            db.query(handle, "select 1");
+        }, "db.query expects db.ConnectionHandle, got FileHandle");
+        this.assertThrows(func(): void {
+            io.read(conn, 1);
+        }, "io.read expects io.FileHandle, got ConnectionHandle");
+        this.assertThrows(func(): void {
+            db.commit(conn);
+        }, "db.commit expects db.TransactionHandle, got ConnectionHandle");
 
         db.close(conn);
         io.close(handle);
@@ -106,7 +137,10 @@ class OpaqueHandlesTest extends test.Test {
 
         let rows = csv.reader(handle);
         int count = 0;
-        while (rows.hasNext()) { rows.next(); count += 1; }
+        while (rows.hasNext()) {
+            rows.next();
+            count += 1;
+        }
         rows.close();
         io.close(handle);
         io.writeText(data, "[1, 2]");
@@ -119,7 +153,9 @@ class OpaqueHandlesTest extends test.Test {
 
         this.assertEquals(2, count);
         this.assertEquals("startArray", first["type"]);
-        this.assertThrows(func(): void { json.reader(Holder(3)); }, "(got Holder)");
+        this.assertThrows(func(): void {
+            json.reader(Holder(3));
+        }, "(got Holder)");
     }
 
     @test
@@ -145,14 +181,18 @@ class OpaqueHandlesTest extends test.Test {
         string target = io.tempFile("out");
         let out = io.open(target, "w");
 
-        cli.withContext({"stdout": out}, func(): void { io.println("captured"); });
+        cli.withContext({"stdout": out}, func(): void {
+            io.println("captured");
+        });
         io.close(out);
         string written = io.readText(target);
         io.remove(target);
 
         this.assertEquals("captured\n", written);
         this.assertThrows(
-            func(): void { cli.withContext({"stdout": "3" as int}, func(): void { }); },
+            func(): void {
+                cli.withContext({"stdout": "3" as int}, func(): void {});
+            },
             "cli.withContext expects io.FileHandle, got int"
         );
     }
@@ -174,8 +214,12 @@ class OpaqueHandlesTest extends test.Test {
 
         this.assertEquals("from another module", line);
         this.assertEquals(2, rows);
-        this.assertThrowsOf(func(): void { donor.firstLine("3" as int); }, "TypeError");
-        this.assertThrows(func(): void { donor.readAny("3" as int, 1); }, "io.read expects io.FileHandle, got int");
+        this.assertThrowsOf(func(): void {
+            donor.firstLine("3" as int);
+        }, "TypeError");
+        this.assertThrows(func(): void {
+            donor.readAny("3" as int, 1);
+        }, "io.read expects io.FileHandle, got int");
     }
 
     @test

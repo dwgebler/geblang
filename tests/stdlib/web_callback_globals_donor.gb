@@ -1,0 +1,59 @@
+module web_callback_globals_donor;
+
+import web;
+
+let int hits = 0;
+
+func countBefore(dict<string, any> req): any {
+    hits = hits + 1;
+    return null;
+}
+
+export class Counter {
+    func before(dict<string, any> req): any {
+        hits = hits + 10;
+        return null;
+    }
+}
+
+export class LoudCounter extends Counter {
+    func after(dict<string, any> req, dict<string, any> resp): any {
+        hits = hits + 100;
+        if (req["path"] == "/boom") {
+            throw ValueError("after boom");
+        }
+        return resp;
+    }
+}
+
+export func makeApp(string kind): any {
+    let app = web.new();
+    web.get(app, "/x", func(dict<string, any> req): any {
+        hits = hits + 1000;
+        return {"status": 200, "body": "${hits}", "headers": {}};
+    });
+    web.get(app, "/boom", func(dict<string, any> req): any {
+        return {"status": 200, "body": "unreached", "headers": {}};
+    });
+    if (kind == "closure") {
+        web.before(app, func(dict<string, any> req): any {
+            hits = hits + 1;
+            return null;
+        });
+    } else if (kind == "func") {
+        web.before(app, countBefore);
+    } else {
+        let c = LoudCounter();
+        web.before(app, c.before);
+        web.after(app, c.after);
+    }
+    return app;
+}
+
+export func hitCount(): int {
+    return hits;
+}
+
+export func reset(): void {
+    hits = 0;
+}

@@ -1,0 +1,41 @@
+/**
+ * @title Type namespace statics on Type values
+ * @summary `string.` and `bytes.` statics are called on the type name
+ * itself; a Type value held in a variable or returned by `typeof` has no
+ * methods, so the same call on it is an unknown method.
+ */
+import test;
+
+func calling(func(): void body): string {
+    try {
+        body();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class TypeValueStaticsTest extends test.Test {
+    @test
+    func staticsOnTypeValueAreUnknownMethods(): void {
+        any held = string;
+        any of = typeof("x");
+        any raw = typeof(bytes.fromString("x"));
+        this.assertEquals("unknown method Type.compare", calling(func(): void {
+            held.compare("a", "b");
+        }));
+        this.assertEquals("unknown method Type.compare", calling(func(): void {
+            of.compare("a", "b");
+        }));
+        this.assertEquals("unknown method Type.fromHex", calling(func(): void {
+            raw.fromHex("00");
+        }));
+    }
+
+    @test
+    func staticsOnTypeNameStillWork(): void {
+        this.assertEquals(-1, string.compare("a", "b"));
+        this.assertEquals("A", string.fromCodePoint(65));
+        this.assertEquals("00", bytes.fromHex("00").toHex());
+    }
+}

@@ -1,0 +1,82 @@
+/**
+ * @title crypt hashing and certificate options reject wrong types (1.53.3)
+ * @summary passwordHash, argon2idHash, generateSelfSignedCert, generateCsr and
+ * signCertificate raise ValueError for an option of the wrong type, such as
+ * "isCA": "true" or "algorithm": 1, instead of ignoring it.
+ */
+import test;
+import crypt;
+import crypt_option_callers as callers;
+
+class Hasher {
+    func hash(dict<string, any> opts): string {
+        return crypt.passwordHash("pw", opts);
+    }
+}
+
+class CryptOptionTypesTest extends test.Test {
+    func issued(dict<string, any> extra): any {
+        let ca = crypt.generateSelfSignedCert({"subject": {"commonName": "ca"}});
+        let key = crypt.generateEcKey("P-256");
+        let csr = crypt.generateCsr({"key": key, "subject": {"commonName": "leaf"}});
+        return crypt.signCertificate({
+            "csr": csr,
+            "caCert": ca["cert"],
+            "caKey": ca["key"],
+            ...extra,
+        });
+    }
+
+    @test
+    func hashingOptionsRejectWrongTypesOnEveryCallPath(): void {
+        let passwordHash = crypt.passwordHash;
+
+        this.assertThrows(func(): void {
+            crypt.passwordHash("pw", {"algorithm": 1});
+        }, "crypt.passwordHash algorithm must be a string");
+        this.assertThrowsOf(func(): void {
+            passwordHash("pw", {"algorithm": "bcrypt", "cost": "12"});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            Hasher().hash({"memory": "65536"});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            crypt.argon2idHash("pw", {"parallelism": "2"});
+        }, "ValueError");
+    }
+
+    @test
+    func certificateOptionsRejectWrongTypes(): void {
+        this.assertThrows(func(): void {
+            this.issued({"isCA": "true"});
+        }, "crypt.signCertificate isCA must be a bool");
+        this.assertThrows(func(): void {
+            this.issued({"notBefore": 1});
+        }, "crypt.signCertificate notBefore must be a string");
+        this.assertThrowsOf(func(): void {
+            this.issued({"ipAddresses": ["not-an-ip"]});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteIssuer().selfSigned({"subject": "ca"});
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubIssuer().selfSigned({"dnsNames": [1]});
+        }, "ValueError");
+    }
+
+    @test
+    func wellTypedOptionsStillApply(): void {
+        let leaf = this.issued({
+            "isCA": true,
+            "notBefore": "2026-01-01T00:00:00Z",
+            "dnsNames": ["a.example"],
+        });
+        let info = crypt.parseCert(leaf as string);
+
+        this.assertEquals(true, info["isCA"]);
+        this.assertEquals("2026-01-01T00:00:00Z", info["notBefore"]);
+        this.assertTrue(
+            crypt.passwordVerify("pw", Hasher().hash({"algorithm": "bcrypt", "cost": 4}))
+        );
+    }
+}

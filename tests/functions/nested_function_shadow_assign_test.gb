@@ -1,0 +1,30 @@
+/**
+ * @title Reassigning names around nested functions
+ * @summary A nested function cannot be reassigned, but a variable that
+ * shadows it in an inner block, and a closure held in a variable, can.
+ */
+import test;
+
+class NestedFunctionShadowAssignTest extends test.Test {
+    @test
+    func shadowingVariableIsAssignable(): void {
+        func f(): int {
+            return 1;
+        }
+        string inner = "";
+        if (true) {
+            let f = func(): int { return 9; };
+            f = func(): int { return 10; };
+            inner = "${f()}";
+        }
+        this.assertEquals("10", inner);
+        this.assertEquals(1, f());
+    }
+
+    @test
+    func closureVariableIsAssignable(): void {
+        let h = func(): int { return 5; };
+        h = func(): int { return 6; };
+        this.assertEquals(6, h());
+    }
+}

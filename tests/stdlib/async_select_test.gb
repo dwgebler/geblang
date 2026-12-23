@@ -12,15 +12,19 @@ import async.atomic as atomic;
 import time;
 
 class AsyncSelectTest extends test.Test {
-
     @test
     func defaultFiresWhenNothingReady(): void {
         let c = ch.Channel<int>(0);
         let fired = atomic.AtomicInt(0);
         select {
-            case let v = c.recv(): { fired.store(1); }
-            default: { fired.store(2); }
+            case let v = c.recv(): {
+                fired.store(1);
+            }
+            default: {
+                fired.store(2);
+            }
         }
+
         this.assertEquals(2, fired.load());
     }
 
@@ -30,9 +34,14 @@ class AsyncSelectTest extends test.Test {
         c.send(42);
         let got = atomic.AtomicInt(-1);
         select {
-            case let v = c.recv(): { got.store(v); }
-            default: { got.store(0); }
+            case let v = c.recv(): {
+                got.store(v);
+            }
+            default: {
+                got.store(0);
+            }
         }
+
         this.assertEquals(42, got.load());
     }
 
@@ -41,9 +50,14 @@ class AsyncSelectTest extends test.Test {
         let c = ch.Channel<string>(1);
         let sent = atomic.AtomicInt(0);
         select {
-            case c.send("hi"): { sent.store(1); }
-            default: { sent.store(2); }
+            case c.send("hi"): {
+                sent.store(1);
+            }
+            default: {
+                sent.store(2);
+            }
         }
+
         this.assertEquals(1, sent.load());
         this.assertEquals("hi", c.recv());
     }
@@ -54,9 +68,14 @@ class AsyncSelectTest extends test.Test {
         c.send(1);
         let result = atomic.AtomicInt(0);
         select {
-            case c.send(2): { result.store(1); }
-            default: { result.store(2); }
+            case c.send(2): {
+                result.store(1);
+            }
+            default: {
+                result.store(2);
+            }
         }
+
         this.assertEquals(2, result.load());
     }
 
@@ -67,9 +86,14 @@ class AsyncSelectTest extends test.Test {
         b.send(99);
         let picked = atomic.AtomicInt(0);
         select {
-            case let v = a.recv(): { picked.store(v); }
-            case let v = b.recv(): { picked.store(v); }
+            case let v = a.recv(): {
+                picked.store(v);
+            }
+            case let v = b.recv(): {
+                picked.store(v);
+            }
         }
+
         this.assertEquals(99, picked.load());
     }
 
@@ -79,9 +103,14 @@ class AsyncSelectTest extends test.Test {
         c.send(5);
         let fired = atomic.AtomicInt(0);
         select {
-            case c.recv(): { fired.store(1); }
-            default: { fired.store(2); }
+            case c.recv(): {
+                fired.store(1);
+            }
+            default: {
+                fired.store(2);
+            }
         }
+
         this.assertEquals(1, fired.load());
     }
 
@@ -95,6 +124,7 @@ class AsyncSelectTest extends test.Test {
                 outer = v + 1;
             }
         }
+
         this.assertEquals(124, outer);
     }
 
@@ -104,7 +134,9 @@ class AsyncSelectTest extends test.Test {
         let received = atomic.AtomicInt(0);
         let consumer = async.run(func(): void {
             select {
-                case let v = c.recv(): { received.store(v); }
+                case let v = c.recv(): {
+                    received.store(v);
+                }
             }
         });
         time.sleep(20);
@@ -120,9 +152,14 @@ class AsyncSelectTest extends test.Test {
         let observed = atomic.AtomicInt(-1);
         select {
             case let v = c.recv(): {
-                if (v == null) { observed.store(0); } else { observed.store(v); }
+                if (v == null) {
+                    observed.store(0);
+                } else {
+                    observed.store(v);
+                }
             }
         }
+
         this.assertEquals(0, observed.load());
     }
 }

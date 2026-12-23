@@ -27,8 +27,12 @@ class SecureRandomDirectTest extends test.Test {
 
     @test
     func directChoiceRejectsInvalidCollections(): void {
-        this.assertThrowsOf(func(): void { secureRandom.choice([]); }, "ValueError");
-        this.assertThrowsOf(func(): void { secureRandom.choice(1); }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            secureRandom.choice([]);
+        }, "ValueError");
+        this.assertThrowsOf(func(): void {
+            secureRandom.choice(1);
+        }, "TypeError");
     }
 
     @test

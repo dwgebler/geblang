@@ -106,6 +106,7 @@ func tomlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	if parseErr != nil {
 		return nil, ParseFailure(parseErr)
 	}
+	ctx.exponents = &runtime.ExponentBudget{}
 	return deserializeIntoClassCtx(ctx, class, value)
 }
 

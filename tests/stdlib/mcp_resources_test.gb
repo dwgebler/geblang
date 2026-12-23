@@ -82,7 +82,10 @@ class McpResourcesTest extends test.Test {
         let client = mcp.connectTo(server);
 
         this.assertEquals([{"uri": "anon://plain", "name": "anon://plain"}], client.resources());
-        this.assertEquals([{"uriTemplate": "anon://{id}", "name": "anon"}], client.resourceTemplates());
+        this.assertEquals(
+            [{"uriTemplate": "anon://{id}", "name": "anon"}],
+            client.resourceTemplates()
+        );
         this.assertEquals("plain", client.readResource("anon://plain")[0]["text"]);
     }
 
@@ -90,9 +93,18 @@ class McpResourcesTest extends test.Test {
     func readsContentsByValueType(): void {
         let client = mcp.connectTo(newServer());
 
-        this.assertEquals([{"uri": "config://app", "text": "{\"debug\":true}", "mimeType": "application/json"}], client.readResource("config://app"));
-        this.assertEquals([{"uri": "docs://readme", "text": "# Readme", "mimeType": "text/markdown"}], client.readResource("docs://readme"));
-        this.assertEquals([{"uri": "img://logo", "blob": "cG5n", "mimeType": "image/png"}], client.readResource("img://logo"));
+        this.assertEquals(
+            [{"uri": "config://app", "text": "{\"debug\":true}", "mimeType": "application/json"}],
+            client.readResource("config://app")
+        );
+        this.assertEquals(
+            [{"uri": "docs://readme", "text": "# Readme", "mimeType": "text/markdown"}],
+            client.readResource("docs://readme")
+        );
+        this.assertEquals(
+            [{"uri": "img://logo", "blob": "cG5n", "mimeType": "image/png"}],
+            client.readResource("img://logo")
+        );
     }
 
     @test
@@ -100,9 +112,14 @@ class McpResourcesTest extends test.Test {
         let client = mcp.connectTo(newServer());
 
         this.assertEquals("note a b+c", client.readResource("notes://a%20b+c")[0]["text"]);
-        this.assertEquals("file src/app/main.gb", client.readResource("file:///src/app/main.gb")[0]["text"]);
+        this.assertEquals(
+            "file src/app/main.gb",
+            client.readResource("file:///src/app/main.gb")[0]["text"]
+        );
         this.assertEquals("q1!B2", client.readResource("sheet://q1/B2")[0]["text"]);
-        this.assertThrows(func(): void { client.readResource("notes://a/b"); });
+        this.assertThrows(func(): void {
+            client.readResource("notes://a/b");
+        });
     }
 
     @test
@@ -133,9 +150,13 @@ class McpResourcesTest extends test.Test {
         let client = mcp.connectTo(newServer());
         list<string> logs = [];
 
-        let text = client.readResource("trace://now", {"logLevel": "info", "onLog": func(dict<string, any> n): void { logs.push(n["data"] as string); }})[0]["text"];
+        let text = client.readResource("trace://now", {"logLevel": "info", "onLog": func(dict<string, any> n): void {
+            logs.push(n["data"] as string);
+        }})[0]["text"];
 
-        let note = client.readResource("traced://n1", {"logLevel": "info", "onLog": func(dict<string, any> n): void { logs.push(n["data"] as string); }})[0]["text"];
+        let note = client.readResource("traced://n1", {"logLevel": "info", "onLog": func(dict<string, any> n): void {
+            logs.push(n["data"] as string);
+        }})[0]["text"];
 
         this.assertEquals("traced", text);
         this.assertEquals("traced n1", note);
@@ -148,7 +169,11 @@ class McpResourcesTest extends test.Test {
 
         this.assertEquals(
             [
-                {"name": "summarise", "arguments": [{"name": "topic", "required": true}], "description": "Summarise a topic."},
+                {
+                    "name": "summarise",
+                    "arguments": [{"name": "topic", "required": true}],
+                    "description": "Summarise a topic.",
+                },
                 {
                     "name": "review",
                     "arguments": [
@@ -170,7 +195,10 @@ class McpResourcesTest extends test.Test {
         let one = client.getPrompt("summarise", {"topic": "MCP"});
         let two = client.getPrompt("review", {"path": "a.gb", "focus": "errors"});
 
-        this.assertEquals([{"role": "user", "content": {"type": "text", "text": "Summarise MCP."}}], one["messages"]);
+        this.assertEquals(
+            [{"role": "user", "content": {"type": "text", "text": "Summarise MCP."}}],
+            one["messages"]
+        );
         this.assertEquals("Summarise a topic.", one["description"]);
         this.assertEquals(
             [
@@ -187,8 +215,12 @@ class McpResourcesTest extends test.Test {
         list<string> failures = [];
 
         for (attempt in [
-            func(): void { client.getPrompt("missing"); },
-            func(): void { client.getPrompt("summarise"); },
+            func(): void {
+                client.getPrompt("missing");
+            },
+            func(): void {
+                client.getPrompt("summarise");
+            },
         ]) {
             try {
                 attempt();
@@ -197,18 +229,34 @@ class McpResourcesTest extends test.Test {
             }
         }
 
-        this.assertEquals(["-32602 unknown prompt missing", "-32602 invalid arguments for prompt summarise: topic is required"], failures);
+        this.assertEquals(
+            [
+                "-32602 unknown prompt missing",
+                "-32602 invalid arguments for prompt summarise: topic is required",
+            ],
+            failures
+        );
     }
 
     @test
     func registrationChecksHandlerShapes(): void {
         let server = mcp.server({"name": "bad"});
 
-        this.assertThrows(func(): void { server.resourceTemplate("x://{id}", file); });
-        this.assertThrows(func(): void { server.resourceTemplate("x://{a b}", file); });
-        this.assertThrows(func(): void { server.resource("x://one", file); });
-        this.assertThrows(func(): void { server.prompt(func(int n): string { return ""; }, {"name": "p"}); });
+        this.assertThrows(func(): void {
+            server.resourceTemplate("x://{id}", file);
+        });
+        this.assertThrows(func(): void {
+            server.resourceTemplate("x://{a b}", file);
+        });
+        this.assertThrows(func(): void {
+            server.resource("x://one", file);
+        });
+        this.assertThrows(func(): void {
+            server.prompt(func(int n): string { return ""; }, {"name": "p"});
+        });
         server.resource("x://two", readme);
-        this.assertThrows(func(): void { server.resource("x://two", readme); });
+        this.assertThrows(func(): void {
+            server.resource("x://two", readme);
+        });
     }
 }

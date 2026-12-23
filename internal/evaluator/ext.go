@@ -32,6 +32,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -222,7 +223,7 @@ func (e *Evaluator) extCallWithOptions(call *ast.CallExpression, args []runtime.
 	}
 	timeoutMs, maxResponseBytes, err := extCallOptions(options)
 	if err != nil {
-		return nil, fmt.Errorf("ext.callWithOptions: %w", err)
+		return nil, native.OptionValueError("ext.callWithOptions: %v", err)
 	}
 	callArgs := append([]runtime.Value{args[0], args[1]}, args[3:]...)
 	rewritten := rewriteExtCallArguments(call, 3)
@@ -308,7 +309,7 @@ func extCallOptions(options runtime.Dict) (int64, int64, error) {
 			return 0, 0, err
 		}
 		if n < 0 {
-			return 0, 0, fmt.Errorf("timeoutMs must be non-negative")
+			return 0, 0, native.OptionValueError("timeoutMs must be non-negative")
 		}
 		timeoutMs = n
 	}
@@ -318,7 +319,7 @@ func extCallOptions(options runtime.Dict) (int64, int64, error) {
 			return 0, 0, err
 		}
 		if n < 0 {
-			return 0, 0, fmt.Errorf("maxResponseBytes must be non-negative")
+			return 0, 0, native.OptionValueError("maxResponseBytes must be non-negative")
 		}
 		maxResponseBytes = n
 	}
@@ -681,7 +682,10 @@ func extUnmarshalValue(v interface{}, binarySlots [][]byte) (runtime.Value, erro
 				if !ok {
 					return nil, fmt.Errorf("invalid decimal marker")
 				}
-				return runtime.NewDecimalLiteral(text)
+				if value, err := runtime.DecimalFromRatString(text); err == nil {
+					return value, nil
+				}
+				return runtime.ParseDecimalText(text)
 			}
 		}
 		entries := map[string]runtime.DictEntry{}
@@ -783,17 +787,48 @@ func waitForUnixSocket(path string, timeout time.Duration) (net.Conn, error) {
 	return nil, fmt.Errorf("extension socket %q did not appear within %v", path, timeout)
 }
 
-// extConfig holds the config for a single extension from the package manifest.
-type extConfig struct {
-	Command          []string          `yaml:"command"`
-	Socket           string            `yaml:"socket"`
-	Host             string            `yaml:"host"`
-	StartupTimeoutMs int               `yaml:"startup_timeout_ms"`
-	Env              map[string]string `yaml:"env"`
-	Root             string            `yaml:"-"`
+// ExtensionConfig holds the config for a single extension from the package manifest.
+type ExtensionConfig struct {
+	Command          []string          `yaml:"command" json:"command,omitempty"`
+	Socket           string            `yaml:"socket" json:"socket,omitempty"`
+	Host             string            `yaml:"host" json:"host,omitempty"`
+	StartupTimeoutMs int               `yaml:"startup_timeout_ms" json:"startupTimeoutMs,omitempty"`
+	Env              map[string]string `yaml:"env" json:"env,omitempty"`
+	Root             string            `yaml:"-" json:"-"`
 }
 
-func (e *Evaluator) findExtensionConfig(name string) (*extConfig, error) {
+type bundledExtensionSet struct {
+	root    string
+	configs map[string]*ExtensionConfig
+}
+
+// bundledExtensions, once set by a running bundle, is the only extension configuration ext.load reads.
+var bundledExtensions atomic.Pointer[bundledExtensionSet]
+
+// UseBundledExtensions makes configs, run from root, the only extensions this process can load.
+func UseBundledExtensions(root string, configs map[string]*ExtensionConfig) {
+	bundledExtensions.Store(&bundledExtensionSet{root: root, configs: configs})
+}
+
+// ManifestExtensions reads the extensions section of the package manifest at path.
+func ManifestExtensions(path string) (map[string]*ExtensionConfig, error) {
+	manifest, err := parsePackageManifest(filepath.Clean(path))
+	if err != nil {
+		return nil, err
+	}
+	return manifest.Extensions, nil
+}
+
+func (e *Evaluator) findExtensionConfig(name string) (*ExtensionConfig, error) {
+	if bundled := bundledExtensions.Load(); bundled != nil {
+		cfg, ok := bundled.configs[name]
+		if !ok || cfg == nil {
+			return nil, fmt.Errorf("no extension %q was bundled; ext.load in a built binary reads only the extensions section of the geblang.yaml it was built from", name)
+		}
+		found := *cfg
+		found.Root = bundled.root
+		return &found, nil
+	}
 	searchRoots := append([]string(nil), e.modulePaths...)
 	if cwd, err := os.Getwd(); err == nil {
 		searchRoots = append(searchRoots, cwd)

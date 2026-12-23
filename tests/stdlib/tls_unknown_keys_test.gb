@@ -1,0 +1,115 @@
+/**
+ * @title TLS blocks reject unknown keys (1.53.3)
+ * @summary Every tls dict raises ValueError naming the function and the key
+ * it does not accept, so a misspelled minVersion or clientCa never silently
+ * keeps TLS 1.2 or turns mutual TLS off.
+ */
+import test;
+import http;
+import net;
+import smtp;
+import sockets;
+import redis;
+import async.net as anet;
+import async.http as ahttp;
+
+class TlsUnknownKeysTest extends test.Test {
+    dict<string, any> typo = {"minVerison": "1.3"};
+    string url = "https://127.0.0.1:9/";
+
+    func ok(Request req): any {
+        return "ok";
+    }
+
+    @test
+    func serverTlsRejectsAMisspelledKey(): void {
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {"tls": {"selfSigned": true, ...this.typo}});
+        }, "ValueError", "http.listen tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            http.serve("127.0.0.1:0", this.ok, {"tls": {"selfSigned": true, ...this.typo}});
+        }, "ValueError", "http.serve tls: unknown option \"minVerison\"");
+    }
+
+    @test
+    func serverTlsRejectsAMisspelledClientCa(): void {
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {"tls": {"selfSigned": true, "clientCA": "pem"}});
+        }, "ValueError", "http.listen tls: unknown option \"clientCA\"");
+    }
+
+    @test
+    func httpClientTlsRejectsAMisspelledKey(): void {
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": this.typo});
+        }, "ValueError", "http.newClient tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            http.get(this.url, {}, {"tls": this.typo});
+        }, "ValueError", "http.get tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            http.post(this.url, "x", {}, {"tls": this.typo});
+        }, "ValueError", "http.post tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            http.postJson(this.url, {}, {}, {"tls": this.typo});
+        }, "ValueError", "http.postJson tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            http.request("GET", this.url, "", {}, {"tls": this.typo});
+        }, "ValueError", "http.request tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "tls": this.typo});
+        }, "ValueError", "http.requestWithOptions tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            http.requestStream({"url": this.url, "tls": this.typo});
+        }, "ValueError", "http.requestStream tls: unknown option");
+        this.assertThrowsOf(func(): void {
+            await ahttp.requestWithOptions({"url": this.url, "tls": this.typo});
+        }, "ValueError", "tls: unknown option \"minVerison\"");
+    }
+
+    @test
+    func httpClientTlsAcceptsServerName(): void {
+        let client = http.newClient({"tls": {"serverName": "example.com"}});
+
+        this.assertTrue(client instanceof http.Client);
+    }
+
+    @test
+    func socketTlsRejectsAMisspelledKey(): void {
+        this.assertThrowsOf(func(): void {
+            net.connectTcp("127.0.0.1:9", {"tls": this.typo});
+        }, "ValueError", "net.connectTcp tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            sockets.dial("127.0.0.1", 9, {"tls": this.typo});
+        }, "ValueError", "tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            redis.connect("127.0.0.1:9", {"tls": this.typo});
+        }, "ValueError", "tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            await anet.connectTcp("127.0.0.1:9", {"tls": this.typo});
+        }, "ValueError", "tls: unknown option \"minVerison\"");
+    }
+
+    @test
+    func socketTlsStillTakesServerName(): void {
+        this.assertThrowsOf(func(): void {
+            net.connectTcp("127.0.0.1:9", {"tls": {"serverName": "example.com", "verify": true}});
+        }, "IOError");
+    }
+
+    @test
+    func smtpTlsRejectsAMisspelledKey(): void {
+        dict<string, any> message = {
+            "from": "a@example.com",
+            "to": "b@example.com",
+            "subject": "s",
+            "text": "t",
+        };
+
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 9, "tls": this.typo}, message);
+        }, "ValueError", "smtp.send config.tls: unknown option \"minVerison\"");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 9, "startTLS": this.typo}, message);
+        }, "ValueError", "smtp.send config.startTLS: unknown option \"minVerison\"");
+    }
+}

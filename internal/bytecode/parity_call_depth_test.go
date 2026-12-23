@@ -74,11 +74,11 @@ func TestParityCallDepthLimitAcrossCallContexts(t *testing.T) {
 		{"constructor", "class C { func C(int n) { C(n + 1); } }\nC(0);\n",
 			limit + "  at C.C (line 3)\n  at C.C (line 3) [x39]\n  at <top level> (line 4)"},
 		{"inherited method", "class Sub extends depthparitydonor.Base {}\nSub().down(0);\n",
-			limit + "  at Base.down (line 5)\n  at Base.down (line 5) [x39]\n  at <top level> (line 4)"},
+			limit + "  at Base.down (depthparitydonor.gb:5)\n  at Base.down (depthparitydonor.gb:5) [x39]\n  at <top level> (line 4)"},
 		{"dunder", "class S { func __string(): string { return \"${this}\"; } }\nio.println(\"${S()}\");\n",
 			limit + "  at S.__string (line 3)\n  at S.__string (line 3) [x39]\n  at <top level> (line 4)"},
 		{"cross-module", "depthparitydonor.descend(0);\n",
-			limit + "  at descend (line 3)\n  at descend (line 3) [x39]\n  at <top level> (line 3)"},
+			limit + "  at descend (depthparitydonor.gb:3)\n  at descend (depthparitydonor.gb:3) [x39]\n  at <top level> (line 3)"},
 		{"fatal skips catch, finally and defers", "func r(int n): int { defer io.println(\"defer\"); return 1 + r(n + 1); }\n" +
 			"try { r(0); } catch (any e) { io.println(\"caught\"); } finally { io.println(\"finally\"); }\n",
 			limit + "  at r (line 3)\n  at r (line 3) [x39]\n  at <top level> (line 4)"},

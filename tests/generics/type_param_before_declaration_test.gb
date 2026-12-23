@@ -1,0 +1,95 @@
+/**
+ * @title A type parameter bound to a type declared later
+ * @summary Using a type parameter as a value, constructing it or reading its
+ * `.type` while it is bound to an interface, class or enum whose declaration
+ * has not run raises "is not declared", as reading that type directly does,
+ * from a function, method or closure. After the declaration the parameter
+ * is the type, and constructing an interface raises "is not a class".
+ */
+import test;
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (Error e) {
+        return "${typeof(e)}: ${e.message}";
+    }
+}
+
+class Holder<T> {
+    func get(): any {
+        return T;
+    }
+}
+
+func val<T>(): any {
+    return T;
+}
+
+func kind<T>(): any {
+    return T.type;
+}
+
+func make<T>(): any {
+    return T();
+}
+
+func viaClosure<T>(): any {
+    let f = func(): any { return T; };
+    return f();
+}
+
+func readAll(): list<string> {
+    return [
+        attempt(func(): any { return val<Shape>(); }),
+        attempt(func(): any { return kind<Shape>(); }),
+        attempt(func(): any { return Holder<Gen<int>>().get(); }),
+        attempt(func(): any { return val<Plain>(); }),
+        attempt(func(): any { return make<Box<int>>(); }),
+        attempt(func(): any { return viaClosure<Shape>(); }),
+        attempt(func(): any { return val<Color>(); }),
+        attempt(func(): any { return kind<Color>(); }),
+        attempt(func(): any { return Shape.type; }),
+    ];
+}
+
+list<string> before = readAll();
+
+interface Shape {
+    func area(): int;
+}
+
+interface Gen<X> {
+    func get(): X;
+}
+
+enum Color {
+    Red
+}
+
+class Box<X> {}
+
+class Plain {}
+
+class TypeParamBeforeDeclarationTest extends test.Test {
+    @test
+    func boundBeforeDeclarationRaises(): void {
+        this.assertEquals([
+            "RuntimeError: \"Shape\" is not declared",
+            "RuntimeError: \"Shape\" is not declared",
+            "RuntimeError: \"Gen\" is not declared",
+            "RuntimeError: \"Plain\" is not declared",
+            "RuntimeError: \"Box\" is not declared",
+            "RuntimeError: \"Shape\" is not declared",
+            "RuntimeError: \"Color\" is not declared",
+            "RuntimeError: \"Color\" is not declared",
+            "RuntimeError: \"Shape\" is not declared",
+        ], before);
+    }
+
+    @test
+    func boundAfterDeclarationIsTheType(): void {
+        this.assertEquals(["<interface Shape>", "Shape", "<interface Gen>", "<class Plain>", "<Box>", "<interface Shape>", "<enum Color>", "Color", "Shape"], readAll());
+        this.assertEquals("TypeError: type parameter T is bound to Shape, which is not a class", attempt(func(): any { return make<Shape>(); }));
+    }
+}

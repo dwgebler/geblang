@@ -9,18 +9,32 @@ import maps;
 
 class Store implements maps.DictInterface {
     dict<string, any> data;
-    func Store() { this.data = {}; }
-    func __index(any key): any { return this.data.get(key as string); }
-    func __setIndex(any key, any value): void { this.data.set(key as string, value); }
-    func keys(): list<any> { return this.data.keys(); }
+    func Store() {
+        this.data = {};
+    }
+    func __index(any key): any {
+        return this.data.get(key as string);
+    }
+    func __setIndex(any key, any value): void {
+        this.data.set(key as string, value);
+    }
+    func keys(): list<any> {
+        return this.data.keys();
+    }
 }
 
 /* A read-only map omits __setIndex; the interface does not require it. */
 class ReadOnly implements maps.DictInterface {
     dict<string, any> data;
-    func ReadOnly(dict<string, any> seed) { this.data = seed; }
-    func __index(any key): any { return this.data.get(key as string); }
-    func keys(): list<any> { return this.data.keys(); }
+    func ReadOnly(dict<string, any> seed) {
+        this.data = seed;
+    }
+    func __index(any key): any {
+        return this.data.get(key as string);
+    }
+    func keys(): list<any> {
+        return this.data.keys();
+    }
 }
 
 class MapsTest extends test.Test {
@@ -53,7 +67,11 @@ class MapsTest extends test.Test {
         this.assertTrue("k" in r);
         this.assertEquals(1, r.length());
         let threw = false;
-        try { r["new"] = 1; } catch (TypeError e) { threw = true; }
+        try {
+            r["new"] = 1;
+        } catch (TypeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

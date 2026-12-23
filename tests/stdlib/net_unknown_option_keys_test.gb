@@ -1,0 +1,82 @@
+/**
+ * @title net, sockets and redis options reject unknown keys (1.53.3)
+ * @summary net.connectTcp, net.dial, net.serve, sockets.dial, sockets.serve,
+ * async.net.connectTcp and redis.connect raise ValueError naming the function
+ * and the key for an option they do not read.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import net;
+import sockets;
+import redis;
+import async.net as anet;
+import net_option_callers as callers;
+
+class Connector {
+    func dial(dict<string, any> opts): any {
+        return net.dial("127.0.0.1", 9, opts);
+    }
+}
+
+class NetUnknownOptionKeysTest extends test.Test {
+    @test
+    func misspelledKeysAreRefusedOnEveryCallPath(): void {
+        let connectTcp = net.connectTcp;
+
+        this.assertThrows(func(): void {
+            net.connectTcp("127.0.0.1:9", {"timeout": 5});
+        }, "net.connectTcp: unknown option \"timeout\"");
+        this.assertThrows(func(): void {
+            connectTcp("127.0.0.1:9", {"tsl": true});
+        }, "net.connectTcp: unknown option \"tsl\"");
+        this.assertThrows(func(): void {
+            Connector().dial({"timeOutMs": 1});
+        }, "net.dial: unknown option \"timeOutMs\"");
+        this.assertThrows(func(): void {
+            callers.RemoteConnector().socket({"tlS": true});
+        }, "sockets.dial: unknown option \"tlS\"");
+        this.assertThrows(func(): void {
+            callers.RemoteSubConnector().redisClient({"timeout": 5});
+        }, "redis.connect: unknown option \"timeout\"");
+        this.assertThrows(func(): void {
+            redis.connect("127.0.0.1:9", {"password": "x"});
+        }, "redis.connect: unknown option \"password\"");
+        this.assertThrowsOf(func(): void {
+            await anet.connectTcp("127.0.0.1:9", {"tlss": true});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            net.serve("127.0.0.1", 0, func(dict<string, any> s): void {}, {"maxConn": 1});
+        }, "net.serve: unknown option \"maxConn\"");
+        this.assertThrows(func(): void {
+            sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, {"idleTimeout": 1});
+        }, "sockets.serve: unknown option \"idleTimeout\"");
+    }
+
+    @tag("integration")
+    @test
+    func documentedKeysAreAccepted(): void {
+        let listener = sockets.serve(
+            "127.0.0.1",
+            0,
+            func(sockets.Socket s): void {
+                s.writeln("hi");
+            },
+            {
+                "maxConcurrent": 2,
+                "queueSize": 1,
+                "onOverload": "reject",
+                "ipBlocklist": null,
+                "idleTimeoutMs": 1000,
+                "maxConnections": 5,
+            }
+        );
+        defer listener.close();
+        let port = listener.localAddr().split(":")[1] as int;
+
+        let socket = sockets.dial("127.0.0.1", port, {"tls": false, "timeoutMs": 1000});
+        defer socket.close();
+
+        this.assertEquals("hi", socket.readLine());
+    }
+}

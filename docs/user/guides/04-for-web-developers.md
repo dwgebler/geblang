@@ -21,7 +21,7 @@ shut down cleanly.
 import io;
 import http;
 
-let server = http.listen("127.0.0.1:0", func(Request req): Response {
+let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
     let name = req.query("name");
     if (name == null) {
         return http.jsonResponse({"error": "name param required"}, 400);
@@ -45,8 +45,8 @@ Output:
 Ada
 ```
 
-The handler opts into the rich `Request` object by declaring `Request` as its
-parameter type. The handler returns a `Response` built by `http.jsonResponse`.
+The handler opts into the rich `Request` object by declaring `http.Request` as
+its parameter type. The handler returns a `Response` built by `http.jsonResponse`.
 Port `0` asks the OS to pick a free port; `http.serverAddr` reads back what was
 chosen.
 
@@ -86,7 +86,7 @@ import http;
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(Request req): Response { return http.jsonResponse({"id": 1, "name": "Ada"}); }
+    func(http.Request req): http.Response { return http.jsonResponse({"id": 1, "name": "Ada"}); }
 );
 let addr = http.serverAddr(server);
 
@@ -115,7 +115,7 @@ import http;
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(Request req): Response { return http.jsonResponse({"created": true}); }
+    func(http.Request req): http.Response { return http.jsonResponse({"created": true}); }
 );
 let addr = http.serverAddr(server);
 let token = "secret-token";
@@ -150,7 +150,7 @@ import http;
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(Request req): Response { return http.response("not found", 404); }
+    func(http.Request req): http.Response { return http.response("not found", 404); }
 );
 let addr = http.serverAddr(server);
 
@@ -186,7 +186,7 @@ import http;
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(Request req): Response { return http.jsonResponse({"ok": true}); }
+    func(http.Request req): http.Response { return http.jsonResponse({"ok": true}); }
 );
 let addr = http.serverAddr(server);
 let token = "secret-token";
@@ -220,14 +220,14 @@ See [stdlib/14-http-net.md](../stdlib/14-http-net.md) for the full client refere
 handle immediately. `http.serve` is the blocking variant.
 
 The handler receives a plain `dict<string, any>` by default. Declare the
-parameter as `Request` to get typed accessors; the router dispatches both forms
+parameter as `http.Request` to get typed accessors; the router dispatches both forms
 transparently:
 
 ```gb
 import io;
 import http;
 
-let server = http.listen("127.0.0.1:0", func(Request req): Response {
+let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
     if (!req.isMethod("GET")) {
         return http.response("method not allowed", 405);
     }
@@ -348,15 +348,15 @@ router.get(api, "/users/:id", showUser);
 router.post(api, "/users", createUser);
 ```
 
-A handler may also declare its parameters as `Request` and `Response` directly
-(the same opt-in that `http.listen` supports):
+A handler may also declare its parameters as `http.Request` and `http.Response`
+directly (the same opt-in that `http.listen` supports):
 
 ```
 /* fragment - rich Request in a router handler */
 import web.router as router;
 import http;
 
-router.get(app, "/users/:id", func(Request req): Response {
+router.get(app, "/users/:id", func(http.Request req): http.Response {
     string id = req.routeParam("id") as string;
     return http.jsonResponse({"id": id, "ua": req.header("User-Agent")});
 });
@@ -594,7 +594,7 @@ import http;
 
 let server = http.listen(
     "127.0.0.1:0",
-    func(Request req): Response { return http.jsonResponse({"ok": true}); }
+    func(http.Request req): http.Response { return http.jsonResponse({"ok": true}); }
 );
 let addr = http.serverAddr(server);
 
@@ -657,7 +657,7 @@ import store;
 let app = web.new();
 let hits = store.Store();
 
-web.get(app, "/", func(Request req): Response {
+web.get(app, "/", func(http.Request req): http.Response {
     int n = hits.incr("home");
     return http.jsonResponse({"visits": n});
 });
@@ -689,7 +689,7 @@ DNS failure) throw `IOError`. Always check `r.ok()` or `r.status()` rather than
 relying on a catch to detect server errors.
 
 **Type-first parameter syntax.** Parameters are written `int n`, not `n: int`.
-Return type follows the closing paren: `func handler(Request req): Response`.
+Return type follows the closing paren: `func handler(http.Request req): http.Response`.
 
 **`"${x}"` for string interpolation.** Double-quoted strings interpolate with
 `"${value}"`. Single-quoted strings do not interpolate.

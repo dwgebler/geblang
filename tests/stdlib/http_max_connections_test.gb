@@ -64,7 +64,11 @@ class HttpMaxConnectionsTest extends test.Test {
 
     @test
     func invalidValueIsRejected(): void {
-        this.assertThrows(func(): void { http.listen("127.0.0.1:0", okHandler, {"maxConnections": -1}); }, "maxConnections must be a non-negative int");
-        this.assertThrows(func(): void { http.listen("127.0.0.1:0", okHandler, {"maxConnections": "many"}); }, "maxConnections must be a non-negative int");
+        this.assertThrows(func(): void {
+            http.listen("127.0.0.1:0", okHandler, {"maxConnections": -1});
+        }, "maxConnections must be a non-negative int");
+        this.assertThrows(func(): void {
+            http.listen("127.0.0.1:0", okHandler, {"maxConnections": "many"});
+        }, "maxConnections must be a non-negative int");
     }
 }

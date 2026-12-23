@@ -17,18 +17,27 @@ class WebRouterObjectTest extends test.Test {
     func buildApp(): dict<string, any> {
         let app = router.newRouter();
         router.before(app, func(Request req): ?dict<string, any> {
-            if (req.path == "/blocked") { return {"status": 403, "body": "no"}; }
+            if (req.path == "/blocked") {
+                return {"status": 403, "body": "no"};
+            }
             return null;
         });
         router.get(app, "/hi", func(Request req): Response {
             return http.jsonResponse({"path": req.path, "get": req.isMethod("GET")});
         });
-        router.get(app, "/dict", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": "dictok"};
-        });
-        router.after(app, func(Request req, Response resp): Response {
-            return resp.withHeader("X-Path", req.path);
-        });
+        router.get(
+            app,
+            "/dict",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "dictok"};
+            }
+        );
+        router.after(
+            app,
+            func(Request req, Response resp): Response {
+                return resp.withHeader("X-Path", req.path);
+            }
+        );
         return app;
     }
 
@@ -56,7 +65,10 @@ class WebRouterObjectTest extends test.Test {
         let app = router.newRouter();
         router.after(app, func(Request req, Response resp): Response {
             if (resp.status == 404) {
-                return http.response("custom missing page", 404).withHeader("Content-Type", "text/html");
+                return http.response("custom missing page", 404).withHeader(
+                    "Content-Type",
+                    "text/html"
+                );
             }
             return resp;
         });
@@ -95,8 +107,10 @@ class WebRouterObjectTest extends test.Test {
                 "all": req.routeParams(),
             });
         });
-        let r = router.handle(app,
-            {"method": "GET", "path": "/users/42/posts/hello", "headers": {}, "body": ""});
+        let r = router.handle(
+            app,
+            {"method": "GET", "path": "/users/42/posts/hello", "headers": {}, "body": ""}
+        );
         this.assertEquals(200, r["status"]);
         let body = json.parse(r["body"] as string) as dict<string, any>;
         this.assertEquals("42", body["id"] as string);
@@ -116,13 +130,32 @@ class WebRouterTrailingSlashTest extends test.Test {
             }
             return null;
         });
-        router.get(app, "/admin", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": "admin"};
-        });
+        router.get(
+            app,
+            "/admin",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "admin"};
+            }
+        );
 
-        let exact = router.handle(app, {"method": "GET", "path": "/admin", "headers": {}, "body": ""});
-        let slashed = router.handle(app, {"method": "GET", "path": "/admin/", "headers": {}, "body": ""});
-        let doubled = router.handle(app, {"method": "GET", "path": "/admin//", "headers": {}, "body": ""});
+        let exact = router.handle(app, {
+            "method": "GET",
+            "path": "/admin",
+            "headers": {},
+            "body": "",
+        });
+        let slashed = router.handle(app, {
+            "method": "GET",
+            "path": "/admin/",
+            "headers": {},
+            "body": "",
+        });
+        let doubled = router.handle(app, {
+            "method": "GET",
+            "path": "/admin//",
+            "headers": {},
+            "body": "",
+        });
 
         this.assertEquals(403, exact["status"]);
         this.assertEquals(403, slashed["status"]);
@@ -139,12 +172,21 @@ class WebRouterTrailingSlashTest extends test.Test {
             }
             return null;
         });
-        router.get(app, "/docs", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": "docs"};
-        });
+        router.get(
+            app,
+            "/docs",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "docs"};
+            }
+        );
 
         let bare = router.handle(app, {"method": "GET", "path": "/docs", "headers": {}, "body": ""});
-        let slashed = router.handle(app, {"method": "GET", "path": "/docs/", "headers": {}, "body": ""});
+        let slashed = router.handle(app, {
+            "method": "GET",
+            "path": "/docs/",
+            "headers": {},
+            "body": "",
+        });
 
         this.assertEquals(301, bare["status"]);
         this.assertEquals(200, slashed["status"]);
@@ -155,10 +197,20 @@ class WebRouterTrailingSlashTest extends test.Test {
     func handlerSeesRawPathRoutePathAndUntouchedQuery(): void {
         let app = router.newRouter();
         router.get(app, "/items/:id", func(Request req): Response {
-            return http.jsonResponse({"path": req.path, "routePath": req.routePath, "q": req.query("q")});
+            return http.jsonResponse({
+                "path": req.path,
+                "routePath": req.routePath,
+                "q": req.query("q"),
+            });
         });
 
-        let r = router.handle(app, {"method": "GET", "path": "/items/7/", "query": "q=a%2Fb%2F", "headers": {}, "body": ""});
+        let r = router.handle(app, {
+            "method": "GET",
+            "path": "/items/7/",
+            "query": "q=a%2Fb%2F",
+            "headers": {},
+            "body": "",
+        });
 
         let body = json.parse(r["body"] as string) as dict<string, any>;
         this.assertEquals("/items/7/", body["path"] as string);
@@ -170,7 +222,10 @@ class WebRouterTrailingSlashTest extends test.Test {
     func rootPathIsLeftAlone(): void {
         let app = router.newRouter();
         router.get(app, "/", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": (req["path"] as string) + " " + (req["routePath"] as string)};
+            return {
+                "status": 200,
+                "body": (req["path"] as string) + " " + (req["routePath"] as string),
+            };
         });
 
         let r = router.handle(app, {"method": "GET", "path": "/", "headers": {}, "body": ""});
@@ -200,7 +255,9 @@ class WebCorsMiddlewareTest extends test.Test {
 
     @test
     func preflightIsAnsweredWithoutAnOptionsRoute(): void {
-        let app = this.appWith(wmiddleware.cors("https://app.example", "GET,POST", "Content-Type", 600));
+        let app = this.appWith(
+            wmiddleware.cors("https://app.example", "GET,POST", "Content-Type", 600)
+        );
 
         let r = router.handle(app, this.preflight("/items"));
 
@@ -218,16 +275,28 @@ class WebCorsMiddlewareTest extends test.Test {
     func plainOptionsRequestIsNotAPreflight(): void {
         let app = this.appWith(wmiddleware.cors("https://app.example", "GET,POST", "Content-Type"));
 
-        let r = router.handle(app, {"method": "OPTIONS", "path": "/items", "headers": {}, "body": ""});
+        let r = router.handle(app, {
+            "method": "OPTIONS",
+            "path": "/items",
+            "headers": {},
+            "body": "",
+        });
 
         this.assertEquals(405, r["status"]);
     }
 
     @test
     func simpleRequestKeepsHandlerResponseWithoutMaxAge(): void {
-        let app = this.appWith(wmiddleware.corsCredentials("https://app.example", "GET,POST", "Content-Type", 600));
+        let app = this.appWith(
+            wmiddleware.corsCredentials("https://app.example", "GET,POST", "Content-Type", 600)
+        );
 
-        let r = router.handle(app, {"method": "POST", "path": "/items", "headers": {"Origin": "https://app.example"}, "body": ""});
+        let r = router.handle(app, {
+            "method": "POST",
+            "path": "/items",
+            "headers": {"Origin": "https://app.example"},
+            "body": "",
+        });
 
         let headers = r["headers"] as dict<string, any>;
         this.assertEquals(201, r["status"]);
@@ -237,16 +306,23 @@ class WebCorsMiddlewareTest extends test.Test {
 
     @test
     func credentialedPreflightCarriesAllowCredentials(): void {
-        let app = this.appWith(wmiddleware.corsCredentials("https://app.example", "POST", "Content-Type"));
+        let app = this.appWith(
+            wmiddleware.corsCredentials("https://app.example", "POST", "Content-Type")
+        );
 
         let r = router.handle(app, this.preflight("/items"));
 
         this.assertEquals(204, r["status"]);
-        this.assertEquals("true", (r["headers"] as dict<string, any>)["Access-Control-Allow-Credentials"] as string);
+        this.assertEquals(
+            "true",
+            (r["headers"] as dict<string, any>)["Access-Control-Allow-Credentials"] as string
+        );
     }
 
     @test
     func wildcardOriginWithCredentialsIsRejected(): void {
-        this.assertThrows(func(): void { wmiddleware.corsCredentials("*", "GET", "Content-Type"); }, "cannot be combined with credentials");
+        this.assertThrows(func(): void {
+            wmiddleware.corsCredentials("*", "GET", "Content-Type");
+        }, "cannot be combined with credentials");
     }
 }

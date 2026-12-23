@@ -48,7 +48,11 @@ class WebCacheDatabaseLiveTest extends test.Test {
                 cookie = line.substring(0, line.indexOf(";"));
             }
         }
-        dict<string, any> loaded = sessions.load({"method": "GET", "path": "/", "headers": {"Cookie": cookie}});
+        dict<string, any> loaded = sessions.load({
+            "method": "GET",
+            "path": "/",
+            "headers": {"Cookie": cookie},
+        });
         db.exec(conn, "drop table geb_session_live");
         db.close(conn);
 

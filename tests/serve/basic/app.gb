@@ -1,0 +1,25 @@
+/** Serve-mode fixture: per-request isolation, script arguments, serverOptions and shutdown. */
+import http;
+import io;
+import sys;
+
+int hits = 0;
+
+export func handle(Request req): Response {
+    hits = hits + 1;
+    if (req.path == "/args") {
+        return http.response("args ${sys.args()}");
+    }
+    if (req.path == "/boom") {
+        throw ValueError("boom");
+    }
+    return http.response("hello ${req.path} hits=${hits}");
+}
+
+export func serverOptions(): dict<string, any> {
+    return {"maxBodyBytes": 4, "debug": false};
+}
+
+export func shutdown(): void {
+    io.println("shutdown");
+}

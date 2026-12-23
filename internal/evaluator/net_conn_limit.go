@@ -1,7 +1,7 @@
 package evaluator
 
 import (
-	"fmt"
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"net"
 	"sync"
@@ -65,7 +65,7 @@ func parseMaxConnections(opts runtime.Value, label string, def int) (int, error)
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s opts.maxConnections must be a non-negative int", label)
+		return 0, native.OptionValueError("%s opts.maxConnections must be a non-negative int", label)
 	}
 	return int(n), nil
 }

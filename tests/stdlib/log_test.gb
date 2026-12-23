@@ -77,7 +77,7 @@ class LogTest extends test.Test {
             "address": net.localAddr(srv),
             "app": "svc",
             "hostname": "host1",
-            "facility": "local0"
+            "facility": "local0",
         });
         log.info(logger, "started", {"k": "v"});
         let pkt = net.readFrom(srv, 4096);
@@ -102,7 +102,12 @@ class LogTest extends test.Test {
     func syslogSeverityMapsToPri(): void {
         let srv = net.listenUdp("127.0.0.1:0");
         net.setDeadline(srv, 5000);
-        let logger = log.syslog({"network": "udp", "address": net.localAddr(srv), "hostname": "h", "app": "a"});
+        let logger = log.syslog({
+            "network": "udp",
+            "address": net.localAddr(srv),
+            "hostname": "h",
+            "app": "a",
+        });
         log.error(logger, "boom");                          # facility user(1)*8 + err(3) = 11
         let e = (net.readFrom(srv, 4096)["data"] as bytes).toString();
         log.debug(logger, "trace");                         # user(1)*8 + debug(7) = 15

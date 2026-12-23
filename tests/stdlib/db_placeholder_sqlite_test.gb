@@ -17,7 +17,9 @@ class DbPlaceholderSqliteTest extends test.Test {
         this.assertEquals(["a ':b' c", "1"], [quoted["s"], quoted["y"]]);
         let literal = conn.query("select '??' as t, ? as n", [5]).toList()[0];
         this.assertEquals(["??", 5], [literal["t"], literal["n"]]);
-        this.assertThrows(func(): void { conn.query("select 1 where 1 in (:ids)", {"ids": [1, 2]}); }, "a list parameter needs PostgreSQL; with SQLite");
+        this.assertThrows(func(): void {
+            conn.query("select 1 where 1 in (:ids)", {"ids": [1, 2]});
+        }, "a list parameter needs PostgreSQL; with SQLite");
         conn.close();
     }
 }

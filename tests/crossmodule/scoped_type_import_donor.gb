@@ -1,0 +1,21 @@
+module scoped_type_import_donor;
+
+export class Circle {
+    func sides(): int {
+        return 0;
+    }
+}
+
+export class Square {
+    func sides(): int {
+        return 4;
+    }
+}
+
+/* Its body import reuses a name the importing file also uses. */
+export func squareSides(): int {
+    from scoped_type_import_donor_shapes import Shape;
+    Shape shape = Shape();
+    list<Shape> shapes = [shape];
+    return shapes[0].sides();
+}

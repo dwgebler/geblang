@@ -1,0 +1,23 @@
+module native_type_import_donor;
+import io;
+from io import IOBuffer as Sink;
+
+export interface Writer {
+    func target(Sink sink): Sink;
+}
+
+export class Base {
+    Sink sink;
+
+    func Base(Sink sink) {
+        this.sink = sink;
+    }
+
+    func current(): Sink {
+        return this.sink;
+    }
+}
+
+export func fresh(): list<Sink> {
+    return [io.buffer(), io.buffer()];
+}

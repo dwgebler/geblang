@@ -1028,8 +1028,8 @@ let ts = time.unixDecimal();   # e.g. 1779882656.123456789
 ```
 
 Everything else in Geblang (the `time.scheduler` Timer / Ticker /
-Interval, `async.sleep`, HTTP / DB / SSH `timeoutMs`, and gebweb's
-job scheduler) continues to use milliseconds.
+Interval, `async.sleep`, and HTTP / DB / SSH `timeoutMs`) continues to use
+milliseconds.
 
 ---
 

@@ -1,0 +1,28 @@
+module http_option_callers;
+import http;
+
+export class RemoteRequester {
+    http.Client client;
+
+    func RemoteRequester(http.Client client) {
+        this.client = client;
+    }
+
+    func request(dict<string, any> opts): any {
+        return this.client.request(opts);
+    }
+
+    func requestAsync(dict<string, any> opts): any {
+        return this.client.requestAsync(opts);
+    }
+
+    func fetchAll(list<any> specs): any {
+        return this.client.fetchAll(specs);
+    }
+}
+
+export class RemoteSubRequester extends RemoteRequester {
+    func RemoteSubRequester(http.Client client) {
+        parent(client);
+    }
+}

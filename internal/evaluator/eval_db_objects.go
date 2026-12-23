@@ -7,6 +7,7 @@ import (
 	goruntime "runtime"
 	"weak"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -351,13 +352,14 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 	return []*runtime.Class{connectionClass, transactionClass, statementClass, rowsClass}
 }
 
-func (e *Evaluator) registerDBRows(rows *sql.Rows) (runtime.Value, error) {
-	return e.registerDBRowsContext(e.scope, rows, nil)
+func (e *Evaluator) registerDBRows(rows *sql.Rows, ev *native.CaptureEvent) (runtime.Value, error) {
+	return e.registerDBRowsContext(e.scope, rows, nil, ev)
 }
 
-func (e *Evaluator) registerDBRowsContext(owner *Evaluator, rows *sql.Rows, cancel context.CancelFunc) (runtime.Value, error) {
+func (e *Evaluator) registerDBRowsContext(owner *Evaluator, rows *sql.Rows, cancel context.CancelFunc, ev *native.CaptureEvent) (runtime.Value, error) {
 	columns, err := rows.Columns()
 	if err != nil {
+		ev.SetError(err)
 		_ = rows.Close()
 		if cancel != nil {
 			cancel()
@@ -375,7 +377,7 @@ func (e *Evaluator) registerDBRowsContext(owner *Evaluator, rows *sql.Rows, canc
 		}
 		return nil, fmt.Errorf("Rows class is not initialized")
 	}
-	h := &dbRowsHandle{owner: e, rows: rows, cancel: cancel, columns: columns, kinds: sqlColumnKinds(rows)}
+	h := &dbRowsHandle{owner: e, rows: rows, cancel: cancel, columns: columns, kinds: sqlColumnKinds(rows), capture: ev}
 	e.dbMu.Lock()
 	h.id = e.newHandleIDFor(owner)
 	ensureMap(&e.dbRows)[h.id] = weak.Make(h)
@@ -413,6 +415,7 @@ func (e *Evaluator) dbRowsClose(instance *runtime.Instance) (runtime.Value, erro
 	}
 	rows.exhausted = true
 	rows.owner.forgetDBRows(rows.id)
+	rows.capture.SetRows(rows.fetched)
 	return runtime.Null{}, rows.rows.Close()
 }
 
@@ -451,11 +454,14 @@ func dbRowsAdvance(rows *dbRowsHandle) (bool, error) {
 		rows.exhausted = true
 		rows.closed = true
 		rows.owner.forgetDBRows(rows.id)
+		rows.capture.SetRows(rows.fetched)
 		if err := rows.rows.Err(); err != nil {
+			rows.capture.SetError(err)
 			_ = rows.rows.Close()
 			return false, err
 		}
 		if err := rows.rows.Close(); err != nil {
+			rows.capture.SetError(err)
 			return false, err
 		}
 		return false, nil
@@ -466,12 +472,15 @@ func dbRowsAdvance(rows *dbRowsHandle) (bool, error) {
 		rows.exhausted = true
 		rows.closed = true
 		rows.owner.forgetDBRows(rows.id)
+		rows.capture.SetRows(rows.fetched)
+		rows.capture.SetError(err)
 		_ = rows.rows.Close()
 		if rows.cancel != nil {
 			rows.cancel()
 		}
 		return false, err
 	}
+	rows.fetched++
 	rows.current = row
 	if rows.caching {
 		rows.cache = append(rows.cache, row)

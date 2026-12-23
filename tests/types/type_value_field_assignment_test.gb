@@ -1,0 +1,59 @@
+/**
+ * @title Field assignment on a Type value
+ * @summary Assigning a member of a held or `typeof` Type value, plainly,
+ * compound, incremented or through `?.`, raises "unknown method Type.x", as
+ * reading it does.
+ */
+import test;
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+class Holder {
+    any t = string;
+
+    func write(): string {
+        this.t.label = 1;
+        return "written";
+    }
+}
+
+class TypeValueFieldAssignmentTest extends test.Test {
+    @test
+    func assignmentOnHeldTypeIsUnknownMethod(): void {
+        any t = int;
+        this.assertEquals("unknown method Type.x", attempt(func(): any {
+            t.x = 1;
+            return "set";
+        }));
+        this.assertEquals("unknown method Type.x", attempt(func(): any {
+            t.x += 1;
+            return "add";
+        }));
+        this.assertEquals("unknown method Type.x", attempt(func(): any {
+            t.x++;
+            return "inc";
+        }));
+        this.assertEquals("unknown method Type.x", attempt(func(): any {
+            t?.x = 1;
+            return "optional";
+        }));
+    }
+
+    @test
+    func assignmentOnTypeofAndFieldIsUnknownMethod(): void {
+        this.assertEquals("unknown method Type.name", attempt(func(): any {
+            typeof(3).name = "n";
+            return "set";
+        }));
+        this.assertEquals(
+            "unknown method Type.label",
+            attempt(func(): any { return Holder().write(); })
+        );
+    }
+}

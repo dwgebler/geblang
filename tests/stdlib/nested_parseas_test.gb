@@ -16,7 +16,9 @@ class Inner {
 
 class Item {
     int qty;
-    func Item(int qty) { this.qty = qty; }
+    func Item(int qty) {
+        this.qty = qty;
+    }
 }
 
 class Outer {
@@ -76,7 +78,8 @@ class NestedParseAsTest extends test.Test {
     func crossModuleNestedClassReconstructs(): void {
         let s = json.parseAs(
             "{\"ref\":\"r1\",\"to\":{\"postcode\":\"EC1\",\"city\":\"London\"},\"stops\":[{\"postcode\":\"W1\",\"city\":\"London\"}]}",
-            Shipment);
+            Shipment
+        );
         this.assertEquals("Address", reflect.className(s.to));
         this.assertEquals("EC1", s.to.postcode);
         this.assertEquals("Address", reflect.className(s.stops[0]));

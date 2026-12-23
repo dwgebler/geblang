@@ -29,7 +29,9 @@ class ClibCursesTest extends test.Test {
     /* Resolve the key symbols without ever calling initscr. TTY-safe. */
     @test
     func symbolResolution(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let lib = ffi.dlopen("libncursesw.so.6");
         let initscr = lib.symbol("initscr", [], ffi.PTR);
         let endwin = lib.symbol("endwin", [], ffi.INT32);
@@ -87,10 +89,15 @@ class ClibCursesTest extends test.Test {
     /* Verify that calling a screen function before init() throws. */
     @test
     func uninitScreenFunctionThrows(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let threw = false;
-        try { curses.refresh(); }
-        catch (Error e) { threw = true; }
+        try {
+            curses.refresh();
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -103,7 +110,9 @@ class ClibCursesTest extends test.Test {
             io.println("skipping: set GEBLANG_CURSES_INTERACTIVE in a real terminal");
             return;
         }
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         curses.init();
         curses.clear();
         let y = curses.maxY();

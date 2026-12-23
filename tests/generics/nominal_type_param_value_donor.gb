@@ -1,0 +1,20 @@
+module nominal_type_param_value_donor;
+
+export interface Shape {
+    func area(): int;
+}
+
+export enum Color {
+    RED,
+    GREEN
+}
+
+export class Sq implements Shape {
+    func area(): int {
+        return 1;
+    }
+}
+
+export func give<T>(): any {
+    return T;
+}

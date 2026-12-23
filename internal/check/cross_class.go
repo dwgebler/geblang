@@ -33,6 +33,12 @@ type moduleScope struct {
 	opaque       map[string]bool
 	canonicalize func(*ast.TypeRef) *ast.TypeRef
 	aliases      map[string]*ast.TypeRef
+	nativeTypes  typealias.Lookup
+}
+
+// nativeSpelling names the native types in ref by their module, so another file reads them alike.
+func (s *moduleScope) nativeSpelling(ref *ast.TypeRef) *ast.TypeRef {
+	return typealias.Expand(ref, s.nativeTypes)
 }
 
 type scopedClass struct {
@@ -51,10 +57,15 @@ type classKey struct {
 }
 
 // newModuleScope records a module's declarations plus its import bindings and from-import local names.
-func newModuleScope(program *ast.Program) *moduleScope {
-	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, from: map[string][2]string{}, opaque: map[string]bool{}, aliases: map[string]*ast.TypeRef{}}
+func newModuleScope(program *ast.Program, opts Options) *moduleScope {
+	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, from: map[string][2]string{}, opaque: map[string]bool{}, aliases: map[string]*ast.TypeRef{}, nativeTypes: noAliases}
 	if program == nil {
 		return scope
+	}
+	scope.nativeTypes = native.ScopedTypeLookup(program, "", noAliases)
+	self := program.DeclaredModule()
+	opaqueImport := func(canonical string) bool {
+		return IsNativeImport(canonical) && (canonical == self || !stdlibSourceModule(canonical, opts))
 	}
 	for _, stmt := range program.Statements {
 		if exported, ok := stmt.(*ast.ExportStatement); ok {
@@ -72,7 +83,7 @@ func newModuleScope(program *ast.Program) *moduleScope {
 			if canonical == "" {
 				continue
 			}
-			if IsNativeImport(canonical) {
+			if opaqueImport(canonical) {
 				if st.Alias != nil {
 					scope.opaque[st.Alias.Value] = true
 				} else {
@@ -92,7 +103,7 @@ func newModuleScope(program *ast.Program) *moduleScope {
 			if canonical == "" {
 				continue
 			}
-			if IsNativeImport(canonical) {
+			if opaqueImport(canonical) {
 				for _, n := range st.Names {
 					if n.Name != nil {
 						scope.opaque[n.Local()] = true
@@ -122,7 +133,7 @@ func buildClassGraph(program *ast.Program, opts Options, cache *ModuleCache) *cl
 		opts:       opts,
 		cache:      cache,
 	}
-	g.file = newModuleScope(program)
+	g.file = newModuleScope(program, opts)
 	g.merge(g.file)
 	for _, canonical := range importedModulePaths(program) {
 		if scope := g.module(canonical); scope != nil {
@@ -137,7 +148,7 @@ func (g *classGraph) module(canonical string) *moduleScope {
 		return scope
 	}
 	g.modules[canonical] = nil
-	if g.opts.Resolver == nil || IsNativeImport(canonical) {
+	if g.opts.Resolver == nil || (IsNativeImport(canonical) && !stdlibSourceModule(canonical, g.opts)) {
 		return nil
 	}
 	path, err := g.opts.Resolver.Resolve(canonical)
@@ -148,10 +159,19 @@ func (g *classGraph) module(canonical string) *moduleScope {
 	if err != nil {
 		return nil
 	}
-	scope := newModuleScope(prog)
+	scope := newModuleScope(prog, g.opts)
 	scope.canonicalize = typealias.Canonicalizer(prog, canonical)
 	g.modules[canonical] = scope
 	return scope
+}
+
+// stdlibSourceModule reports a native-named module whose external import resolves to its standard library source.
+func stdlibSourceModule(canonical string, opts Options) bool {
+	if opts.Resolver == nil {
+		return false
+	}
+	path, err := opts.Resolver.Resolve(canonical)
+	return err == nil && fileUnderStdlib(path, opts.Resolver)
 }
 
 // importedModulePaths returns the canonical paths of every module the
@@ -311,7 +331,7 @@ func (g *classGraph) portableRef(scope *moduleScope, ref *ast.TypeRef) bool {
 	if ref == nil || scope == g.file {
 		return true
 	}
-	if ref.Name != "" && !semantic.IsAmbientTypeName(ref.Name) {
+	if ref.Name != "" && !namesSameTypeEverywhere(ref.Name) {
 		_, isClass := scope.model.Classes[ref.Name]
 		_, isIface := scope.model.Interfaces[ref.Name]
 		if !isClass && !isIface {
@@ -639,6 +659,7 @@ func (g *classGraph) staticMethodSignatures(className, methodLower string, typeA
 
 // portableReturn spells a return type as the file under check reads it: unchanged, or qualified by the file's alias for the declaring module.
 func (g *classGraph) portableReturn(scope *moduleScope, ref *ast.TypeRef) *ast.TypeRef {
+	ref = scope.nativeSpelling(ref)
 	portable := g.portableRef(scope, ref)
 	if ref == nil || scope == g.file || len(ref.Arguments) > 0 || ref.Left != nil || strings.Contains(ref.Name, ".") {
 		if portable {
@@ -703,6 +724,7 @@ func (g *classGraph) fieldType(className, fieldLower string) (*ast.TypeRef, bool
 		}
 		seen[key] = true
 		if ref, found := c.decl.FieldTypes[fieldLower]; found {
+			ref = c.scope.nativeSpelling(ref)
 			if ref == nil || typeRefNamesAny(ref, c.decl.TypeParams) || !g.portableRef(c.scope, ref) {
 				return nil, false
 			}
@@ -762,6 +784,7 @@ func (g *classGraph) interfaceFieldType(scope *moduleScope, name, fieldLower str
 	}
 	seen[key] = true
 	if ref, found := i.decl.FieldTypes[fieldLower]; found {
+		ref = i.scope.nativeSpelling(ref)
 		if ref == nil || len(i.decl.TypeParams) > 0 || !g.portableRef(i.scope, ref) {
 			return nil, true, true
 		}

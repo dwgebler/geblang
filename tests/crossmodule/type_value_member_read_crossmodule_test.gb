@@ -1,0 +1,35 @@
+/**
+ * @title Member reads on Type values across modules
+ * @summary A Type value from another module, or read in another module,
+ * has no members other than `.type`.
+ */
+import test;
+import type_value_member_read_donor as tv;
+
+func reading(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class TypeValueMemberReadCrossmoduleTest extends test.Test {
+    @test
+    func importedTypeValuesHaveNoMembers(): void {
+        this.assertEquals(
+            "unknown method Type.nosuch",
+            reading(func(): any { return tv.held.nosuch; })
+        );
+        this.assertEquals(
+            "unknown method Type.name",
+            reading(func(): any { return tv.give().name; })
+        );
+        this.assertEquals("Type", reading(func(): any { return tv.held.type; }));
+    }
+
+    @test
+    func memberReadInTheDonorIsUnknownMethod(): void {
+        this.assertEquals("unknown method Type.nosuch", tv.readIn(string));
+    }
+}

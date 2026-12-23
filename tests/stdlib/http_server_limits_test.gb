@@ -39,7 +39,12 @@ class HttpServerLimitsTest extends test.Test {
     @tag("integration")
     @test
     func slowUploadHoldsItsSlotUntilTheBodyTimeout(): void {
-        let p = http.listen("127.0.0.1:0", limitsHandler, {"maxConcurrent": 1, "queueSize": 0, "onOverload": "reject", "readBodyTimeoutMs": 500});
+        let p = http.listen("127.0.0.1:0", limitsHandler, {
+            "maxConcurrent": 1,
+            "queueSize": 0,
+            "onOverload": "reject",
+            "readBodyTimeoutMs": 500,
+        });
         let addr = http.serverAddr(p);
         let slow = net.connectTcp(addr);
         net.write(slow, "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc" as bytes);
@@ -56,7 +61,12 @@ class HttpServerLimitsTest extends test.Test {
     @tag("integration")
     @test
     func stalledDownloadFreesItsSlotAtTheWriteTimeout(): void {
-        let g = http.listen("127.0.0.1:0", limitsHandler, {"maxConcurrent": 1, "queueSize": 0, "onOverload": "reject", "writeTimeoutMs": 300});
+        let g = http.listen("127.0.0.1:0", limitsHandler, {
+            "maxConcurrent": 1,
+            "queueSize": 0,
+            "onOverload": "reject",
+            "writeTimeoutMs": 300,
+        });
         let addr = http.serverAddr(g);
         let stuck = net.connectTcp(addr);
         net.write(stuck, "GET /big HTTP/1.1\r\nHost: x\r\n\r\n" as bytes);

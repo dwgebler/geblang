@@ -25,8 +25,23 @@ class DotenvStrictParseTest extends test.Test {
 
     @test
     func acceptedFormsStillParse(): void {
-        let env = dotenv.parse("# c\n  # c2\n\n \nA=1\n  B  =  two  \nexport C=3\nE=\nF=\"x # y\\n\" # note\nG='raw $X'\nH=a#b\nI=v # c\nJ=a=b\r\n");
-        this.assertEquals({"A": "1", "B": "two", "C": "3", "E": "", "F": "x # y\n", "G": "raw $X", "H": "a#b", "I": "v", "J": "a=b"}, env);
+        let env = dotenv.parse(
+            "# c\n  # c2\n\n \nA=1\n  B  =  two  \nexport C=3\nE=\nF=\"x # y\\n\" # note\nG='raw $X'\nH=a#b\nI=v # c\nJ=a=b\r\n"
+        );
+        this.assertEquals(
+            {
+                "A": "1",
+                "B": "two",
+                "C": "3",
+                "E": "",
+                "F": "x # y\n",
+                "G": "raw $X",
+                "H": "a#b",
+                "I": "v",
+                "J": "a=b",
+            },
+            env
+        );
     }
 
     @test
@@ -43,8 +58,14 @@ class DotenvStrictParseTest extends test.Test {
 
     @test
     func junkLineNamesLineNumber(): void {
-        this.assertEquals("dotenv: line 4: expected KEY=VALUE", parseError("A=1\n# c\n\nsecret-token\n"));
-        this.assertEquals("dotenv: line 2: expected KEY=VALUE", parseError("A=\"x\\ny\"\nexport ONLY\n"));
+        this.assertEquals(
+            "dotenv: line 4: expected KEY=VALUE",
+            parseError("A=1\n# c\n\nsecret-token\n")
+        );
+        this.assertEquals(
+            "dotenv: line 2: expected KEY=VALUE",
+            parseError("A=\"x\\ny\"\nexport ONLY\n")
+        );
     }
 
     @test
@@ -70,9 +91,17 @@ class DotenvStrictParseTest extends test.Test {
         let file = dir + "/.env";
         io.writeText(file, "GEB_DOTENV_STRICT_A=1\njunk\n");
         string loadMessage = "";
-        try { dotenv.load(file); } catch (ValueError e) { loadMessage = e.message; }
+        try {
+            dotenv.load(file);
+        } catch (ValueError e) {
+            loadMessage = e.message;
+        }
         string applyMessage = "";
-        try { dotenv.loadAndApply(file); } catch (ValueError e) { applyMessage = e.message; }
+        try {
+            dotenv.loadAndApply(file);
+        } catch (ValueError e) {
+            applyMessage = e.message;
+        }
         io.remove(dir);
         this.assertEquals("dotenv: " + file + ": line 2: expected KEY=VALUE", loadMessage);
         this.assertEquals(loadMessage, applyMessage);

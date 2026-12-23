@@ -79,11 +79,20 @@ class AsyncCancellationTest extends test.Test {
 
     @test
     func awaitersSeeCancelledErrorWhichIsARuntimeError(): void {
-        let job = async.run(func(): int { await async.sleep(500); return 1; });
+        let job = async.run(func(): int {
+            await async.sleep(500);
+            return 1;
+        });
         job.cancel();
-        this.assertThrowsOf(func(): void { await job; }, "CancelledError", "task cancelled");
-        this.assertThrowsOf(func(): void { async.await(job); }, "RuntimeError");
-        this.assertThrowsOf(func(): void { job.await(); }, "CancelledError");
+        this.assertThrowsOf(func(): void {
+            await job;
+        }, "CancelledError", "task cancelled");
+        this.assertThrowsOf(func(): void {
+            async.await(job);
+        }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            job.await();
+        }, "CancelledError");
     }
 
     @test
@@ -103,7 +112,9 @@ class AsyncCancellationTest extends test.Test {
             });
             started.wait();
             job.cancel();
-            this.assertThrowsOf(func(): void { await job; }, "CancelledError", "task cancelled");
+            this.assertThrowsOf(func(): void {
+                await job;
+            }, "CancelledError", "task cancelled");
             exited.wait();
         }
     }
@@ -125,7 +136,9 @@ class AsyncCancellationTest extends test.Test {
         });
         started.wait();
         owner.cancel();
-        this.assertThrowsOf(func(): void { await owner; }, "CancelledError");
+        this.assertThrowsOf(func(): void {
+            await owner;
+        }, "CancelledError");
         release.done();
         childExited.wait();
         this.assertTrue(events.get("child") as bool);
@@ -143,8 +156,12 @@ class AsyncCancellationTest extends test.Test {
             events.set("slow", true);
         });
         started.wait();
-        let failing = async.run(func(): void { throw ValueError("boom"); });
-        this.assertThrowsOf(func(): void { await async.all([slow, failing]); }, "ValueError", "boom");
+        let failing = async.run(func(): void {
+            throw ValueError("boom");
+        });
+        this.assertThrowsOf(func(): void {
+            await async.all([slow, failing]);
+        }, "ValueError", "boom");
         exited.wait();
         this.assertTrue(slow.cancelled);
         this.assertFalse(events.get("slow") as bool);
@@ -168,7 +185,9 @@ class AsyncCancellationTest extends test.Test {
             await async.sleep(10000);
             events.set("inner", true);
         });
-        this.assertThrowsOf(func(): void { await async.timeout(inner, 50); }, "TimeoutError");
+        this.assertThrowsOf(func(): void {
+            await async.timeout(inner, 50);
+        }, "TimeoutError");
         exited.wait();
         this.assertFalse(events.get("loser") as bool);
         this.assertFalse(events.get("inner") as bool);
@@ -185,7 +204,9 @@ class AsyncCancellationTest extends test.Test {
                     await async.sleep(10000);
                     events.set("scopeSibling", true);
                 });
-                group.spawn(func(): void { throw ValueError("scope failed"); });
+                group.spawn(func(): void {
+                    throw ValueError("scope failed");
+                });
             });
         }, "ValueError");
         exited.wait();

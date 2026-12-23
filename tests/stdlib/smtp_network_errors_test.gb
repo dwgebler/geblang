@@ -1,0 +1,77 @@
+/**
+ * @title smtp.send network failures raise IOError (1.53.3)
+ * @summary A refused connection, a server that hangs up, and a failed TLS
+ * handshake raise IOError (TlsError for the handshake) labelled smtp.send,
+ * as other network calls do.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import smtp;
+import sockets;
+import net_option_callers as callers;
+
+class Mailer {
+    func send(dict<string, any> config): any {
+        return smtp.send(config, {
+            "from": "a@example.com",
+            "to": ["b@example.com"],
+            "subject": "s",
+            "text": "t",
+        });
+    }
+}
+
+class SmtpNetworkErrorsTest extends test.Test {
+    func refusedPort(): int {
+        let listener = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {});
+        int port = listener.localAddr().split(":")[1] as int;
+        listener.close();
+        return port;
+    }
+
+    @tag("integration")
+    @test
+    func refusedConnectionIsIOError(): void {
+        dict<string, any> config = {
+            "host": "127.0.0.1",
+            "port": this.refusedPort(),
+            "requireTLS": false,
+        };
+        let send = smtp.send;
+        this.assertThrowsOf(func(): void {
+            smtp.send(config, {"from": "a@example.com", "to": ["b@example.com"], "text": "t"});
+        }, "IOError", "smtp.send dial tcp");
+        this.assertThrowsOf(func(): void {
+            send(config, {"from": "a@example.com", "to": ["b@example.com"], "text": "t"});
+        }, "IOError", "connection refused");
+        this.assertThrowsOf(func(): void {
+            Mailer().send(config);
+        }, "IOError", "smtp.send");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubConnector().mail(config);
+        }, "IOError", "smtp.send");
+    }
+
+    @tag("integration")
+    @test
+    func hangupAndTlsFailureAreIOErrors(): void {
+        let hangup = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {
+            s.close();
+        });
+        let plain = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {
+            s.write("220 not tls\r\n");
+            s.read(1);
+        });
+        int eof = hangup.localAddr().split(":")[1] as int;
+        int notTls = plain.localAddr().split(":")[1] as int;
+        this.assertThrowsOf(func(): void {
+            Mailer().send({"host": "127.0.0.1", "port": eof, "requireTLS": false, "timeoutMs": 5000});
+        }, "IOError", "smtp.send");
+        this.assertThrowsOf(func(): void {
+            Mailer().send({"host": "127.0.0.1", "port": notTls, "tls": true, "timeoutMs": 5000});
+        }, "TlsError", "smtp.send");
+        hangup.close();
+        plain.close();
+    }
+}

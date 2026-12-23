@@ -1,0 +1,11 @@
+module imported_class_value_donor;
+
+export class Base {
+    static int count = 3;
+
+    static func make(): Base {
+        return Base();
+    }
+}
+
+export class Kid extends Base {}

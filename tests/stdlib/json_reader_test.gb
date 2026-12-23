@@ -16,7 +16,17 @@ class JsonReaderTest extends test.Test {
             ev = reader.next();
         }
         this.assertEquals(
-            ["startArray", "value", "value", "startObject", "key", "value", "endObject", "value", "endArray"],
+            [
+                "startArray",
+                "value",
+                "value",
+                "startObject",
+                "key",
+                "value",
+                "endObject",
+                "value",
+                "endArray",
+            ],
             types
         );
         reader.close();

@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method the type lacks on a nullable
+ * receiver: here the parameter `url` shadows the imported url module, so
+ * `url.encode(...)` calls a string method that does not exist.
+ */
+import url;
+
+func link(?string url): string {
+    return url.encode("a b");
+}

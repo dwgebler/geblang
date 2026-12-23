@@ -1,0 +1,13 @@
+/* doctest:region file */
+import encoding;
+import http;
+
+export func e(any value): string {
+    return encoding.htmlEscape("${value}");
+}
+
+export func page(string title, string content): http.Response {
+    string html = "<!doctype html><title>${e(title)}</title><h1>${e(title)}</h1>${content}";
+    return http.response(html, 200, {"Content-Type": "text/html; charset=utf-8"});
+}
+/* doctest:endregion */

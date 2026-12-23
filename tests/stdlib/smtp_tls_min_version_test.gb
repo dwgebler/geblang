@@ -1,0 +1,119 @@
+/**
+ * @title tls.minVersion on SMTP connections
+ * @summary The smtp config's tls and startTLS keys take a bool or a dict
+ * whose minVersion is "1.2" or "1.3"; a dict turns that mode on. With "1.3"
+ * a server that offers only TLS 1.2 is refused during the handshake; any
+ * other value is a ValueError. The 1.2-only server is the openssl command
+ * line tool; those cases are skipped when openssl is not installed.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import smtp;
+import proc;
+import io;
+
+const MESSAGE = {"from": "a@example.com", "to": "b@example.com", "subject": "s", "text": "t"};
+
+class SmtpTlsMinVersionTest extends test.Test {
+    func tls12Server(): proc.Process {
+        let dir = io.tempDir("smtp-tls");
+        let script = "openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 1 -subj /CN=localhost 2>/dev/null" + " && exec openssl s_server -tls1_2 -naccept 1 -accept 127.0.0.1:0 -cert c.pem -key k.pem";
+        try {
+            proc.Process p = proc.spawn(
+                "sh",
+                ["-c", "command -v openssl >/dev/null || exit 9; " + script],
+                {"cwd": dir}
+            );
+            return p;
+        } catch (Error e) {
+            this.skip("sh is not available");
+        }
+        return proc.spawn("true");
+    }
+
+    func acceptPort(proc.Process server): int {
+        while (true) {
+            let line = server.stdout.readLine();
+            if (line == null) {
+                this.skip("openssl is not available");
+            }
+            let text = line as string;
+            if (text.startsWith("ACCEPT ")) {
+                return text.split(":")[1] as int;
+            }
+        }
+        return 0;
+    }
+
+    func sendError(int port, dict<string, any> tlsOpts): string {
+        try {
+            smtp.send(
+                {
+                    "host": "127.0.0.1",
+                    "port": port,
+                    "tls": tlsOpts,
+                    "insecureSkipVerify": true,
+                    "timeoutMs": 1500,
+                },
+                MESSAGE
+            );
+            return "sent";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+
+    @tag("integration")
+    @test
+    func onePointThreeRefusesATlsOnePointTwoServer(): void {
+        let server = this.tls12Server();
+        let port = this.acceptPort(server);
+
+        let got = this.sendError(port, {"minVersion": "1.3"});
+        server.kill();
+        server.wait();
+
+        this.assertContains(got, "protocol version");
+    }
+
+    @tag("integration")
+    @test
+    func onePointTwoCompletesTheHandshake(): void {
+        let server = this.tls12Server();
+        let port = this.acceptPort(server);
+
+        let got = this.sendError(port, {"minVersion": "1.2"});
+        server.kill();
+        server.wait();
+
+        this.assertFalse(got.contains("protocol version"));
+        this.assertContains(got, "timeout");
+    }
+
+    @test
+    func otherValuesAreAValueError(): void {
+        for (key in ["tls", "startTLS"]) {
+            for (bad in ["1.1", "1.4", 1.3, true]) {
+                dict<string, any> config = {"host": "127.0.0.1", "port": 1};
+                config[key as string] = {"minVersion": bad};
+                this.assertThrowsOf(func(): void {
+                    smtp.send(config, MESSAGE);
+                }, "ValueError");
+                this.assertThrows(func(): void {
+                    smtp.send(config, MESSAGE);
+                }, "config.${key}.minVersion must be \"1.2\" or \"1.3\"");
+            }
+        }
+    }
+
+    @test
+    func tlsModesMustBeABoolOrADict(): void {
+        this.assertThrows(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 1, "tls": "yes"}, MESSAGE);
+        }, "config.tls must be bool or dict");
+        this.assertThrows(func(): void {
+            smtp.send({"host": "127.0.0.1", "port": 1, "startTLS": 1}, MESSAGE);
+        }, "config.startTLS must be bool or dict");
+    }
+}

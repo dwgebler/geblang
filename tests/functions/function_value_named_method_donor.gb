@@ -1,0 +1,15 @@
+module function_value_named_method_donor;
+
+export func g(int a): int {
+    return a;
+}
+
+export class K {
+    func m(int a): int {
+        return a;
+    }
+}
+
+export func mk(): func(int): int {
+    return func(int a): int { return a; };
+}

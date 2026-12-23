@@ -1,0 +1,188 @@
+/**
+ * @title Option values of the wrong type that were ignored raise ValueError (1.53.3)
+ * @summary HTTP request, client, batch, tls and jwtSign options that used to
+ * skip a value of the wrong type now raise ValueError naming the option.
+ */
+import test;
+import http;
+import crypt;
+import net;
+import sockets;
+import redis;
+import async.net as anet;
+import http_option_callers;
+
+class SubRequester extends http_option_callers.RemoteRequester {
+    func SubRequester(http.Client client) {
+        parent(client);
+    }
+}
+
+class IgnoredOptionTypesTest extends test.Test {
+    string url = "https://127.0.0.1:9/";
+
+    func ok(Request req): any {
+        return "ok";
+    }
+
+    func newClientWith(dict<string, any> opts): http.Client {
+        return http.newClient(opts);
+    }
+
+    @test
+    func requestFunctionsRejectWrongTypedMethod(): void {
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "method": 5});
+        }, "ValueError", "http.requestWithOptions options.method must be a string");
+        this.assertThrowsOf(func(): void {
+            http.requestStream({"url": this.url, "method": null});
+        }, "ValueError", "http.requestStream options.method must be a string");
+    }
+
+    @test
+    func newClientRejectsWrongTypedOptions(): void {
+        this.assertThrowsOf(func(): void {
+            http.newClient({"timeoutMs": "5"});
+        }, "ValueError", "options.timeoutMs must be an int");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"baseUrl": 5});
+        }, "ValueError", "options.baseUrl must be a string");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"headers": "x"});
+        }, "ValueError", "http.newClient headers must be dict or http.Headers");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"keepAlive": "no"});
+        }, "ValueError", "options.keepAlive must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"maxIdleConns": "2"});
+        }, "ValueError", "options.maxIdleConns must be an int");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"proxy": 5});
+        }, "ValueError", "options.proxy must be a string");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"proxyFromEnv": "true"});
+        }, "ValueError", "options.proxyFromEnv must be a bool");
+        this.assertThrowsOf(func(): void {
+            this.newClientWith({"keepAlive": 1});
+        }, "ValueError", "options.keepAlive must be a bool");
+    }
+
+    @test
+    func clientRequestRejectsWrongTypedOptions(): void {
+        let client = http.newClient({});
+        let request = client.request;
+
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "method": 5});
+        }, "ValueError", "Client.request options.method must be a string");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "body": 5});
+        }, "ValueError", "Client.request options.body must be a string");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "timeoutMs": "5"});
+        }, "ValueError", "Client.request options.timeoutMs must be an int");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "retries": "2"});
+        }, "ValueError", "options.retries must be an int");
+        this.assertThrowsOf(func(): void {
+            client.request({"url": this.url, "retryBackoffMs": "2"});
+        }, "ValueError", "options.retryBackoffMs must be an int");
+        this.assertThrowsOf(func(): void {
+            request({"url": this.url, "retryBackoffMaxMs": "2"});
+        }, "ValueError", "options.retryBackoffMaxMs must be an int");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync({"url": this.url, "method": 5});
+        }, "ValueError", "Client.requestAsync options.method must be a string");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync({"url": this.url, "body": 5});
+        }, "ValueError", "Client.requestAsync options.body must be a string");
+        this.assertThrowsOf(func(): void {
+            client.requestAsync({"url": this.url, "timeoutMs": "5"});
+        }, "ValueError", "Client.requestAsync options.timeoutMs must be an int");
+    }
+
+    @test
+    func batchesRejectWrongTypedLimitAndSpecs(): void {
+        let client = http.newClient({});
+
+        this.assertThrowsOf(func(): void {
+            http.fetchAll([], {"limit": "2"});
+        }, "ValueError", "http.fetchAll options.limit must be an int");
+        this.assertThrowsOf(func(): void {
+            http.getAll([], {"limit": "2"});
+        }, "ValueError", "http.getAll options.limit must be an int");
+        this.assertThrowsOf(func(): void {
+            client.fetchAll([], {"limit": "2"});
+        }, "ValueError", "Client.fetchAll options.limit must be an int");
+        this.assertThrowsOf(func(): void {
+            http.fetchAll([{"url": this.url, "method": 5}]);
+        }, "ValueError", "http.fetchAll request spec method must be a string");
+        this.assertThrowsOf(func(): void {
+            client.fetchStream([{"url": this.url, "body": 5}]);
+        }, "ValueError", "Client.fetchStream request spec body must be a string");
+    }
+
+    @test
+    func tlsDictsRejectWrongTypedVerifyAndCaCertsOnly(): void {
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": {"verify": "false"}});
+        }, "ValueError", "http.newClient tls.verify must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.newClient({"tls": {"caCertsOnly": "true"}});
+        }, "ValueError", "http.newClient tls.caCertsOnly must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({"url": this.url, "tls": {"verify": 0}});
+        }, "ValueError", "http.requestWithOptions tls.verify must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.get(this.url, {}, {"tls": {"caCertsOnly": 1}});
+        }, "ValueError", "http.get tls.caCertsOnly must be a bool");
+        this.assertThrowsOf(func(): void {
+            net.connectTcp("127.0.0.1:9", {"tls": {"caCertsOnly": "true"}});
+        }, "ValueError", "net.connectTcp tls.caCertsOnly must be a bool");
+        this.assertThrowsOf(func(): void {
+            net.dial("127.0.0.1", 9, {"tls": {"verify": "no"}});
+        }, "ValueError", "tls.verify must be a bool");
+        this.assertThrowsOf(func(): void {
+            sockets.dial("127.0.0.1", 9, {"tls": {"caCertsOnly": "yes"}});
+        }, "ValueError", "tls.caCertsOnly must be a bool");
+        this.assertThrowsOf(func(): void {
+            redis.connect("127.0.0.1:9", {"tls": {"verify": "no"}});
+        }, "ValueError", "tls.verify must be a bool");
+        this.assertThrowsOf(func(): void {
+            await anet.connectTcp("127.0.0.1:9", {"tls": {"verify": 1}});
+        }, "ValueError", "tls.verify must be a bool");
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {
+                "tls": {"autoCert": "example.com", "autoCertEmail": 5},
+            });
+        }, "ValueError", "http.listen tls.autoCertEmail must be a string");
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", this.ok, {
+                "tls": {"autoCert": "example.com", "autoCertCacheDir": 5},
+            });
+        }, "ValueError", "http.listen tls.autoCertCacheDir must be a string");
+    }
+
+    @test
+    func jwtSignRejectsWrongTypedKid(): void {
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({}, "secret", {"kid": 5});
+        }, "ValueError", "crypt.jwtSign opts.kid must be a string");
+    }
+
+    @test
+    func crossModuleClassAndSubclassRejectWrongTypes(): void {
+        let base = http_option_callers.RemoteRequester(http.newClient({}));
+        let sub = SubRequester(http.newClient({}));
+
+        this.assertThrowsOf(func(): void {
+            base.request({"url": this.url, "retries": "2"});
+        }, "ValueError", "options.retries must be an int");
+        this.assertThrowsOf(func(): void {
+            sub.requestAsync({"url": this.url, "method": 5});
+        }, "ValueError", "Client.requestAsync options.method must be a string");
+        this.assertThrowsOf(func(): void {
+            sub.fetchAll([{"url": this.url, "body": 5}]);
+        }, "ValueError", "Client.fetchAll request spec body must be a string");
+    }
+}

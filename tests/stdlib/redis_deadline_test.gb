@@ -31,9 +31,11 @@ func serveScript(list<dict<string, any>> steps): string {
                 }
             }
             net.setDeadline(conn, 5000);
-            while (!(net.read(conn, 65536) as bytes).isEmpty()) { }
-        } catch { }
-        try { net.close(conn); } catch { }
+            while (!(net.read(conn, 65536) as bytes).isEmpty()) {}
+        } catch {}
+        try {
+            net.close(conn);
+        } catch {}
         net.close(listener);
     });
     return addr;
@@ -44,7 +46,7 @@ class RedisDeadlineTest extends test.Test {
     func idleLongerThanTimeoutStillWorks(): void {
         let addr = serveScript([
             {"read": true, "write": "+PONG\r\n"},
-            {"read": true, "write": "+PONG\r\n"}
+            {"read": true, "write": "+PONG\r\n"},
         ]);
         let c = redis.connect(addr, {"timeoutMs": 200});
         this.assertTrue(c.ping());
@@ -97,7 +99,7 @@ class RedisDeadlineTest extends test.Test {
     func nestedErrorReplyKeepsStreamInSync(): void {
         let addr = serveScript([
             {"read": true, "write": "*2\r\n-ERR boom\r\n:7\r\n"},
-            {"read": true, "write": "+PONG\r\n"}
+            {"read": true, "write": "+PONG\r\n"},
         ]);
         let c = redis.connect(addr);
         string seen = "";

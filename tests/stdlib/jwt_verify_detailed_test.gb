@@ -5,6 +5,7 @@
  */
 import test;
 import crypt;
+import encoding;
 
 class JwtVerifyDetailedTest extends test.Test {
     func reasonOf(any result): any {
@@ -32,7 +33,12 @@ class JwtVerifyDetailedTest extends test.Test {
         this.assertEquals("malformed", this.reasonOf(crypt.jwtVerifyDetailed("not.a", "k")));
         let priv = crypt.generateEcKey("P-256");
         let pub = crypt.publicKey(priv);
-        this.assertEquals("algorithm_not_allowed", this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"sub": "x"}, pub, {"alg": "HS256"}), pub)));
+        let forgedInput = encoding.base64UrlEncode("{\"alg\":\"HS256\",\"typ\":\"JWT\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"x\"}");
+        let forged = forgedInput + "." + encoding.base64UrlEncode(crypt.hmacBytes("sha256", pub, forgedInput));
+        this.assertEquals(
+            "algorithm_not_allowed",
+            this.reasonOf(crypt.jwtVerifyDetailed(forged, pub))
+        );
         let set = crypt.jwks([{"pem": pub, "kid": "real"}]);
         let unknownKid = crypt.jwtSign({"sub": "x"}, priv, {"alg": "ES256", "kid": "other"});
         this.assertEquals("key_not_found", this.reasonOf(crypt.jwtVerifyDetailed(unknownKid, set)));
@@ -40,9 +46,29 @@ class JwtVerifyDetailedTest extends test.Test {
 
     @test
     func timeFailures(): void {
-        this.assertEquals("expired", this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": 1000}, "k"), "k", {"now": 1000})));
-        this.assertEquals("not_yet_valid", this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"nbf": 1001}, "k"), "k", {"now": 1000})));
-        this.assertEquals("invalid_claim", this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": "soon"}, "k"), "k")));
-        this.assertNull(this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": 995}, "k"), "k", {"now": 1000, "leewaySeconds": 10})));
+        this.assertEquals(
+            "expired",
+            this.reasonOf(
+                crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": 1000}, "k"), "k", {"now": 1000})
+            )
+        );
+        this.assertEquals(
+            "not_yet_valid",
+            this.reasonOf(
+                crypt.jwtVerifyDetailed(crypt.jwtSign({"nbf": 1001}, "k"), "k", {"now": 1000})
+            )
+        );
+        this.assertEquals(
+            "invalid_claim",
+            this.reasonOf(crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": "soon"}, "k"), "k"))
+        );
+        this.assertNull(
+            this.reasonOf(
+                crypt.jwtVerifyDetailed(crypt.jwtSign({"exp": 995}, "k"), "k", {
+                    "now": 1000,
+                    "leewaySeconds": 10,
+                })
+            )
+        );
     }
 }

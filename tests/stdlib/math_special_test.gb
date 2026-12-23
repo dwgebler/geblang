@@ -37,20 +37,30 @@ class MathSpecialTest extends test.Test {
     @test
     func logDomainHelpers(): void {
         /* beta(a,b) == exp(lbeta(a,b)) */
-        this.assertTrue(math.abs(math.beta(2.0f, 3.0f) - math.exp(math.lbeta(2.0f, 3.0f))) < 0.0000001f);
+        this.assertTrue(
+            math.abs(math.beta(2.0f, 3.0f) - math.exp(math.lbeta(2.0f, 3.0f))) < 0.0000001f
+        );
     }
 
     @test
     func negativeFactorialThrows(): void {
         let threw = false;
-        try { math.factorial(-1); } catch (RuntimeError e) { threw = true; }
+        try {
+            math.factorial(-1);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
     @test
     func oversizeFactorialThrows(): void {
         let threw = false;
-        try { math.factorial(100001); } catch (RuntimeError e) { threw = true; }
+        try {
+            math.factorial(100001);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

@@ -1,0 +1,158 @@
+/**
+ * @title YAML merge keys
+ * @summary A << key merges a mapping, or a sequence of mappings, into the
+ * mapping that holds it: explicit keys override merged ones wherever they
+ * appear, and earlier mappings in a sequence win over later ones. An alias
+ * to a sequence of mappings merges like the sequence written inline. A merged
+ * key that is also explicit is not a duplicate. The reader applies merges
+ * too, and the alias expansion limit covers them.
+ */
+import test;
+import yaml;
+
+const DOC = "base: &base\n  a: 1\n  b: 2\nother: &other\n  b: 20\n  c: 30\n"
+    + "before:\n  a: 9\n  <<: *base\n"
+    + "after:\n  <<: *base\n  a: 9\n"
+    + "list:\n  <<: [*other, *base]\n  z: 0\n"
+    + "inline:\n  <<: {x: 1}\n  y: 2\n";
+
+class YamlMergeKeysTest extends test.Test {
+    @test
+    func explicitKeysOverrideMergedOnesInAnyOrder(): void {
+        let doc = yaml.parse(DOC) as dict<string, any>;
+
+        this.assertEquals({"a": 9, "b": 2}, doc["before"]);
+        this.assertEquals({"b": 2, "a": 9}, doc["after"]);
+        this.assertEquals(["b", "a"], (doc["after"] as dict<string, any>).keys());
+    }
+
+    @test
+    func earlierMappingsInASequenceWin(): void {
+        let doc = yaml.parse(DOC) as dict<string, any>;
+
+        this.assertEquals({"b": 20, "c": 30, "a": 1, "z": 0}, doc["list"]);
+        this.assertEquals({"x": 1, "y": 2}, doc["inline"]);
+    }
+
+    @test
+    func nestedMergesAndQuotedKeys(): void {
+        let doc = yaml.parse("a: &a {k: 1}\nb: &b {<<: *a, m: 2}\nc: {<<: *b, k: 3}\nd: {'<<': 4}\n") as dict<string, any>;
+
+        this.assertEquals({"k": 3, "m": 2}, doc["c"]);
+        this.assertEquals({"<<": 4}, doc["d"]);
+    }
+
+    @test
+    func stringifyQuotesAMergeLookingKey(): void {
+        let text = yaml.stringify({"<<": {"a": 1}, "b": 2});
+
+        this.assertTrue(text.startsWith("\"<<\":"));
+        this.assertEquals({"<<": {"a": 1}, "b": 2}, yaml.parse(text));
+    }
+
+    @test
+    func invalidMergesAreParseErrors(): void {
+        this.assertThrows(func(): void {
+            yaml.parse("a: {<<: 5}\n");
+        }, "a merge key needs a mapping or a sequence of mappings");
+        this.assertThrows(func(): void {
+            yaml.parse("a: {<<: [{x: 1}, 2]}\n");
+        }, "ParseError");
+        this.assertThrows(func(): void {
+            yaml.parse("b: &b {x: 1}\na:\n  <<: *b\n  <<: *b\n");
+        }, "duplicate mapping key \"<<\"");
+        this.assertThrows(func(): void {
+            yaml.parse("a:\n  <<: {x: 1, x: 2}\n");
+        }, "duplicate mapping key \"x\"");
+    }
+
+    @test
+    func readerAppliesMerges(): void {
+        let r = yaml.reader("base: &base {a: 1, b: 2}\nd:\n  <<: *base\n  a: 9\n");
+        list<string> events = [];
+        while (r.hasNext()) {
+            let ev = r.next();
+            events.push("${ev["type"]}=${ev["value"]}");
+        }
+
+        this.assertEquals(
+            "startMap=null key=base startMap=null key=a value=1 key=b value=2 endMap=null key=d startMap=null key=b value=2 key=a value=9 endMap=null endMap=null",
+            events.join(" ")
+        );
+    }
+
+    @test
+    func aliasToASequenceMergesLikeTheInlineSequence(): void {
+        let doc = yaml.parse("a: &a {x: 1}\nb: &b {x: 9, y: 2}\nl: &l [*a, *b]\nm:\n  <<: *l\n  z: 3\nn:\n  <<: [*a, *b]\n  z: 3\n") as dict<string, any>;
+        let r = yaml.reader("l: &l [{x: 1}, {y: 2}]\nm:\n  <<: *l\n  x: 0\n");
+        list<string> events = [];
+        while (r.hasNext()) {
+            let ev = r.next();
+            events.push("${ev["type"]}=${ev["value"]}");
+        }
+
+        this.assertEquals({"x": 1, "y": 2, "z": 3}, doc["m"]);
+        this.assertEquals(doc["n"], doc["m"]);
+        this.assertTrue(events.join(" ").endsWith("key=m startMap=null key=y value=2 key=x value=0 endMap=null endMap=null"));
+        this.assertThrows(func(): void {
+            yaml.parse("s: &s\n  - &m\n    a: 1\n    <<: *s\n");
+        }, "a merge key refers to a mapping that contains it");
+        this.assertThrows(func(): void {
+            yaml.parse("l: &l [1, 2]\nm:\n  <<: *l\n");
+        }, "a merge key needs a mapping or a sequence of mappings");
+    }
+
+    @test
+    func aliasedSequenceMergesCountAgainstTheAliasLimit(): void {
+        string doc = "m0: &m0 {k0: 1, k1: 1, k2: 1, k3: 1, k4: 1, k5: 1, k6: 1, k7: 1, k8: 1, k9: 1}\n";
+        for (i in range(1, 12)) {
+            string prev = "*m${i - 1}";
+            doc += "s${i}: &s${i} [${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}]\n";
+            doc += "m${i}: &m${i} {<<: *s${i}}\n";
+        }
+        let r = yaml.reader(doc);
+        any last = null;
+        while (r.hasNext()) {
+            last = r.next();
+        }
+
+        string nested = "s0: &s0 [{k0: 1, k1: 1, k2: 1, k3: 1, k4: 1, k5: 1, k6: 1, k7: 1, k8: 1, k9: 1}]\n";
+        for (i in range(1, 12)) {
+            string m = "{<<: *s${i - 1}}";
+            nested += "s${i}: &s${i} [${m}, ${m}, ${m}, ${m}, ${m}, ${m}, ${m}, ${m}, ${m}, ${m}]\n";
+        }
+        let nestedReader = yaml.reader(nested);
+        any nestedLast = null;
+        while (nestedReader.hasNext()) {
+            nestedLast = nestedReader.next();
+        }
+
+        this.assertThrows(func(): void {
+            yaml.parse(doc);
+        }, "aliases expand to more than 100000 values");
+        this.assertEquals("error", (last as dict<string, any>)["type"]);
+        this.assertThrows(func(): void {
+            yaml.parse(nested);
+        }, "aliases expand to more than 100000 values");
+        this.assertEquals("error", (nestedLast as dict<string, any>)["type"]);
+    }
+
+    @test
+    func mergesCountAgainstTheAliasLimit(): void {
+        string doc = "l0: &l0 {k0: 1, k1: 1, k2: 1, k3: 1, k4: 1, k5: 1, k6: 1, k7: 1, k8: 1, k9: 1}\n";
+        for (i in range(1, 12)) {
+            string prev = "*l${i - 1}";
+            doc += "l${i}: &l${i} {<<: [${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}, ${prev}]}\n";
+        }
+        let r = yaml.reader(doc);
+        any last = null;
+        while (r.hasNext()) {
+            last = r.next();
+        }
+
+        this.assertThrows(func(): void {
+            yaml.parse(doc);
+        }, "aliases expand to more than 100000 values");
+        this.assertEquals("error", (last as dict<string, any>)["type"]);
+    }
+}

@@ -14,7 +14,10 @@ class AverageByDecimalTest extends test.Test {
         decimal mean = xs.averageBy(func(int n): int { return n; });
         this.assertEquals(2.0, mean);
         this.assertEquals("decimal", typeof(mean));
-        this.assertEquals("decimal", typeof(collections.averageBy(xs, func(int n): int { return n; })));
+        this.assertEquals(
+            "decimal",
+            typeof(collections.averageBy(xs, func(int n): int { return n; }))
+        );
     }
 
     @test
@@ -42,6 +45,9 @@ class AverageByDecimalTest extends test.Test {
         } catch (ValueError e) {
             message = e.message;
         }
-        this.assertEquals("list.averageBy: selector returned +Inf, which has no decimal value", message);
+        this.assertEquals(
+            "list.averageBy: selector returned +Inf, which has no decimal value",
+            message
+        );
     }
 }

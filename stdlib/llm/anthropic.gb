@@ -200,7 +200,8 @@ export class AnthropicClient implements contract.Client {
     /** Uploads a file for use in messages; opts.expiresInSeconds sets an expiry. */
     func uploadFile(bytes data, string filename, string mimeType, dict<string, any> opts = {}): dict<string, any> {
         string boundary = "geblang-" + crypt.randomHex(12);
-        string head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename.replace("\"", "%22") + "\"\r\nContent-Type: " + mimeType + "\r\n\r\n";
+        string safeName = headerText(filename).replace("\\", "%5C").replace("\"", "%22");
+        string head = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + safeName + "\"\r\nContent-Type: " + headerText(mimeType) + "\r\n\r\n";
         string tail = "\r\n";
         if (opts.contains("expiresInSeconds")) {
             tail = tail + "--" + boundary + "\r\nContent-Disposition: form-data; name=\"expires_in_seconds\"\r\n\r\n" + ((opts["expiresInSeconds"] as int) as string) + "\r\n";
@@ -353,4 +354,9 @@ func requireString(dict<string, any> opts, string key, string label): string {
         throw RuntimeError(label + ": opts." + key + " is required");
     }
     return opts[key] as string;
+}
+
+/* A line break in a multipart header would let the value start new headers or form fields. */
+func headerText(string text): string {
+    return text.replaceRegex("[\\x00-\\x1f\\x7f]", "");
 }

@@ -44,7 +44,7 @@ class ServerHandlerErrorLogTest extends test.Test {
                 "http.serve: handler error: ValueError: bad input",
                 "http.serve: handler error: RuntimeError: unknown method dict.nope",
                 "net.serve: handler error: RuntimeError: tcp handler failed",
-                ""
+                "",
             ],
             logged.split("\n")
         );
@@ -65,6 +65,9 @@ class ServerHandlerErrorLogTest extends test.Test {
         let logged = cap.toString();
         cap.close();
         this.assertEquals("partial", res.text());
-        this.assertEquals(["http.serve: stream handler error: ValueError: export failed", ""], logged.split("\n"));
+        this.assertEquals(
+            ["http.serve: stream handler error: ValueError: export failed", ""],
+            logged.split("\n")
+        );
     }
 }

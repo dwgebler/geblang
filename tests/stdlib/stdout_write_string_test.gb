@@ -12,17 +12,27 @@ class StdoutWriteStringTest extends test.Test {
     func nonStringArgumentsAreRejected(): void {
         any number = 5;
         any items = [1];
-        this.assertThrows(func(): void { io.stdoutWrite(number); }, "io.stdoutWrite expects a string argument");
-        this.assertThrows(func(): void { out.stdoutWrite(items); }, "out.stdoutWrite expects a string argument");
-        this.assertThrows(func(): void { io.stderrWrite(number); }, "io.stderrWrite expects a string argument");
+        this.assertThrows(func(): void {
+            io.stdoutWrite(number);
+        }, "io.stdoutWrite expects a string argument");
+        this.assertThrows(func(): void {
+            out.stdoutWrite(items);
+        }, "out.stdoutWrite expects a string argument");
+        this.assertThrows(func(): void {
+            io.stderrWrite(number);
+        }, "io.stderrWrite expects a string argument");
         let write = io.stdoutWrite;
-        this.assertThrows(func(): void { write(9); }, "expects a string argument");
+        this.assertThrows(func(): void {
+            write(9);
+        }, "expects a string argument");
     }
 
     @test
     func deferredWriteChecksWhenItRuns(): void {
         any fraction = 3.5;
-        this.assertThrows(func(): void { defer io.stdoutWrite(fraction); }, "io.stdoutWrite expects a string argument");
+        this.assertThrows(func(): void {
+            defer io.stdoutWrite(fraction);
+        }, "io.stdoutWrite expects a string argument");
     }
 
     @test

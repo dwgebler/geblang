@@ -11,7 +11,7 @@ import streams;
 import sys;
 
 # Local echo server for the demo.
-let server = http.listen("127.0.0.1:0", func(Request req): Response {
+let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
     return http.response("received " + (req.text().length() as string) + " bytes");
 });
 let port = (http.serverAddr(server).split(":")[1] as string) as int;

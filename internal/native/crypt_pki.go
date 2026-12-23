@@ -34,6 +34,9 @@ func registerCryptPKI(r *Registry) {
 	r.Register("crypt", "generateRsaKey", func(args []runtime.Value) (runtime.Value, error) {
 		bits := int64(2048)
 		if len(args) == 1 {
+			if _, ok := AsInt64(args[0]); !ok {
+				return nil, OptionValueError("crypt.generateRsaKey expects an integer argument")
+			}
 			n, err := singleInt64(args, "crypt.generateRsaKey")
 			if err != nil {
 				return nil, err
@@ -43,7 +46,7 @@ func registerCryptPKI(r *Registry) {
 			return nil, fmt.Errorf("crypt.generateRsaKey expects 0 or 1 arguments")
 		}
 		if bits < 1024 || bits > 8192 {
-			return nil, fmt.Errorf("crypt.generateRsaKey bits must be between 1024 and 8192")
+			return nil, OptionValueError("crypt.generateRsaKey bits must be between 1024 and 8192")
 		}
 		key, err := rsa.GenerateKey(rand.Reader, int(bits))
 		if err != nil {
@@ -118,12 +121,16 @@ func registerCryptPKI(r *Registry) {
 		}
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("crypt.generateSelfSignedCert options must be dict")
+			return nil, OptionValueError("crypt.generateSelfSignedCert options must be dict")
+		}
+		if err := CheckOptionKeys(opts, "crypt.generateSelfSignedCert", selfSignedCertKeys); err != nil {
+			return nil, err
 		}
 
-		subject := parsePkixName(opts, "subject")
-		dnsNames := parseDNSNames(opts)
-		ipAddresses := parseIPAddresses(opts)
+		subject, dnsNames, ipAddresses, err := certNames(opts, "crypt.generateSelfSignedCert")
+		if err != nil {
+			return nil, err
+		}
 		notBefore, notAfter, err := certValidity(opts, "crypt.generateSelfSignedCert")
 		if err != nil {
 			return nil, err
@@ -132,7 +139,11 @@ func registerCryptPKI(r *Registry) {
 		var privKey interface{}
 		var privKeyPEM string
 
-		if existingPEM := dictStr(opts, "key"); existingPEM != "" {
+		existingPEM, err := certString(opts, "key", "crypt.generateSelfSignedCert")
+		if err != nil {
+			return nil, err
+		}
+		if existingPEM != "" {
 			k, err := parsePrivKeyPEM(existingPEM, "crypt.generateSelfSignedCert")
 			if err != nil {
 				return nil, err
@@ -140,7 +151,10 @@ func registerCryptPKI(r *Registry) {
 			privKey = k
 			privKeyPEM = existingPEM
 		} else {
-			keyType := dictStr(opts, "keyType")
+			keyType, err := certString(opts, "keyType", "crypt.generateSelfSignedCert")
+			if err != nil {
+				return nil, err
+			}
 			if keyType == "" {
 				keyType = "EC-P256"
 			}
@@ -194,10 +208,16 @@ func registerCryptPKI(r *Registry) {
 		}
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("crypt.generateCsr options must be dict")
+			return nil, OptionValueError("crypt.generateCsr options must be dict")
+		}
+		if err := CheckOptionKeys(opts, "crypt.generateCsr", csrKeys); err != nil {
+			return nil, err
 		}
 
-		keyPEM := dictStr(opts, "key")
+		keyPEM, err := certString(opts, "key", "crypt.generateCsr")
+		if err != nil {
+			return nil, err
+		}
 		if keyPEM == "" {
 			return nil, fmt.Errorf("crypt.generateCsr options must include 'key'")
 		}
@@ -206,9 +226,10 @@ func registerCryptPKI(r *Registry) {
 			return nil, err
 		}
 
-		subject := parsePkixName(opts, "subject")
-		dnsNames := parseDNSNames(opts)
-		ipAddresses := parseIPAddresses(opts)
+		subject, dnsNames, ipAddresses, err := certNames(opts, "crypt.generateCsr")
+		if err != nil {
+			return nil, err
+		}
 
 		tmpl := &x509.CertificateRequest{
 			Subject:     subject,
@@ -305,17 +326,29 @@ func registerCryptPKI(r *Registry) {
 		}
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("crypt.signCertificate options must be dict")
+			return nil, OptionValueError("crypt.signCertificate options must be dict")
 		}
-		csrPEM := dictStr(opts, "csr")
+		if err := CheckOptionKeys(opts, "crypt.signCertificate", signCertificateKeys); err != nil {
+			return nil, err
+		}
+		csrPEM, err := certString(opts, "csr", "crypt.signCertificate")
+		if err != nil {
+			return nil, err
+		}
 		if csrPEM == "" {
 			return nil, fmt.Errorf("crypt.signCertificate options must include 'csr'")
 		}
-		caCertPEM := dictStr(opts, "caCert")
+		caCertPEM, err := certString(opts, "caCert", "crypt.signCertificate")
+		if err != nil {
+			return nil, err
+		}
 		if caCertPEM == "" {
 			return nil, fmt.Errorf("crypt.signCertificate options must include 'caCert'")
 		}
-		caKeyPEM := dictStr(opts, "caKey")
+		caKeyPEM, err := certString(opts, "caKey", "crypt.signCertificate")
+		if err != nil {
+			return nil, err
+		}
 		if caKeyPEM == "" {
 			return nil, fmt.Errorf("crypt.signCertificate options must include 'caKey'")
 		}
@@ -349,10 +382,20 @@ func registerCryptPKI(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		isCA := dictBool(opts, "isCA")
-		serialBits := dictInt(opts, "serialBits", 128)
+		isCA, err := certBool(opts, "isCA", "crypt.signCertificate")
+		if err != nil {
+			return nil, err
+		}
+		serialBits, err := certInt(opts, "serialBits", "crypt.signCertificate", 128)
+		if err != nil {
+			return nil, err
+		}
 		if serialBits < 32 {
-			serialBits = 128
+			return nil, OptionValueError("crypt.signCertificate serialBits must be at least 32")
+		}
+		// RFC 5280 allows 20 octets; a 160-bit serial with its top bit set encodes as 21.
+		if serialBits > 159 {
+			return nil, OptionValueError("crypt.signCertificate serialBits must be at most 159")
 		}
 		serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), uint(serialBits)))
 		if err != nil {
@@ -377,12 +420,16 @@ func registerCryptPKI(r *Registry) {
 			EmailAddresses:        csr.EmailAddresses,
 			URIs:                  csr.URIs,
 		}
-		if extraDNS := parseDNSNames(opts); len(extraDNS) > 0 {
-			tmpl.DNSNames = append(tmpl.DNSNames, extraDNS...)
+		extraDNS, err := certStringList(opts, "dnsNames", "crypt.signCertificate")
+		if err != nil {
+			return nil, err
 		}
-		if extraIPs := parseIPAddresses(opts); len(extraIPs) > 0 {
-			tmpl.IPAddresses = append(tmpl.IPAddresses, extraIPs...)
+		tmpl.DNSNames = append(tmpl.DNSNames, extraDNS...)
+		extraIPs, err := certIPs(opts, "crypt.signCertificate")
+		if err != nil {
+			return nil, err
 		}
+		tmpl.IPAddresses = append(tmpl.IPAddresses, extraIPs...)
 
 		certDER, err := x509.CreateCertificate(rand.Reader, tmpl, caCert, csr.PublicKey, caKey)
 		if err != nil {
@@ -579,7 +626,7 @@ func registerCryptPKI(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.jwtVerifyRS256 token must be string")
 		}
-		return jwtVerifyValue(jwtVerifyTimed(token.Value, args[1], []string{"RS256"}, "crypt.jwtVerifyRS256", jwtTimePolicy{now: time.Now().Unix()}))
+		return jwtVerifyValue(jwtVerifyClaims(token.Value, args[1], []string{"RS256"}, "crypt.jwtVerifyRS256", jwtClaimPolicy{now: time.Now().Unix()}))
 	})
 	r.Register("crypt", "jwtSignES256", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
@@ -595,7 +642,7 @@ func registerCryptPKI(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("crypt.jwtVerifyES256 token must be string")
 		}
-		return jwtVerifyValue(jwtVerifyTimed(token.Value, args[1], []string{"ES256"}, "crypt.jwtVerifyES256", jwtTimePolicy{now: time.Now().Unix()}))
+		return jwtVerifyValue(jwtVerifyClaims(token.Value, args[1], []string{"ES256"}, "crypt.jwtVerifyES256", jwtClaimPolicy{now: time.Now().Unix()}))
 	})
 }
 
@@ -704,7 +751,7 @@ func generateKeyByType(keyType, label string) (interface{}, string, error) {
 	case "Ed25519":
 		_, key, err = ed25519.GenerateKey(rand.Reader)
 	default:
-		return nil, "", fmt.Errorf("%s unsupported keyType %q; use RSA2048, RSA4096, EC-P256, EC-P384, EC-P521, or Ed25519", label, keyType)
+		return nil, "", OptionValueError("%s unsupported keyType %q; use RSA2048, RSA4096, EC-P256, EC-P384, EC-P521, or Ed25519", label, keyType)
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("%s key gen: %w", label, err)
@@ -717,34 +764,41 @@ func generateKeyByType(keyType, label string) (interface{}, string, error) {
 	return key, pemStr, nil
 }
 
-func dictStr(d runtime.Dict, key string) string {
-	e, ok := d.GetEntry(DictKey(runtime.String{Value: key}))
-	if !ok {
-		return ""
-	}
-	s, ok := e.Value.(runtime.String)
-	if !ok {
-		return ""
-	}
-	return s.Value
-}
+const maxCertValidDays = 36500
 
 // certClockSkew backdates certificates so verifiers with slightly slower clocks accept them.
 const certClockSkew = 5 * time.Minute
 
+var (
+	selfSignedCertKeys  = []string{"subject", "dnsNames", "ipAddresses", "notBefore", "validDays", "key", "keyType"}
+	csrKeys             = []string{"key", "subject", "dnsNames", "ipAddresses"}
+	signCertificateKeys = []string{"csr", "caCert", "caKey", "notBefore", "validDays", "isCA", "serialBits", "dnsNames", "ipAddresses"}
+)
+
 func certValidity(opts runtime.Dict, fn string) (time.Time, time.Time, error) {
 	now := time.Now()
 	notBefore := now.Add(-certClockSkew)
-	if raw := dictString(opts, "notBefore"); raw != "" {
+	raw, err := certString(opts, "notBefore", fn)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if raw != "" {
 		parsed, err := time.Parse(time.RFC3339, raw)
 		if err != nil {
-			return time.Time{}, time.Time{}, fmt.Errorf("%s notBefore must be an RFC 3339 time: %w", fn, err)
+			return time.Time{}, time.Time{}, OptionValueError("%s notBefore must be an RFC 3339 time such as 2026-01-02T15:04:05Z, got %q", fn, raw)
 		}
 		notBefore = parsed
 	}
-	notAfter := now.Add(time.Duration(dictInt(opts, "validDays", 365)) * 24 * time.Hour)
+	validDays, err := certInt(opts, "validDays", fn, 365)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	if validDays < 1 || validDays > maxCertValidDays {
+		return time.Time{}, time.Time{}, OptionValueError("%s validDays must be from 1 to %d", fn, maxCertValidDays)
+	}
+	notAfter := now.Add(time.Duration(validDays) * 24 * time.Hour)
 	if !notAfter.After(notBefore) {
-		return time.Time{}, time.Time{}, fmt.Errorf("%s notBefore must be before the end of the validity period", fn)
+		return time.Time{}, time.Time{}, OptionValueError("%s notBefore must be before the end of the validity period", fn)
 	}
 	return notBefore, notAfter, nil
 }
@@ -760,70 +814,114 @@ func dictInt(d runtime.Dict, key string, defaultVal int) int {
 	return defaultVal
 }
 
-func parsePkixName(opts runtime.Dict, key string) pkix.Name {
-	entry, ok := opts.GetEntry(DictKey(runtime.String{Value: key}))
+func certString(d runtime.Dict, key, label string) (string, error) {
+	v, ok := dictLookup(d, key)
 	if !ok {
-		return pkix.Name{}
+		return "", nil
 	}
-	sub, ok := entry.Value.(runtime.Dict)
+	s, ok := v.(runtime.String)
 	if !ok {
-		return pkix.Name{}
+		return "", OptionValueError("%s %s must be a string", label, key)
 	}
-	name := pkix.Name{}
-	if cn := dictStr(sub, "commonName"); cn != "" {
-		name.CommonName = cn
-	}
-	if org := dictStr(sub, "organization"); org != "" {
-		name.Organization = []string{org}
-	}
-	if country := dictStr(sub, "country"); country != "" {
-		name.Country = []string{country}
-	}
-	if state := dictStr(sub, "state"); state != "" {
-		name.Province = []string{state}
-	}
-	if locality := dictStr(sub, "locality"); locality != "" {
-		name.Locality = []string{locality}
-	}
-	return name
+	return s.Value, nil
 }
 
-func parseDNSNames(opts runtime.Dict) []string {
-	entry, ok := opts.GetEntry(DictKey(runtime.String{Value: "dnsNames"}))
+func certBool(d runtime.Dict, key, label string) (bool, error) {
+	v, ok := dictLookup(d, key)
 	if !ok {
-		return nil
+		return false, nil
 	}
-	list, ok := entry.Value.(*runtime.List)
+	b, ok := v.(runtime.Bool)
 	if !ok {
-		return nil
+		return false, OptionValueError("%s %s must be a bool", label, key)
 	}
-	var names []string
-	for _, v := range list.Elements {
-		if s, ok := v.(runtime.String); ok {
-			names = append(names, s.Value)
+	return b.Value, nil
+}
+
+func certInt(d runtime.Dict, key, label string, fallback int) (int, error) {
+	v, ok := dictLookup(d, key)
+	if !ok {
+		return fallback, nil
+	}
+	n, ok := AsInt64(v)
+	if !ok {
+		return 0, OptionValueError("%s %s must be an int", label, key)
+	}
+	return int(n), nil
+}
+
+func certStringList(d runtime.Dict, key, label string) ([]string, error) {
+	v, ok := dictLookup(d, key)
+	if !ok {
+		return nil, nil
+	}
+	list, ok := v.(*runtime.List)
+	if !ok {
+		return nil, OptionValueError("%s %s must be a list of strings", label, key)
+	}
+	out := make([]string, 0, len(list.Elements))
+	for _, item := range list.Elements {
+		s, ok := item.(runtime.String)
+		if !ok {
+			return nil, OptionValueError("%s %s must be a list of strings", label, key)
 		}
+		out = append(out, s.Value)
 	}
-	return names
+	return out, nil
 }
 
-func parseIPAddresses(opts runtime.Dict) []net.IP {
-	entry, ok := opts.GetEntry(DictKey(runtime.String{Value: "ipAddresses"}))
-	if !ok {
-		return nil
+func certIPs(d runtime.Dict, label string) ([]net.IP, error) {
+	texts, err := certStringList(d, "ipAddresses", label)
+	if err != nil {
+		return nil, err
 	}
-	list, ok := entry.Value.(*runtime.List)
-	if !ok {
-		return nil
+	ips := make([]net.IP, 0, len(texts))
+	for _, text := range texts {
+		ip := net.ParseIP(text)
+		if ip == nil {
+			return nil, OptionValueError("%s ipAddresses entry %q is not an IP address", label, text)
+		}
+		ips = append(ips, ip)
 	}
-	var ips []net.IP
-	for _, v := range list.Elements {
-		if s, ok := v.(runtime.String); ok {
-			if ip := net.ParseIP(s.Value); ip != nil {
-				ips = append(ips, ip)
+	return ips, nil
+}
+
+// certNames reads the subject, dnsNames and ipAddresses options shared by certificates and CSRs.
+func certNames(opts runtime.Dict, label string) (pkix.Name, []string, []net.IP, error) {
+	name := pkix.Name{}
+	if v, ok := dictLookup(opts, "subject"); ok {
+		sub, ok := v.(runtime.Dict)
+		if !ok {
+			return name, nil, nil, OptionValueError("%s subject must be a dict", label)
+		}
+		if err := CheckOptionKeys(sub, label+" subject", []string{"commonName", "organization", "country", "state", "locality"}); err != nil {
+			return name, nil, nil, err
+		}
+		for _, field := range []struct {
+			key string
+			set func(string)
+		}{
+			{"commonName", func(v string) { name.CommonName = v }},
+			{"organization", func(v string) { name.Organization = []string{v} }},
+			{"country", func(v string) { name.Country = []string{v} }},
+			{"state", func(v string) { name.Province = []string{v} }},
+			{"locality", func(v string) { name.Locality = []string{v} }},
+		} {
+			value, err := certString(sub, field.key, label+" subject")
+			if err != nil {
+				return name, nil, nil, err
+			}
+			if value != "" {
+				field.set(value)
 			}
 		}
 	}
-	return ips
+	dnsNames, err := certStringList(opts, "dnsNames", label)
+	if err != nil {
+		return name, nil, nil, err
+	}
+	ips, err := certIPs(opts, label)
+	return name, dnsNames, ips, err
 }
 
 func pkixNameToDict(name pkix.Name) runtime.Value {
@@ -954,9 +1052,9 @@ func jwtKeyPEM(key runtime.Value, label string) (string, error) {
 func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, allowedAlgs []string, kid string, label string) (runtime.Value, error) {
 	if !jwtAlgIsAllowed(alg, allowedAlgs) {
 		if alg == "none" {
-			return nil, fmt.Errorf("%s: alg \"none\" rejected by default; pass opts.allowedAlgs containing \"none\" to opt in", label)
+			return nil, OptionValueError("%s: alg \"none\" rejected by default; pass opts.allowedAlgs containing \"none\" to opt in", label)
 		}
-		return nil, fmt.Errorf("%s: alg %q not in opts.allowedAlgs", label, alg)
+		return nil, OptionValueError("%s: alg %q not in opts.allowedAlgs", label, alg)
 	}
 	hashID, newHash, err := jwtHashForAlg(alg)
 	if err != nil {
@@ -976,6 +1074,12 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 		secret, err := jwtKeyBytes(key, label)
 		if err != nil {
 			return nil, err
+		}
+		if len(secret) == 0 {
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: %s needs a non-empty secret", label, alg)}
+		}
+		if strings.Contains(string(secret), "-----BEGIN") {
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: %s needs a shared secret, not a PEM key", label, alg)}
 		}
 		mac := hmac.New(newHash, secret)
 		mac.Write([]byte(sigInput))
@@ -1043,10 +1147,20 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 	return runtime.String{Value: sigInput + "." + base64.RawURLEncoding.EncodeToString(sig)}, nil
 }
 
-// jwtDefaultAllowedAlgs pins the acceptable algorithm family to the
-// key type when the caller gave no opts.algs: PEM keys never verify
-// HMAC tokens (closes the HS-with-public-PEM alg-confusion forgery),
-// raw secrets verify only the HMAC family.
+// jwtNarrowAllowedAlgs keeps the caller's algorithms that match the key's family, plus an explicit "none".
+func jwtNarrowAllowedAlgs(allowed, family []string) []string {
+	out := []string{}
+	for _, alg := range allowed {
+		if alg == "none" || stringInSlice(alg, family) {
+			out = append(out, alg)
+		}
+	}
+	return out
+}
+
+// jwtDefaultAllowedAlgs pins the algorithm family to the key type: PEM keys
+// never verify HMAC tokens (closes the HS-with-public-PEM alg-confusion
+// forgery), raw secrets verify only the HMAC family.
 func jwtDefaultAllowedAlgs(key runtime.Value) []string {
 	// A PEM in either form must never default to HMAC, or its public half becomes a forging secret.
 	text, err := jwtKeyPEM(key, "jwt")
@@ -1070,12 +1184,7 @@ func jwtDefaultAllowedAlgs(key runtime.Value) []string {
 	return []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"}
 }
 
-// jwtVerifyWithAlg reads the supplied token's header to pick a
-// verifier. allowedAlgs (when non-empty) gates which algorithms the
-// token header may declare - this is the standard defence against
-// "alg confusion" attacks where a token claims `none` or an HMAC alg
-// while the caller expects an asymmetric scheme.
-// jwtVerifyWithAlg checks a token's signature, returning its payload or the reason it failed.
+// jwtVerifyWithAlg checks a token's signature, returning its payload or the reason it failed; allowedAlgs only narrows the key's own family.
 func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, label string) (runtime.Value, string, error) {
 	parts := strings.SplitN(token, ".", 3)
 	if len(parts) != 3 {
@@ -1102,12 +1211,16 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		}
 		jwkKey = resolved
 	}
+	var family []string
+	if jwkKey != nil {
+		family = jwkAllowedAlgs(jwkKey)
+	} else {
+		family = jwtDefaultAllowedAlgs(key)
+	}
 	if allowedAlgs == nil {
-		if jwkKey != nil {
-			allowedAlgs = jwkAllowedAlgs(jwkKey)
-		} else {
-			allowedAlgs = jwtDefaultAllowedAlgs(key)
-		}
+		allowedAlgs = family
+	} else {
+		allowedAlgs = jwtNarrowAllowedAlgs(allowedAlgs, family)
 	}
 	if !jwtAlgIsAllowed(header.Alg, allowedAlgs) {
 		// Disallowed alg (including "none" by default): silent
@@ -1135,7 +1248,7 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 	case strings.HasPrefix(header.Alg, "HS"):
 		var secret []byte
 		if jwkKey != nil {
-			if jwkKey.secret == nil {
+			if len(jwkKey.secret) == 0 {
 				return runtime.Null{}, "bad_signature", nil
 			}
 			secret = jwkKey.secret
@@ -1143,6 +1256,9 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 			s, err := jwtKeyBytes(key, label)
 			if err != nil {
 				return nil, "", err
+			}
+			if len(s) == 0 {
+				return runtime.Null{}, "bad_signature", nil
 			}
 			secret = s
 		}
@@ -1251,7 +1367,7 @@ func stringInSlice(s string, ss []string) bool {
 func jwtOptsAlg(v runtime.Value, label string) (string, error) {
 	dict, ok := v.(runtime.Dict)
 	if !ok {
-		return "", fmt.Errorf("%s opts must be a dict", label)
+		return "", OptionValueError("%s opts must be a dict", label)
 	}
 	for _, dk := range dict.EntryKeys() {
 		entry, _ := dict.GetEntry(dk)
@@ -1272,7 +1388,7 @@ func jwtOptsAlg(v runtime.Value, label string) (string, error) {
 func jwtOptsAllowedAlgs(v runtime.Value, label string) ([]string, error) {
 	dict, ok := v.(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s opts must be a dict", label)
+		return nil, OptionValueError("%s opts must be a dict", label)
 	}
 	for _, dk := range dict.EntryKeys() {
 		entry, _ := dict.GetEntry(dk)
@@ -1303,7 +1419,7 @@ func jwtOptsAllowedAlgs(v runtime.Value, label string) ([]string, error) {
 func jweOptsString(v runtime.Value, field, label string) (string, error) {
 	dict, ok := v.(runtime.Dict)
 	if !ok {
-		return "", fmt.Errorf("%s opts must be a dict", label)
+		return "", OptionValueError("%s opts must be a dict", label)
 	}
 	for _, dk := range dict.EntryKeys() {
 		entry, _ := dict.GetEntry(dk)
@@ -1411,13 +1527,15 @@ func jweUnwrapKey(alg string, key runtime.Value, encryptedKey []byte, label stri
 	return nil, fmt.Errorf("%s unsupported alg %q", label, alg)
 }
 
-type jwtTimePolicy struct {
-	now    int64
-	leeway int64
+type jwtClaimPolicy struct {
+	now      int64
+	leeway   int64
+	issuer   *string
+	audience *string
 }
 
-// jwtTimeOpts reads leewaySeconds and now (unix seconds, for tests) from verify opts.
-func jwtTimeOpts(v runtime.Value, policy jwtTimePolicy, label string) (jwtTimePolicy, error) {
+// jwtClaimOpts reads leewaySeconds, now (unix seconds, for tests), issuer and audience from verify opts.
+func jwtClaimOpts(v runtime.Value, policy jwtClaimPolicy, label string) (jwtClaimPolicy, error) {
 	dict, ok := v.(runtime.Dict)
 	if !ok {
 		return policy, nil
@@ -1436,17 +1554,41 @@ func jwtTimeOpts(v runtime.Value, policy jwtTimePolicy, label string) (jwtTimePo
 		}
 		policy.now = now
 	}
+	for _, name := range []string{"issuer", "audience"} {
+		value, found := dictLookup(dict, name)
+		if !found {
+			continue
+		}
+		text, ok := value.(runtime.String)
+		if !ok {
+			return policy, fmt.Errorf("%s opts.%s must be a string", label, name)
+		}
+		if text.Value == "" {
+			return policy, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s opts.%s must not be empty", label, name)}
+		}
+		if name == "issuer" {
+			policy.issuer = &text.Value
+		} else {
+			policy.audience = &text.Value
+		}
+	}
 	return policy, nil
 }
 
-// jwtVerifyTimed verifies the signature, then rejects a token outside its exp/nbf window; reason is empty when valid.
-func jwtVerifyTimed(token string, key runtime.Value, allowedAlgs []string, label string, policy jwtTimePolicy) (runtime.Value, string, error) {
+// jwtVerifyClaims verifies the signature, then the exp/nbf window and any required iss/aud; reason is empty when valid.
+func jwtVerifyClaims(token string, key runtime.Value, allowedAlgs []string, label string, policy jwtClaimPolicy) (runtime.Value, string, error) {
 	payload, reason, err := jwtVerifyWithAlg(token, key, allowedAlgs, label)
 	if err != nil || reason != "" {
 		return runtime.Null{}, reason, err
 	}
 	claims, ok := payload.(runtime.Dict)
 	if !ok {
+		if policy.issuer != nil {
+			return runtime.Null{}, "invalid_issuer", nil
+		}
+		if policy.audience != nil {
+			return runtime.Null{}, "invalid_audience", nil
+		}
 		return payload, "", nil
 	}
 	if exp, found := dictLookup(claims, "exp"); found {
@@ -1467,7 +1609,41 @@ func jwtVerifyTimed(token string, key runtime.Value, allowedAlgs []string, label
 			return runtime.Null{}, "not_yet_valid", nil
 		}
 	}
+	if policy.issuer != nil {
+		iss, found := dictLookup(claims, "iss")
+		if text, ok := iss.(runtime.String); !found || !ok || text.Value != *policy.issuer {
+			return runtime.Null{}, "invalid_issuer", nil
+		}
+	}
+	if policy.audience != nil && !jwtAudienceMatches(claims, *policy.audience) {
+		return runtime.Null{}, "invalid_audience", nil
+	}
 	return payload, "", nil
+}
+
+// jwtAudienceMatches accepts an aud string equal to want, or a list of strings containing it.
+func jwtAudienceMatches(claims runtime.Dict, want string) bool {
+	aud, found := dictLookup(claims, "aud")
+	if !found {
+		return false
+	}
+	switch v := aud.(type) {
+	case runtime.String:
+		return v.Value == want
+	case *runtime.List:
+		matched := false
+		for _, el := range v.Elements {
+			text, ok := el.(runtime.String)
+			if !ok {
+				return false
+			}
+			if text.Value == want {
+				matched = true
+			}
+		}
+		return matched
+	}
+	return false
 }
 
 // jwtPayloadOrMalformed decodes the payload segment, reporting an unreadable one as malformed.

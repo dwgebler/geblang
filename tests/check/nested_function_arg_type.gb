@@ -1,0 +1,9 @@
+# A nested function called with an int for its string parameter.
+func outer(): void {
+    func take(string s): string {
+        return s;
+    }
+    take(1);
+}
+
+outer();

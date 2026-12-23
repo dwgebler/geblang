@@ -1,5 +1,4 @@
 module redis;
-
 import bytes;
 import net;
 import time;
@@ -200,6 +199,11 @@ export class Client {
     bool closed;
 
     func Client(string address, dict<string, any> opts = {}) {
+        for (key in opts.keys()) {
+            if (!["timeoutMs", "tls"].contains(key)) {
+                throw ValueError("redis.connect: unknown option \"${key}\"");
+            }
+        }
         this.timeoutMs = timeoutOption(opts);
         dict<string, any> dialOpts = {"timeoutMs": this.timeoutMs};
         if (opts.contains("tls")) {
@@ -209,9 +213,7 @@ export class Client {
         this.subscription = null;
         this.closed = false;
         let conn = this.conn;
-        this.reader = RespReader(func(): bytes {
-            return net.read(conn, 65536) as bytes;
-        });
+        this.reader = RespReader(func(): bytes { return net.read(conn, 65536) as bytes; });
     }
 
     # net deadlines are absolute, so each operation re-arms its own.
@@ -233,7 +235,9 @@ export class Client {
     func _fail(Error e): void {
         if (!this.closed) {
             this.closed = true;
-            try { net.close(this.conn); } catch { }
+            try {
+                net.close(this.conn);
+            } catch {}
         }
         throw e;
     }
@@ -396,8 +400,12 @@ export class Client {
 
     func eval(string script, list<string> keys, list<string> args): any {
         list<string> parts = ["EVAL", script, keys.length() as string];
-        for (k in keys) { parts.push(k); }
-        for (a in args) { parts.push(a); }
+        for (k in keys) {
+            parts.push(k);
+        }
+        for (a in args) {
+            parts.push(a);
+        }
         return this.command(parts);
     }
 
@@ -407,12 +415,12 @@ export class Client {
     }
 
     ## Puts this connection in pub/sub mode subscribed to the channels; normal commands fail until the Subscription closes.
-    func subscribe(string ...channels): Subscription {
+    func subscribe(string ... channels): Subscription {
         return this._startSubscription("SUBSCRIBE", channels);
     }
 
     ## Like subscribe, but for glob-style channel patterns.
-    func psubscribe(string ...patterns): Subscription {
+    func psubscribe(string ... patterns): Subscription {
         return this._startSubscription("PSUBSCRIBE", patterns);
     }
 
@@ -457,21 +465,21 @@ export class Subscription {
         this.cached = null;
     }
 
-    func subscribe(string ...channels): void {
+    func subscribe(string ... channels): void {
         this._change("SUBSCRIBE", channels);
     }
 
-    func psubscribe(string ...patterns): void {
+    func psubscribe(string ... patterns): void {
         this._change("PSUBSCRIBE", patterns);
     }
 
     ## Unsubscribes from the channels, or from every channel when none are given.
-    func unsubscribe(string ...channels): void {
+    func unsubscribe(string ... channels): void {
         this._change("UNSUBSCRIBE", channels);
     }
 
     ## Unsubscribes from the patterns, or from every pattern when none are given.
-    func punsubscribe(string ...patterns): void {
+    func punsubscribe(string ... patterns): void {
         this._change("PUNSUBSCRIBE", patterns);
     }
 
@@ -500,7 +508,9 @@ export class Subscription {
             }
         }
         list<string> parts = [verb];
-        for (n in names) { parts.push(n); }
+        for (n in names) {
+            parts.push(n);
+        }
         this.client._send(parts);
         this._await(verb.lower(), expected);
     }
@@ -527,11 +537,15 @@ export class Subscription {
         } else if (kind == "subscribe") {
             this.channels.add(items[1] as string);
         } else if (kind == "unsubscribe") {
-            if (items[1] != null) { this.channels.remove(items[1] as string); }
+            if (items[1] != null) {
+                this.channels.remove(items[1] as string);
+            }
         } else if (kind == "psubscribe") {
             this.patterns.add(items[1] as string);
         } else if (kind == "punsubscribe") {
-            if (items[1] != null) { this.patterns.remove(items[1] as string); }
+            if (items[1] != null) {
+                this.patterns.remove(items[1] as string);
+            }
         }
         return kind;
     }
@@ -628,7 +642,7 @@ export class Subscription {
     }
 }
 
-## Connects to a Redis server address and returns a Client. opts: timeoutMs (connect and per-command I/O deadline, default 5000, 0 = none); tls (true, or a dict of verify, caCerts, caCertsOnly, clientCert, clientKey, serverName).
+## Connects to a Redis server address and returns a Client. opts: timeoutMs (connect and per-command I/O deadline, default 5000, 0 = none); tls (true, or a dict of verify, caCerts, caCertsOnly, clientCert, clientKey, serverName, minVersion).
 export func connect(string address, dict<string, any> opts = {}): Client {
     return Client(address, opts);
 }

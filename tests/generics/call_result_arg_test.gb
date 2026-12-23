@@ -1,0 +1,89 @@
+/**
+ * @title Call results as generic arguments
+ * @summary A call result passed where a parameter is typed by a type
+ *          parameter binds like any other value: direct, named, nested,
+ *          static, method, constructor and cross-module calls.
+ */
+import test;
+import call_result_arg_donor as donor;
+
+func ident<T>(T x): T {
+    return x;
+}
+
+func both<T>(T a, T b): list<T> {
+    return [a, b];
+}
+
+func getOne(): int {
+    return 1;
+}
+
+func getName(): string {
+    return "n";
+}
+
+class Tools {
+    static func sid<T>(T v): T {
+        return v;
+    }
+
+    func id<T>(T v): T {
+        return v;
+    }
+}
+
+class Box<T> {
+    T v;
+
+    func Box(T v) {
+        this.v = v;
+    }
+}
+
+class IntBox extends Box<int> {
+    func IntBox(int v) {
+        parent(v);
+    }
+}
+
+class CallResultArgTest extends test.Test {
+    @test
+    func directCallBindsTheResult(): void {
+        int r = ident(getOne());
+        this.assertEquals(1, r);
+        this.assertEquals(1, ident(x: getOne()));
+        this.assertEquals(1, ident(ident(getOne())));
+        this.assertEquals(1, ident<int>(getOne()));
+        this.assertEquals([1, 1], both(getOne(), getOne()));
+    }
+
+    @test
+    func functionValueBindsTheResult(): void {
+        let f = ident;
+        this.assertEquals("n", f(getName()));
+    }
+
+    @test
+    func methodsBindTheResult(): void {
+        this.assertEquals(1, Tools.sid(getOne()));
+        this.assertEquals("n", Tools().id(getName()));
+    }
+
+    @test
+    func constructorsBindTheResult(): void {
+        Box<int> b = Box(getOne());
+        this.assertEquals(1, b.v);
+        this.assertEquals(1, Box<int>(getOne()).v);
+        this.assertEquals(1, IntBox(getOne()).v);
+    }
+
+    @test
+    func crossModuleCallsBindTheResult(): void {
+        this.assertEquals(7, donor.ident(donor.count()));
+        this.assertEquals(1, donor.ident(getOne()));
+        this.assertEquals(1, donor.Holder(getOne()).value);
+        this.assertEquals("n", donor.Holder(1).swap(getName()));
+        this.assertEquals(7, donor.CountHolder().value);
+    }
+}

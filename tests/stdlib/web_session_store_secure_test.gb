@@ -1,0 +1,128 @@
+/**
+ * @title Session stores default Secure on https requests
+ * @summary Every session store's save and regenerate (Redis through a fake
+ * client) add Secure to the session cookie when the request's scheme is https,
+ * as withSession does; an explicit secure option wins, and plain http requests
+ * stay without it.
+ */
+import test;
+import io;
+import db;
+import web.session as session;
+import session_secure_donor as donor;
+
+let keyA = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+let https = {"scheme": "https", "headers": {}};
+let plain = {"scheme": "http", "headers": {}};
+
+func setCookie(any response): string {
+    return ((response as dict<string, any>)["headers"] as dict<string, any>)["Set-Cookie"] as string;
+}
+
+class FakeRedis {
+    dict<string, string> data = {};
+    func set(string key, string value): bool {
+        this.data[key] = value;
+        return true;
+    }
+    func expire(string key, int seconds): bool {
+        return true;
+    }
+    func get(string key): any {
+        return this.data.contains(key) ? this.data[key] : null;
+    }
+    func del(string key): int {
+        return 0;
+    }
+    func eval(string script, list<string> keys, list<string> args): any {
+        this.data[keys[0]] = args[0];
+        return 1;
+    }
+}
+
+class SessionStoreSecureTest extends test.Test {
+    string root;
+
+    func setUp(): void {
+        this.root = io.tempDir("geb-session-secure-*");
+    }
+
+    func tearDown(): void {
+        io.remove(this.root);
+    }
+
+    func stores(): list<any> {
+        let conn = db.Connection("sqlite", ":memory:");
+        return [
+            session.memorySessionStore(60),
+            session.fileSessionStore(this.root + "/f", 60),
+            session.databaseSessionStore(conn, "sessions", 60).install(),
+            session.cookieSessionStore(keyA, 60),
+            session.redisSessionStore(FakeRedis(), "s:", 60),
+            session.storeFromConfig({"driver": "memory"}),
+            donor.CountingStore(60),
+        ];
+    }
+
+    @test
+    func saveIsSecureOnHttps(): void {
+        for (store in this.stores()) {
+            this.assertContains(setCookie(store.save({}, {"u": 1}, {}, https)), "; Secure");
+        }
+    }
+
+    @test
+    func regenerateIsSecureOnHttps(): void {
+        for (store in this.stores()) {
+            this.assertContains(setCookie(store.regenerate({}, {"u": 1}, {}, https)), "; Secure");
+            this.assertContains(
+                setCookie(session.regenerate(store, {}, {"u": 2}, {}, https)),
+                "; Secure"
+            );
+        }
+    }
+
+    @test
+    func flashHelpersAreSecureOnHttps(): void {
+        for (store in this.stores()) {
+            this.assertContains(
+                setCookie(session.withFlash(store, {}, https, "info", "hi", {})),
+                "; Secure"
+            );
+            this.assertContains(setCookie(session.clearFlashes(store, {}, https, {})), "; Secure");
+        }
+    }
+
+    @test
+    func explicitSecureFalseWins(): void {
+        for (store in this.stores()) {
+            this.assertFalse(
+                setCookie(store.save({}, {"u": 1}, {"secure": false}, https)).contains("Secure")
+            );
+            this.assertFalse(
+                setCookie(store.regenerate({}, {"u": 1}, {"secure": false}, https)).contains(
+                    "Secure"
+                )
+            );
+        }
+    }
+
+    @test
+    func plainHttpAndMissingRequestStayWithoutSecure(): void {
+        for (store in this.stores()) {
+            this.assertFalse(setCookie(store.save({}, {"u": 1}, {}, plain)).contains("Secure"));
+            this.assertFalse(setCookie(store.save({}, {"u": 1}, {})).contains("Secure"));
+            this.assertContains(
+                setCookie(store.save({}, {"u": 1}, {"secure": true}, plain)),
+                "; Secure"
+            );
+        }
+    }
+
+    @test
+    func subclassOverrideStillGetsTheDefault(): void {
+        let store = donor.CountingStore(60);
+        this.assertContains(setCookie(store.save({}, {"u": 1}, {}, https)), "; Secure");
+        this.assertEquals(1, store.saves);
+    }
+}

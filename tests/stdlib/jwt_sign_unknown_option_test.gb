@@ -1,0 +1,74 @@
+/**
+ * @title jwtSign rejects unknown option keys
+ * @summary crypt.jwtSign raises ValueError naming the key when opts holds a
+ * key it does not read, so a misspelled alg cannot silently sign HS256.
+ */
+import test;
+import crypt;
+import jwt_sign_donor as donor;
+
+class LocalSigner {
+    dict<string, any> opts;
+    func LocalSigner(dict<string, any> opts) {
+        this.opts = opts;
+    }
+    func sign(): string {
+        return crypt.jwtSign({"sub": "a"}, "k", this.opts);
+    }
+}
+
+class JwtSignUnknownOptionTest extends test.Test {
+    @test
+    func misspeltAlgRaisesValueError(): void {
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({"sub": "a"}, "k", {"algo": "RS256"});
+        }, ValueError, "crypt.jwtSign: unknown option \"algo\"");
+    }
+
+    @test
+    func functionValueAndMethodRaise(): void {
+        let sign = crypt.jwtSign;
+        this.assertThrowsOf(func(): void {
+            sign({"sub": "a"}, "k", {"alg": "HS256", "typ": "JWT"});
+        }, ValueError, "crypt.jwtSign: unknown option \"typ\"");
+        this.assertThrowsOf(func(): void {
+            LocalSigner({"header": {}}).sign();
+        }, ValueError, "crypt.jwtSign: unknown option \"header\"");
+    }
+
+    @test
+    func nonStringKeyRaisesValueError(): void {
+        dict<any, any> opts = {7: "x"};
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({"sub": "a"}, "k", opts);
+        }, ValueError, "crypt.jwtSign: unknown option 7");
+    }
+
+    @test
+    func everyDocumentedKeyIsAccepted(): void {
+        string token = crypt.jwtSign({"sub": "a"}, "k", {
+            "alg": "HS512",
+            "allowedAlgs": ["HS512"],
+            "kid": "k1",
+        });
+        this.assertEquals(crypt.jwtDecode(token)["header"]["kid"], "k1");
+        this.assertEquals(crypt.jwtVerify(token, "k", {"allowedAlgs": ["HS512"]})["sub"], "a");
+        this.assertEquals(crypt.jwtVerify(crypt.jwtSign({"sub": "b"}, "k", {}), "k")["sub"], "b");
+    }
+
+    @test
+    func unknownKeyRaisesAcrossModulesAndSubclasses(): void {
+        this.assertThrowsOf(func(): void {
+            donor.TokenSigner({"alg": "HS256", "expiresIn": 60}).sign({"sub": "a"}, "k");
+        }, ValueError, "crypt.jwtSign: unknown option \"expiresIn\"");
+        string token = donor.KeyedSigner("k2").sign({"sub": "a"}, "k");
+        this.assertEquals(crypt.jwtDecode(token)["header"]["kid"], "k2");
+    }
+
+    @test
+    func unknownKeyRaisesBeforeKeyChecks(): void {
+        this.assertThrowsOf(func(): void {
+            crypt.jwtSign({"sub": "a"}, "", {"audience": "x"});
+        }, ValueError, "crypt.jwtSign: unknown option \"audience\"");
+    }
+}

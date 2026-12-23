@@ -1,0 +1,153 @@
+/**
+ * @title Server handlers and decorated methods
+ * @summary An isolated or shared server handler that is itself decorated,
+ *          that calls a decorated method, or that was created inside a
+ *          decorated method sees the right receiver, while the program keeps
+ *          running decorated methods of its own. A decorator that hands the
+ *          wrapped method to a native callback still passes the receiver.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import async;
+import collections;
+import http;
+
+func logged(callable next): callable {
+    return func(any ...args): any { return next(...args); };
+}
+
+func viaNative(callable next): callable {
+    return func(any ...args): any {
+        list<any> out = [];
+        for (v in collections.lazyMap([args[0]], func(any x): any { return next(x); })) {
+            out.push(v);
+        }
+        return out[0];
+    };
+}
+
+class Ticker {
+    int n = 0;
+
+    @logged
+    func tick(): int {
+        this.n = this.n + 1;
+        return this.n;
+    }
+}
+
+class Named {
+    string name;
+
+    func Named(string name) { this.name = name; }
+
+    @logged
+    func describe(string path): string {
+        return this.name + path;
+    }
+
+    @viaNative
+    func viaNativeDescribe(string path): string {
+        return this.name + path;
+    }
+
+    @logged
+    func serve(bool share): any {
+        return http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return {"status": 200, "body": this.describe(req["path"] as string), "headers": {}};
+        }, {"shareHandler": share});
+    }
+}
+
+@logged
+func decoratedHandler(dict<string, any> req): any {
+    return {"status": 200, "body": "decorated" + (req["path"] as string), "headers": {}};
+}
+
+async func fetchMany(any server, int n): list<string> {
+    list<string> seen = [];
+    for (let int i = 0; i < n; i = i + 1) {
+        let body = http.get("http://" + http.serverAddr(server) + "/p").text();
+        if (!seen.contains(body)) {
+            seen.push(body);
+        }
+    }
+    return seen;
+}
+
+class HttpHandlerDecoratedTest extends test.Test {
+    func whileTicking(any server): list<string> {
+        let task = fetchMany(server, 10);
+        let t = Ticker();
+        while (!async.done(task)) {
+            t.tick();
+        }
+        let seen = await task;
+        http.close(server);
+        return seen;
+    }
+
+    @test
+    @tag("integration")
+    func decoratedHandlerFunction(): void {
+        this.assertEquals(["decorated/p"], this.whileTicking(http.listen("127.0.0.1:0", decoratedHandler)));
+    }
+
+    @test
+    @tag("integration")
+    func handlerCallingADecoratedMethod(): void {
+        let named = Named("named");
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return {"status": 200, "body": named.describe(req["path"] as string), "headers": {}};
+        });
+        this.assertEquals(["named/p"], this.whileTicking(server));
+    }
+
+    @test
+    @tag("integration")
+    func handlerCreatedInsideADecoratedMethod(): void {
+        this.assertEquals(["inner/p"], this.whileTicking(Named("inner").serve(false)));
+    }
+
+    @test
+    @tag("integration")
+    func sharedDecoratedHandlerFunction(): void {
+        let server = http.listen("127.0.0.1:0", decoratedHandler, {"shareHandler": true});
+        this.assertEquals(["decorated/p"], this.whileTicking(server));
+    }
+
+    @test
+    @tag("integration")
+    func sharedHandlerCallingADecoratedMethod(): void {
+        let named = Named("named");
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return {"status": 200, "body": named.describe(req["path"] as string), "headers": {}};
+        }, {"shareHandler": true});
+        this.assertEquals(["named/p"], this.whileTicking(server));
+    }
+
+    @test
+    @tag("integration")
+    func sharedHandlerCreatedInsideADecoratedMethod(): void {
+        this.assertEquals(["inner/p"], this.whileTicking(Named("inner").serve(true)));
+    }
+
+    @test
+    @tag("integration")
+    func sharedStreamCallbackCallingADecoratedMethod(): void {
+        let named = Named("named");
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            return http.stream(func(http.StreamHandle handle): void {
+                http.streamWrite(handle, named.describe("/stream"));
+                http.streamClose(handle);
+            });
+        }, {"shareHandler": true});
+        this.assertEquals(["named/stream"], this.whileTicking(server));
+    }
+
+    @test
+    func decoratorPassingTheMethodToANativeCallback(): void {
+        this.assertEquals("sync/p", Named("sync").viaNativeDescribe("/p"));
+    }
+}

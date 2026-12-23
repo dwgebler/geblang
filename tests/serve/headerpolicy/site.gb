@@ -1,0 +1,12 @@
+/** Serve-mode fixture: a web app whose header policy adds a nonce CSP. */
+import web;
+
+let app = web.new();
+web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+    return {"status": 200, "body": request["_cspNonce"] as string};
+});
+web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY", "Content-Security-Policy": "script-src 'nonce-{nonce}'"}});
+
+export let handle = func(dict<string, any> request): dict<string, any> {
+    return web.handle(app, request);
+};

@@ -1,0 +1,34 @@
+module nested_function_order_donor;
+
+export func parity(int n): string {
+    func even(int k): bool {
+        if (k == 0) {
+            return true;
+        }
+        return odd(k - 1);
+    }
+    func odd(int k): bool {
+        if (k == 0) {
+            return false;
+        }
+        return even(k - 1);
+    }
+    return even(n) ? "even" : "odd";
+}
+
+export class Counter {
+    int start = 1;
+
+    func countdown(): list<int> {
+        func step(int n): list<int> {
+            if (n < 0) {
+                return [];
+            }
+            return emit(n);
+        }
+        func emit(int n): list<int> {
+            return [n].concat(step(n - 1));
+        }
+        return step(this.start + 1);
+    }
+}

@@ -8,10 +8,7 @@ import (
 	"geblang/internal/check"
 )
 
-// codeAction handles textDocument/codeAction. The first (and currently
-// only) supported quick-fix replaces an unresolved `import x;` with the
-// nearest matching module name from the native catalog or the
-// workspace index.
+// codeAction handles textDocument/codeAction: near matches for an unresolved import, and the import a native type is missing.
 func (s *server) codeAction(params CodeActionParams) any {
 	source, ok := s.document(params.TextDocument.URI)
 	if !ok {
@@ -20,6 +17,10 @@ func (s *server) codeAction(params CodeActionParams) any {
 	lines := strings.Split(source, "\n")
 	actions := []CodeAction{}
 	for _, diag := range params.Context.Diagnostics {
+		if diag.Code == "ambient-type" {
+			actions = append(actions, ambientTypeActions(params.TextDocument.URI, source, diag)...)
+			continue
+		}
 		if diag.Code != "import" {
 			continue
 		}

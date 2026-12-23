@@ -13,7 +13,9 @@ class DbValueTypesTest extends test.Test {
     func sqliteColumnTypes(): void {
         let conn = db.connect("sqlite", ":memory:");
         conn.exec("create table t (b boolean, d date, ts datetime, raw blob, n integer, r real)");
-        conn.exec("insert into t values (1, '2026-01-31', '2026-01-31 10:20:30', x'00ff', null, 2.5)");
+        conn.exec(
+            "insert into t values (1, '2026-01-31', '2026-01-31 10:20:30', x'00ff', null, 2.5)"
+        );
         let row = conn.query("select * from t").toList()[0] as dict<string, any>;
         this.assertEquals(true, row["b"]);
         this.assertTrue(row["d"] instanceof datetime.Instant);

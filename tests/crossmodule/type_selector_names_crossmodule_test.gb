@@ -1,0 +1,28 @@
+/**
+ * @title .type on type parameters and aliases across modules
+ * @summary A type parameter of an imported generic gives the caller's
+ * binding, and an imported or from-imported alias gives its target.
+ */
+import test;
+import type_selector_names_donor as lib;
+from type_selector_names_donor import Num as LNum, Gadget;
+
+class User {}
+
+type Remote = lib.User;
+
+class TypeSelectorNamesCrossModuleTest extends test.Test {
+    @test
+    func importedGenericsGiveTheCallerBinding(): void {
+        this.assertEquals("User", lib.kindOf(User()));
+        this.assertEquals("User", lib.kindOf(lib.User()));
+        this.assertEquals("User", lib.Holder<User>().kind());
+    }
+
+    @test
+    func importedAliasesGiveTheirTarget(): void {
+        this.assertEquals("int", "${LNum.type}");
+        this.assertEquals("User", "${Gadget.type}");
+        this.assertEquals("User", "${Remote.type}");
+    }
+}

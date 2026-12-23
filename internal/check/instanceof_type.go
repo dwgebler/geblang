@@ -87,7 +87,7 @@ func checkInstanceofTypes(file string, program *ast.Program, opts Options) []Dia
 		if name == "" || strings.Contains(name, ".") {
 			return
 		}
-		if semantic.IsAmbientTypeName(name) || declared[name] || generics[name] {
+		if semantic.IsAmbientTypeName(name) || declared[name] || generics[name] || importedNames[name] {
 			return
 		}
 		if _, ok := importedExports[name]; ok {

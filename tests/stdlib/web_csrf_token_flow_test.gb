@@ -37,14 +37,22 @@ class WebCsrfTokenFlowTest extends test.Test {
         string token = auth.csrfToken("s3cret", 600, "session-1");
         let response = auth.withCsrf(http.text("form"), "s3cret", {}, 600, "", token);
 
-        this.assertTrue(auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-1"));
-        this.assertFalse(auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-2"));
+        this.assertTrue(
+            auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-1")
+        );
+        this.assertFalse(
+            auth.verifyCsrf(postWith(response, token), "s3cret", "geb_csrf", "session-2")
+        );
     }
 
     @test
     func foreignTokenIsRejected(): void {
         string other = auth.csrfToken("different");
-        this.assertThrows(func(): void { auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", other); });
-        this.assertThrows(func(): void { auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", "garbage"); });
+        this.assertThrows(func(): void {
+            auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", other);
+        });
+        this.assertThrows(func(): void {
+            auth.withCsrf(http.text("form"), "s3cret", {}, 7200, "", "garbage");
+        });
     }
 }

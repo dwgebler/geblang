@@ -53,7 +53,9 @@ class HttpWebSocketMessageLimitTest extends test.Test {
         try {
             let conn = websocket.connect("ws://" + http.serverAddr(server) + "/");
             this.assertEquals("ok:1048576", this.echo(conn, 1048576));
-            this.assertThrows(func(): void { this.echo(conn, 1048577); });
+            this.assertThrows(func(): void {
+                this.echo(conn, 1048577);
+            });
             this.assertTrue(this.serverError("default").contains("maxWebSocketMessageBytes"));
             websocket.close(conn);
         } finally {
@@ -63,17 +65,24 @@ class HttpWebSocketMessageLimitTest extends test.Test {
 
     @test
     func limitCanBeRaisedOrLowered(): void {
-        let server = http.listen("127.0.0.1:0", echoLengthsTo("lowered"), {"maxWebSocketMessageBytes": 64, "maxBodyBytes": 8});
+        let server = http.listen("127.0.0.1:0", echoLengthsTo("lowered"), {
+            "maxWebSocketMessageBytes": 64,
+            "maxBodyBytes": 8,
+        });
         try {
             let conn = websocket.connect("ws://" + http.serverAddr(server) + "/");
             this.assertEquals("ok:64", this.echo(conn, 64));
-            this.assertThrows(func(): void { this.echo(conn, 65); });
+            this.assertThrows(func(): void {
+                this.echo(conn, 65);
+            });
             this.assertTrue(this.serverError("lowered").contains("maxWebSocketMessageBytes"));
             websocket.close(conn);
         } finally {
             http.close(server);
         }
-        let raised = http.listen("127.0.0.1:0", echoLengthsTo("raised"), {"maxWebSocketMessageBytes": 2097152});
+        let raised = http.listen("127.0.0.1:0", echoLengthsTo("raised"), {
+            "maxWebSocketMessageBytes": 2097152,
+        });
         try {
             let conn = websocket.connect("ws://" + http.serverAddr(raised) + "/");
             this.assertEquals("ok:2097152", this.echo(conn, 2097152));
@@ -85,7 +94,9 @@ class HttpWebSocketMessageLimitTest extends test.Test {
 
     @test
     func zeroDisablesTheLimit(): void {
-        let server = http.listen("127.0.0.1:0", echoLengthsTo("unlimited"), {"maxWebSocketMessageBytes": 0});
+        let server = http.listen("127.0.0.1:0", echoLengthsTo("unlimited"), {
+            "maxWebSocketMessageBytes": 0,
+        });
         try {
             let conn = websocket.connect("ws://" + http.serverAddr(server) + "/");
             this.assertEquals("ok:3000000", this.echo(conn, 3000000));
@@ -97,7 +108,13 @@ class HttpWebSocketMessageLimitTest extends test.Test {
 
     @test
     func invalidLimitIsRejected(): void {
-        this.assertThrows(func(): void { http.listen("127.0.0.1:0", echoLengthsTo("invalid"), {"maxWebSocketMessageBytes": -1}); });
-        this.assertThrows(func(): void { http.listen("127.0.0.1:0", echoLengthsTo("invalid"), {"maxWebSocketMessageBytes": "big"}); });
+        this.assertThrows(func(): void {
+            http.listen("127.0.0.1:0", echoLengthsTo("invalid"), {"maxWebSocketMessageBytes": -1});
+        });
+        this.assertThrows(func(): void {
+            http.listen("127.0.0.1:0", echoLengthsTo("invalid"), {
+                "maxWebSocketMessageBytes": "big",
+            });
+        });
     }
 }

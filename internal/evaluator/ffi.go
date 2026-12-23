@@ -4,10 +4,12 @@ import (
 	"fmt"
 	"geblang/internal/native"
 	"math/big"
+	"os"
 	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/ffi"
+	"geblang/internal/modules"
 	"geblang/internal/runtime"
 )
 
@@ -118,23 +120,15 @@ func (e *Evaluator) SetFFIPolicy(p *ffi.Policy) {
 	e.ffi.mu.Unlock()
 }
 
-// BuildFFIPolicy assembles the policy for a script: walks up from
-// scriptDir to find a project manifest, parses its
-// permissions.ffi block, and overlays it with the CLI flag
-// patterns. The returned policy is what callers pass to
-// SetFFIPolicy before running the script.
-//
-// scriptDir empty means "no manifest search"; only the CLI
-// overlay applies, which lets one-off scripts opt in via
-// --allow-ffi without needing a geblang.yaml.
-func (e *Evaluator) BuildFFIPolicy(scriptDir string, cliPatterns []string) (*ffi.Policy, error) {
+// BuildFFIPolicy overlays the CLI patterns on the permissions.ffi block of the project manifest governing entry; an empty entry applies the CLI patterns only.
+func (e *Evaluator) BuildFFIPolicy(entry string, scope modules.PermissionScope, cliPatterns []string) (*ffi.Policy, error) {
 	var base *ffi.Policy
 	var projectRoot string
-	if scriptDir != "" {
-		manifest, err := e.findPackageManifest(scriptDir)
-		if err == nil && manifest != nil {
-			projectRoot = manifest.Root
-			base, err = ffi.NewPolicyFromConfig(manifest.Permissions.FFI, manifest.Root)
+	if manifest, perms := modules.ProjectPermissions(entry, scope, os.Stderr); manifest != nil {
+		projectRoot = manifest.Root
+		if perms != nil {
+			var err error
+			base, err = ffi.NewPolicyFromConfig(perms.FFI, manifest.Root)
 			if err != nil {
 				return nil, err
 			}

@@ -1,5 +1,4 @@
 module test_base_instance_donor;
-
 import test;
 
 export func make(): test.Test {

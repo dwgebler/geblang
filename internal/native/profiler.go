@@ -96,6 +96,10 @@ func registerProfiler(r *Registry) {
 		}), nil
 	})
 
+	r.Register("profiler", "beginCapture", beginCapture)
+	r.Register("profiler", "endCapture", endCapture)
+	r.Register("profiler", "captureDepth", captureDepth)
+
 	r.Register("profiler", "cpu", func(args []runtime.Value) (runtime.Value, error) {
 		user, sys := profilerCPUNanos()
 		return profilerDict(map[string]runtime.Value{

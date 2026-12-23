@@ -129,9 +129,15 @@ class MemorySessionStoreTest extends test.Test {
 
     @test
     func invalidSettingsAreRejected(): void {
-        this.assertContains(errorMessage(func(): void { session.memorySessionStore(0); }), "ttl");
-        this.assertContains(errorMessage(func(): void { session.memorySessionStore(60, 0); }), "maxSessions");
-        this.assertContains(errorMessage(func(): void { session.memorySessionStore(60, 10, ""); }), "cookie name");
+        this.assertContains(errorMessage(func(): void {
+            session.memorySessionStore(0);
+        }), "ttl");
+        this.assertContains(errorMessage(func(): void {
+            session.memorySessionStore(60, 0);
+        }), "maxSessions");
+        this.assertContains(errorMessage(func(): void {
+            session.memorySessionStore(60, 10, "");
+        }), "cookie name");
     }
 }
 
@@ -198,7 +204,9 @@ class CookieSessionStoreTest extends test.Test {
     @test
     func oversizedSessionsRaiseInsteadOfTruncating(): void {
         let store = session.cookieSessionStore(keyA, 60);
-        string message = errorMessage(func(): void { store.save({}, {"blob": "x".repeat(5000)}, {}); });
+        string message = errorMessage(func(): void {
+            store.save({}, {"blob": "x".repeat(5000)}, {});
+        });
         this.assertContains(message, "over the 4096-byte limit");
         let roomy = session.cookieSessionStore(keyA, 60, "geb_sid", 8192);
         string value = cookieValue(roomy.save({}, {"blob": "x".repeat(5000)}, {}));
@@ -207,8 +215,12 @@ class CookieSessionStoreTest extends test.Test {
 
     @test
     func keysMustBe32Bytes(): void {
-        this.assertContains(errorMessage(func(): void { session.cookieSessionStore("short", 60); }), "32 bytes");
-        this.assertContains(errorMessage(func(): void { session.cookieSessionStore([], 60); }), "at least one key");
+        this.assertContains(errorMessage(func(): void {
+            session.cookieSessionStore("short", 60);
+        }), "32 bytes");
+        this.assertContains(errorMessage(func(): void {
+            session.cookieSessionStore([], 60);
+        }), "at least one key");
         let b64 = session.cookieSessionStore("ABEiM0RVZneImaq7zN3u_wARIjNEVWZ3iJmqu8zd7v8", 60);
         string value = cookieValue(b64.save({}, {"k": 1}, {}));
         this.assertEquals(1, session.cookieSessionStore(keyA, 60).load(req(value))["k"]);
@@ -235,14 +247,24 @@ class SessionStoreContractTest extends test.Test {
     func storeFromConfigBuildsEachDriver(): void {
         string dir = io.tempDir("geb-session-config-*");
         let conn = db.Connection("sqlite", ":memory:");
-        let file = session.storeFromConfig({"driver": "file", "directory": dir, "ttl": 30, "cookieName": "fs"});
+        let file = session.storeFromConfig({
+            "driver": "file",
+            "directory": dir,
+            "ttl": 30,
+            "cookieName": "fs",
+        });
         this.assertTrue(file instanceof session.FileSessionStore);
         this.assertEquals("fs", (file as session.FileSessionStore).cookieName);
         let memory = session.storeFromConfig({"driver": "memory", "maxSessions": 5});
         this.assertEquals(5, (memory as session.MemorySessionStore).maxSessions);
         let cookie = session.storeFromConfig({"driver": "cookie", "keys": [keyA]});
         this.assertTrue(cookie instanceof session.CookieSessionStore);
-        let database = session.storeFromConfig({"driver": "database", "connection": conn, "table": "web_sessions", "install": true});
+        let database = session.storeFromConfig({
+            "driver": "database",
+            "connection": conn,
+            "table": "web_sessions",
+            "install": true,
+        });
         string id = cookieValue(database.save({}, {"u": 1}, {}));
         this.assertEquals(1, database.load(req(id))["u"]);
         let fake = session.memorySessionStore();
@@ -253,31 +275,67 @@ class SessionStoreContractTest extends test.Test {
 
     @test
     func storeFromConfigRejectsBadOptions(): void {
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({}); }), "'driver' is required");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "mongo"}); }), "unknown driver 'mongo'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "directory": "x"}); }), "unknown option 'directory' for driver 'memory'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "file"}); }), "requires 'directory'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "cookie"}); }), "requires 'keys'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis"}); }), "'client' or 'address'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "database"}); }), "requires 'connection'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": "60"}); }), "'ttl' must be an integer");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "memory", "ttl": 0}); }), "ttl");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "database", "connection": db.Connection("sqlite", ":memory:"), "table": "x; drop"}); }), "plain SQL identifier");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({});
+        }), "'driver' is required");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "mongo"});
+        }), "unknown driver 'mongo'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "memory", "directory": "x"});
+        }), "unknown option 'directory' for driver 'memory'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "file"});
+        }), "requires 'directory'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "cookie"});
+        }), "requires 'keys'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "redis"});
+        }), "'client' or 'address'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "database"});
+        }), "requires 'connection'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "memory", "ttl": "60"});
+        }), "'ttl' must be an integer");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "memory", "ttl": 0});
+        }), "ttl");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({
+                "driver": "database",
+                "connection": db.Connection("sqlite", ":memory:"),
+                "table": "x; drop",
+            });
+        }), "plain SQL identifier");
         let fake = session.memorySessionStore();
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "client": fake, "tls": true}); }), "'tls' and 'timeoutMs' apply only with 'address'");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "tls": "yes"}); }), "tls must be bool or dict");
-        this.assertContains(errorMessage(func(): void { session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "timeoutMs": -1}); }), "timeoutMs must be a non-negative int");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "redis", "client": fake, "tls": true});
+        }), "'tls' and 'timeoutMs' apply only with 'address'");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "tls": "yes"});
+        }), "tls must be bool or dict");
+        this.assertContains(errorMessage(func(): void {
+            session.storeFromConfig({"driver": "redis", "address": "127.0.0.1:1", "timeoutMs": -1});
+        }), "timeoutMs must be a non-negative int");
     }
 
     @tag("integration")
     @test
     func redisDriverConnectsOverTls(): void {
-        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
-            return {"status": 200, "body": "ok"};
-        }, {"tls": {"selfSigned": true}});
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> request): dict<string, any> {
+                return {"status": 200, "body": "ok"};
+            },
+            {"tls": {"selfSigned": true}}
+        );
         defer http.close(server);
         let store = session.storeFromConfig({
-            "driver": "redis", "address": http.serverAddr(server), "timeoutMs": 2000,
+            "driver": "redis",
+            "address": http.serverAddr(server),
+            "timeoutMs": 2000,
             "tls": {"caCerts": http.serverCert(server)},
         }) as session.RedisSessionStore;
         let client = store.client as redis.Client;
@@ -286,7 +344,11 @@ class SessionStoreContractTest extends test.Test {
         client.close();
         string caught = "";
         try {
-            session.storeFromConfig({"driver": "redis", "address": http.serverAddr(server), "tls": true});
+            session.storeFromConfig({
+                "driver": "redis",
+                "address": http.serverAddr(server),
+                "tls": true,
+            });
         } catch (TlsError e) {
             caught = "TlsError";
         }

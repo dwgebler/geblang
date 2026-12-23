@@ -198,14 +198,23 @@ ext.close(handle);
 
 ### Loading and managing an extension
 
-`ext.load(config)` starts the extension process and returns a handle:
+`ext.load(name)` starts the extension named `name` in the `extensions:`
+section of the project's `geblang.yaml` and returns a handle. Each entry sets
+the `command` to run (a list: the program and its arguments) and optionally
+`startup_timeout_ms` and extra `env` variables for the process. Under
+`geblang run` the command runs in the folder that holds `geblang.yaml`:
+
+```yaml
+extensions:
+  summarizer:
+    command: ["python3", "-m", "myextension"]
+    startup_timeout_ms: 5000
+    env:
+      MODEL_DIR: models
+```
 
 ```gb
-let handle = ext.load({
-    "command": "python3",
-    "args":    ["-m", "myextension"],
-    "cwd":     "/opt/extensions",
-});
+let handle = ext.load("summarizer");
 
 let fns = ext.functions(handle);   # list of function names the extension exposes
 io.println(fns);
@@ -213,6 +222,18 @@ io.println(fns);
 let result = ext.call(handle, "summarize", {"text": longText});
 ext.close(handle);
 ```
+
+### Extensions in a built binary
+
+`ext.load("name")` looks `name` up in the `extensions:` section of the
+project's `geblang.yaml`. `geblang build` copies that section into the
+binary, and a built binary reads only that copy: it never reads a
+`geblang.yaml` from the directory it is launched in, from `GEBLANG_PATH` or
+from anywhere else on disk. A name that was not in the section at build time
+raises an error. The extension's command runs in the binary's extraction
+directory, where files listed under `resources:` keep their project paths,
+so a command such as `["python3", "ext/extension.py"]` finds a bundled
+`ext/` folder.
 
 ### Timeout and frame size
 

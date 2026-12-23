@@ -35,6 +35,17 @@ func (c *ModuleCache) EnableAnalysisMemo() {
 	c.mu.Unlock()
 }
 
+// ResetAnalysisMemo forgets every memoised analysis and held parse, for a process whose sources changed since they were made.
+func (c *ModuleCache) ResetAnalysisMemo() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.analyses != nil {
+		c.analyses = map[analysisKey]memoAnalysis{}
+	}
+	c.entries = map[string]moduleCacheEntry{}
+	c.parsed = nil
+}
+
 func newAnalysisKey(file string, source []byte, opts Options) analysisKey {
 	return analysisKey{
 		path:       absPath(file),

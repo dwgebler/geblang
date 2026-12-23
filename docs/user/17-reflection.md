@@ -61,6 +61,42 @@ io.println(reflect.typeOf("hi"));       # string
 io.println(reflect.typeOf([1, 2, 3]));  # list
 ```
 
+A `Type` value has no methods: `typeof(1).toString()` raises `RuntimeError`
+"unknown method Type.toString", whatever the method name and argument count,
+and `geblang check` reports it, also on a `.type` result (`x.type.toString()`)
+and on a built-in type name used as a value (`int.toString()`). Reading any
+member other than `.type` from a Type value raises "unknown method
+Type.name" when the line runs, and so does assigning one
+(`typeof(1).name = "n"`, `t.name += "n"`); `geblang check` reports the
+read on a `typeof`, `reflect.typeOf` or `.type` result, or on a `let`
+initialised from one (`typeof(1).name` is "Type has no member name"). Use
+interpolation (`"${typeof(1)}"`) or
+`as string` for its name. `.type` on a `Type` value is `Type`, like
+`typeof`; on a type name written directly, `int.type` is that type. A
+type parameter gives its binding (`T.type` is `int` in `f<int>`). Bound to
+an interface or an enum, it gives that type's name, as `Shape.type` does:
+`T.type` is `Shape` in `f<Shape>(sq)` and `Color` in `f(Color.RED)`, also when
+the type comes from another module. A type alias of a class, interface or
+plain type gives its target (`type Num = int;` makes `Num.type` `int`). An
+alias of a bound generic class gives the class (`type IntBox = Box<int>;`
+makes `IntBox.type` `Box`). An alias of a collection, union or nullable type
+raises `TypeError`, as a type parameter bound to that type does
+(`f<list<int>>(xs)`, `f<?Shape>(s)`). A type parameter bound to a bare
+`list`, `dict` or `set` is a collection too, so `T.type` raises `TypeError`
+in `f([1])` and `f<dict>(d)`; use `typeof(x)` for the value's type. Used as a value, as in `let t = T;`,
+a type parameter bound to an interface or enum gives that interface or enum,
+the same value writing its name gives, so `t == Shape` is `true`. Bound to a
+generic interface such as `Holder<int>`, it gives the plain interface
+`Holder`, as `T.type` gives `Holder`. `.type` on a
+name that is not declared is a compile error, as using the name is. An
+imported interface gives its name too, whether written directly, from-imported
+or read through its module (`lib.Shape.type` is `Shape`); a variable holding
+an interface gives `interface`. On any function, including a top-level,
+overloaded or decorated one, `.type` is `func`, as `typeof` gives.
+`.type` on a class or interface whose declaration has not run yet, such as
+from a function called earlier in the file, raises `"Later" is not
+declared`, as using the name as a value does.
+
 ### instanceof
 
 `instanceof` tests whether a value is an instance of a class, a subclass, or an
@@ -372,7 +408,10 @@ null`.
 
 ### Reflecting over imported native modules
 
-`reflect.module("name")` resolves an imported module by its string name.
+`reflect.module("name")` resolves an imported module by its string name, or
+returns `null` when nothing is imported under it. The name may be computed. For
+checking what the running version has, see
+[Supporting several Geblang versions](07-modules-packages.md#supporting-several-geblang-versions).
 `reflect.class` resolves a native module's class exports using the
 `module.Class` form:
 
@@ -921,6 +960,38 @@ import reflect;
 
 reflect.setField(d, "name", "Fido");
 io.println(d.name);   # Fido
+```
+
+`reflect.reaches(root, target)` (1.53.3) returns `true` when `target` is
+`root` or can be reached from it through list and set elements, dict keys and
+values, the fields of instances, including inherited fields and fields whose
+names start with `_`, and the fields of built-in errors, such as the `fields`
+list of a `MissingFieldError` or the `line` of a `ParseError`. It also walks
+the payload of an enum variant (`Res.Ok(items)`), the receiver of a bound
+method value (`box.size`, `items.push`), and the variables a closure captures:
+those it reads from an enclosing function or block, including `this` in a
+lambda inside a method. Module-level variables are not captured, so a function
+that reads one does not reach it. Each step compares with `is`, so a list is found
+only when it is the same list, while numbers, strings and `null` match by type
+and value. Cycles are followed once, and the walk ends when the target is
+found or every reachable value has been visited.
+
+```gb
+import io;
+import reflect;
+
+let owner = [1];
+let graph = {"items": [owner]};
+graph["self"] = graph;
+io.println(reflect.reaches(graph, owner));   # true
+io.println(reflect.reaches(graph, [1]));     # false
+
+func counterOver(list<int> items): func(): int {
+    return func(): int { return items.length(); };
+}
+
+io.println(reflect.reaches(counterOver(owner), owner));   # true
+io.println(reflect.reaches(owner.push, owner));           # true
 ```
 
 ## Decorators and metadata

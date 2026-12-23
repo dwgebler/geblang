@@ -80,8 +80,9 @@ Data and transformation:
 - [Money](38-money.md): exact currency values, explicit rounding and total-preserving allocation.
 - [Localization And Translation](37-localization.md): explicit-locale number,
   currency, and date formatting, collation, and message catalogs.
-- [Security](12-security.md): secrets, cryptographic helpers, passwords,
-  certificates, keys, and CSRs.
+- [Security modules: crypt, secrets and secureRandom](12-security.md): secrets, cryptographic
+  helpers, passwords, JWT, certificates, keys, CSRs, and provably-fair random
+  draws.
 
 Application building:
 
@@ -179,8 +180,8 @@ Operations, introspection, and extension:
 - [geo](35-geo.md): geodetic calculations on the sphere - great-circle distance
   (Haversine), initial bearing, midpoint, and destination point. Coordinates in
   decimal degrees; distance unit is km by default.
-- [Utility Modules](20-utilities.md): miscellaneous result, option, and helper
-  modules that do not fit one larger category.
+- [Utility Modules](20-utilities.md): miscellaneous result, option, version
+  comparison (`semver`), and helper modules that do not fit one larger category.
 
 Generated source API pages are available under the API section of the site. They
 are useful for quick exported-signature lookup, but the module reference pages

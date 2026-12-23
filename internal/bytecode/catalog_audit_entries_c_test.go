@@ -163,10 +163,13 @@ func init() {
 		"fn:compress.gunzip": {probes: []string{`compress.gunzip(compress.gzip(bytes.fromString("abc")))`, `compress.gunzip(compress.gzip(bytes.fromString("abc")), 10)`}, uses: []string{"bytes"}},
 
 		// cron
-		"fn:cron.isValid":   {probes: []string{`cron.isValid("*/5 * * * *")`, `cron.isValid("nope")`}},
-		"fn:cron.nextAfter": {probes: []string{`cron.nextAfter("0 * * * *", 1700000000)`, `cron.nextAfter("0 0 1 * 1", 1700000000, {"dayMatch": "and"})`}},
-		"fn:cron.nextN":     {probes: []string{`cron.nextN("0 * * * *", 1700000000, 3)`, `cron.nextN("0 * * * *", 1700000000, 2, {})`}},
-		"fn:cron.parse":     {probes: []string{`cron.parse("*/15 9-17 * * 1-5")`, `cron.parse("@daily")`}},
+		"fn:cron.isValid":     {probes: []string{`cron.isValid("*/5 * * * *")`, `cron.isValid("nope")`}},
+		"fn:cron.nextAfter":   {probes: []string{`cron.nextAfter("0 * * * *", 1700000000)`, `cron.nextAfter("0 0 1 * 1", 1700000000, {"dayMatch": "and"})`}},
+		"fn:cron.nextN":       {probes: []string{`cron.nextN("0 * * * *", 1700000000, 3)`, `cron.nextN("0 * * * *", 1700000000, 2, {})`}},
+		"fn:semver.compare":   {probes: []string{`semver.compare("1.2", "v1.10.0")`}},
+		"fn:semver.satisfies": {probes: []string{`semver.satisfies("1.54.0", ">=1.50 <2")`}},
+		"fn:semver.isValid":   {probes: []string{`semver.isValid("1.x")`}},
+		"fn:cron.parse":       {probes: []string{`cron.parse("*/15 9-17 * * 1-5")`, `cron.parse("@daily")`}},
 
 		// crypt
 		"fn:crypt.aesEncrypt": {
@@ -381,6 +384,8 @@ func init() {
 		"method:errors.StackTrace.toString": {setup: groupCCaught, probes: []string{`errors.stackTrace(err).toString()`}},
 		"method:errors.Frame.function":      {setup: groupCFrame, probes: []string{`frame.function()`}},
 		"method:errors.Frame.line":          {setup: groupCFrame, probes: []string{`frame.line()`}},
+		"method:errors.Frame.module":        {setup: groupCFrame, probes: []string{`frame.module()`}},
+		"method:errors.Frame.file":          {setup: groupCFrame, probes: []string{`frame.file()`}},
 		"method:errors.Frame.toDict":        {setup: groupCFrame, probes: []string{`frame.toDict()`}},
 		"method:errors.Frame.toString":      {setup: groupCFrame, probes: []string{`frame.toString()`}},
 
@@ -648,6 +653,7 @@ func init() {
 			uses:    []string{"archive"},
 			dynamic: "returns the named field's value, whose type depends on the field",
 		},
+		"fn:reflect.reaches":          {probes: []string{`reflect.reaches([[1]], 1)`, `reflect.reaches({"a": [2]}, [2])`}},
 		"fn:reflect.hasDecorator":     {probes: []string{`reflect.hasDecorator(archive.ArchiveEntry, "immutable")`}, uses: []string{"archive"}},
 		"fn:reflect.interface":        {probes: []string{`reflect.interface("vectorstore.VectorStore")`, `reflect.interface("NoSuchInterface")`}, uses: []string{"vectorstore"}},
 		"fn:reflect.interfaceMethods": {probes: []string{`reflect.interfaceMethods(vectorstore.VectorStore)`}, uses: []string{"vectorstore"}},

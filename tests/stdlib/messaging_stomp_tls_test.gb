@@ -13,9 +13,11 @@ import async;
 import messaging;
 
 func startTlsServer(): any {
-    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-        return {"status": 200, "body": "ok"};
-    }, {"tls": {"selfSigned": true}});
+    return http.listen(
+        "127.0.0.1:0",
+        func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "ok"}; },
+        {"tls": {"selfSigned": true}}
+    );
 }
 
 func stompOpts(string addr, any tlsOption): dict<string, any> {
@@ -25,7 +27,7 @@ func stompOpts(string addr, any tlsOption): dict<string, any> {
         "host":        parts["host"],
         "port":        (parts["port"] as string).toInt(),
         "destination": "/queue/orders",
-        "tls":         tlsOption
+        "tls":         tlsOption,
     };
 }
 
@@ -47,7 +49,9 @@ class MessagingStompTlsTest extends test.Test {
     func trustedCaReachesTheBroker(): void {
         let server = startTlsServer();
         defer http.close(server);
-        let got = connectError(stompOpts(http.serverAddr(server), {"caCerts": http.serverCert(server)}));
+        let got = connectError(
+            stompOpts(http.serverAddr(server), {"caCerts": http.serverCert(server)})
+        );
         this.assertEquals("Error", got[0]);
         this.assertTrue(got[1].contains("stomp"));
     }
@@ -78,8 +82,12 @@ class MessagingStompTlsTest extends test.Test {
         let addr = net.localAddr(listener) as string;
         let _ = async.run(func(): void {
             let conn = net.accept(listener);
-            try { net.write(conn, "CONNECTED\n\n"); } catch { }
-            try { net.close(conn); } catch { }
+            try {
+                net.write(conn, "CONNECTED\n\n");
+            } catch {}
+            try {
+                net.close(conn);
+            } catch {}
             net.close(listener);
         });
         let got = connectError(stompOpts(addr, {"verify": false}));

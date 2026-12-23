@@ -9,7 +9,6 @@ import trace;
 import json;
 import http;
 
-
 class TraceOtlpTest extends test.Test {
     func setUp(): void {
         trace.reset();
@@ -76,9 +75,7 @@ class TraceOtlpTest extends test.Test {
          * dict), so this test verifies only the round-trip status
          * and the result dict shape. The toOtlpJson output is
          * verified separately by the other tests. */
-        let handler = func(any req): dict<string, any> {
-            return {"status": 200, "body": "{}"};
-        };
+        let handler = func(any req): dict<string, any> { return {"status": 200, "body": "{}"}; };
         let listenHandle = http.listen("127.0.0.1:0", handler);
         let endpoint = "http://" + http.serverAddr(listenHandle);
 
@@ -96,9 +93,7 @@ class TraceOtlpTest extends test.Test {
     func exportOtlpReturnsCollectorErrorStatus(): void {
         /* When the collector returns a non-2xx code, ok is false
          * but the call doesn't throw. */
-        let handler = func(any req): dict<string, any> {
-            return {"status": 503, "body": "service unavailable"};
-        };
+        let handler = func(any req): dict<string, any> { return {"status": 503, "body": "service unavailable"}; };
         let listenHandle = http.listen("127.0.0.1:0", handler);
         let endpoint = "http://" + http.serverAddr(listenHandle);
 

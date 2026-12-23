@@ -28,7 +28,9 @@ class SocketsTest extends test.Test {
         int received = 0;
         for (i in 0..<24) {
             let client = sockets.dial("127.0.0.1", port);
-            if (client.readLine() == "ready") { received += 1; }
+            if (client.readLine() == "ready") {
+                received += 1;
+            }
             client.close();
         }
         server.close();

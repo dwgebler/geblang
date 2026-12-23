@@ -79,7 +79,7 @@ io.println(maybe(key: "k", name: null));
 io.println(d.maybe(key: 3));
 io.println(wrapped(count: 4));
 io.println(Local.tally(label: "a", values: 2));
-Sub s = Sub(bogus: 1);
+Sub s = Sub();
 `)
 	if got := errorMessages(diags); len(got) > 0 {
 		t.Fatalf("named calls an imported signature accepts must not be rejected: %q", got)
@@ -102,6 +102,7 @@ io.println(total(label: 1));
 io.println(d.maybe(name: 3));
 io.println(d.maybe(nam: "n"));
 io.println(Local.tally(label: 1));
+Sub s = Sub(bogus: 1);
 `)
 	want := []string{
 		"no matching overload for named_call_donor.make: got (y: int) @8:29",
@@ -118,6 +119,7 @@ io.println(Local.tally(label: 1));
 		"d.maybe expects ?string for parameter 'name', got int @19:14",
 		"no matching overload for d.maybe: got (nam: string) @20:14",
 		"Local.tally expects string for parameter 'label', got int @21:18",
+		"no matching overload for Sub: got (bogus: int) @22:9",
 	}
 	if got := errorMessages(diags); !slices.Equal(got, want) {
 		t.Fatalf("got  %q\nwant %q", got, want)

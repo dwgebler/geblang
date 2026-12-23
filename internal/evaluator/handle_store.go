@@ -187,12 +187,19 @@ func (e *Evaluator) callOwner(call *ast.CallExpression) *Evaluator {
 
 // scopedNativeCaller runs natives on the root evaluator's prebuilt table while recording handles against scope.
 type scopedNativeCaller struct {
-	root  *Evaluator
-	scope *Evaluator
+	root     *Evaluator
+	scope    *Evaluator
+	detached bool
 }
+
+func (c scopedNativeCaller) DetachedCallback() bool { return c.detached }
 
 func (c scopedNativeCaller) CallBuiltin(module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
 	return c.root.callBuiltinScoped(c.scope, module, name, args, argNames)
+}
+
+func (c scopedNativeCaller) CallBuiltinHosted(host any, module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
+	return c.root.callBuiltinHosted(c.scope, host, module, name, args, argNames)
 }
 
 func (c scopedNativeCaller) NativeObjectMethod(obj runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
@@ -208,7 +215,7 @@ func (e *Evaluator) nativeScopeCaller() scopedNativeCaller {
 	for root.parent != nil {
 		root = root.parent
 	}
-	return scopedNativeCaller{root: root, scope: e}
+	return scopedNativeCaller{root: root, scope: e, detached: e.detachedCallback}
 }
 
 func handleField(instance *runtime.Instance, kind native.HandleKind) (int64, bool) {

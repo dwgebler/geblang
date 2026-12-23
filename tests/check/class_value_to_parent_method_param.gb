@@ -1,0 +1,10 @@
+# A subclass passed by name to a method expecting an instance of its parent.
+class Root {}
+
+class Base extends Root {}
+
+class Holder {
+    func keep(Root r): void {}
+}
+
+Holder().keep(Base);

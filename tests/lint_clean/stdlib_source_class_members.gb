@@ -1,0 +1,26 @@
+/**
+ * @category Tests
+ * @summary Calls to real own and inherited methods of classes from
+ * source-backed standard library modules stay clean under geblang check.
+ */
+import io;
+import cli.widgets as widgets;
+import strings;
+
+class StepBar extends widgets.ProgressBar {
+    func StepBar(int total) {
+        parent(total);
+    }
+}
+
+func render(strings.StringBuilder b): string {
+    return b.append("y").build();
+}
+
+func step(StepBar bar, widgets.ManagedProgress managed): void {
+    bar.advance();
+    bar.set(2);
+    managed.updateLabel("x");
+}
+
+io.println(render(strings.StringBuilder("x")));

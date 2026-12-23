@@ -76,9 +76,14 @@ class NDArrayOperatorsTest extends test.Test {
         let sales = df.fromDict({
             "region": ["north", "north", "south", "south", "north"],
             "quarter": ["q1", "q2", "q1", "q2", "q1"],
-            "amount": [10, 20, 30, 40, 5]
+            "amount": [10, 20, 30, 40, 5],
         });
-        let p = sales.pivot({"index": "region", "columns": "quarter", "values": "amount", "agg": "sum"});
+        let p = sales.pivot({
+            "index": "region",
+            "columns": "quarter",
+            "values": "amount",
+            "agg": "sum",
+        });
         this.assertEquals(["region", "q1", "q2"], p.columns());
         this.assertEquals(2, p.rows());
         let first = p.toDicts()[0];

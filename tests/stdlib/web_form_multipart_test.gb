@@ -23,7 +23,10 @@ func request(any body, string token): dict<string, any> {
     return {
         "method": "POST",
         "path": "/upload",
-        "headers": {"Content-Type": "multipart/form-data; boundary=B", "Cookie": "geb_csrf=${token}"},
+        "headers": {
+            "Content-Type": "multipart/form-data; boundary=B",
+            "Cookie": "geb_csrf=${token}",
+        },
         "body": body,
     };
 }

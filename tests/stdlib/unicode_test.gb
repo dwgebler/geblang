@@ -10,7 +10,6 @@ import test;
 import unicode;
 
 class UnicodeTest extends test.Test {
-
     @test
     func nfcCompactsCombiningSequence(): void {
         let nfd = "é";    /* e + combining acute */

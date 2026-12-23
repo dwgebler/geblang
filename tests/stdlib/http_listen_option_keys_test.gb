@@ -1,0 +1,84 @@
+/**
+ * @title Server opts reject unknown keys (1.53.3)
+ * @summary http.listen and http.serve raise ValueError naming the function
+ * and the key for an opts key they do not read, so a misspelled limit never
+ * starts a server without it.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import http_listen_option_callers as callers;
+
+class Starter {
+    func start(dict<any, any> opts): any {
+        return http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, opts);
+    }
+}
+
+class HttpListenOptionKeysTest extends test.Test {
+    @test
+    func misspelledKeysAreRefusedOnEveryCallPath(): void {
+        let typo = {"maxConcurent": 2};
+        let listen = http.listen;
+
+        this.assertThrows(func(): void {
+            http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, typo);
+        }, "http.listen: unknown option \"maxConcurent\"");
+        this.assertThrows(func(): void {
+            http.serve("127.0.0.1:0", func(Request req): any { return "ok"; }, {"maxBodyByte": 10});
+        }, "http.serve: unknown option \"maxBodyByte\"");
+        this.assertThrows(func(): void {
+            listen("127.0.0.1:0", func(Request req): any { return "ok"; }, typo);
+        }, "http.listen: unknown option \"maxConcurent\"");
+        this.assertThrows(func(): void {
+            Starter().start(typo);
+        }, "http.listen: unknown option \"maxConcurent\"");
+        this.assertThrows(func(): void {
+            callers.RemoteListener().start(typo);
+        }, "http.listen: unknown option \"maxConcurent\"");
+        this.assertThrows(func(): void {
+            callers.RemoteSubListener().start({2: true});
+        }, "http.listen: unknown option 2");
+        this.assertThrowsOf(func(): void {
+            http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+                "autoOptions": true,
+            });
+        }, "ValueError");
+    }
+
+    @tag("integration")
+    @test
+    func documentedKeysAreAccepted(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+            "maxConcurrent": 4,
+            "queueSize": 4,
+            "onOverload": "wait",
+            "maxConnections": 16,
+            "maxStreams": 8,
+            "tls": {"selfSigned": true},
+            "trustedProxies": ["private"],
+            "ipBlocklist": null,
+            "maxBodyBytes": 1024,
+            "maxBodyValues": 100,
+            "readHeaderTimeoutMs": 1000,
+            "readBodyTimeoutMs": 1000,
+            "idleTimeoutMs": 1000,
+            "writeTimeoutMs": 1000,
+            "maxWebSocketMessageBytes": 1024,
+            "webSocketAllowedOrigins": ["https://app.example.com"],
+            "webSocketPingIntervalMs": 1000,
+            "webSocketIdleTimeoutMs": 1000,
+            "webSocketWriteTimeoutMs": 1000,
+            "shareHandler": false,
+            "debug": false,
+            "onError": func(string line): void {},
+        });
+        defer http.shutdown(server, 2000);
+        let client = http.newClient({"tls": {"caCerts": http.serverCert(server)}});
+
+        let text = client.request({"url": "https://" + http.serverAddr(server) + "/"}).text();
+
+        this.assertEquals("ok", text);
+    }
+}

@@ -1,0 +1,15 @@
+# A top-level function passed by name to a string parameter.
+func take(string s): string {
+    return s;
+}
+
+func helper(): void {}
+
+enum Color {
+    Red,
+    Green
+}
+
+class Shape {}
+
+take(helper);

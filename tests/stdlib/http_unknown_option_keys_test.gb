@@ -1,0 +1,107 @@
+/**
+ * @title HTTP request options reject unknown keys (1.53.3)
+ * @summary Every HTTP request function raises ValueError naming the function
+ * and the key when an options dict, a client options dict, a batch options
+ * dict or a batch request spec holds a key it does not accept, so a
+ * misspelled blockPrivateNetworks never silently turns the guard off.
+ */
+import test;
+import http;
+import async.http as ahttp;
+
+class HttpUnknownOptionKeysTest extends test.Test {
+    @test
+    func misspelledBlockPrivateNetworksIsRefusedEverywhere(): void {
+        string url = "http://127.0.0.1:9/";
+        let typo = {"blockPrivateNetwork": true};
+
+        this.assertThrows(func(): void {
+            http.requestWithOptions({"url": url, ...typo});
+        }, "http.requestWithOptions: unknown option \"blockPrivateNetwork\"");
+        this.assertThrows(func(): void {
+            http.requestStream({"url": url, ...typo});
+        }, "http.requestStream: unknown option \"blockPrivateNetwork\"");
+        this.assertThrows(func(): void {
+            http.get(url, {}, typo);
+        }, "http.get: unknown option");
+        this.assertThrows(func(): void {
+            http.post(url, "x", {}, typo);
+        }, "http.post: unknown option");
+        this.assertThrows(func(): void {
+            http.postJson(url, {}, {}, typo);
+        }, "http.postJson: unknown option");
+        this.assertThrows(func(): void {
+            http.request("GET", url, "", {}, typo);
+        }, "http.request: unknown option");
+        this.assertThrows(func(): void {
+            http.newClient(typo);
+        }, "http.newClient: unknown option \"blockPrivateNetwork\"");
+        this.assertThrowsOf(func(): void {
+            await ahttp.requestWithOptions({"url": url, ...typo});
+        }, "ValueError");
+    }
+
+    @test
+    func clientCallsAndBatchesCheckTheirOwnKeys(): void {
+        string url = "http://127.0.0.1:9/";
+        let client = http.newClient({"timeoutMs": 1000, "blockPrivateNetworks": true});
+
+        this.assertThrows(func(): void {
+            client.request({"url": url, "tls": {}});
+        }, "Client.request: unknown option \"tls\"");
+        this.assertThrows(func(): void {
+            client.requestAsync({"url": url, "retries": 2});
+        }, "Client.requestAsync: unknown option \"retries\"");
+        this.assertThrows(func(): void {
+            client.fetchAll([{"url": url}], {"limt": 2});
+        }, "Client.fetchAll: unknown option \"limt\"");
+        this.assertThrows(func(): void {
+            client.fetchStream([{"url": url, "timeoutMs": 5}]);
+        }, "Client.fetchStream request spec: unknown option \"timeoutMs\"");
+        this.assertThrows(func(): void {
+            http.fetchAll([{"url": url, "query": "a"}]);
+        }, "http.fetchAll request spec: unknown option \"query\"");
+        this.assertThrows(func(): void {
+            http.getAll([url], {"parallel": 2});
+        }, "http.getAll: unknown option \"parallel\"");
+        this.assertThrows(func(): void {
+            http.fetchStream([{"url": url, "verb": "GET"}]);
+        }, "http.fetchStream request spec: unknown option \"verb\"");
+    }
+
+    @test
+    func documentedKeysAreAccepted(): void {
+        let client = http.newClient({
+            "timeoutMs": 1000,
+            "connectTimeoutMs": 500,
+            "readTimeoutMs": 500,
+            "followRedirects": false,
+            "maxResponseBytes": 1024,
+            "baseUrl": "http://127.0.0.1:9",
+            "headers": {"X-A": "1"},
+            "cookieJar": true,
+            "keepAlive": true,
+            "maxIdleConns": 2,
+            "proxyFromEnv": true,
+            "tls": {"verify": true},
+            "blockPrivateNetworks": false,
+        });
+
+        this.assertTrue(client != null);
+        this.assertThrowsOf(func(): void {
+            http.requestWithOptions({
+                "method": "GET",
+                "url": "http://127.0.0.1:9/",
+                "body": "",
+                "headers": {},
+                "timeoutMs": 500,
+                "connectTimeoutMs": 500,
+                "readTimeoutMs": 500,
+                "maxResponseBytes": 10,
+                "followRedirects": true,
+                "blockPrivateNetworks": false,
+                "tls": {},
+            });
+        }, "IOError");
+    }
+}

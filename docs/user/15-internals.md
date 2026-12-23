@@ -1084,7 +1084,11 @@ line arguments and delegates to one of several execution modes:
   lines: `if`, `else`, loops, functions, and methods are expanded, and a
   function literal stays on one line only when its body is a single `return`
   that fits the width (`func(int x): int { return x * 2; }`). An empty class,
-  interface, or function body is written `{}`. Comments stay where they were
+  interface, or function body is written `{}`. A body or empty list or dict
+  literal that holds only comments keeps them inside: block comments written
+  on the same line as both brackets stay there (`{ /* no-op */ }`), and any
+  other comment goes on its own indented line. A comment written after a
+  closing brace stays after it. Comments stay where they were
   written, including at the end of a body, with any blank lines around them,
   and the spacing before an end-of-line comment is kept so aligned comments
   stay aligned. When the author lined up consecutive declarations,

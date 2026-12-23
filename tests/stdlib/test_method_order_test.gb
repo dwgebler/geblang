@@ -9,7 +9,9 @@ import test_method_order_donor as donor;
 
 class LocalOrdered extends donor.BaseSuite {
     @test
-    func local(): void { donor.Trail.steps.push("local"); }
+    func local(): void {
+        donor.Trail.steps.push("local");
+    }
 }
 
 class TestMethodOrderTest extends test.Test {
@@ -19,7 +21,21 @@ class TestMethodOrderTest extends test.Test {
             donor.Trail.steps = [];
             let result = test.run(donor.OrderedSuite);
             this.assertEquals(10, result["passed"]);
-            this.assertEquals(["mango", "banana", "kiwi", "cherry", "apricot", "fig", "date", "zucchini", "base.zebra", "base.apple"], donor.Trail.steps);
+            this.assertEquals(
+                [
+                    "mango",
+                    "banana",
+                    "kiwi",
+                    "cherry",
+                    "apricot",
+                    "fig",
+                    "date",
+                    "zucchini",
+                    "base.zebra",
+                    "base.apple",
+                ],
+                donor.Trail.steps
+            );
         }
     }
 

@@ -35,6 +35,8 @@ class NativeValueTypesTest extends test.Test {
     func typedSlotsRejectOtherValues(): void {
         list<ndarray.NDArray> arrays = [donor.ones(1)];
         any frame = donor.frame();
-        this.assertThrowsOf(func(): void { arrays.push(frame); }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            arrays.push(frame);
+        }, "TypeError");
     }
 }

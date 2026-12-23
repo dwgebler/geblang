@@ -301,6 +301,28 @@ class BatchTest extends test.Test {
 
 class FilesTest extends test.Test {
     @test
+    func aFilenameWithLineBreaksCannotAddFormFields(): void {
+        let mock = serve({
+            "POST /v1/files": [
+                {
+                    "body": "{\"id\":\"file_2\",\"type\":\"file\",\"filename\":\"x\",\"mime_type\":\"text/plain\",\"size_bytes\":1,\"created_at\":\"2026-12-10T10:00:00Z\",\"downloadable\":false}",
+                },
+            ],
+        });
+        string hostile = "a\r\nContent-Disposition: form-data; name=\"expires_in_seconds\"\r\n\r\n1";
+
+        anthropic(mock).uploadFile(bytes.fromString("x"), hostile, "text/plain\r\nX-Injected: 1");
+        let sent = requests(mock, "POST /v1/files")[0];
+        stop(mock);
+
+        let parsed = web.parseMultipart({"method": "POST", "path": "/v1/files", "headers": {"Content-Type": sent["contentType"]}, "body": sent["body"]}) as dict<string, any>;
+        let file = (parsed["files"] as dict<string, any>)["file"] as dict<string, any>;
+        this.assertFalse((parsed["fields"] as dict<string, any>).contains("expires_in_seconds"));
+        this.assertFalse((file["contentType"] as string).contains("\n"));
+        this.assertFalse((file["filename"] as string).contains("\n"));
+    }
+
+    @test
     func uploadSendsTheFileAsMultipartWithAnExpiry(): void {
         let mock = serve({
             "POST /v1/files": [

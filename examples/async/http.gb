@@ -7,7 +7,7 @@ import async.http as ahttp;
 import http;
 import io;
 
-func handle(Request req): Response {
+func handle(http.Request req): http.Response {
     return http.response("async http " + req.path);
 }
 

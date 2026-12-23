@@ -10,8 +10,12 @@ import async.sync as sync;
 
 class Counter {
     int n;
-    func Counter() { this.n = 0; }
-    func bump(): void { this.n = this.n + 1; }
+    func Counter() {
+        this.n = 0;
+    }
+    func bump(): void {
+        this.n = this.n + 1;
+    }
 }
 
 class AsyncSharedStateTest extends test.Test {
@@ -25,7 +29,11 @@ class AsyncSharedStateTest extends test.Test {
             async.run(func(): void {
                 for (let int i = 0; i < 100; i++) {
                     m.lock();
-                    try { c.bump(); } finally { m.unlock(); }
+                    try {
+                        c.bump();
+                    } finally {
+                        m.unlock();
+                    }
                 }
                 wg.done();
             });
@@ -49,7 +57,11 @@ class AsyncSharedStateTest extends test.Test {
                 for (let int i = 0; i < 100; i++) {
                     if (c.n == 1) {
                         total.lock();
-                        try { seen.bump(); } finally { total.unlock(); }
+                        try {
+                            seen.bump();
+                        } finally {
+                            total.unlock();
+                        }
                     }
                 }
                 wg.done();

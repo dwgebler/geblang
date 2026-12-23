@@ -1,0 +1,293 @@
+/**
+ * @title Web header policy
+ * @summary web.headerPolicy adds headers to every response web.handle returns,
+ * after all middleware, filling only names the response lacks. Path prefixes
+ * and routes merge over the default; {nonce} becomes a per-request nonce the
+ * handler sees as _cspNonce; httpsOnly headers need an https scheme.
+ */
+import test;
+import web;
+import http;
+
+class WebHeaderPolicyTest extends test.Test {
+    func call(any app, string method, string path, string scheme = "http"): dict<string, any> {
+        return web.handle(app, {"method": method, "path": path, "scheme": scheme, "headers": {}, "query": {}, "body": ""}) as dict<string, any>;
+    }
+
+    func headers(dict<string, any> response): dict<string, any> {
+        return (response["headers"] ?? {}) as dict<string, any>;
+    }
+
+    func ok(string body): callable {
+        return func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "headers": {"Content-Type": "text/plain"}, "body": body};
+        };
+    }
+
+    func app(): any {
+        let app = web.new();
+        web.get(app, "/", this.ok("home"));
+        web.get(app, "/admin", this.ok("admin"));
+        web.get(app, "/admin/users/:id", this.ok("user"));
+        web.get(app, "/administrators", this.ok("other"));
+        web.get(app, "/admin/reports", this.ok("reports"));
+        return app;
+    }
+
+    @test
+    func defaultSetIsAddedAfterTheResponseHeaders(): void {
+        let app = this.app();
+        web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"}});
+
+        let response = this.call(app, "GET", "/");
+
+        this.assertEquals({"Content-Type": "text/plain", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff"}, response["headers"]);
+        this.assertEquals(["status", "headers", "body"], response.keys());
+    }
+
+    @test
+    func headersTheResponseCarriesAreKeptWhateverTheirCase(): void {
+        let app = web.new();
+        web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "headers": {"x-frame-options": "SAMEORIGIN"}, "body": ""};
+        });
+        web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}});
+
+        let response = this.call(app, "GET", "/");
+
+        this.assertEquals({"x-frame-options": "SAMEORIGIN", "Referrer-Policy": "no-referrer"}, response["headers"]);
+    }
+
+    @test
+    func longestPathPrefixMergesOverTheDefault(): void {
+        let app = this.app();
+        web.headerPolicy(app, {
+            "default": {"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"},
+            "routes": {
+                "/admin": {"X-Frame-Options": "SAMEORIGIN", "X-Robots-Tag": "noindex"},
+                "/admin/users": {"Referrer-Policy": "same-origin"},
+            },
+        });
+
+        let home = this.headers(this.call(app, "GET", "/"));
+        let admin = this.headers(this.call(app, "GET", "/admin"));
+        let user = this.headers(this.call(app, "GET", "/admin/users/7"));
+        let other = this.headers(this.call(app, "GET", "/administrators"));
+
+        this.assertEquals({"Content-Type": "text/plain", "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"}, home);
+        this.assertEquals({"Content-Type": "text/plain", "X-Frame-Options": "SAMEORIGIN", "Referrer-Policy": "no-referrer", "X-Robots-Tag": "noindex"}, admin);
+        this.assertEquals({"Content-Type": "text/plain", "X-Frame-Options": "DENY", "Referrer-Policy": "same-origin"}, user);
+        this.assertEquals(home, other);
+    }
+
+    @test
+    func nullRemovesAHeaderForARoute(): void {
+        let app = this.app();
+        web.headerPolicy(app, {
+            "default": {"X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer"},
+            "routes": {"/admin": {"X-Frame-Options": null}},
+        });
+
+        let admin = this.headers(this.call(app, "GET", "/admin/reports"));
+
+        this.assertEquals({"Content-Type": "text/plain", "Referrer-Policy": "no-referrer"}, admin);
+    }
+
+    @test
+    func aRouteEntryBeatsEveryPrefix(): void {
+        let app = this.app();
+        web.headerPolicy(app, {
+            "default": {"X-Frame-Options": "DENY"},
+            "routes": {
+                "/admin/users": {"X-Frame-Options": "SAMEORIGIN"},
+                "GET /admin/users/:id": {"X-Frame-Options": null, "X-Route": "user"},
+                "POST /admin/reports": {"X-Route": "post-only"},
+            },
+        });
+
+        let user = this.headers(this.call(app, "GET", "/admin/users/3"));
+        let reports = this.headers(this.call(app, "GET", "/admin/reports"));
+
+        this.assertEquals({"Content-Type": "text/plain", "X-Route": "user"}, user);
+        this.assertEquals({"Content-Type": "text/plain", "X-Frame-Options": "DENY"}, reports);
+    }
+
+    @test
+    func theNonceIsFreshPerRequestAndVisibleToMiddlewareAndHandler(): void {
+        let app = web.new();
+        list<string> seen = [];
+        web.before(app, func(dict<string, any> request): ?dict<string, any> {
+            seen.push(request["_cspNonce"] as string);
+            return null;
+        });
+        web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "headers": {}, "body": request["_cspNonce"] as string};
+        });
+        web.headerPolicy(app, {"default": {"Content-Security-Policy": "script-src 'nonce-{nonce}'"}});
+
+        let first = this.call(app, "GET", "/");
+        let second = this.call(app, "GET", "/");
+
+        string nonce = first["body"] as string;
+        this.assertEquals("script-src 'nonce-${nonce}'", this.headers(first)["Content-Security-Policy"]);
+        this.assertEquals([nonce, second["body"] as string], seen);
+        this.assertTrue(nonce.length() >= 20);
+        this.assertTrue(nonce != second["body"]);
+    }
+
+    @test
+    func noNonceIsMintedWhenTheMatchedSetDoesNotUseIt(): void {
+        let app = web.new();
+        web.get(app, "/", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "body": "${request.contains("_cspNonce")}"};
+        });
+        web.get(app, "/page", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "body": "${request.contains("_cspNonce")}"};
+        });
+        web.headerPolicy(app, {
+            "default": {"X-Frame-Options": "DENY"},
+            "routes": {"GET /page": {"Content-Security-Policy": "script-src 'nonce-{nonce}'"}},
+        });
+
+        let plain = this.call(app, "GET", "/");
+        let page = this.call(app, "GET", "/page");
+
+        this.assertEquals("false", plain["body"]);
+        this.assertEquals("true", page["body"]);
+        this.assertTrue((this.headers(page)["Content-Security-Policy"] as string).startsWith("script-src 'nonce-"));
+    }
+
+    @test
+    func httpsOnlyHeadersNeedAnHttpsScheme(): void {
+        let app = this.app();
+        web.headerPolicy(app, {"default": {"Strict-Transport-Security": {"value": "max-age=60", "httpsOnly": true}, "X-Frame-Options": "DENY"}});
+
+        let plain = this.headers(this.call(app, "GET", "/"));
+        let secure = this.headers(this.call(app, "GET", "/", "https"));
+
+        this.assertNull(plain.get("Strict-Transport-Security"));
+        this.assertEquals("max-age=60", secure["Strict-Transport-Security"]);
+    }
+
+    @test
+    func appliesLastToMissesShortCircuitsAndEveryResponseKind(): void {
+        let app = web.new();
+        web.before(app, func(dict<string, any> request): ?dict<string, any> {
+            return request["path"] == "/blocked" ? {"status": 403, "body": "no"} : null;
+        });
+        web.after(app, func(dict<string, any> request, dict<string, any> response): dict<string, any> {
+            this.assertNull(((response["headers"] ?? {}) as dict<string, any>).get("X-Frame-Options"));
+            return web.withHeader(response, "X-After", "1");
+        });
+        web.get(app, "/file", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "headers": {}, "__serveFile": web.serveFileMarker({"path": "/tmp/x"})};
+        });
+        web.get(app, "/stream", func(dict<string, any> request): dict<string, any> {
+            return {"status": 200, "stream": func(any handle): void {}};
+        });
+        web.get(app, "/error", func(dict<string, any> request): dict<string, any> {
+            return {"status": 500, "body": "failed"};
+        });
+        web.post(app, "/only-post", this.ok("x"));
+        web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY"}});
+
+        list<string> lines = [];
+        for (pair in [["GET", "/blocked"], ["GET", "/missing"], ["GET", "/only-post"], ["GET", "/file"], ["GET", "/stream"], ["GET", "/error"]]) {
+            let response = this.call(app, pair[0], pair[1]);
+            lines.push("${pair[1]} ${response["status"]} ${this.headers(response)["X-Frame-Options"]} ${this.headers(response)["X-After"]}");
+        }
+
+        this.assertEquals([
+            "/blocked 403 DENY 1",
+            "/missing 404 DENY 1",
+            "/only-post 405 DENY 1",
+            "/file 200 DENY 1",
+            "/stream 200 DENY 1",
+            "/error 500 DENY 1",
+        ], lines);
+    }
+
+    @test
+    func aBeforeMiddlewareTurnsThePolicyOffForOneRequest(): void {
+        let app = this.app();
+        web.before(app, func(dict<string, any> request): ?dict<string, any> {
+            if (request["path"] == "/admin") {
+                request["_headerPolicy"] = false;
+            }
+            return null;
+        });
+        web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY"}});
+
+        let skipped = this.headers(this.call(app, "GET", "/admin"));
+        let applied = this.headers(this.call(app, "GET", "/"));
+
+        this.assertNull(skipped.get("X-Frame-Options"));
+        this.assertEquals("DENY", applied["X-Frame-Options"]);
+    }
+
+    @test
+    func registeringAgainReplacesThePolicyAndLaterEditsDoNot(): void {
+        let app = this.app();
+        dict<string, any> set = {"X-Frame-Options": "DENY"};
+        web.headerPolicy(app, {"default": set});
+        set["X-Frame-Options"] = "SAMEORIGIN";
+        let first = this.headers(this.call(app, "GET", "/"));
+        web.headerPolicy(app, {"default": {"Referrer-Policy": "no-referrer"}});
+
+        let second = this.headers(this.call(app, "GET", "/"));
+
+        this.assertEquals("DENY", first["X-Frame-Options"]);
+        this.assertEquals({"Content-Type": "text/plain", "Referrer-Policy": "no-referrer"}, second);
+    }
+
+    @test
+    func invalidPoliciesAreRejectedAtRegistration(): void {
+        let app = this.app();
+        list<any> bad = [
+            "x",
+            {"defaults": {}},
+            {"default": {"Bad Name": "x"}},
+            {"default": {"X-A": 1}},
+            {"default": {"X-A": "a\r\nb"}},
+            {"default": {"X-A": null}},
+            {"default": {"X-A": {"httpsOnly": true}}},
+            {"default": {"X-A": {"value": "v", "httpsonly": true}}},
+            {"default": {"X-A": {"value": "v", "httpsOnly": "yes"}}},
+            {"routes": {"admin": {}}},
+            {"routes": {"/admin": "x"}},
+            {"routes": []},
+        ];
+        int rejected = 0;
+        for (policy in bad) {
+            try {
+                web.headerPolicy(app, policy);
+            } catch (ValueError e) {
+                rejected = rejected + 1;
+            }
+        }
+
+        this.assertEquals(bad.length(), rejected);
+        this.assertEquals("text/plain", this.headers(this.call(app, "GET", "/"))["Content-Type"]);
+    }
+
+    @test
+    func aRealServerSendsThePolicy(): void {
+        let app = this.app();
+        web.headerPolicy(app, {"default": {"X-Frame-Options": "DENY", "Content-Security-Policy": "script-src 'nonce-{nonce}'"}});
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
+            return web.handle(app, request);
+        });
+        try {
+            string base = "http://" + http.serverAddr(server);
+
+            let first = http.get(base + "/admin");
+            let second = http.get(base + "/missing");
+
+            this.assertEquals([200, "DENY"], [first.status(), first.header("X-Frame-Options")]);
+            this.assertEquals([404, "DENY"], [second.status(), second.header("X-Frame-Options")]);
+            this.assertTrue(first.header("Content-Security-Policy") != second.header("Content-Security-Policy"));
+        } finally {
+            http.close(server);
+        }
+    }
+}

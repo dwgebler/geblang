@@ -12,7 +12,6 @@ async func job(int n): int {
 }
 
 class AsyncConcurrentFirstCallsTest extends test.Test {
-
     @test
     func tasksStartedTogetherAllComplete(): void {
         let tasks = [];

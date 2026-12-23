@@ -1,0 +1,14 @@
+# An enum variant passed to an overloaded function taking string or int.
+func take(string s): string {
+    return "s";
+}
+
+func take(int n): string {
+    return "i";
+}
+
+enum Color {
+    Red
+}
+
+take(Color.Red);

@@ -20,27 +20,35 @@ class CliTableWidthTest extends test.Test {
 
     @test
     func blockCharactersSizeTheRule(): void {
-        let out = cli.table([{"bar": "███", "n": "3"}, {"bar": "█", "n": "1"}], {"columns": ["bar", "n"]});
+        let out = cli.table([{"bar": "███", "n": "3"}, {"bar": "█", "n": "1"}], {
+            "columns": ["bar", "n"],
+        });
         this.assertEquals(["bar  n", "---  -", "███  3", "█    1"], this.lines(out));
     }
 
     @test
     func wideCharactersTakeTwoColumns(): void {
-        let out = cli.table([{"a": "日本", "b": "x"}, {"a": "abcd", "b": "y"}], {"columns": ["a", "b"]});
+        let out = cli.table([{"a": "日本", "b": "x"}, {"a": "abcd", "b": "y"}], {
+            "columns": ["a", "b"],
+        });
         this.assertEquals(["a     b", "----  -", "日本  x", "abcd  y"], this.lines(out));
     }
 
     @test
     func styledCellsAlignAndKeepTheirStyle(): void {
         let styled = cli.style("ok", {"fg": "green", "bold": true});
-        let out = cli.table([{"a": styled, "b": "x"}, {"a": "fail", "b": "y"}], {"columns": ["a", "b"]});
+        let out = cli.table([{"a": styled, "b": "x"}, {"a": "fail", "b": "y"}], {
+            "columns": ["a", "b"],
+        });
         this.assertTrue(out.contains(styled));
         this.assertEquals(["a     b", "----  -", "ok    x", "fail  y"], this.lines(out));
     }
 
     @test
     func colorHelpersAlign(): void {
-        let out = cli.table([{"a": color.bold("hi"), "b": "x"}, {"a": "hello", "b": "y"}], {"columns": ["a", "b"]});
+        let out = cli.table([{"a": color.bold("hi"), "b": "x"}, {"a": "hello", "b": "y"}], {
+            "columns": ["a", "b"],
+        });
         this.assertEquals(["a      b", "-----  -", "hi     x", "hello  y"], this.lines(out));
     }
 
@@ -65,6 +73,9 @@ class CliTableWidthTest extends test.Test {
             [{"name": "Alice", "role": "admin"}, {"name": "Bob", "role": "viewer"}],
             {"columns": ["name", "role"], "headers": ["Name", "Role"]}
         );
-        this.assertEquals(["Name   Role  ", "-----  ------", "Alice  admin ", "Bob    viewer"], this.lines(out));
+        this.assertEquals(
+            ["Name   Role  ", "-----  ------", "Alice  admin ", "Bob    viewer"],
+            this.lines(out)
+        );
     }
 }

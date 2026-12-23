@@ -104,11 +104,31 @@ class SecureRandomEasyTest extends test.Test {
     @test
     func rejectsBadArguments(): void {
         let s = secureRandom.fromSeed(SEED, "Alice");
-        this.assertThrowsOf(func(): int { return secureRandom.randomInt(5, 1); }, "RuntimeError", "min must be <= max");
-        this.assertThrowsOf(func(): int { return secureRandom.randomInt(s, 5, 1); }, "RuntimeError", "min must be <= max");
-        this.assertThrowsOf(func(): int { return secureRandom.randomInt("a", 2); }, "RuntimeError", "min must be int");
-        this.assertThrowsOf(func(): int { return secureRandom.randomInt(s, 1, 2 ** 70); }, "RuntimeError", "64-bit");
-        this.assertThrowsOf(func(): bytes { return secureRandom.randomBytes(-1); }, "RuntimeError", "out of range");
+        this.assertThrowsOf(
+            func(): int { return secureRandom.randomInt(5, 1); },
+            "RuntimeError",
+            "min must be <= max"
+        );
+        this.assertThrowsOf(
+            func(): int { return secureRandom.randomInt(s, 5, 1); },
+            "RuntimeError",
+            "min must be <= max"
+        );
+        this.assertThrowsOf(
+            func(): int { return secureRandom.randomInt("a", 2); },
+            "RuntimeError",
+            "min must be int"
+        );
+        this.assertThrowsOf(
+            func(): int { return secureRandom.randomInt(s, 1, 2 ** 70); },
+            "RuntimeError",
+            "64-bit"
+        );
+        this.assertThrowsOf(
+            func(): bytes { return secureRandom.randomBytes(-1); },
+            "RuntimeError",
+            "out of range"
+        );
     }
 
     @test

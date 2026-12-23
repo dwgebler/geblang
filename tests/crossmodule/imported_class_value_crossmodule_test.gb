@@ -1,0 +1,49 @@
+/**
+ * @title Imported classes used as values
+ * @summary A class reached through a module alias or a from-import, and a
+ *          built-in error class, can be held, called and passed as a value,
+ *          and its statics are reachable through that value.
+ */
+import test;
+import imported_class_value_donor as lib;
+from imported_class_value_donor import Base, Kid;
+
+func takeAny(any v): string {
+    return "${typeof(v)}";
+}
+
+func build(any cls): any {
+    return cls();
+}
+
+class ImportedClassValueCrossModuleTest extends test.Test {
+    @test
+    func classValuesAreHeldAndCalled(): void {
+        let cls = lib.Base;
+        lib.Base made = cls();
+        this.assertTrue(made instanceof Base);
+        let kid = Kid;
+        this.assertTrue(build(kid) instanceof lib.Kid);
+        this.assertTrue(Base == lib.Base);
+        list<any> classes = [Base, lib.Kid, RuntimeError];
+        this.assertEquals(3, classes.length());
+        this.assertEquals("Base", takeAny(lib.Base));
+        this.assertEquals("RuntimeError", takeAny(RuntimeError));
+    }
+
+    @test
+    func staticsThroughAClassValue(): void {
+        let cls = lib.Base;
+        this.assertTrue(cls.make() instanceof Base);
+        cls.count = 7;
+        this.assertEquals(7, Base.count);
+        lib.Base.count = 3;
+        this.assertEquals(3, cls.count);
+    }
+
+    @test
+    func errorClassValueConstructs(): void {
+        let err = RuntimeError;
+        this.assertEquals("m", err("m").message);
+    }
+}

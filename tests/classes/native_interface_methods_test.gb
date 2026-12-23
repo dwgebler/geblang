@@ -1,0 +1,43 @@
+/**
+ * @title Implementing a native interface
+ * @summary The required methods may be declared, inherited or supplied by an
+ *          interface default.
+ */
+import test;
+import log;
+
+class Recorder {
+    list<string> seen = [];
+
+    func handle(string level, string message, dict<string, any> fields): void {
+        this.seen.push(message);
+    }
+}
+
+class Inherited extends Recorder implements log.LogInterface {}
+
+interface Silent extends log.LogInterface {
+    func handle(string level, string message, dict<string, any> fields): void {}
+}
+
+class Defaulted implements Silent {}
+
+class NativeInterfaceMethodsTest extends test.Test {
+    @test
+    func anInheritedMethodSatisfiesTheInterface(): void {
+        Inherited sink = Inherited();
+
+        log.info(log.custom(sink), "kept");
+
+        this.assertEquals(["kept"], sink.seen);
+    }
+
+    @test
+    func anInterfaceDefaultSatisfiesTheInterface(): void {
+        any sink = Defaulted();
+
+        log.info(log.custom(sink), "dropped");
+
+        this.assertTrue(sink instanceof log.LogInterface);
+    }
+}

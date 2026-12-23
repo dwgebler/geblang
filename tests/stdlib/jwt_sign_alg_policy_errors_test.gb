@@ -1,0 +1,34 @@
+/**
+ * @title jwtSign algorithm policy raises ValueError
+ * @summary crypt.jwtSign with alg "none" but no opt-in, or with an alg that
+ * is not in opts.allowedAlgs, raises ValueError naming the algorithm.
+ */
+import test;
+import crypt;
+
+class JwtSignAlgPolicyErrorsTest extends test.Test {
+    @test
+    func noneWithoutOptInRaisesValueError(): void {
+        let call = func(): void {
+            crypt.jwtSign({"u": "x"}, "shh", {"alg": "none"});
+        };
+
+        this.assertThrowsOf(call, "ValueError", "alg \"none\" rejected by default");
+    }
+
+    @test
+    func algOutsideAllowedAlgsRaisesValueError(): void {
+        let call = func(): void {
+            crypt.jwtSign({"u": "x"}, "shh", {"alg": "HS384", "allowedAlgs": ["HS256"]});
+        };
+
+        this.assertThrowsOf(call, "ValueError", "alg \"HS384\" not in opts.allowedAlgs");
+    }
+
+    @test
+    func noneListedWithOtherAlgsStillSigns(): void {
+        let token = crypt.jwtSign({"u": "x"}, "", {"alg": "none", "allowedAlgs": ["HS256", "none"]});
+
+        this.assertTrue(token.endsWith("."));
+    }
+}

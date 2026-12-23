@@ -74,6 +74,11 @@ func (a *Analyzer) nativeClassMembers(name string) (map[string]bool, bool) {
 
 // canonicalNativeType spells a catalogued native class named through an import alias with its module name, so p.Result and process.Result compare equal.
 func (a *Analyzer) canonicalNativeType(name string) string {
+	if a.typeAliasLookup != nil {
+		if target, ok := a.typeAliasLookup(name); ok && isQualifiedNativeType(target) {
+			return target
+		}
+	}
 	alias, class, ok := strings.Cut(name, ".")
 	if !ok {
 		return name
@@ -82,10 +87,22 @@ func (a *Analyzer) canonicalNativeType(name string) string {
 	if !isNative {
 		return name
 	}
+	if native.IsNativeType(module, class) {
+		return module + "." + class
+	}
 	if doc, ok := native.StdlibModuleDoc(module); !ok || doc.Classes[class] == "" {
 		return name
 	}
 	return module + "." + class
+}
+
+func (a *Analyzer) sameTypeName(left, right string) bool {
+	return left == right || a.canonicalNativeType(left) == a.canonicalNativeType(right)
+}
+
+func isQualifiedNativeType(name string) bool {
+	module, member, ok := strings.Cut(name, ".")
+	return ok && native.IsNativeType(module, member)
 }
 
 // plainPositionalCall reports whether the argument count alone decides which overload a call binds to.

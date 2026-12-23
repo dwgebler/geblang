@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a class that implements another module's
+ *          interface without its method.
+ */
+import donors.interface_method_donor as donor;
+
+class Idle implements donor.Job {}

@@ -1,0 +1,22 @@
+/**
+ * @title An interface used before its declaration runs in another module
+ * @summary A module whose init block reads an interface declared later in
+ * it sees "is not declared"; importers see the interface.
+ */
+import test;
+import interface_before_declaration_donor as donor;
+from interface_before_declaration_donor import Shape;
+
+class InterfaceBeforeDeclarationCrossmoduleTest extends test.Test {
+    @test
+    func donorInitSeesNotDeclared(): void {
+        this.assertEquals("\"Shape\" is not declared", donor.seen);
+    }
+
+    @test
+    func importersSeeTheInterface(): void {
+        this.assertEquals("<interface Shape> Shape", donor.early());
+        this.assertEquals("Shape", "${donor.Shape.type}");
+        this.assertEquals("<interface Shape> Shape", "${Shape} ${Shape.type}");
+    }
+}

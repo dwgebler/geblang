@@ -96,7 +96,7 @@ func TypeAliasLookup(program *ast.Program, resolver *modules.Resolver, cache *Mo
 		program, _, err := cache.load(path)
 		return program, err == nil
 	})
-	return typealias.ScopedLookup(program, "", source.Target)
+	return native.ScopedTypeLookup(program, "", source.Target)
 }
 
 // TypeAliasLookupRecording reads imported aliases from disk through the shared per-file cache, reporting each module it consults to record.
@@ -105,7 +105,7 @@ func TypeAliasLookupRecording(program *ast.Program, resolver *modules.Resolver, 
 		path, err := resolver.Resolve(canonical)
 		return path, err == nil
 	}, false, record)
-	return typealias.ScopedLookup(program, "", files.Target)
+	return native.ScopedTypeLookup(program, "", files.Target)
 }
 
 // NewDefaultResolver returns a resolver rooted at the file's directory.
@@ -128,14 +128,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 		if cache == nil {
 			cache = NewModuleCache()
 		}
-		load := func(canonical string) (*ast.Program, bool) {
-			path, err := opts.Resolver.Resolve(canonical)
-			if err != nil {
-				return nil, false
-			}
-			parsed, _, err := cache.load(path)
-			return parsed, err == nil
-		}
+		load := sourceProgramLoader(opts, cache)
 		analyzer.SetClassRelations(semantic.SourceClassRelations(program, "", load))
 		analyzer.SetSourceTypeGraph(semantic.NewSourceTypeGraph(program, "", load))
 	}
@@ -195,6 +188,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			diags = append(diags, checkCrossModuleLinkKinds(file, program, opts)...)
 			diags = append(diags, checkCrossModuleInterfaceFields(file, program, opts)...)
 			diags = append(diags, checkCrossModuleInterfaceDefaults(file, program, opts)...)
+			diags = append(diags, checkCrossModuleInterfaceMethods(file, program, opts)...)
 			diags = append(diags, checkQualifiedDecorators(file, program, opts)...)
 		}
 	}
@@ -243,6 +237,11 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 			diags = append(diags, Diagnostic{File: file, Line: fd.Line, Column: fd.Column, Severity: SeverityError, Rule: "embed", Message: fd.Message})
 		}
 	}
+	// Analysis rewrites the program and adds inferred types, so written names are read first.
+	var ambient []Diagnostic
+	if opts.Lint {
+		ambient = lintAmbientTypes(file, program, analysisProgram)
+	}
 	diags = append(diags, CrossModuleAnalysis(file, analysisProgram, opts)...)
 	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache), ModuleNote: shadowNoteFunc(opts)}); compileErr != nil {
 		if d, ok := compileDiagnostic(file, compileErr); ok && !restatesDiagnostic(diags, d, source) {
@@ -253,6 +252,7 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 	diags = suppressEmbedFoldCascade(diags)
 	if opts.Lint {
 		diags = append(diags, lintProgram(file, source, program)...)
+		diags = append(diags, ambient...)
 	}
 	return program, diags
 }
@@ -534,7 +534,7 @@ func restatesCallMismatch(analyzer, compiler string) bool {
 		if strings.HasPrefix(analyzer, compiler+" returning ") || strings.HasPrefix(analyzer, "cannot assign ") || strings.HasPrefix(analyzer, "cannot return ") {
 			return true
 		}
-		if rest, ok := strings.CutPrefix(analyzer, "no matching overload for "); ok && strings.Contains(rest, "."+callee+": got (") {
+		if rest, ok := strings.CutPrefix(analyzer, "no matching overload for "); ok && (strings.HasPrefix(rest, callee+": got (") || strings.Contains(rest, "."+callee+": got (")) {
 			return true
 		}
 		if method, ok := analyzerParamMismatchCallee(analyzer); ok && strings.HasSuffix(method, "."+callee) {

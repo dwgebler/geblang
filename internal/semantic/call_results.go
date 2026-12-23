@@ -54,7 +54,7 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 		}
 		return a.agreedReturn(sigs, len(call.Arguments))
 	case *ast.Identifier:
-		if bound, shadowed := a.lookup(callee.Value); shadowed && bound.functionDeclaration == nil {
+		if a.shadowsModuleFunction(callee.Value) {
 			return typeInfo{}, false
 		}
 		overloads := a.functions[strings.ToLower(callee.Value)]
@@ -333,6 +333,9 @@ func (a *Analyzer) staticKind(name string) string {
 	if a.isClassName(name) {
 		return "class"
 	}
+	if name == "Type" {
+		return "type"
+	}
 	if canonical := a.canonicalNativeType(name); strings.Contains(canonical, ".") {
 		if kind, ok := native.HandleKindNamed(canonical); ok && kind.String() == canonical {
 			return "handle"
@@ -385,7 +388,7 @@ func (a *Analyzer) localCallResult(value ast.Expression) (typeInfo, bool) {
 	if !ok {
 		return typeInfo{}, false
 	}
-	if bound, shadowed := a.lookup(ident.Value); shadowed && bound.functionDeclaration == nil {
+	if a.shadowsModuleFunction(ident.Value) {
 		return typeInfo{}, false
 	}
 	for _, arg := range call.Arguments {

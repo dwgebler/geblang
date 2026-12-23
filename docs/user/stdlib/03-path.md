@@ -27,7 +27,7 @@ if (io.exists(file)) {
 | `dir(path)` | `string` | Parent directory path |
 | `ext(path)` | `string` | Final file extension, including the dot |
 | `abs(path)` | `string` | Absolute path resolved from the current working directory |
-| `real(path)` | `string` | Canonical absolute path with all symlinks resolved |
+| `real(path)` | `string` | Canonical absolute path with all symlinks resolved (and junctions on Windows) |
 | `rel(base, target)` | `string` | Relative path from base to target |
 | `glob(pattern)` | `list<string>` | Shell-style path matches |
 

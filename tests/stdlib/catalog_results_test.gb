@@ -24,7 +24,9 @@ class CatalogResultsTest extends test.Test {
         this.assertTrue(uuid.isValid(md5));
         this.assertEquals(ns, parsed);
         this.assertEquals("00000000-0000-0000-0000-000000000000", uuid.nil());
-        this.assertTrue(uuid.isValid(uuid.v4()) && uuid.isValid(uuid.v7()) && uuid.isValid(uuid.v1()));
+        this.assertTrue(
+            uuid.isValid(uuid.v4()) && uuid.isValid(uuid.v7()) && uuid.isValid(uuid.v1())
+        );
         this.assertEquals(16, uuid.toBytes(ns).length());
     }
 
@@ -68,7 +70,10 @@ class CatalogResultsTest extends test.Test {
 
             this.assertEquals("errors.StackTrace", "${typeof(stack)}");
             this.assertEquals(frames.length(), stack.length());
-            this.assertEquals("CatalogResultsTest.stackTraceAndFramesHaveDistinctShapes", stack.first().function());
+            this.assertEquals(
+                "CatalogResultsTest.stackTraceAndFramesHaveDistinctShapes",
+                stack.first().function()
+            );
         }
     }
 }

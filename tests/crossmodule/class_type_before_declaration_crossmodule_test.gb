@@ -1,0 +1,22 @@
+/**
+ * @title .type on a class before its declaration runs in another module
+ * @summary A module whose init block reads `.type` on a class declared
+ * later in it sees "is not declared"; importers see the class name.
+ */
+import test;
+import class_type_before_declaration_donor as donor;
+from class_type_before_declaration_donor import Later;
+
+class ClassTypeBeforeDeclarationCrossmoduleTest extends test.Test {
+    @test
+    func donorInitSeesNotDeclared(): void {
+        this.assertEquals("\"Later\" is not declared", donor.seen);
+    }
+
+    @test
+    func importersSeeTheClass(): void {
+        this.assertEquals("Later", donor.early());
+        this.assertEquals("Later", "${donor.Later.type}");
+        this.assertEquals("Later", "${Later.type}");
+    }
+}

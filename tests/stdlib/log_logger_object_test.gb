@@ -41,9 +41,14 @@ class LogLoggerObjectTest extends test.Test {
         logger.debug("detail");
         logger.close();
         let lines = this.linesOf(buffer);
-        this.assertEquals(["info", "warn", "error", "debug"], lines.map((dict<string, any> l) => l["level"]));
+        this.assertEquals(
+            ["info", "warn", "error", "debug"],
+            lines.map((dict<string, any> l) => l["level"])
+        );
         this.assertEquals(8080, (lines[0]["fields"] as dict<string, any>)["port"]);
-        this.assertThrows(func(): void { logger.info("after close"); }, "unknown logger handle");
+        this.assertThrows(func(): void {
+            logger.info("after close");
+        }, "unknown logger handle");
     }
 
     @test
@@ -59,8 +64,12 @@ class LogLoggerObjectTest extends test.Test {
     func methodArgumentsAreChecked(): void {
         let logger = log.toStream(streams.memory());
         any notText = 5;
-        this.assertThrows(func(): void { logger.info(notText); }, "Logger.info message must be string");
-        this.assertThrows(func(): void { logger.close(1); }, "Logger.close expects no arguments");
+        this.assertThrows(func(): void {
+            logger.info(notText);
+        }, "Logger.info message must be string");
+        this.assertThrows(func(): void {
+            logger.close(1);
+        }, "Logger.close expects no arguments");
         logger.close();
     }
 }

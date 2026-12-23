@@ -1,0 +1,7 @@
+module scoped_type_import_donor_shapes;
+
+export class Shape {
+    func sides(): int {
+        return 7;
+    }
+}

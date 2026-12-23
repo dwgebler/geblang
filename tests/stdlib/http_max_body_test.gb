@@ -10,7 +10,10 @@ class HttpMaxBodyTest extends test.Test {
     @test
     func oversizeBodyRejectedWith413(): void {
         let server = http.listen("127.0.0.1:0", func(dict<string, any> request): dict<string, any> {
-            return {"status": 200, "body": "got:" + ((request["body"] as string).length() as string)};
+            return {
+                "status": 200,
+                "body": "got:" + ((request["body"] as string).length() as string),
+            };
         }, {"maxBodyBytes": 16});
         try {
             string base = "http://" + http.serverAddr(server);

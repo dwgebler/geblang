@@ -1,0 +1,15 @@
+module function_type_selector_donor;
+
+export func mf(): int {
+    return 1;
+}
+
+export func own(): string {
+    return "${mf.type}";
+}
+
+export class Q {
+    static func s(): int {
+        return 2;
+    }
+}

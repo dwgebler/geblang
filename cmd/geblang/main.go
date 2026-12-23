@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
@@ -14,8 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"gopkg.in/yaml.v3"
+	"sync"
 
 	"geblang/internal/ast"
 	"geblang/internal/bcloader"
@@ -24,6 +24,7 @@ import (
 	"geblang/internal/check"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
+	"geblang/internal/idehost"
 	"geblang/internal/lexer"
 	"geblang/internal/memwatch"
 	"geblang/internal/modules"
@@ -56,11 +57,11 @@ func main() {
 		// Mutex/block sampling so /debug/pprof/mutex and /block attribute contention.
 		goruntime.SetMutexProfileFraction(5)
 		goruntime.SetBlockProfileRate(1000000)
-		go func() {
-			if err := http.ListenAndServe(addr, nil); err != nil {
-				fmt.Fprintf(os.Stderr, "geblang: pprof listener: %v\n", err)
-			}
-		}()
+		if ln, err := pprofListener(addr); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang: pprof listener: %v\n", err)
+		} else {
+			go func() { _ = http.Serve(ln, nil) }()
+		}
 	}
 	// GEBLANG_PROFILE=path samples the program's Geblang call stacks and
 	// writes a report there (and folded stacks beside it) when it exits.
@@ -75,6 +76,9 @@ func main() {
 	if usesProcessModuleCache(os.Args[1:]) {
 		modules.EnableProcessCache()
 		analysisModuleCache.EnableAnalysisMemo()
+	}
+	if wd, err := os.Getwd(); err == nil {
+		runtime.SetTraceSourceRoot(wd)
 	}
 	if b, err := bundle.OpenFromExecutable(); err == nil && b != nil {
 		profiling.Exit(runBundled(b))
@@ -128,6 +132,9 @@ func main() {
 		runScriptOrModule(os.Args[2:])
 		profiling.Finish()
 		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "serve" {
+		profiling.Exit(runServeCommand(os.Args[2:], os.Stdout, os.Stderr))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
 		code, err := runWorkerCommand(os.Args[2:], os.Stdout, os.Stderr)
@@ -357,6 +364,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "Running code:")
 	fmt.Fprintln(writer, "  geblang <script.gb> [args...]      run a script with the bytecode VM (fallback to evaluator on unsupported constructs)")
 	fmt.Fprintln(writer, "  geblang run <script.gb> [args...]  explicit alias for the bare script form")
+	fmt.Fprintln(writer, "  geblang serve <app.gb|dir> [flags] serve handle() exports over HTTP")
 	fmt.Fprintln(writer, "  geblang worker --entry <module>   run a durable job worker or queue operator command")
 	fmt.Fprintln(writer, "  geblang --disable-vm <script.gb>   run a script with the tree-walking evaluator")
 	_, _ = fmt.Fprintln(writer, "  geblang --vm-strict <script.gb>    run a script with the VM only (alias: --vm), failing instead of falling back")
@@ -440,6 +448,37 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang --vm-strict app.gb --port 8080")
 		fmt.Fprintln(writer, "  geblang --trace-exec app.gb")
 		fmt.Fprintln(writer, "  geblang --profile profile.txt app.gb")
+		return true
+	case "serve":
+		fmt.Fprintln(writer, "usage: geblang serve [runtime flags] [serve flags] <app.gb|folder> [-- args...]")
+		fmt.Fprintln(writer)
+		fmt.Fprintln(writer, "Serves the entry's exported handle(http.Request): http.Response over HTTP without")
+		fmt.Fprintln(writer, "writing a server. Optional exports: serverOptions(): dict<string, any> (http.listen options,")
+		fmt.Fprintln(writer, "overridden by flags) and shutdown(): void (runs after in-flight requests finish).")
+		fmt.Fprintln(writer, "Given a folder, each .gb file is a page exporting handle (/about runs about.gb, the rest of")
+		fmt.Fprintln(writer, "the path in req.pathInfo), other files are served as-is, and _ or . paths never are;")
+		fmt.Fprintln(writer, "optional _404.gb, _error.gb and _serve.gb (serverOptions, shutdown) sit at the top.")
+		fmt.Fprintln(writer, "Flags take `--flag value` or `--flag=value`; arguments after -- reach sys.args().")
+		fmt.Fprintln(writer)
+		fmt.Fprintln(writer, "  --host <addr>            bind address (default 127.0.0.1)")
+		fmt.Fprintln(writer, "  --port <n>               HTTP port (default 8080; 0 picks a free port)")
+		fmt.Fprintln(writer, "  --https-port <n>         HTTPS port; needs one certificate source below")
+		fmt.Fprintln(writer, "  --tls-cert <file> --tls-key <file>   PEM certificate and key")
+		fmt.Fprintln(writer, "  --self-signed            in-memory development certificate")
+		fmt.Fprintln(writer, "  --autocert <host>        ACME certificate for host (repeatable; needs a public --host)")
+		fmt.Fprintln(writer, "  --autocert-cache <dir>   ACME cache directory")
+		fmt.Fprintln(writer, "  --autocert-email <addr>  ACME account contact")
+		fmt.Fprintln(writer, "  --redirect-https         HTTP port redirects to the HTTPS port")
+		fmt.Fprintln(writer, "  --no-http                serve HTTPS only")
+		fmt.Fprintln(writer, "  --dev                    reload when .gb or embedded files change; send stack traces in 500 responses")
+		fmt.Fprintln(writer, "Runtime flags: --disable-vm, --vm-strict, --trace-exec, --no-assert, --allow-ffi <glob>,")
+		fmt.Fprintln(writer, "--allow-process-control, --allow-onnx, --allow-browser.")
+		fmt.Fprintln(writer)
+		fmt.Fprintln(writer, "Examples:")
+		fmt.Fprintln(writer, "  geblang serve app.gb")
+		fmt.Fprintln(writer, "  geblang serve --dev app.gb --port 9000")
+		fmt.Fprintln(writer, "  geblang serve public --dev")
+		fmt.Fprintln(writer, "  geblang serve app.gb --https-port 8443 --self-signed --redirect-https")
 		return true
 	case "worker":
 		fmt.Fprintln(writer, "usage: geblang worker --entry module.name [--disable-vm|--vm-strict] [worker options]")
@@ -730,6 +769,14 @@ type doctorReport struct {
 	Cache            doctorCacheSnapshot `json:"cache"`
 	CacheError       string              `json:"cacheError,omitempty"`
 	FFI              doctorFFI           `json:"ffi"`
+	Permissions      doctorPermissions   `json:"permissions"`
+	TestPermissions  doctorPermissions   `json:"testPermissions"`
+}
+
+// doctorPermissions is what a script in the working directory receives from the manifest.
+type doctorPermissions struct {
+	Granted []string `json:"granted,omitempty"`
+	Ignored string   `json:"ignored,omitempty"`
 }
 
 type doctorFFI struct {
@@ -770,43 +817,33 @@ func parseDoctorArgs(args []string) (doctorConfig, error) {
 	return config, nil
 }
 
-// readDoctorFFI parses just the permissions.ffi block from the
-// project manifest. Lives here rather than in internal/ffi to
-// keep the modules package free of cross-cutting deps on the FFI
-// runtime; the doctor only needs the user-visible rules, not the
-// runtime Policy struct.
-func readDoctorFFI(manifestPath string) doctorFFI {
-	out := doctorFFI{Source: "none"}
-	if manifestPath == "" {
-		return out
+// doctorPermissionsFor reports what the shared permissions rule grants a script in dir under scope.
+func doctorPermissionsFor(manifest *modules.Manifest, dir string, scope modules.PermissionScope) (doctorPermissions, doctorFFI) {
+	perms, reason := modules.PermissionsDecision(manifest, dir, scope)
+	out := doctorPermissions{Ignored: reason}
+	ffi := doctorFFI{Source: "none"}
+	if perms == nil {
+		return out, ffi
 	}
-	data, err := os.ReadFile(manifestPath)
-	if err != nil {
-		return out
+	if perms.Onnx {
+		out.Granted = append(out.Granted, "onnx")
 	}
-	var parsed struct {
-		Permissions struct {
-			FFI *struct {
-				Enabled   bool `yaml:"enabled"`
-				Libraries []struct {
-					Path string `yaml:"path"`
-					Glob string `yaml:"glob"`
-				} `yaml:"libraries"`
-			} `yaml:"ffi"`
-		} `yaml:"permissions"`
+	if perms.ProcessControl {
+		out.Granted = append(out.Granted, "processControl")
 	}
-	if err := yaml.Unmarshal(data, &parsed); err != nil {
-		return out
+	if perms.Browser {
+		out.Granted = append(out.Granted, "browser")
 	}
-	if parsed.Permissions.FFI == nil {
-		return out
+	if perms.FFI != nil {
+		ffi = doctorFFI{Source: "manifest", Enabled: perms.FFI.Enabled}
+		for _, lib := range perms.FFI.Libraries {
+			ffi.Entries = append(ffi.Entries, doctorFFIEntry{Path: lib.Path, Glob: lib.Glob})
+		}
+		if perms.FFI.Enabled {
+			out.Granted = append(out.Granted, "ffi")
+		}
 	}
-	out.Source = "manifest"
-	out.Enabled = parsed.Permissions.FFI.Enabled
-	for _, lib := range parsed.Permissions.FFI.Libraries {
-		out.Entries = append(out.Entries, doctorFFIEntry{Path: lib.Path, Glob: lib.Glob})
-	}
-	return out
+	return out, ffi
 }
 
 func collectDoctorReport(lookPath func(string) (string, error)) (doctorReport, error) {
@@ -830,7 +867,8 @@ func collectDoctorReport(lookPath func(string) (string, error)) (doctorReport, e
 			Version: manifest.Version,
 			Source:  manifest.Source,
 		}
-		report.FFI = readDoctorFFI(manifest.Path)
+		report.Permissions, report.FFI = doctorPermissionsFor(manifest, wd, modules.ScopeModuleRoots)
+		report.TestPermissions, _ = doctorPermissionsFor(manifest, wd, modules.ScopeManifestDir)
 	}
 	stats, err := bytecodeCacheStats()
 	if err != nil {
@@ -867,7 +905,26 @@ func writeDoctorReport(writer io.Writer, report doctorReport) {
 	} else {
 		fmt.Fprintf(writer, "cache: %s files=%d bytes=%d\n", report.Cache.Root, report.Cache.Files, report.Cache.Bytes)
 	}
+	writeDoctorPermissions(writer, "permissions", report.Permissions)
+	if report.TestPermissions.Ignored != report.Permissions.Ignored {
+		writeDoctorPermissions(writer, "test permissions", report.TestPermissions)
+	}
+	if report.Permissions.Ignored != "" {
+		fmt.Fprintln(writer, "ffi: not granted (the manifest's permissions are ignored here; pass --allow-ffi)")
+		return
+	}
 	writeDoctorFFI(writer, report.FFI)
+}
+
+func writeDoctorPermissions(writer io.Writer, label string, perms doctorPermissions) {
+	switch {
+	case perms.Ignored != "":
+		fmt.Fprintf(writer, "%s: ignored: %s\n", label, perms.Ignored)
+	case len(perms.Granted) == 0:
+		fmt.Fprintf(writer, "%s: none from the manifest\n", label)
+	default:
+		fmt.Fprintf(writer, "%s: %s\n", label, strings.Join(perms.Granted, ", "))
+	}
 }
 
 func writeDoctorFFI(writer io.Writer, ffi doctorFFI) {
@@ -1364,26 +1421,38 @@ func skippedSourceDir(name string) bool {
 	return name == "vendor" || strings.HasPrefix(name, ".")
 }
 
-// applyManifestCapabilities enables onnx / process-control when the project's geblang.yaml permissions block grants them (dev-time parity with the FFI policy).
-func applyManifestCapabilities(dir string) {
-	m, err := modules.NewResolver([]string{dir}).FindManifest(dir)
-	if err != nil || m == nil {
-		return
+// permissionEntry is the script whose project manifest may grant capabilities; a built binary uses only its baked grants.
+func permissionEntry(sourcePath string) string {
+	if bundleSourceRoot != "" {
+		return ""
 	}
-	if m.Permissions.Onnx {
-		native.SetOnnxEnabled(true)
+	if servePermissionEntry != "" {
+		return servePermissionEntry
 	}
-	if m.Permissions.ProcessControl {
-		native.SetProcessControlEnabled(true)
+	return sourcePath
+}
+
+type capabilitySet struct{ onnx, processControl, browser bool }
+
+// launchCapabilities is the state before any manifest grant: launch flags, or a built binary's baked grants.
+var launchCapabilities = sync.OnceValue(func() capabilitySet {
+	return capabilitySet{onnx: native.OnnxEnabled(), processControl: native.ProcessControlEnabled(), browser: native.BrowserEnabled()}
+})
+
+// applyRunCapabilities recomputes the capabilities for each run or test file, so a grant never outlives the manifest or file that made it.
+func applyRunCapabilities(entry string, scope modules.PermissionScope) {
+	set := launchCapabilities()
+	if _, perms := modules.ProjectPermissions(entry, scope, os.Stderr); perms != nil {
+		set = capabilitySet{onnx: set.onnx || perms.Onnx, processControl: set.processControl || perms.ProcessControl, browser: set.browser || perms.Browser}
 	}
-	if m.Permissions.Browser {
-		native.SetBrowserEnabled(true)
-	}
+	native.SetOnnxEnabled(set.onnx)
+	native.SetProcessControlEnabled(set.processControl)
+	native.SetBrowserEnabled(set.browser)
 }
 
 func runScript(sourcePath string, scriptArgs []string, source []byte, program *ast.Program, mode executionMode, allowFFI []string, stdout io.Writer, trace io.Writer) (code int, err error) {
 	defer recoverInternalError(&code, &err)
-	applyManifestCapabilities(scriptDir(sourcePath))
+	applyRunCapabilities(permissionEntry(sourcePath), modules.ScopeModuleRoots)
 	memwatch.Start()
 	// Keep advisory analysis warnings off the program's stdout (stderr instead).
 	scriptResolver := modules.NewResolver([]string{scriptDir(sourcePath)})
@@ -1401,7 +1470,7 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 			stateful := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, basePaths)
 			stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 			defer stateful.Cleanup()
-			if policy, perr := stateful.BuildFFIPolicy(scriptDir(sourcePath), allowFFI); perr == nil {
+			if policy, perr := stateful.BuildFFIPolicy(permissionEntry(sourcePath), modules.ScopeModuleRoots, allowFFI); perr == nil {
 				stateful.SetFFIPolicy(policy)
 			} else {
 				return 1, perr
@@ -1423,6 +1492,7 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 			}
 			loader := bcloader.New(stdout, basePaths, stateful, loaderOpts)
 			bytecode.ResolveClassTypeAliases(&chunk, bcloader.SourceTypeAliasLookup(program, "", basePaths))
+			chunk.SetTraceSource("", sourcePath)
 			loader.SetMainChunk(chunk)
 			vm := bytecode.NewVMWithModuleLoader(chunk, stdout, loader)
 			defer vm.Cleanup()
@@ -1546,7 +1616,8 @@ func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, 
 	e := evaluator.NewWithArgsAndModulePaths(stdout, scriptArgs, []string{scriptDir(sourcePath)})
 	e.AssertionsDisabled = bytecode.AssertionsDisabled
 	e.SetModuleStaticChecker(cachedModuleStaticCheck)
-	if policy, err := e.BuildFFIPolicy(scriptDir(sourcePath), allowFFI); err == nil {
+	e.SetSourcePath(sourcePath)
+	if policy, err := e.BuildFFIPolicy(permissionEntry(sourcePath), modules.ScopeModuleRoots, allowFFI); err == nil {
 		e.SetFFIPolicy(policy)
 	} else {
 		return 1, err
@@ -2473,4 +2544,20 @@ func startGoProfile(path string) {
 		fmt.Fprintf(os.Stderr, "geblang: --go-profile: %v\n", err)
 		profiling.Exit(2)
 	}
+}
+
+// pprofListener binds only a concrete interface, since the profile endpoints expose heap and command-line data.
+func pprofListener(addr string) (net.Listener, error) {
+	host, portText, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	port, err := strconv.Atoi(portText)
+	if err != nil {
+		return nil, fmt.Errorf("invalid port in GEBLANG_PPROF=%s", addr)
+	}
+	if idehost.Check(host) != nil {
+		return nil, fmt.Errorf("GEBLANG_PPROF=%s listens on every interface; use a concrete address such as localhost:6060", addr)
+	}
+	return idehost.Listen(host, port)
 }

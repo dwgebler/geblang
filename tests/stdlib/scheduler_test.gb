@@ -19,7 +19,9 @@ class SchedulerTest extends test.Test {
     @test
     func timerFiresAfterDelay(): void {
         bool fired = false;
-        let t = sched.Timer(20, func(): void { fired = true; });
+        let t = sched.Timer(20, func(): void {
+            fired = true;
+        });
         async.await(t.wait());
         this.assertTrue(fired);
         this.assertTrue(t.didFire());
@@ -28,7 +30,9 @@ class SchedulerTest extends test.Test {
     @test
     func timerCancelPreventsCallback(): void {
         bool fired = false;
-        let t = sched.Timer(200, func(): void { fired = true; });
+        let t = sched.Timer(200, func(): void {
+            fired = true;
+        });
         t.cancel();
         # Give it long enough that the callback would have fired had it not been cancelled.
         async.await(async.sleep(60));
@@ -39,7 +43,9 @@ class SchedulerTest extends test.Test {
     @test
     func tickerAccumulatesTicks(): void {
         int n = 0;
-        let ticker = sched.Ticker(20, func(): void { n = n + 1; });
+        let ticker = sched.Ticker(20, func(): void {
+            n = n + 1;
+        });
         this.waitForTicks(func(): int { return n; }, 2);
         ticker.stop();
         this.assertTrue(ticker.ticks() >= 2);
@@ -49,7 +55,9 @@ class SchedulerTest extends test.Test {
     @test
     func tickerStopHaltsFurtherFires(): void {
         int n = 0;
-        let ticker = sched.Ticker(20, func(): void { n = n + 1; });
+        let ticker = sched.Ticker(20, func(): void {
+            n = n + 1;
+        });
         this.waitForTicks(func(): int { return n; }, 1);
         ticker.stop();
         ticker.ticks();
@@ -62,7 +70,9 @@ class SchedulerTest extends test.Test {
     @test
     func intervalRunsImmediately(): void {
         int n = 0;
-        let immediate = sched.Interval(50, func(): void { n = n + 1; });
+        let immediate = sched.Interval(50, func(): void {
+            n = n + 1;
+        });
         # By the time control returns from the constructor, the first call
         # has already happened.
         this.assertEquals(1, n);
@@ -72,7 +82,9 @@ class SchedulerTest extends test.Test {
     @test
     func setTimeoutReturnsCancellableTimer(): void {
         bool fired = false;
-        let t = sched.setTimeout(20, func(): void { fired = true; });
+        let t = sched.setTimeout(20, func(): void {
+            fired = true;
+        });
         async.await(t.wait());
         this.assertTrue(fired);
     }

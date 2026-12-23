@@ -1249,5 +1249,23 @@
     "prefix": "async-wait-any",
     "body": ["let ready = async.waitAny(${1:tasks}, ${2:1000});"],
     "description": "Wait without cancelling tasks or consuming their results."
-  }
+  },
+    "geblang serve entry": {
+        "prefix": "serveentry",
+        "body": [
+            "import http;",
+            "",
+            "export func handle(http.Request ${1:req}): http.Response {",
+            "    ${0:return http.response(\"Hello from Geblang\");}",
+            "}",
+            "",
+            "export func serverOptions(): dict<string, any> {",
+            "    return {\"maxConcurrent\": ${2:200}};",
+            "}",
+            "",
+            "export func shutdown(): void {",
+            "}"
+        ],
+        "description": "Entry for geblang serve: handle, optional serverOptions and shutdown (1.54.0)"
+    }
 }

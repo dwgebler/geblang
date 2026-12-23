@@ -1,0 +1,10 @@
+module held_enum_call_donor;
+
+export enum Color {
+    RED,
+    GREEN
+}
+
+export func call(any v): any {
+    return v();
+}

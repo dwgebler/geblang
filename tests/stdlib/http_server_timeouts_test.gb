@@ -23,8 +23,11 @@ class HttpServerTimeoutsTest extends test.Test {
 
     @test
     func stalledBodyAnswers408AndFreesTheSlot(): void {
-        let server = http.listen("127.0.0.1:0", echoLength,
-            {"maxConcurrent": 1, "onOverload": "reject", "readBodyTimeoutMs": 200});
+        let server = http.listen(
+            "127.0.0.1:0",
+            echoLength,
+            {"maxConcurrent": 1, "onOverload": "reject", "readBodyTimeoutMs": 200}
+        );
         try {
             let stalled = sockets.dial("127.0.0.1", this.port(server));
             stalled.write("POST /in HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\na");
@@ -112,10 +115,14 @@ class HttpServerTimeoutsTest extends test.Test {
         for (name in ["readHeaderTimeoutMs", "readBodyTimeoutMs", "idleTimeoutMs"]) {
             dict<string, any> negative = {};
             negative[name] = -1;
-            this.assertThrows(func(): void { http.listen("127.0.0.1:0", echoLength, negative); });
+            this.assertThrows(func(): void {
+                http.listen("127.0.0.1:0", echoLength, negative);
+            });
             dict<string, any> wrongType = {};
             wrongType[name] = "soon";
-            this.assertThrows(func(): void { http.listen("127.0.0.1:0", echoLength, wrongType); });
+            this.assertThrows(func(): void {
+                http.listen("127.0.0.1:0", echoLength, wrongType);
+            });
         }
     }
 }

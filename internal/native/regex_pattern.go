@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -215,6 +216,10 @@ func registerRegexCompile(r *Registry) {
 			compiled, err = compileCachedPCRE(pattern.Value, flags.Value)
 		}
 		if err != nil {
+			var classified runtime.ClassifiedError
+			if errors.As(err, &classified) {
+				return nil, runtime.ClassifiedError{Class: classified.Class, Message: "pcre.compile: " + classified.Message}
+			}
 			return nil, fmt.Errorf("pcre.compile: %v", err)
 		}
 		return runtime.NewInstance(pcreClass, map[string]runtime.Value{

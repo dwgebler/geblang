@@ -57,11 +57,17 @@ func slow(int steps, mcp.Context ctx): string {
 }
 
 func picture(): mcp.ToolResult {
-    return mcp.result([mcp.text("see image"), mcp.image(bytes.fromString("abc"), "image/png")], {"structuredContent": {"ok": true}});
+    return mcp.result([mcp.text("see image"), mcp.image(bytes.fromString("abc"), "image/png")], {
+        "structuredContent": {"ok": true},
+    });
 }
 
 func newServer(): mcp.Server {
-    let server = mcp.server({"name": "demo", "version": "1.2.0", "instructions": "Use add for sums."});
+    let server = mcp.server({
+        "name": "demo",
+        "version": "1.2.0",
+        "instructions": "Use add for sums.",
+    });
     server.tool(add).tool(greet, {"title": "Greeter", "annotations": {"readOnlyHint": true}});
     server.tool(weather).tool(counts).tool(nothing).tool(broken).tool(slow).tool(picture);
     return server;
@@ -100,7 +106,10 @@ class McpServerTest extends test.Test {
 
         this.assertEquals(-32602, missing["code"]);
         this.assertEquals(-32022, unsupported["code"]);
-        this.assertEquals({"supported": ["2026-07-28", "2025-11-25"], "requested": "1900-01-01"}, unsupported["data"]);
+        this.assertEquals(
+            {"supported": ["2026-07-28", "2025-11-25"], "requested": "1900-01-01"},
+            unsupported["data"]
+        );
         this.assertEquals(-32602, noCaps["code"]);
         this.assertEquals(-32601, unknown["code"]);
     }
@@ -139,17 +148,40 @@ class McpServerTest extends test.Test {
         }
         this.assertEquals("Add two numbers.", byName["add"]["description"]);
         this.assertEquals(
-            {"type": "object", "properties": {"a": {"type": "integer", "description": "The first number."}, "b": {"type": "integer"}}, "required": ["a", "b"], "additionalProperties": false},
+            {
+                "type": "object",
+                "properties": {
+                    "a": {"type": "integer", "description": "The first number."},
+                    "b": {"type": "integer"},
+                },
+                "required": ["a", "b"],
+                "additionalProperties": false,
+            },
             byName["add"]["inputSchema"]
         );
         this.assertEquals("Greeter", byName["greet"]["title"]);
         this.assertEquals({"readOnlyHint": true}, byName["greet"]["annotations"]);
-        this.assertEquals({"steps": {"type": "integer"}}, byName["slow"]["inputSchema"]["properties"]);
         this.assertEquals(
-            {"type": "object", "properties": {"celsius": {"type": "number"}, "city": {"type": "string"}, "note": {"type": ["string", "null"]}}, "required": ["celsius", "city", "note"], "additionalProperties": false},
+            {"steps": {"type": "integer"}},
+            byName["slow"]["inputSchema"]["properties"]
+        );
+        this.assertEquals(
+            {
+                "type": "object",
+                "properties": {
+                    "celsius": {"type": "number"},
+                    "city": {"type": "string"},
+                    "note": {"type": ["string", "null"]},
+                },
+                "required": ["celsius", "city", "note"],
+                "additionalProperties": false,
+            },
             byName["weather"]["outputSchema"]
         );
-        this.assertEquals({"type": "object", "additionalProperties": {"type": "integer"}}, byName["counts"]["outputSchema"]);
+        this.assertEquals(
+            {"type": "object", "additionalProperties": {"type": "integer"}},
+            byName["counts"]["outputSchema"]
+        );
         this.assertFalse(byName["add"].contains("outputSchema"));
     }
 
@@ -157,13 +189,32 @@ class McpServerTest extends test.Test {
     func resultsAreMappedByType(): void {
         let client = mcp.connectTo(newServer());
 
-        this.assertEquals({"content": [{"type": "text", "text": "Hello, Ada"}], "resultType": "complete"}, this.withoutMeta(client.callTool("greet", {"name": "Ada"})));
-        this.assertEquals({"content": [{"type": "text", "text": "5"}], "structuredContent": 5, "resultType": "complete"}, this.withoutMeta(client.callTool("add", {"a": 2, "b": 3})));
+        this.assertEquals(
+            {"content": [{"type": "text", "text": "Hello, Ada"}], "resultType": "complete"},
+            this.withoutMeta(client.callTool("greet", {"name": "Ada"}))
+        );
+        this.assertEquals(
+            {
+                "content": [{"type": "text", "text": "5"}],
+                "structuredContent": 5,
+                "resultType": "complete",
+            },
+            this.withoutMeta(client.callTool("add", {"a": 2, "b": 3}))
+        );
         let reading = client.callTool("weather", {"city": "Oslo"});
-        this.assertEquals({"celsius": 21.5, "city": "Oslo", "note": null}, reading["structuredContent"]);
+        this.assertEquals(
+            {"celsius": 21.5, "city": "Oslo", "note": null},
+            reading["structuredContent"]
+        );
         this.assertEquals([], client.callTool("nothing")["content"]);
         let picture = client.callTool("picture");
-        this.assertEquals([{"type": "text", "text": "see image"}, {"type": "image", "data": "YWJj", "mimeType": "image/png"}], picture["content"]);
+        this.assertEquals(
+            [
+                {"type": "text", "text": "see image"},
+                {"type": "image", "data": "YWJj", "mimeType": "image/png"},
+            ],
+            picture["content"]
+        );
         this.assertEquals({"ok": true}, picture["structuredContent"]);
     }
 
@@ -193,9 +244,15 @@ class McpServerTest extends test.Test {
             this.assertEquals("unknown tool missing", e.message);
         }
 
-        this.assertEquals({"content": [{"type": "text", "text": "broken: disk"}], "isError": true}, this.withoutMeta(thrown, true));
+        this.assertEquals(
+            {"content": [{"type": "text", "text": "broken: disk"}], "isError": true},
+            this.withoutMeta(thrown, true)
+        );
         this.assertTrue(invalid["isError"] as bool);
-        this.assertEquals("invalid arguments for add: a must be integer, got string", invalid["content"][0]["text"]);
+        this.assertEquals(
+            "invalid arguments for add: a must be integer, got string",
+            invalid["content"][0]["text"]
+        );
     }
 
     @test
@@ -206,8 +263,12 @@ class McpServerTest extends test.Test {
 
         let quiet = client.callTool("slow", {"steps": 2});
         let loud = client.callTool("slow", {"steps": 2}, {
-            "onProgress": func(dict<string, any> n): void { progress.push("${n["progress"]}/${n["total"]} ${n["message"]}"); },
-            "onLog": func(dict<string, any> n): void { logs.push("${n["level"]} ${n["data"]}"); },
+            "onProgress": func(dict<string, any> n): void {
+                progress.push("${n["progress"]}/${n["total"]} ${n["message"]}");
+            },
+            "onLog": func(dict<string, any> n): void {
+                logs.push("${n["level"]} ${n["data"]}");
+            },
             "logLevel": "info",
         });
 
@@ -222,7 +283,9 @@ class McpServerTest extends test.Test {
         let client = mcp.connectTo(newServer(), {"protocolVersion": "2025-11-25"});
         list<string> logs = [];
 
-        client.callTool("slow", {"steps": 1}, {"logLevel": "debug", "onLog": func(dict<string, any> n): void { logs.push(n["level"] as string); }});
+        client.callTool("slow", {"steps": 1}, {"logLevel": "debug", "onLog": func(dict<string, any> n): void {
+            logs.push(n["level"] as string);
+        }});
 
         this.assertEquals(["debug", "info"], logs);
     }
@@ -265,8 +328,12 @@ class McpServerTest extends test.Test {
         let server = mcp.server({"name": "dup"});
         server.tool(add);
 
-        this.assertThrows(func(): void { server.tool(add); });
-        this.assertThrows(func(): void { mcp.server({}); });
+        this.assertThrows(func(): void {
+            server.tool(add);
+        });
+        this.assertThrows(func(): void {
+            mcp.server({});
+        });
     }
 
     func withoutMeta(dict<string, any> result, bool dropType = false): dict<string, any> {

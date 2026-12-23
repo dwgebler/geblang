@@ -19,6 +19,7 @@ type sourceDecl struct {
 	name     string
 	generics []string
 	parents  []*ast.TypeRef
+	extends  *ast.TypeRef
 	isClass  bool
 	// variants holds an enum's payload-free variants, the ones that are values.
 	variants map[string]bool
@@ -92,7 +93,7 @@ func (g *SourceTypeGraph) declarations(module string) map[string]sourceDecl {
 				if stmt.Extends != nil {
 					parents = append(parents, stmt.Extends)
 				}
-				decls[stmt.Name.Value] = sourceDecl{module: module, name: stmt.Name.Value, generics: typeParamNames(stmt.Generics), parents: parents, isClass: true}
+				decls[stmt.Name.Value] = sourceDecl{module: module, name: stmt.Name.Value, generics: typeParamNames(stmt.Generics), parents: parents, extends: stmt.Extends, isClass: true}
 			case *ast.InterfaceStatement:
 				decls[stmt.Name.Value] = sourceDecl{module: module, name: stmt.Name.Value, generics: typeParamNames(stmt.Generics), parents: stmt.Parents}
 			case *ast.EnumStatement:
@@ -322,6 +323,23 @@ func (g *SourceTypeGraph) argsAssignable(target, actual typeInfo) (assignable, r
 		}
 	}
 	return true, true
+}
+
+// sourceRootedClass reports whether name, as written in the root module, is a class whose whole extends chain resolves to source classes.
+func (g *SourceTypeGraph) sourceRootedClass(name string) bool {
+	module := g.root
+	seen := map[string]bool{}
+	for {
+		d, ok := g.decl(module, name)
+		if !ok || !d.isClass || seen[d.id()] {
+			return false
+		}
+		if d.extends == nil {
+			return true
+		}
+		seen[d.id()] = true
+		module, name = d.module, d.extends.Name
+	}
 }
 
 // isClass reports whether name, as written in the root module, resolves to a class declaration.

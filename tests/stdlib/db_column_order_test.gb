@@ -50,12 +50,21 @@ class DbColumnOrderTest extends test.Test {
         let handle = db.open("sqlite", ":memory:");
         db.exec(handle, "CREATE TABLE t (zeta INTEGER, alpha TEXT)");
         db.exec(handle, "INSERT INTO t VALUES (1, 'a')");
-        this.assertEquals(["zeta", "alpha"], (db.query(handle, "SELECT zeta, alpha FROM t") as list<dict<string, any>>)[0].keys());
+        this.assertEquals(
+            ["zeta", "alpha"],
+            (db.query(handle, "SELECT zeta, alpha FROM t") as list<dict<string, any>>)[0].keys()
+        );
         let tx = db.begin(handle);
-        this.assertEquals(["alpha", "zeta"], (db.txQuery(tx, "SELECT alpha, zeta FROM t") as list<dict<string, any>>)[0].keys());
+        this.assertEquals(
+            ["alpha", "zeta"],
+            (db.txQuery(tx, "SELECT alpha, zeta FROM t") as list<dict<string, any>>)[0].keys()
+        );
         db.rollback(tx);
         let stmt = db.prepare(handle, "SELECT alpha, zeta FROM t");
-        this.assertEquals(["alpha", "zeta"], (db.stmtQuery(stmt) as list<dict<string, any>>)[0].keys());
+        this.assertEquals(
+            ["alpha", "zeta"],
+            (db.stmtQuery(stmt) as list<dict<string, any>>)[0].keys()
+        );
         db.stmtClose(stmt);
         db.close(handle);
     }

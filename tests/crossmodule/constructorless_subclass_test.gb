@@ -1,0 +1,40 @@
+/**
+ * @title Constructor-less subclasses across modules (1.53.3)
+ * @summary A constructor-less subclass of a class in another module takes no
+ * arguments: `Local()` and `donor.Mid()` construct with inherited defaults
+ * and methods, an error subclass still takes its message, and arguments
+ * passed through a dynamic class value are rejected at run time. `geblang
+ * check` rejects the direct calls with arguments.
+ */
+import test;
+import constructorless_subclass_donor as donor;
+
+class Local extends donor.Mid {}
+
+class LocalFault extends donor.Fault {}
+
+class ConstructorlessSubclassTest extends test.Test {
+    @test
+    func zeroArgumentConstruction(): void {
+        this.assertEquals("n=1", Local().show());
+        this.assertEquals("n=1", donor.Mid().show());
+    }
+
+    @test
+    func errorSubclassTakesMessage(): void {
+        this.assertEquals("boom", LocalFault("boom").message);
+        this.assertEquals("bang", donor.Fault("bang").message);
+    }
+
+    @test
+    func dynamicArgumentsRejected(): void {
+        any local = Local;
+        any mid = donor.Mid;
+        this.assertThrows(func(): void {
+            local(5);
+        }, "Local constructor expects no arguments");
+        this.assertThrows(func(): void {
+            mid(5);
+        }, "Mid constructor expects no arguments");
+    }
+}

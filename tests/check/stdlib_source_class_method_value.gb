@@ -1,0 +1,14 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method of a class from a source-backed
+ * standard library module used as a value with a method called on it
+ * (`l.localAddr.split`, where `localAddr` is a method of sockets.Listener).
+ */
+import io;
+import sockets;
+
+func port(sockets.Listener l): string {
+    return l.localAddr.split(":")[1];
+}
+
+io.println(port(sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {})));

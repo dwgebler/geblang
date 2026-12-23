@@ -1,0 +1,68 @@
+/**
+ * @title .type on type parameters and aliases
+ * @summary `.type` on a type written by name is that type: a type
+ * parameter gives its binding and a type alias gives its target.
+ */
+import test;
+
+class User {}
+
+interface Shape {}
+
+class Box<T> {
+    func kind(): string {
+        return "${T.type}";
+    }
+
+    func both<U>(U x): string {
+        return "${U.type} ${T.type}";
+    }
+
+    static func make<U>(U x): string {
+        return "${U.type}";
+    }
+}
+
+type Num = int;
+
+type Num2 = Num;
+
+type Person = User;
+
+type Shaped = Shape;
+
+func kindOf<T>(T x): string {
+    return "${T.type}";
+}
+
+func named<T>(): string {
+    return "${T.type}";
+}
+
+class TypeSelectorNamesTest extends test.Test {
+    @test
+    func typeParameterGivesItsBinding(): void {
+        this.assertEquals("int", kindOf(1));
+        this.assertEquals("User", kindOf(User()));
+        this.assertEquals("int", kindOf<Num>(2));
+        this.assertEquals("Box", named<Box<int>>());
+        this.assertTrue(kindOf(3) == "${int.type}");
+    }
+
+    @test
+    func classAndMethodTypeParameters(): void {
+        this.assertEquals("string", Box<string>().kind());
+        this.assertEquals("User string", Box<string>().both(User()));
+        this.assertEquals("decimal", Box.make(1.5));
+    }
+
+    @test
+    func aliasGivesItsTarget(): void {
+        this.assertEquals("int", "${Num.type}");
+        this.assertEquals("int", "${Num2.type}");
+        this.assertEquals("User", "${Person.type}");
+        this.assertEquals("Shape", "${Shaped.type}");
+        this.assertEquals("Shape", "${Shape.type}");
+        this.assertTrue(Num.type == int);
+    }
+}

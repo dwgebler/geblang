@@ -47,7 +47,7 @@ class ImageDrawTest extends test.Test {
     func colorFormsAgree(): void {
         let img = image.blank(5, 1);
         img.setPixel(0, 0, "red").setPixel(1, 0, "#f00").setPixel(2, 0, "#ff0000")
-           .setPixel(3, 0, "#FF0000FF").setPixel(4, 0, image.rgba(255, 0, 0));
+            .setPixel(3, 0, "#FF0000FF").setPixel(4, 0, image.rgba(255, 0, 0));
         for (x in 0..4) {
             this.assertEquals("#ff0000ff", img.getPixel(x, 0));
         }
@@ -58,7 +58,9 @@ class ImageDrawTest extends test.Test {
     @test
     func drawingMutatesInPlaceAndChains(): void {
         let img = image.blank(20, 20, "white");
-        let same = img.fill("black").rect(2, 2, 6, 6, {"fill": "red"}).line(0, 19, 19, 19, {"color": "blue"});
+        let same = img.fill("black").rect(2, 2, 6, 6, {"fill": "red"}).line(0, 19, 19, 19, {
+            "color": "blue",
+        });
         this.assertEquals("#ff0000ff", img.getPixel(4, 4));
         this.assertEquals("#000000ff", img.getPixel(10, 10));
         this.assertEquals("#0000ffff", img.getPixel(10, 19));
@@ -142,7 +144,7 @@ class ImageDrawTest extends test.Test {
     func geometryOutsideTheCanvasIsClipped(): void {
         let img = image.blank(10, 10, "white");
         img.line(-40, 5, 40, 5, {"color": "red"}).circle(200, 200, 5, {"fill": "red"})
-           .rect(-5, -5, 7, 7, {"fill": "blue"});
+            .rect(-5, -5, 7, 7, {"fill": "blue"});
         this.assertEquals("#ff0000ff", img.getPixel(9, 5));
         this.assertEquals("#0000ffff", img.getPixel(1, 1));
         this.assertEquals("#ffffffff", img.getPixel(9, 9));
@@ -170,7 +172,10 @@ class ImageDrawTest extends test.Test {
         this.assertTrue((two["height"] as int) > (size["height"] as int));
         this.assertEquals(size["width"], two["width"]);
         let mono = {"font": "mono", "size": 14};
-        this.assertEquals(image.measureText("iiii", mono)["width"], image.measureText("MMMM", mono)["width"]);
+        this.assertEquals(
+            image.measureText("iiii", mono)["width"],
+            image.measureText("MMMM", mono)["width"]
+        );
 
         let w = (size["width"] as int) + 4;
         let h = (size["height"] as int) + 4;
@@ -194,7 +199,9 @@ class ImageDrawTest extends test.Test {
         let regular = image.measureText("Geblang", {"size": 24})["width"] as int;
         let bold = image.measureText("Geblang", {"size": 24, "font": "bold"})["width"] as int;
         this.assertTrue(bold > regular);
-        this.assertTrue((image.measureText("Geblang", {"size": 24, "font": "italic"})["width"] as int) > 0);
+        this.assertTrue(
+            (image.measureText("Geblang", {"size": 24, "font": "italic"})["width"] as int) > 0
+        );
     }
 
     @test
@@ -237,28 +244,108 @@ class ImageDrawTest extends test.Test {
     @test
     func invalidInputReportsTheRealReason(): void {
         let img = image.blank(4, 4);
-        this.assertThrowsOf(func(): void { img.fill("nope"); }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            img.fill("nope");
+        }, "RuntimeError");
         let cases = [
-            [func(): void { img.fill("nope"); }, "invalid color \"nope\""],
-            [func(): void { img.getPixel(4, 0); }, "outside the image"],
-            [func(): void { img.setPixel(0, -1, "red"); }, "outside the image"],
-            [func(): void { img.rect(0, 0, 0, 2); }, "width and height must be positive"],
-            [func(): void { img.rect(0, 0, 2, 2, {"width": 0}); }, "\"width\" must be positive"],
-            [func(): void { img.circle(1, 1, 0); }, "radii must be positive"],
-            [func(): void { img.polygon([[1, 1], [2, 2]]); }, "at least 3 points"],
-            [func(): void { img.polygon([1, 2, 3]); }, "list of [x, y] pairs"],
-            [func(): void { img.line("a", 0, 1, 1); }, "coordinates must be numbers"],
-            [func(): void { img.text("x", 0, 0, {"font": "comic"}); }, "unknown font \"comic\""],
-            [func(): void { img.text("x", 0, 0, {"size": -1}); }, "\"size\""],
-            [func(): void { img.paste(img, 0, 0, {"opacity": 2}); }, "between 0 and 1"],
-            [func(): void { image.blank(2, 2, "#12"); }, "invalid color"],
-            [func(): void { image.rgba(256, 0, 0); }, "between 0 and 255"],
-            [func(): void { image.loadFont("/nonexistent/font.ttf"); }, "no such file"],
-            [func(): void { img.rotate(45); }, "only multiples of 90"]
+            [
+                func(): void {
+                    img.fill("nope");
+                },
+                "invalid color \"nope\"",
+            ],
+            [func(): void {
+                img.getPixel(4, 0);
+            }, "outside the image"],
+            [
+                func(): void {
+                    img.setPixel(0, -1, "red");
+                },
+                "outside the image",
+            ],
+            [
+                func(): void {
+                    img.rect(0, 0, 0, 2);
+                },
+                "width and height must be positive",
+            ],
+            [
+                func(): void {
+                    img.rect(0, 0, 2, 2, {"width": 0});
+                },
+                "\"width\" must be positive",
+            ],
+            [
+                func(): void {
+                    img.circle(1, 1, 0);
+                },
+                "radii must be positive",
+            ],
+            [
+                func(): void {
+                    img.polygon([[1, 1], [2, 2]]);
+                },
+                "at least 3 points",
+            ],
+            [
+                func(): void {
+                    img.polygon([1, 2, 3]);
+                },
+                "list of [x, y] pairs",
+            ],
+            [
+                func(): void {
+                    img.line("a", 0, 1, 1);
+                },
+                "coordinates must be numbers",
+            ],
+            [
+                func(): void {
+                    img.text("x", 0, 0, {"font": "comic"});
+                },
+                "unknown font \"comic\"",
+            ],
+            [
+                func(): void {
+                    img.text("x", 0, 0, {"size": -1});
+                },
+                "\"size\"",
+            ],
+            [
+                func(): void {
+                    img.paste(img, 0, 0, {"opacity": 2});
+                },
+                "between 0 and 1",
+            ],
+            [
+                func(): void {
+                    image.blank(2, 2, "#12");
+                },
+                "invalid color",
+            ],
+            [
+                func(): void {
+                    image.rgba(256, 0, 0);
+                },
+                "between 0 and 255",
+            ],
+            [
+                func(): void {
+                    image.loadFont("/nonexistent/font.ttf");
+                },
+                "no such file",
+            ],
+            [func(): void {
+                img.rotate(45);
+            }, "only multiples of 90"],
         ];
         for (c in cases) {
             let message = "";
-            try { c[0](); } catch (Error e) { message = e.message; }
+            try {
+                c[0]();
+            } catch (Error e) {
+                message = e.message;
+            }
             if (!message.contains(c[1] as string)) {
                 this.fail("expected '${c[1]}' in '${message}'");
             }
@@ -269,6 +356,8 @@ class ImageDrawTest extends test.Test {
     func closedImageRejectsDrawing(): void {
         let img = image.blank(4, 4);
         img.close();
-        this.assertThrowsOf(func(): void { img.fill("red"); }, "RuntimeError");
+        this.assertThrowsOf(func(): void {
+            img.fill("red");
+        }, "RuntimeError");
     }
 }

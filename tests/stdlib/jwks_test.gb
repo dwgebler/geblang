@@ -61,7 +61,9 @@ class JwksTest extends test.Test {
         /* An HS token cannot verify against an asymmetric JWKS even
          * when it names a valid kid (alg pinned to the matched key). */
         let forged = crypt.jwtSign({"sub": "eve"}, "shh", {
-            "alg": "HS256", "kid": "a", "allowedAlgs": ["HS256"]
+            "alg": "HS256",
+            "kid": "a",
+            "allowedAlgs": ["HS256"],
         });
         this.assertNull(crypt.jwtVerify(forged, set));
     }

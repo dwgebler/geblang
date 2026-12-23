@@ -1,0 +1,109 @@
+/**
+ * @title crypt hashing and certificate options reject unknown keys (1.53.3)
+ * @summary passwordHash, argon2idHash, generateSelfSignedCert, generateCsr and
+ * signCertificate, and their subject dicts, raise ValueError naming a key they
+ * do not read. passwordHash takes cost only for bcrypt and the argon2 keys
+ * only for argon2id and argon2i.
+ */
+import test;
+import crypt;
+import crypt_option_callers as callers;
+
+class Hasher {
+    func hash(dict<string, any> opts): string {
+        return crypt.passwordHash("pw", opts);
+    }
+}
+
+class CryptUnknownOptionKeysTest extends test.Test {
+    func issue(dict<string, any> extra): any {
+        let ca = crypt.generateSelfSignedCert({"subject": {"commonName": "ca"}});
+        let key = crypt.generateEcKey("P-256");
+        let csr = crypt.generateCsr({"key": key, "subject": {"commonName": "leaf"}});
+        return crypt.signCertificate({
+            "csr": csr,
+            "caCert": ca["cert"],
+            "caKey": ca["key"],
+            ...extra,
+        });
+    }
+
+    @test
+    func hashingRejectsUnknownKeysOnEveryCallPath(): void {
+        let passwordHash = crypt.passwordHash;
+
+        this.assertThrows(func(): void {
+            crypt.passwordHash("pw", {"algorithm": "argon2id", "memroy": 8192});
+        }, "crypt.passwordHash: unknown option \"memroy\"");
+        this.assertThrows(func(): void {
+            passwordHash("pw", {"algorithm": "argon2id", "cost": 12});
+        }, "crypt.passwordHash: unknown option \"cost\"");
+        this.assertThrows(func(): void {
+            Hasher().hash({"algorithm": "bcrypt", "memory": 8192});
+        }, "crypt.passwordHash: unknown option \"memory\"");
+        this.assertThrows(func(): void {
+            crypt.argon2idHash("pw", {"algorithm": "argon2id"});
+        }, "crypt.argon2idHash: unknown option \"algorithm\"");
+    }
+
+    @test
+    func certificatesRejectUnknownKeysOnEveryCallPath(): void {
+        this.assertThrows(func(): void {
+            crypt.generateSelfSignedCert({"subject": {"commonName": "x"}, "days": 30});
+        }, "crypt.generateSelfSignedCert: unknown option \"days\"");
+        this.assertThrows(func(): void {
+            callers.RemoteSubIssuer().selfSigned({"subject": {"cn": "x"}});
+        }, "crypt.generateSelfSignedCert subject: unknown option \"cn\"");
+        this.assertThrows(func(): void {
+            crypt.generateCsr({"key": crypt.generateEcKey("P-256"), "keyType": "EC-P256"});
+        }, "crypt.generateCsr: unknown option \"keyType\"");
+        this.assertThrows(func(): void {
+            this.issue({"ca": true});
+        }, "crypt.signCertificate: unknown option \"ca\"");
+    }
+
+    @test
+    func documentedKeysAreAccepted(): void {
+        this.assertTrue(
+            crypt.passwordHash("pw", {"algorithm": "bcrypt", "cost": 4}).startsWith("$2y$")
+        );
+        string hash = crypt.passwordHash("pw", {
+            "algorithm": "argon2i",
+            "memory": 8192,
+            "time": 1,
+            "parallelism": 1,
+            "keyLength": 16,
+            "saltLength": 8,
+        });
+        this.assertTrue(hash.startsWith("$argon2i$"));
+        this.assertTrue(
+            crypt.argon2idHash("pw", {"memory": 8192, "time": 1, "parallelism": 1, "keyLength": 16, "saltLength": 8}).startsWith(
+                "$argon2id$"
+            )
+        );
+        let self = crypt.generateSelfSignedCert({
+            "subject": {
+                "commonName": "c",
+                "organization": "o",
+                "country": "GB",
+                "state": "s",
+                "locality": "l",
+            },
+            "dnsNames": ["c.example"],
+            "ipAddresses": ["127.0.0.1"],
+            "notBefore": "2026-01-01T00:00:00Z",
+            "validDays": 30,
+            "keyType": "EC-P256",
+        });
+        this.assertTrue((self["cert"] as string).contains("CERTIFICATE"));
+        string leaf = this.issue({
+            "notBefore": "2026-01-01T00:00:00Z",
+            "validDays": 30,
+            "isCA": false,
+            "serialBits": 64,
+            "dnsNames": ["leaf.example"],
+            "ipAddresses": ["127.0.0.2"],
+        }) as string;
+        this.assertTrue(leaf.contains("CERTIFICATE"));
+    }
+}

@@ -1,0 +1,19 @@
+module enum_name_before_declaration_donor;
+
+export string seen = "";
+
+init {
+    seen = early();
+}
+
+export func early(): string {
+    try {
+        return "${Color}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+export enum Color {
+    Red
+}

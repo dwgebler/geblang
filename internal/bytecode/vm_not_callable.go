@@ -6,7 +6,7 @@ func (vm *VM) notInvokable(value runtime.Value) bool {
 	switch v := value.(type) {
 	case runtime.SmallInt, runtime.Int, runtime.Float, runtime.Decimal, runtime.Bool, runtime.Null,
 		runtime.String, *runtime.List, runtime.Dict, runtime.Set, runtime.Bytes, runtime.Type,
-		runtime.Range, runtime.EnumVariant, runtime.Error, *runtime.Complex, *runtime.Interface:
+		runtime.Range, runtime.EnumVariant, runtime.Error, *runtime.Complex, *runtime.Interface, *runtime.EnumDef:
 		return true
 	case *runtime.Instance:
 		return !vm.isCallableValue(v)

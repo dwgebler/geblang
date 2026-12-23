@@ -37,7 +37,11 @@ any zip reader.
 ## What Gets Bundled
 
 `geblang build` walks the import graph starting from the entry module and
-collects every non-native module it can reach:
+collects every non-native module it can reach. Every `import` and
+`from ... import` statement counts, wherever it is: at the top of a module, or
+inside a function, method, closure, `init` block, branch, loop or
+`try`/`catch`/`finally` block, in the entry module and in every module it
+imports:
 
 - **User source modules** are included under `src/` inside the zip.
 - **Imported package dependencies** declared in `geblang.yaml` are included
@@ -62,6 +66,16 @@ decorator argument, and so on) fails the build with the module name and
 position, and no binary is written. Code that is valid but that the bytecode
 VM cannot compile yet is reported as a `warn: compile` line instead, and the
 build continues.
+
+This applies to every bundled module, wherever it is imported: a module
+imported only inside a function, branch or `init` block that has a static
+error fails the build, and so does an import anywhere that names no module
+the build can find.
+
+A built binary loads source modules only from its own bundle. It never reads a
+module from the working directory, `GEBLANG_PATH`, a `geblang.yaml` found
+around it, or the folder it was built from, so a same-named file next to where
+the binary is launched is never run.
 
 Only imported modules are bundled. `geblang build` does not copy the entire
 package directory, the entire `vendor/` directory, test files, or generated
@@ -256,13 +270,14 @@ geblang build --entry <module.name> --out <output-path> [<package-dir>]
 
 | Argument | Required | Description |
 |---|---|---|
-| `--entry` | yes | Canonical name of the entry module (must export `main`) |
+| `--entry` | yes, except for a folder of pages | Canonical name of the entry module (must export `main`) |
 | `--out` | yes | Path for the output binary |
 | `--resource` | no | Extra resource to embed, in addition to the manifest `resources:`. Repeatable. `--resource <path>` keeps the project-relative path; `--resource <path>=<bundlePath>` remaps it (a directory's contents mirror under `<bundlePath>`), so a build step can embed processed copies without altering the source tree |
 | `--allow-ffi` | no | Bake an FFI allow-list entry (path or glob) into the binary. Repeatable. Adds to the manifest `permissions.ffi`. See Capabilities below |
 | `--allow-onnx` | no | Bake the local ONNX inference capability into the binary |
 | `--allow-process-control` | no | Bake the privileged process-control capability into the binary |
 | `--allow-browser` | no | Bake the headless-browser automation capability into the binary |
+| `--serve` | no | Build a server from an entry that exports `handle` instead of `main`, or, without `--entry`, from a folder of pages (see Server binaries below) |
 | `--docker` | no | Also write a `Dockerfile` next to the binary (see below) |
 | `--docker-port` | no | Add `EXPOSE <port>` to the generated Dockerfile |
 | `--force` | no | Overwrite an existing generated Dockerfile |
@@ -271,8 +286,8 @@ geblang build --entry <module.name> --out <output-path> [<package-dir>]
 Manifest resources and relative `--resource` sources must stay inside the
 project directory. To bundle an intentionally external file or directory,
 specify an absolute source and a destination, such as
-`--resource /opt/assets/icons=static/icons`. Files reached through a symlink
-outside the selected source directory are rejected.
+`--resource /opt/assets/icons=static/icons`. Files reached through a symlink,
+or a junction on Windows, outside the selected source directory are rejected.
 
 Build the example package above:
 
@@ -292,6 +307,33 @@ directly:
 
 ```sh
 ./dist/myapp
+```
+
+### Server binaries
+
+`--serve` builds an entry written for
+[serve mode](11-web-development.md#serve-mode): the entry exports
+`handle` and no `main`, and the build fails otherwise. The binary takes the
+`geblang serve` flags, except `--dev`, and passes arguments after `--` to the
+program:
+
+```sh
+geblang build --serve --entry site --out dist/site .
+./dist/site --port 9000
+./dist/site --host 0.0.0.0 --https-port 8443 --tls-cert cert.pem --tls-key key.pem
+```
+
+Without `--entry`, `--serve` builds the folder given as the package directory
+as a [folder of pages](11-web-development.md#serving-a-folder). The pages and
+the shared `_` modules are compiled into the binary, and every file that
+`geblang serve` would send as-is is bundled too, including files in linked
+folders inside it; project manifests (`geblang.yaml`, `geblang.yml`, `geblang.json`) and `geblang.lock` files are not. The folder layout is kept, so a folder that holds only
+pages still redirects to its trailing-slash path, and the binary answers
+every path as `geblang serve` does without the folder:
+
+```sh
+geblang build --serve --out dist/site public
+./dist/site --port 9000
 ```
 
 ### Capabilities in built binaries
@@ -316,7 +358,25 @@ permissions:
 ```
 
 This same block also enables those capabilities for `geblang run` / `geblang
-test` in the project, so dev and the built binary behave identically.
+test` in the project, under the conditions below, so dev and the built binary
+behave identically.
+
+For `geblang run` and `geblang build`, the block applies only to a script or
+build entry that lies inside one of the project's module roots: the `source`
+directory and the `paths` entries, or the manifest's own directory when
+`source` is not set. For `geblang test`, a test file anywhere under the
+manifest's directory also qualifies, so tests in `tests/` beside `source: src`
+get the grants. Each test file gets the launch flags plus the grants of its
+own project's manifest only, also when one `geblang test` run covers files
+from several projects. Paths are compared after resolving symlinks. The manifest
+itself must not be a symbolic link, and on Unix it must also be owned by the current user and not writable by its group
+or by others. When a condition fails, Geblang prints one warning to stderr
+naming the manifest and the reason, and the program runs without those grants.
+On Windows the owner and mode bits are not checked. `geblang doctor` shows
+what the block grants in the current directory, or why it is ignored.
+
+A built binary uses only the capabilities baked into it; it never reads a
+`geblang.yaml` at run time.
 
 Alternatively, pass them to `geblang build` for an ad-hoc build; the flags add to
 whatever the manifest already declares:
@@ -363,7 +423,10 @@ cd dist && docker build -t myapp . && docker run -p 8085:8085 myapp
 ```
 
 `EXPOSE` is only emitted when `--docker-port` is given - a built binary is
-not necessarily a server. An existing `Dockerfile` is left unchanged
+not necessarily a server. With `--serve`, the image runs the binary with
+`--host 0.0.0.0 --port <docker-port>` (port 8080 when `--docker-port` is not
+given) and exposes that port, so the server is reachable from outside the
+container. An existing `Dockerfile` is left unchanged
 unless `--force` is passed, so manual edits survive rebuilds. Arguments
 after `docker run <image>` flow to the binary as normal program
 arguments; the standard flags below work inside the container too. The
@@ -810,14 +873,15 @@ to `geblang build` if it reports something unsupported.
   class is declared raises `"Config" is not declared`.
 - Standard-library modules backed by the Go standard library: `io`, `sys`,
   `collections`, `math`, `json`, `strings` (including the regex methods),
-  `encoding`, `crypt` (the hash functions), `time`, `random`, `re` (including
-  compiled patterns), `bytes`, `url` (including the `URL` object), `csv`, `xml`,
-  `datetime` (functional and object surfaces), `template`, `reflect`.
+  `encoding` (except `sanitizeHtml`), `crypt` (the hash functions), `time`,
+  `random`, `re` (including compiled patterns), `bytes`, `url` (including the
+  `URL` object), `csv`, `xml`, `datetime` (functional and object surfaces),
+  `template`, `reflect`.
 
 ### What is not supported yet (these diagnose, use `geblang build`)
 
 - Modules backed by third-party libraries: `yaml`, `toml`, `uuid`, `markdown`,
-  `pcre`, and `unicode` normalization.
+  `pcre`, `unicode` normalization, and `encoding.sanitizeHtml`.
 - Stateful / I/O modules: `db`, `http`, `net`, `sockets`, `log`, messaging, and
   similar.
 - Calling a method on an `any`-typed value (cast it to a concrete type first);

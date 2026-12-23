@@ -1,0 +1,9 @@
+module class_value_static_access_donor;
+
+export class Counter {
+    static int count = 1;
+
+    static func label(): string {
+        return "counter";
+    }
+}

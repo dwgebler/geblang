@@ -25,8 +25,11 @@ client.close();
 
 | `opts` key | Type | Description |
 |------------|------|-------------|
-| `tls` | `bool` or `dict` | Wrap the connection with TLS. `true` uses the system trust store; a dict takes `verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey` (as the HTTP client's `tls` option) and `serverName` (the name to verify and send as SNI). |
-| `timeoutMs` | `int` | Bound the connect step. |
+| `tls` | `bool` or `dict` | Wrap the connection with TLS. `true` uses the system trust store; a dict takes `verify`, `caCerts`, `caCertsOnly`, `clientCert`, `clientKey`, `minVersion` (as the HTTP client's `tls` option) and `serverName` (the name to verify and send as SNI); any other key raises `ValueError`. |
+| `timeoutMs` | `int` | Bound the connect step. A value that is not a non-negative int raises `ValueError`. |
+
+Any other `opts` key raises `ValueError` naming the key. Option errors name
+`sockets.dial`.
 
 Returns a `Socket` with:
 
@@ -72,7 +75,8 @@ shows each.
 The handler receives a typed `Socket` (the same type `sockets.dial`
 returns): `read` / `readLine` / `write` / `writeln` / `close`, the
 `for (line in conn)` line iterator, plus `localAddr()` / `remoteAddr()`.
-The connection is closed when the handler returns or throws.
+The connection is closed when the handler returns or throws. A handler error
+is logged to stderr as `sockets.serve: handler error: <Class>: <message>`.
 
 `server.close()` stops accepting and waits for the accept loop to finish, so
 code that reads module-level state after it sees every change the last handler
@@ -88,6 +92,10 @@ of `sys.sleep`.
 | `ipBlocklist` | none | A `net.IpSet` of peers to drop on accept |
 | `idleTimeoutMs` | `0` (off) | A read or write that makes no progress for this long raises `TimeoutError` |
 | `maxConnections` | `10000` | Open connections; further clients wait to be accepted until one closes. `0` is unlimited |
+
+A value of the wrong type, or a negative limit or timeout, raises
+`ValueError` naming `sockets.serve` and the option, and so does any other key,
+including `shareHandler`: `sockets.serve` always shares its handler.
 
 ```gb
 let limited = sockets.serve("0.0.0.0", 9000, func(sockets.Socket conn): void {

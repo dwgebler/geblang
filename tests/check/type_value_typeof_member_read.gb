@@ -1,0 +1,4 @@
+# A member read from a typeof result; a Type value has no members but .type.
+import io;
+
+io.println(typeof(3).name);

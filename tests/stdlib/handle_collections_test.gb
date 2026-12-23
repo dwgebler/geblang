@@ -28,11 +28,11 @@ class Slot<T> {
     }
 }
 
-func variadic(io.FileHandle ...handles): int {
+func variadic(io.FileHandle ... handles): int {
     return handles.length();
 }
 
-func either(io.FileHandle|db.ConnectionHandle handle): string {
+func either(io.FileHandle | db.ConnectionHandle handle): string {
     return "${typeof(handle)}";
 }
 
@@ -107,10 +107,21 @@ class HandleCollectionsTest extends test.Test {
         any value = h;
         any wrong = conn;
 
-        this.assertThrows(func(): void { list<net.SocketHandle> xs = []; xs.push(value); }, "cannot push FileHandle to list<net.SocketHandle>");
-        this.assertThrows(func(): void { list<int> xs = []; xs.push(value); }, "cannot push FileHandle to list<int>");
-        this.assertThrows(func(): void { donor.HandlePool().add(wrong); }, "got ConnectionHandle");
-        this.assertThrows(func(): void { dict<string, io.FileHandle> d = {}; d["k"] = wrong; }, "ConnectionHandle");
+        this.assertThrows(func(): void {
+            list<net.SocketHandle> xs = [];
+            xs.push(value);
+        }, "cannot push FileHandle to list<net.SocketHandle>");
+        this.assertThrows(func(): void {
+            list<int> xs = [];
+            xs.push(value);
+        }, "cannot push FileHandle to list<int>");
+        this.assertThrows(func(): void {
+            donor.HandlePool().add(wrong);
+        }, "got ConnectionHandle");
+        this.assertThrows(func(): void {
+            dict<string, io.FileHandle> d = {};
+            d["k"] = wrong;
+        }, "ConnectionHandle");
         this.assertFalse([h] instanceof list<net.SocketHandle>);
         db.close(conn);
     }

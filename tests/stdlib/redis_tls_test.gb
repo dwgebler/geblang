@@ -12,9 +12,11 @@ import async;
 import redis;
 
 func startTlsServer(): any {
-    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-        return {"status": 200, "body": "ok"};
-    }, {"tls": {"selfSigned": true}});
+    return http.listen(
+        "127.0.0.1:0",
+        func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "ok"}; },
+        {"tls": {"selfSigned": true}}
+    );
 }
 
 class RedisTlsTest extends test.Test {
@@ -23,7 +25,9 @@ class RedisTlsTest extends test.Test {
     func trustedCaCompletesHandshake(): void {
         let server = startTlsServer();
         defer http.close(server);
-        let c = redis.connect(http.serverAddr(server), {"tls": {"caCerts": http.serverCert(server)}});
+        let c = redis.connect(http.serverAddr(server), {
+            "tls": {"caCerts": http.serverCert(server)},
+        });
         let reply = c.command(["PING"]) as string;
         c.close();
         this.assertTrue(reply.contains("400"));
@@ -61,7 +65,9 @@ class RedisTlsTest extends test.Test {
         defer http.close(server);
         string caught = "";
         try {
-            redis.connect(http.serverAddr(server), {"tls": {"caCerts": http.serverCert(server), "serverName": "redis.example.com"}});
+            redis.connect(http.serverAddr(server), {
+                "tls": {"caCerts": http.serverCert(server), "serverName": "redis.example.com"},
+            });
         } catch (TlsError e) {
             caught = "TlsError";
         }
@@ -75,8 +81,12 @@ class RedisTlsTest extends test.Test {
         let addr = net.localAddr(listener) as string;
         let _ = async.run(func(): void {
             let conn = net.accept(listener);
-            try { net.write(conn, "+PONG\r\n"); } catch { }
-            try { net.close(conn); } catch { }
+            try {
+                net.write(conn, "+PONG\r\n");
+            } catch {}
+            try {
+                net.close(conn);
+            } catch {}
             net.close(listener);
         });
         string caught = "";

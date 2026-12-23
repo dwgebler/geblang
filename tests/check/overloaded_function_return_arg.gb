@@ -1,0 +1,12 @@
+# An overloaded function returned with an argument no overload takes.
+func over(string s): string {
+    return s;
+}
+
+func over(bool b): string {
+    return "b";
+}
+
+func run(): string {
+    return over(1);
+}

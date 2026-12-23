@@ -1,0 +1,17 @@
+module type_selector_names_donor;
+
+export class User {}
+
+export type Num = int;
+
+export type Gadget = User;
+
+export func kindOf<T>(T x): string {
+    return "${T.type}";
+}
+
+export class Holder<T> {
+    func kind(): string {
+        return "${T.type}";
+    }
+}

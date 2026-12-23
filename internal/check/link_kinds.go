@@ -91,6 +91,9 @@ func (r *linkKindResolver) program(module string) *ast.Program {
 			}
 		}
 	}
+	if p == nil && IsNativeImport(module) {
+		p = nativeInterfaceProgram(module)
+	}
 	r.programs[module] = p
 	return p
 }

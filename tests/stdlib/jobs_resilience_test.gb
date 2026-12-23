@@ -23,9 +23,17 @@ class JobsResilienceTest extends test.Test {
         defer conn.close();
         let queue = jobs.Queue(conn, {"namespace": "policy"});
         let events = store.Store();
-        queue.register("bad", func(jobs.Job job): void { events.incr("bad"); }, {"backoffMs": func(int attempt): int { throw ValueError("unknown retry backoff"); }});
-        queue.register("negative", func(jobs.Job job): void { events.incr("negative"); }, {"backoffMs": func(int attempt): int { return -1; }});
-        queue.register("good", func(jobs.Job job): void { events.incr("good"); });
+        queue.register("bad", func(jobs.Job job): void {
+            events.incr("bad");
+        }, {"backoffMs": func(int attempt): int {
+            throw ValueError("unknown retry backoff");
+        }});
+        queue.register("negative", func(jobs.Job job): void {
+            events.incr("negative");
+        }, {"backoffMs": func(int attempt): int { return -1; }});
+        queue.register("good", func(jobs.Job job): void {
+            events.incr("good");
+        });
         let bad = queue.enqueue("bad", {}, {"queue": "high", "dedupeKey": "one"});
         let negative = queue.enqueue("negative", {}, {"queue": "high"});
         let good = queue.enqueue("good", {});
@@ -39,7 +47,11 @@ class JobsResilienceTest extends test.Test {
         this.assertEquals("completed", queue.get(good).status);
         this.assertEquals("failed", queue.get(bad).status);
         this.assertEquals("failed", queue.get(negative).status);
-        this.assertTrue((queue.get(bad).lastError as string).contains("invalid retry policy: unknown retry backoff"));
+        this.assertTrue(
+            (queue.get(bad).lastError as string).contains(
+                "invalid retry policy: unknown retry backoff"
+            )
+        );
         this.assertEquals("failed", queue.attempts(bad)[0]["outcome"]);
         this.assertFalse(queue.enqueue("bad", {}, {"dedupeKey": "one"}) == bad);
     }
@@ -127,7 +139,9 @@ class JobsResilienceTest extends test.Test {
                 events.incr("errors");
             }
         }});
-        queue.register("work", func(jobs.Job job): void { events.incr("runs"); });
+        queue.register("work", func(jobs.Job job): void {
+            events.incr("runs");
+        });
         let id = queue.enqueue("work", {});
         conn.exec("ALTER TABLE geblang_jobs_items RENAME TO geblang_jobs_away");
         let handle = jobs.Worker(queue, {"pollIntervalMs": 1, "maxStoreFailures": 1000000}).start();
@@ -156,9 +170,13 @@ class JobsResilienceTest extends test.Test {
         }});
         conn.exec("DROP TABLE geblang_jobs_items");
 
-        this.assertThrows(func(): void { jobs.Worker(queue, {"pollIntervalMs": 20, "maxStoreFailures": 3}).run(); });
+        this.assertThrows(func(): void {
+            jobs.Worker(queue, {"pollIntervalMs": 20, "maxStoreFailures": 3}).run();
+        });
         this.assertEquals(3, events.get("errors"));
-        this.assertThrows(func(): void { jobs.Worker(queue, {"maxStoreFailures": 0}); });
+        this.assertThrows(func(): void {
+            jobs.Worker(queue, {"maxStoreFailures": 0});
+        });
     }
 
     @test
@@ -167,10 +185,15 @@ class JobsResilienceTest extends test.Test {
         defer conn.close();
         let queue = jobs.Queue(conn, {"namespace": "caps"});
         let events = store.Store();
-        queue.register("work", func(jobs.Job job): void { events.incr(job.queue); });
+        queue.register("work", func(jobs.Job job): void {
+            events.incr(job.queue);
+        });
         queue.enqueue("work", {}, {"queue": "simulation"});
         queue.enqueue("work", {});
-        let worker = jobs.Worker(queue, {"queues": ["simulation", "default"], "queueConcurrency": {"simulation": 1, "default": 1}});
+        let worker = jobs.Worker(queue, {
+            "queues": ["simulation", "default"],
+            "queueConcurrency": {"simulation": 1, "default": 1},
+        });
 
         this.assertEquals(0, jobs.cli(worker, null, ["--queue", "default", "--once"]));
 
@@ -192,7 +215,10 @@ class JobsResilienceTest extends test.Test {
         scheduler.update("nightly", "0 4 * * *", "work", {}, {"expectedRevision": first});
 
         this.assertFalse(scheduler.revision("nightly") == first);
-        this.assertEquals(null, jobs.Scheduler(jobs.Queue(conn, {"namespace": "other"})).revision("nightly"));
+        this.assertEquals(
+            null,
+            jobs.Scheduler(jobs.Queue(conn, {"namespace": "other"})).revision("nightly")
+        );
     }
 
     @test

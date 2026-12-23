@@ -22,8 +22,12 @@ class SocketsServeOptionsTest extends test.Test {
     func silentClientTimesOut(): void {
         let results = ch.Channel<string>(1);
         let server = sockets.serve("127.0.0.1", 0, func(sockets.Socket conn): void {
-            try { conn.readLine(); results.send("read returned"); }
-            catch (TimeoutError e) { results.send("TimeoutError"); }
+            try {
+                conn.readLine();
+                results.send("read returned");
+            } catch (TimeoutError e) {
+                results.send("TimeoutError");
+            }
         }, {"idleTimeoutMs": 200});
         let silent = sockets.dial("127.0.0.1", this.port(server));
         let outcome = results.recv();
@@ -90,9 +94,13 @@ class SocketsServeOptionsTest extends test.Test {
 
     @test
     func invalidIdleTimeoutIsRejected(): void {
-        let handler = func(sockets.Socket conn): void { };
-        this.assertThrows(func(): void { sockets.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": -1}); }, "idleTimeoutMs must be a non-negative int");
-        this.assertThrows(func(): void { net.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": "soon"}); }, "idleTimeoutMs must be a non-negative int");
+        let handler = func(sockets.Socket conn): void {};
+        this.assertThrows(func(): void {
+            sockets.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": -1});
+        }, "idleTimeoutMs must be a non-negative int");
+        this.assertThrows(func(): void {
+            net.serve("127.0.0.1", 0, handler, {"idleTimeoutMs": "soon"});
+        }, "idleTimeoutMs must be a non-negative int");
     }
 
     @tag("integration")

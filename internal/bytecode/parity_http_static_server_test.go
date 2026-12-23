@@ -72,8 +72,8 @@ io.println((listing["body"] as string).contains("href=\"/sub/my%20file%231.txt\"
 		"/sub/inner.txt 200 ok",
 		"/leak.txt 404 not found",
 		"/up/secret.txt 404 not found",
-		"/../secret.txt 403 forbidden",
-		"/sub/../../secret.txt 403 forbidden",
+		"/../secret.txt 404 not found",
+		"/sub/../../secret.txt 404 not found",
 		"true",
 	}, "\n") + "\n"
 	if evalOut != want {

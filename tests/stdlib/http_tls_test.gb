@@ -2,12 +2,15 @@ import test;
 import http;
 
 class HttpTlsTest extends test.Test {
-
     @test
     func selfSignedServerRoundTrip(): void {
-        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-            return {"status": 200, "body": "secure"};
-        }, {"tls": {"selfSigned": true}});
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "secure"};
+            },
+            {"tls": {"selfSigned": true}}
+        );
 
         let url = "https://" + http.serverAddr(server) + "/";
         let cert = http.serverCert(server);

@@ -1,0 +1,8 @@
+# A function returning the class where an instance is declared.
+class Base {}
+
+func build(): Base {
+    return Base;
+}
+
+build();

@@ -3,7 +3,7 @@
 **Geblang is a statically typed scripting language**: quick to write, checked
 before it runs, parallel on every core, and built into a single self-contained
 executable. It is a general-purpose language implemented in Go. Current
-version: **1.53.3**. It combines the ergonomics of PHP and Python with strong
+version: **1.54.0**. It combines the ergonomics of PHP and Python with strong
 static typing, generics, decorators, async, and runtime reflection.
 
 [Website](https://geblang.com) | [Documentation](https://geblang.com/docs/) |
@@ -255,7 +255,7 @@ docker run --rm -v "$PWD":/app dwgebler/geblang hello.gb
 docker run --rm -it dwgebler/geblang repl
 
 # Pin a version instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.53.3 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.54.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed
@@ -620,7 +620,7 @@ batch of requests in parallel.
 
 ### HTTP server (rich Request / Response)
 
-A route handler opts into the typed `Request` and `Response` objects
+A route handler opts into the typed `http.Request` and `http.Response` objects
 just by declaring those parameter types. `Request` has clean accessors
 (`routeParam`, `query`, `header`, `cookie`, `json`, `clientIp`, ...) and
 `http.jsonResponse` / `http.response` build a `Response`:
@@ -642,7 +642,7 @@ dict<int, User> store = {1: User(1, "Ada"), 2: User(2, "Carla")};
 
 let app = router.newRouter();
 
-router.get(app, "/users/:id", func(Request req): Response {
+router.get(app, "/users/:id", func(http.Request req): http.Response {
     int id = (req.routeParam("id") as string).toInt();
     if (!store.contains(id)) {
         return http.jsonResponse({"error": "not found"}, 404);

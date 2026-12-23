@@ -1,0 +1,42 @@
+/**
+ * @title SNS subscriptions without queueUrl raise RuntimeError
+ * @summary subscribe and subscribeUntil on an SNS topic opened without
+ * opts.queueUrl raise RuntimeError naming the option, as every other missing
+ * required messaging option does.
+ */
+import test;
+import messaging;
+
+class MessagingSnsQueueUrlRequiredTest extends test.Test {
+    func topic(): any {
+        return messaging.topic({
+            "driver":    "sns",
+            "region":    "us-east-1",
+            "topicArn":  "arn:aws:sns:us-east-1:123:t",
+            "accessKey": "k",
+            "secretKey": "s",
+        });
+    }
+
+    @test
+    func subscribeUntilWithoutQueueUrlRaisesRuntimeError(): void {
+        let t = this.topic();
+
+        let call = func(): void {
+            t.subscribeUntil(func(any msg): void {}, func(): bool { return true; });
+        };
+
+        this.assertThrowsOf(call, "RuntimeError", "sns.subscribeUntil: opts.queueUrl is required");
+    }
+
+    @test
+    func subscribeWithoutQueueUrlRaisesRuntimeError(): void {
+        let t = this.topic();
+
+        let call = func(): void {
+            t.subscribe(func(any msg): void {});
+        };
+
+        this.assertThrowsOf(call, "RuntimeError", "sns.subscribe: opts.queueUrl is required");
+    }
+}

@@ -1,0 +1,15 @@
+module stomp_smtp_unknown_keys_callers;
+import messaging;
+import smtp;
+
+export class RemoteSender {
+    func compose(dict<string, any> message): string {
+        return smtp.message(message);
+    }
+
+    func queue(dict<string, any> opts): any {
+        return messaging.connect(opts);
+    }
+}
+
+export class RemoteSubSender extends RemoteSender {}

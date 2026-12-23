@@ -1,0 +1,75 @@
+/**
+ * @title .type on functions
+ * @summary `.type` on any function value is `func`, the Type `typeof`
+ * gives: top-level, overloaded, decorated, nested, closures and methods.
+ */
+import test;
+
+func early(): string {
+    return "${later.type}";
+}
+
+func later(): int {
+    return 1;
+}
+
+func over(int x): int {
+    return x;
+}
+
+func over(string x): string {
+    return x;
+}
+
+func keep(any f): any {
+    return f;
+}
+
+@keep
+func decorated(): int {
+    return 1;
+}
+
+class Base {
+    func m(): int {
+        return 1;
+    }
+
+    static func s(): int {
+        return 2;
+    }
+
+    func own(): string {
+        return "${this.m.type}";
+    }
+}
+
+class Derived extends Base {}
+
+class FunctionTypeSelectorTest extends test.Test {
+    @test
+    func topLevelFunctionsGiveFunc(): void {
+        this.assertEquals("func", "${later.type}");
+        this.assertEquals("func", "${over.type}");
+        this.assertEquals("func", "${decorated.type}");
+        this.assertEquals("func", early());
+        this.assertTrue(later.type == typeof(later));
+    }
+
+    @test
+    func nestedFunctionsAndClosuresGiveFunc(): void {
+        func inner(): int {
+            return 1;
+        }
+        let cl = func(): int { return 1; };
+        this.assertEquals("func", "${inner.type}");
+        this.assertEquals("func", "${cl.type}");
+    }
+
+    @test
+    func methodsGiveFunc(): void {
+        this.assertEquals("func", "${Base().m.type}");
+        this.assertEquals("func", "${Base.s.type}");
+        this.assertEquals("func", Derived().own());
+    }
+}

@@ -1,0 +1,11 @@
+module conversion_methods_non_primitive_donor;
+
+export func count(): int {
+    return 1;
+}
+
+export class Counter {
+    func value(): int {
+        return 1;
+    }
+}

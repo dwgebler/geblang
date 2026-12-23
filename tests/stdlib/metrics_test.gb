@@ -30,7 +30,7 @@ class MetricsTest extends test.Test {
     func counterWithLabelsExposesPerCombo(): void {
         let _ = metrics.counter("http_requests_total", {
             "help":   "Total HTTP requests",
-            "labels": ["path", "status"]
+            "labels": ["path", "status"],
         });
         metrics.inc("http_requests_total", 1, {"path": "/api", "status": "200"});
         metrics.inc("http_requests_total", 2, {"path": "/api", "status": "200"});
@@ -53,9 +53,7 @@ class MetricsTest extends test.Test {
 
     @test
     func histogramBucketsAreCumulative(): void {
-        let _ = metrics.histogram("rt_seconds", {
-            "buckets": [0.1, 0.5, 1]
-        });
+        let _ = metrics.histogram("rt_seconds", {"buckets": [0.1, 0.5, 1]});
         metrics.observe("rt_seconds", 0.05);
         metrics.observe("rt_seconds", 0.3);
         metrics.observe("rt_seconds", 1.5);

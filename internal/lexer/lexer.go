@@ -24,10 +24,11 @@ type Lexer struct {
 
 // Comment is a source comment captured for the formatter (the parser/AST ignore these). Kind is "line", "doc-line", "block", or "doc-block".
 type Comment struct {
-	Kind string
-	Text string
-	Line int
-	Gap  string // whitespace between preceding code and the comment; empty for a comment that starts its line
+	Kind   string
+	Text   string
+	Line   int
+	Column int
+	Gap    string // whitespace between preceding code and the comment; empty for a comment that starts its line
 }
 
 func (l *Lexer) gapBefore() string {
@@ -661,7 +662,7 @@ func (l *Lexer) skipIgnored() {
 }
 
 func (l *Lexer) skipLineComment() {
-	startLine := l.line
+	startLine, startColumn := l.line, l.column
 	gap := l.gapBefore()
 	doc := false
 	if l.peekChar() == '#' {
@@ -680,14 +681,14 @@ func (l *Lexer) skipLineComment() {
 	content := strings.TrimSpace(text.String())
 	if doc {
 		l.pendingDocs = append(l.pendingDocs, content)
-		l.comments = append(l.comments, Comment{Kind: "doc-line", Text: content, Line: startLine, Gap: gap})
+		l.comments = append(l.comments, Comment{Kind: "doc-line", Text: content, Line: startLine, Column: startColumn, Gap: gap})
 	} else {
-		l.comments = append(l.comments, Comment{Kind: "line", Text: content, Line: startLine, Gap: gap})
+		l.comments = append(l.comments, Comment{Kind: "line", Text: content, Line: startLine, Column: startColumn, Gap: gap})
 	}
 }
 
 func (l *Lexer) skipBlockComment() {
-	startLine := l.line
+	startLine, startColumn := l.line, l.column
 	gap := l.gapBefore()
 	l.readChar()
 	l.readChar()
@@ -708,9 +709,9 @@ func (l *Lexer) skipBlockComment() {
 	raw := text.String()
 	if doc {
 		l.pendingDocs = append(l.pendingDocs, cleanBlockDoc(raw))
-		l.comments = append(l.comments, Comment{Kind: "doc-block", Text: raw, Line: startLine, Gap: gap})
+		l.comments = append(l.comments, Comment{Kind: "doc-block", Text: raw, Line: startLine, Column: startColumn, Gap: gap})
 	} else {
-		l.comments = append(l.comments, Comment{Kind: "block", Text: raw, Line: startLine, Gap: gap})
+		l.comments = append(l.comments, Comment{Kind: "block", Text: raw, Line: startLine, Column: startColumn, Gap: gap})
 	}
 }
 

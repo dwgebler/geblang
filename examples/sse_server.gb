@@ -8,7 +8,7 @@ import io;
 import sys;
 import web.sse as sse;
 
-func events(Request req): dict<string, any> {
+func events(http.Request req): dict<string, any> {
     return sse.streaming(func(sse.EventStream stream): void {
         stream.write(sse.comment("connected"));
         stream.flush();
@@ -21,7 +21,7 @@ func events(Request req): dict<string, any> {
     });
 }
 
-func app(Request req): any {
+func app(http.Request req): any {
     if (req.path == "/events") {
         return events(req);
     }

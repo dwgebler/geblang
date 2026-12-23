@@ -1,0 +1,102 @@
+/**
+ * @title net and smtp config errors raise ValueError (1.53.3)
+ * @summary An invalid option value for net.connectTcp, net.dial,
+ * sockets.dial, redis.connect, messaging.stomp or smtp.send raises
+ * ValueError; a missing required option is still a RuntimeError.
+ */
+import test;
+import net;
+import smtp;
+import sockets;
+import redis;
+import async.net as anet;
+import messaging.stomp as stomp;
+
+class Dialer {
+    func dial(dict<string, any> opts): any {
+        return net.dial("127.0.0.1", 9, opts);
+    }
+}
+
+class SubDialer extends Dialer {}
+
+class NetSmtpConfigErrorsTest extends test.Test {
+    dict<string, any> message = {
+        "from": "a@example.com",
+        "to": "b@example.com",
+        "subject": "s",
+        "text": "t",
+    };
+
+    @test
+    func netOptionsRaiseValueError(): void {
+        any notDict = 5;
+        let connect = net.connectTcp;
+
+        this.assertThrowsOf(func(): void {
+            net.connectTcp("127.0.0.1:9", notDict);
+        }, "ValueError", "net.connectTcp options must be a dict");
+        this.assertThrowsOf(func(): void {
+            connect("127.0.0.1:9", {"timeoutMs": "5"});
+        }, "ValueError", "options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            net.dial("127.0.0.1", 9, {"timeoutMs": -1});
+        }, "ValueError", "net.dial options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            sockets.dial("127.0.0.1", 9, {"timeoutMs": "x"});
+        }, "ValueError", "options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            await anet.connectTcp("127.0.0.1:9", {"timeoutMs": "x"});
+        }, "ValueError", "options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            redis.connect("127.0.0.1:9", {"timeoutMs": "x"});
+        }, "ValueError", "redis: timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            stomp.connect({"host": "h\n", "port": 9, "destination": "/q"});
+        }, "ValueError", "opts.host must not contain CR, LF or NUL");
+    }
+
+    @test
+    func methodAndSubclassCallersRaiseValueError(): void {
+        this.assertThrowsOf(func(): void {
+            Dialer().dial({"timeoutMs": "x"});
+        }, "ValueError", "options.timeoutMs");
+        this.assertThrowsOf(func(): void {
+            SubDialer().dial({"timeoutMs": "x"});
+        }, "ValueError", "options.timeoutMs");
+    }
+
+    @test
+    func smtpConfigErrorsRaiseValueError(): void {
+        any notDict = 5;
+
+        this.assertThrowsOf(func(): void {
+            smtp.send(notDict, this.message);
+        }, "ValueError", "smtp.send config must be dict");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": 5}, this.message);
+        }, "ValueError", "smtp.send config.host must be a string");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "h", "port": "25"}, this.message);
+        }, "ValueError", "smtp.send config.port must be int");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "h", "timeoutMs": -1}, this.message);
+        }, "ValueError", "config.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": "h", "requireTLS": "no"}, this.message);
+        }, "ValueError", "config.requireTLS must be bool");
+    }
+
+    @test
+    func missingRequiredOptionsStayRuntimeError(): void {
+        this.assertThrowsOf(func(): void {
+            smtp.send({}, this.message);
+        }, "RuntimeError", "smtp.send config.host is required");
+        this.assertThrowsOf(func(): void {
+            smtp.send({"host": ""}, this.message);
+        }, "RuntimeError", "smtp.send config.host is required");
+        this.assertThrowsOf(func(): void {
+            stomp.connect({"port": 9, "destination": "/q"});
+        }, "RuntimeError", "opts.host is required");
+    }
+}

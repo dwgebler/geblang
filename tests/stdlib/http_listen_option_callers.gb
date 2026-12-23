@@ -1,0 +1,10 @@
+module http_listen_option_callers;
+import http;
+
+export class RemoteListener {
+    func start(dict<any, any> opts): any {
+        return http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, opts);
+    }
+}
+
+export class RemoteSubListener extends RemoteListener {}

@@ -1,0 +1,5 @@
+# A member read from a .type result; a Type value has no members but .type.
+import io;
+
+int n = 1;
+io.println(n.type.kind);

@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag arguments passed to a constructor-less
+ * subclass named through `from m import`.
+ */
+from donors.constructorless_parent_donor import Mid;
+
+let mid = Mid(5);

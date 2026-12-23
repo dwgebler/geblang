@@ -1,0 +1,95 @@
+/**
+ * @title reflect.reaches finds a value by identity through a graph (1.53.3)
+ * @summary reflect.reaches(root, target) is true when target is root or is
+ * reached through list and set elements, dict keys and values, or any field of
+ * an instance, inherited and underscore-named ones included, or a field of a
+ * built-in error, compared as `is` compares; cycles end the walk.
+ */
+import test;
+import reflect;
+import json;
+import reaches_donor as donor;
+
+class Base {
+    list<any> _hidden = [];
+}
+
+class Node extends Base {
+    any next = null;
+}
+
+class Leaf extends Node {
+}
+
+class ReachesTest extends test.Test {
+    @test
+    func findsTargetsInsideContainers(): void {
+        let target = [1];
+
+        this.assertTrue(reflect.reaches(target, target));
+        this.assertTrue(reflect.reaches([[0], [[target]]], target));
+        this.assertTrue(reflect.reaches({"a": {"b": target}}, target));
+        this.assertTrue(reflect.reaches({{target}: 1}, target));
+        this.assertTrue(reflect.reaches({"x", {target}}, target));
+    }
+
+    @test
+    func findsTargetsInEveryInstanceField(): void {
+        let target = {"id": 1};
+        let leaf = Leaf();
+        leaf._hidden.push([target]);
+        let node = Node();
+        node.next = target;
+
+        this.assertTrue(reflect.reaches(leaf, target));
+        this.assertTrue(reflect.reaches(node, target));
+        this.assertTrue(reflect.reaches([donor.hold(target)], target));
+    }
+
+    @test
+    func comparesWithIsNotEquality(): void {
+        let root = [[1], "a", 2, null];
+
+        this.assertFalse(reflect.reaches(root, [1]));
+        this.assertTrue(reflect.reaches(root, 2));
+        this.assertFalse(reflect.reaches(root, 2.0f));
+        this.assertTrue(reflect.reaches(root, "a"));
+        this.assertTrue(reflect.reaches(root, null));
+        this.assertFalse(reflect.reaches([1], null));
+    }
+
+    @test
+    func cyclesEndTheWalk(): void {
+        let a = Node();
+        let b = Node();
+        a.next = b;
+        b.next = [a, b];
+        let selfish = {"self": null};
+        selfish["self"] = selfish;
+
+        this.assertTrue(reflect.reaches(b, a));
+        this.assertFalse(reflect.reaches(a, [0]));
+        this.assertFalse(reflect.reaches(selfish, "missing"));
+    }
+
+    @test
+    func walksTheFieldsOfBuiltInErrors(): void {
+        let caught = null;
+        try {
+            json.parseAs("{}", Required);
+        } catch (MissingFieldError e) {
+            caught = e;
+        }
+        let err = caught as MissingFieldError;
+        let names = err.fields;
+
+        this.assertTrue(reflect.reaches(err, names));
+        this.assertTrue(reflect.reaches({"held": [err]}, names));
+        this.assertTrue(reflect.reaches(err, "name"));
+        this.assertFalse(reflect.reaches(err, ["name"]));
+    }
+}
+
+class Required {
+    string name;
+}

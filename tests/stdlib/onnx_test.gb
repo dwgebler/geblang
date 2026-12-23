@@ -8,7 +8,6 @@ import test;
 import onnx;
 
 class OnnxTest extends test.Test {
-
     @test
     func sessionGatedWithoutAllowOnnx(): void {
         this.assertThrows(func(): void {

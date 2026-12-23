@@ -1,0 +1,6 @@
+/** A folder index page. */
+import http;
+
+export func handle(Request req): Response {
+    return http.response("blog index route=${req.routePath} info=[${req.pathInfo}]");
+}

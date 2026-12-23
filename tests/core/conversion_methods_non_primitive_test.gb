@@ -1,0 +1,93 @@
+/**
+ * @title Conversion methods are primitive-only
+ * @summary toInt, toBool, toDecimal, toFloat and toString exist on
+ *          primitives; a function value or a type value raises
+ *          RuntimeError "unknown method" on both runtimes.
+ */
+import io;
+import test;
+import conversion_methods_non_primitive_donor as donor;
+
+func one(): int {
+    return 1;
+}
+
+class Local {
+    func value(): int {
+        return 1;
+    }
+
+    static func make(): int {
+        return 1;
+    }
+}
+
+class LocalCounter extends donor.Counter {}
+
+func conversions(any v): list<func(): any> {
+    return [
+        func(): any { return v.toInt(); },
+        func(): any { return v.toBool(); },
+        func(): any { return v.toDecimal(); },
+        func(): any { return v.toFloat(); },
+        func(): any { return v.toString(); },
+        func(): any { return v.toDecimal(2); },
+        func(): any { return v.toInt(16); },
+    ];
+}
+
+class ConversionMethodsNonPrimitiveTest extends test.Test {
+    func assertAllUnknown(any v, string typeName): void {
+        list<string> names = [
+            "toInt",
+            "toBool",
+            "toDecimal",
+            "toFloat",
+            "toString",
+            "toDecimal",
+            "toInt",
+        ];
+        list<func(): any> calls = conversions(v);
+        for (i in 0..<calls.length()) {
+            this.assertThrowsOf(calls[i], RuntimeError, "unknown method ${typeName}.${names[i]}");
+        }
+    }
+
+    @test
+    func functionValuesRejectConversions(): void {
+        this.assertAllUnknown(one, "func");
+        this.assertAllUnknown((int x) => x, "func");
+        this.assertAllUnknown(io.println, "func");
+        this.assertAllUnknown([1].push, "func");
+    }
+
+    @test
+    func methodValuesRejectConversions(): void {
+        this.assertAllUnknown(Local().value, "func");
+        this.assertAllUnknown(Local.make, "func");
+        this.assertAllUnknown(LocalCounter().value, "func");
+    }
+
+    @test
+    func crossModuleValuesRejectConversions(): void {
+        this.assertAllUnknown(donor.count, "func");
+        this.assertAllUnknown(donor.Counter().value, "func");
+    }
+
+    @test
+    func typeValuesRejectConversions(): void {
+        this.assertAllUnknown(int, "Type");
+    }
+
+    @test
+    func primitivesKeepConversions(): void {
+        any xs = [1];
+        this.assertEquals("[1]", xs.toString());
+        this.assertThrowsOf(func(): void {
+            xs.toInt();
+        }, TypeError, "cannot cast list to int");
+        any n = 5;
+        this.assertEquals("5", n.toString());
+        this.assertEquals(5.0, n.toDecimal());
+    }
+}

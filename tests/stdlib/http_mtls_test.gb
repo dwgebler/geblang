@@ -15,10 +15,17 @@ import async.channel as chan;
 class HttpMutualTlsTest extends test.Test {
     func makeClientCert(): dict<string, any> {
         let caKey = crypt.generateEcKey("P-256");
-        let caBundle = crypt.generateSelfSignedCert({"subject": {"commonName": "TestCA"}, "key": caKey});
+        let caBundle = crypt.generateSelfSignedCert({
+            "subject": {"commonName": "TestCA"},
+            "key": caKey,
+        });
         let clientKey = crypt.generateEcKey("P-256");
         let csr = crypt.generateCsr({"key": clientKey, "subject": {"commonName": "client-1"}});
-        let clientCert = crypt.signCertificate({"csr": csr, "caCert": caBundle["cert"], "caKey": caKey});
+        let clientCert = crypt.signCertificate({
+            "csr": csr,
+            "caCert": caBundle["cert"],
+            "caKey": caKey,
+        });
         return {"ca": caBundle["cert"], "cert": clientCert, "key": clientKey};
     }
 
@@ -28,11 +35,15 @@ class HttpMutualTlsTest extends test.Test {
         let id = this.makeClientCert();
         let server = http.listen("127.0.0.1:0", func(Request req): Response {
             let c = req.clientCert();
-            if (c == null) { return http.jsonResponse({"subject": "none"}); }
+            if (c == null) {
+                return http.jsonResponse({"subject": "none"});
+            }
             return http.jsonResponse({"subject": c["subject"], "issuer": c["issuer"]});
         }, {"tls": {"selfSigned": true, "clientCa": id["ca"] as string, "clientAuth": "require"}});
         let url = "https://" + http.serverAddr(server) + "/";
-        let resp = http.newClient({"tls": {"verify": false, "clientCert": id["cert"] as string, "clientKey": id["key"] as string}}).get(url);
+        let resp = http.newClient({"tls": {"verify": false, "clientCert": id["cert"] as string, "clientKey": id["key"] as string}}).get(
+            url
+        );
         http.close(server);
 
         let body = resp.json() as dict<string, any>;
@@ -44,9 +55,11 @@ class HttpMutualTlsTest extends test.Test {
     @test
     func requireRejectsMissingCert(): void {
         let id = this.makeClientCert();
-        let server = http.listen("127.0.0.1:0", func(Request req): Response {
-            return http.jsonResponse({"ok": true});
-        }, {"tls": {"selfSigned": true, "clientCa": id["ca"] as string, "clientAuth": "require"}});
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(Request req): Response { return http.jsonResponse({"ok": true}); },
+            {"tls": {"selfSigned": true, "clientCa": id["ca"] as string, "clientAuth": "require"}}
+        );
         let url = "https://" + http.serverAddr(server) + "/";
 
         let rejected = false;
@@ -67,12 +80,16 @@ class HttpMutualTlsTest extends test.Test {
          * recv() blocks until the callback fires, so this is deterministic. */
         let id = this.makeClientCert();
         let errs = chan.Channel<string>(16);
-        let server = http.listen("127.0.0.1:0", func(Request req): Response {
-            return http.jsonResponse({"ok": true});
-        }, {
-            "tls": {"selfSigned": true, "clientCa": id["ca"] as string, "clientAuth": "require"},
-            "onError": func(string msg): void { errs.send(msg); }
-        });
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(Request req): Response { return http.jsonResponse({"ok": true}); },
+            {
+                "tls": {"selfSigned": true, "clientCa": id["ca"] as string, "clientAuth": "require"},
+                "onError": func(string msg): void {
+                    errs.send(msg);
+                },
+            }
+        );
         let url = "https://" + http.serverAddr(server) + "/";
         try {
             http.newClient({"tls": {"verify": false}}).get(url);

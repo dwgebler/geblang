@@ -68,6 +68,7 @@ func registerAllBuiltins(r *Registry) {
 	registerMsgpack(r)
 	registerUnicode(r)
 	registerCron(r)
+	registerSemver(r)
 	registerAsyncSync(r)
 	registerAsyncAtomic(r)
 	registerAsyncChannel(r)

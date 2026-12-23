@@ -1,5 +1,4 @@
 module native_type_alias_donor;
-
 import datetime as when;
 import errors as fault;
 

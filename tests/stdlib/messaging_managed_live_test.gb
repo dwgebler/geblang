@@ -30,7 +30,9 @@ class ManagedBrokerLiveTest extends test.Test {
         bool failed = false;
         try {
             failing.consumeUntil(
-                func(any message): void { throw RuntimeError("handler failure"); },
+                func(any message): void {
+                    throw RuntimeError("handler failure");
+                },
                 func(): bool { return time.monotonic() > deadline; }
             );
         } catch (Error e) {

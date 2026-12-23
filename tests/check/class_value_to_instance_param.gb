@@ -1,0 +1,8 @@
+# A class passed by name where an instance of it is expected.
+class Base {}
+
+func take(Base b): string {
+    return "b";
+}
+
+take(Base);

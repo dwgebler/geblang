@@ -115,7 +115,7 @@ func TestParityCrossModuleStaticFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, map[string]string{"faultmod": faultDonorModule},
 		"import io;\nimport faultmod;\nlet x = faultmod.Base.boom();\nio.println(\"no fault\");\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at Base.boom (line 5)") {
+	if !strings.Contains(vm, "at Base.boom (faultmod.gb:5)") {
 		t.Fatalf("uncaught render missing cross-module frame:\n%s", vm)
 	}
 }
@@ -125,7 +125,7 @@ func TestParityCrossModuleInstanceFaultUncaught(t *testing.T) {
 	ev, vm := runMultiModuleUncaughtParity(t, map[string]string{"faultmod": faultDonorModule},
 		"import io;\nimport faultmod;\nlet b = faultmod.Base(10);\nlet x = b.instBoom();\nio.println(\"no fault\");\n")
 	assertCleanUncaughtParity(t, ev, vm)
-	if !strings.Contains(vm, "at Base.instBoom (line 6)") {
+	if !strings.Contains(vm, "at Base.instBoom (faultmod.gb:6)") {
 		t.Fatalf("uncaught render missing cross-module frame:\n%s", vm)
 	}
 }

@@ -29,6 +29,32 @@ func (vm *VM) classDeclaredError(classIndex int64) error {
 	return fmt.Errorf("%q is not declared", classInfo.Name)
 }
 
+// interfaceDeclaredError is classDeclaredError for a same-module interface.
+func (vm *VM) interfaceDeclaredError(index int64) error {
+	if !vm.classDeclTracking || index < 0 || int(index) >= len(vm.curMod.Chunk.Interfaces) {
+		return nil
+	}
+	iface := &vm.curMod.Chunk.Interfaces[index]
+	if iface.DeclMarker <= 0 {
+		return nil
+	}
+	slot := iface.DeclMarker - 1
+	if int(slot) < len(vm.curGlobals) && vm.curGlobals[slot].Kind != runtime.VMKindUnset {
+		return nil
+	}
+	return fmt.Errorf("%q is not declared", iface.Name)
+}
+
+// interfaceDeclarationRan reports whether a same-module interface has been declared yet, as a plain reference requires.
+func (vm *VM) interfaceDeclarationRan(name string) bool {
+	for i := range vm.curMod.Chunk.Interfaces {
+		if vm.curMod.Chunk.Interfaces[i].Name == name {
+			return vm.interfaceDeclaredError(int64(i)) == nil
+		}
+	}
+	return true
+}
+
 func (vm *VM) constructClass(instruction Instruction, ip int) (int, error) {
 	if len(instruction.Operands) != 2 {
 		return 0, vm.fatalError(instruction, "construct class instruction has invalid operands")
@@ -417,6 +443,9 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 			return ip, nil
 		}
 		if typeVal, ok := receiver.(runtime.Type); ok {
+			if len(instruction.Operands) < 2 || instruction.Operands[1] != getFieldTypeNamespace {
+				return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("Type", name).Error())
+			}
 			if v, ok := vm.builtinValue(typeVal.Name, name); ok {
 				vm.push(v)
 				return ip, nil
@@ -678,6 +707,9 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 	}
 	instance, ok := receiver.(*runtime.Instance)
 	if !ok {
+		if _, isType := receiver.(runtime.Type); isType {
+			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("Type", name).Error())
+		}
 		return 0, vm.runtimeError(instruction, "%s has no field %s", receiver.TypeName(), name)
 	}
 	if instance.Frozen {
@@ -1244,8 +1276,8 @@ func (vm *VM) decoratedStaticValue(funcIndex int64, name string, overloaded bool
 			Identity:         identity,
 			Name:             name,
 			DefinitionModule: module, DefinitionLine: line, DefinitionColumn: column,
-			NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-				return vm.CallBoundMethodValue(nil, funcIndex, args, names)
+			NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+				return vm.invokerOr(caller).CallBoundMethodValue(nil, funcIndex, args, names)
 			},
 			Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 				res, err, _ := vm.callBoundDecoratedValue(nil, funcIndex, args)
@@ -1258,8 +1290,9 @@ func (vm *VM) decoratedStaticValue(funcIndex int64, name string, overloaded bool
 		Identity:         identity,
 		Name:             name,
 		DefinitionModule: module, DefinitionLine: line, DefinitionColumn: column,
-		NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-			return loader.CallModuleMethodValue(module, funcIndex, nil, args, names, nil)
+		NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+			invoker, _ := caller.(*VM)
+			return loader.CallModuleMethodValue(module, funcIndex, nil, args, names, invoker)
 		},
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 			return loader.CallModuleMethodValue(module, funcIndex, nil, args, nil, nil)
@@ -1468,8 +1501,8 @@ func (vm *VM) bindMethodValueAs(instance *runtime.Instance, module string, funcI
 			Name:         name,
 			Metadata:     metadata,
 			MethodTarget: target,
-			NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-				return vm.CallBoundMethodValue(instance, funcIndex, args, names)
+			NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+				return vm.invokerOr(caller).CallBoundMethodValue(instance, funcIndex, args, names)
 			},
 			Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 				if res, err, handled := vm.callBoundDecoratedValue(instance, funcIndex, args); handled {
@@ -1489,8 +1522,9 @@ func (vm *VM) bindMethodValueAs(instance *runtime.Instance, module string, funcI
 		Name:         name,
 		Metadata:     metadata,
 		MethodTarget: target,
-		NativeNamed: func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-			return loader.CallModuleMethodValueAs(module, funcIndex, receiverClass, instance, args, names, nil)
+		NativeNamed: func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+			invoker, _ := caller.(*VM)
+			return loader.CallModuleMethodValueAs(module, funcIndex, receiverClass, instance, args, names, invoker)
 		},
 		Native: func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 			return loader.CallModuleMethodValueAs(module, funcIndex, receiverClass, instance, args, nil, nil)
@@ -2929,6 +2963,11 @@ func nativeClassMethodValue(method runtime.Function, instance *runtime.Instance)
 	bound.Identity = runtime.NewFunctionIdentity()
 	bound.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return method.Native(instance, args)
+	}
+	if method.NativeFrom != nil {
+		bound.NativeFrom = func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			return method.NativeFrom(caller, instance, args)
+		}
 	}
 	bound.Rebinding = &runtime.MethodRebinding{Receiver: instance, Rebind: func(copy runtime.Value) (runtime.Function, bool) {
 		receiver, ok := copy.(*runtime.Instance)

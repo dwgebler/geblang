@@ -6,7 +6,6 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/desugar"
 	"geblang/internal/embedfold"
-	"geblang/internal/ffi"
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
 	"geblang/internal/native"
@@ -22,15 +21,11 @@ import (
 )
 
 type packageManifest struct {
-	Path         string
-	Root         string
-	Name         string
-	Version      string
-	Source       string
-	Paths        []string
-	Dependencies map[string]packageDependency
-	Extensions   map[string]*extConfig
-	Permissions  permissionsBlock
+	Path       string
+	Root       string
+	Name       string
+	Version    string
+	Extensions map[string]*ExtensionConfig
 }
 
 type packageDependency struct {
@@ -62,16 +57,11 @@ type packageManifestFile struct {
 	Paths        []string                     `yaml:"paths"`
 	ModulePaths  []string                     `yaml:"modulePaths"`
 	Dependencies map[string]packageDependency `yaml:"dependencies"`
-	Extensions   map[string]*extConfig        `yaml:"extensions"`
-	Permissions  permissionsBlock             `yaml:"permissions"`
+	Extensions   map[string]*ExtensionConfig  `yaml:"extensions"`
 	Package      struct {
 		Name    string `yaml:"name"`
 		Version string `yaml:"version"`
 	} `yaml:"package"`
-}
-
-type permissionsBlock struct {
-	FFI *ffi.PolicyConfig `yaml:"ffi" json:"ffi"`
 }
 
 func (e *Evaluator) evalImportStatement(stmt *ast.ImportStatement, env *runtime.Environment) (signal, error) {
@@ -137,6 +127,9 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 				name := item.Name.Value
 				local := item.Local()
 				value, ok := e.resolveBuiltinExport(moduleClasses, functions, canonical, name)
+				if defineNativeTypeAlias(item, canonical, env) && !ok {
+					continue
+				}
 				if !ok {
 					return signal{}, fmt.Errorf("from %s import %s: %s is not exported%s", canonical, name, name, e.shadowNote(canonical))
 				}
@@ -165,10 +158,14 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 				continue
 			}
 			if _, hasNative := e.builtins[canonical]; hasNative {
+				isType := defineNativeTypeAlias(item, canonical, env)
 				if v, found := e.resolveBuiltinExport(e.builtinModuleValue(canonical, "").Exports, e.builtins[canonical], canonical, name); found {
 					if err := env.DefineImported(local, v, canonical+"."+name); err != nil {
 						return signal{}, err
 					}
+					continue
+				}
+				if isType {
 					continue
 				}
 			}
@@ -186,6 +183,15 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 		}
 	}
 	return signal{}, nil
+}
+
+// defineNativeTypeAlias binds a from-imported native type in type positions.
+func defineNativeTypeAlias(item ast.FromImportName, canonical string, env *runtime.Environment) bool {
+	if !native.IsNativeType(canonical, item.Name.Value) {
+		return false
+	}
+	env.DefineTypeAlias(item.Local(), &ast.TypeRef{Token: item.Name.Token, Name: canonical + "." + item.Name.Value, ResolvedModule: canonical})
+	return true
 }
 
 // resolveBuiltinExport finds a named symbol on a native module: a
@@ -360,28 +366,28 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 		return nil, err
 	}
 
-	importFrames, _, importTop := e.captureFrames()
+	importFrames, _, importTop, importSource := e.captureFrames()
 	importLine := e.currentLine
 	moduleEnv := runtime.NewEnvironment()
 	previousPaths := e.modulePaths
 	moduleDir := filepath.Dir(path)
 	e.modulePaths = append([]string{moduleDir}, e.modulePaths...)
 	// Declarations record their declaring module so reflect.location reports it.
-	prevModule := e.currentModule
+	prevModule, prevTop := e.currentModule, e.topModule
 	previousDebugPath := e.debugPath
 	e.debugPath = path
-	e.currentModule = canonical
+	e.currentModule, e.topModule = canonical, canonical
 	importerStack := e.callStack
 	e.callStack = nil
 	sig, err := e.evalTopLevelStatements(program.Statements, moduleEnv)
 	e.callStack = importerStack
-	e.currentModule = prevModule
+	e.currentModule, e.topModule = prevModule, prevTop
 	e.debugPath = previousDebugPath
 	e.modulePaths = previousPaths
 	e.currentLine = importLine
 	var thrown thrownError
 	if errors.As(err, &thrown) {
-		return nil, importedModuleThrow(thrown.value, canonical, importFrames, importLine, importTop)
+		return nil, importedModuleThrow(thrown.value, canonical, path, importFrames, importLine, importTop, importSource)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
@@ -390,7 +396,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 		return nil, exitError{code: sig.exitCode}
 	}
 	if sig.kind == "throw" && sig.thrown != nil {
-		return nil, importedModuleThrow(*sig.thrown, canonical, importFrames, importLine, importTop)
+		return nil, importedModuleThrow(*sig.thrown, canonical, path, importFrames, importLine, importTop, importSource)
 	}
 	if sig.kind != "" {
 		return nil, fmt.Errorf("module %s cannot return, throw, break, continue, or exit during import", canonical)
@@ -425,7 +431,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	}
 	analyzer := semantic.New()
 	analyzer.SetClassRelations(semantic.SourceClassRelations(program, canonical, e.sourceTypeProgram))
-	analyzer.SetTypeAliasLookup(typealias.ScopedLookup(program, canonical, e.sourceTypeAliasTargets().Target))
+	analyzer.SetTypeAliasLookup(native.ScopedTypeLookup(program, canonical, e.sourceTypeAliasTargets().Target))
 	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
 	analyzer.SetModuleNote(e.shadowNote)
 	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported below.
@@ -450,6 +456,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	if err := e.moduleStaticCheck(canonical, path, source, program); err != nil {
 		return nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
+	desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return nil, fmt.Errorf("desugar module %s: %w", canonical, err)
 	}
@@ -489,80 +496,6 @@ func (e *Evaluator) resolveModulePath(canonical string) (string, error) {
 	return resolver.Resolve(canonical)
 }
 
-type packageModuleRoot struct {
-	path     string
-	manifest *packageManifest
-}
-
-func (e *Evaluator) moduleSearchPaths() []string {
-	paths := append([]string(nil), e.modulePaths...)
-	if env := os.Getenv("GEBLANG_PATH"); env != "" {
-		paths = append(paths, filepath.SplitList(env)...)
-	}
-	return paths
-}
-
-func (e *Evaluator) packageModuleRoots() ([]packageModuleRoot, error) {
-	roots := []packageModuleRoot{}
-	seenRoots := map[string]bool{}
-	seenManifests := map[string]bool{}
-	for _, base := range e.moduleSearchPaths() {
-		if base == "" {
-			base = "."
-		}
-		manifest, err := e.findPackageManifest(base)
-		if err != nil {
-			return nil, err
-		}
-		if manifest == nil {
-			continue
-		}
-		if err := e.collectPackageModuleRoots(manifest, seenManifests, seenRoots, &roots); err != nil {
-			return nil, err
-		}
-	}
-	return roots, nil
-}
-
-func (e *Evaluator) collectPackageModuleRoots(manifest *packageManifest, seenManifests map[string]bool, seenRoots map[string]bool, roots *[]packageModuleRoot) error {
-	if manifest == nil {
-		return nil
-	}
-	if seenManifests[manifest.Path] {
-		return nil
-	}
-	seenManifests[manifest.Path] = true
-	for _, moduleRoot := range manifest.moduleRoots() {
-		if seenRoots[moduleRoot] {
-			continue
-		}
-		seenRoots[moduleRoot] = true
-		*roots = append(*roots, packageModuleRoot{path: moduleRoot, manifest: manifest})
-	}
-	for name, dependency := range manifest.Dependencies {
-		if dependency.Path == "" {
-			return fmt.Errorf("package %s dependency %s has no path", manifestName(manifest), name)
-		}
-		dependencyRoot := filepath.Clean(filepath.Join(manifest.Root, dependency.Path))
-		dependencyManifest, err := e.findPackageManifest(dependencyRoot)
-		if err != nil {
-			return err
-		}
-		if dependencyManifest == nil {
-			dependencyManifest = &packageManifest{
-				Path:         filepath.Clean(filepath.Join(dependencyRoot, "geblang.yaml")),
-				Root:         dependencyRoot,
-				Name:         name,
-				Dependencies: map[string]packageDependency{},
-			}
-		}
-		if err := e.collectPackageModuleRoots(dependencyManifest, seenManifests, seenRoots, roots); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 func (e *Evaluator) findPackageManifest(start string) (*packageManifest, error) {
 	current, err := filepath.Abs(start)
 	if err != nil {
@@ -591,6 +524,15 @@ func (e *Evaluator) loadPackageManifest(path string) (*packageManifest, error) {
 	if manifest, ok := e.manifests[path]; ok {
 		return manifest, nil
 	}
+	manifest, err := parsePackageManifest(path)
+	if err != nil {
+		return nil, err
+	}
+	e.manifests[path] = manifest
+	return manifest, nil
+}
+
+func parsePackageManifest(path string) (*packageManifest, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -607,26 +549,16 @@ func (e *Evaluator) loadPackageManifest(path string) (*packageManifest, error) {
 	if version == "" {
 		version = parsed.Package.Version
 	}
-	paths := append([]string(nil), parsed.Paths...)
-	paths = append(paths, parsed.ModulePaths...)
 	manifest := &packageManifest{
-		Path:         path,
-		Root:         filepath.Dir(path),
-		Name:         name,
-		Version:      version,
-		Source:       parsed.Source,
-		Paths:        paths,
-		Dependencies: parsed.Dependencies,
-		Extensions:   parsed.Extensions,
-		Permissions:  parsed.Permissions,
-	}
-	if manifest.Dependencies == nil {
-		manifest.Dependencies = map[string]packageDependency{}
+		Path:       path,
+		Root:       filepath.Dir(path),
+		Name:       name,
+		Version:    version,
+		Extensions: parsed.Extensions,
 	}
 	if manifest.Extensions == nil {
-		manifest.Extensions = map[string]*extConfig{}
+		manifest.Extensions = map[string]*ExtensionConfig{}
 	}
-	e.manifests[path] = manifest
 	return manifest, nil
 }
 
@@ -635,22 +567,6 @@ func manifestName(manifest *packageManifest) string {
 		return manifest.Name
 	}
 	return manifest.Root
-}
-
-func (m *packageManifest) moduleRoots() []string {
-	roots := []string{}
-	if m.Source != "" {
-		roots = append(roots, filepath.Clean(filepath.Join(m.Root, m.Source)))
-	} else {
-		roots = append(roots, m.Root)
-	}
-	for _, path := range m.Paths {
-		if path == "" {
-			continue
-		}
-		roots = append(roots, filepath.Clean(filepath.Join(m.Root, path)))
-	}
-	return roots
 }
 
 func packageRelativeModuleBases(canonical, packageName string) []string {
@@ -765,8 +681,8 @@ func moduleImportFailure(err error) (signal, error) {
 }
 
 // importedModuleThrow keeps the module's error and adds the module and importer frames.
-func importedModuleThrow(value runtime.Error, module string, importFrames []runtime.StackFrame, importLine, importTop int) error {
-	value = runtime.WithModuleFrame(value, module)
+func importedModuleThrow(value runtime.Error, module, path string, importFrames []runtime.StackFrame, importLine, importTop int, importSource runtime.FrameSource) error {
+	value = runtime.WithModuleFrame(value, module, path)
 	if len(importFrames) > 0 {
 		importFrames[0].CallLine = importLine
 		value.AppendOuterFrames(importFrames)
@@ -774,5 +690,6 @@ func importedModuleThrow(value runtime.Error, module string, importFrames []runt
 	} else {
 		value.TopLevelLine = importLine
 	}
+	value.TopLevelSource = importSource
 	return thrownError{value: value}
 }

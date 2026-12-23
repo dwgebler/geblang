@@ -34,7 +34,7 @@ func (e *Evaluator) webUse(call *ast.CallExpression, args []runtime.Value) (runt
 		return nil, err
 	}
 	if !runtime.IsCallableValue(args[1]) {
-		return nil, fmt.Errorf("%s middleware must be function", call.Callee.String())
+		return nil, native.OptionValueError("%s middleware must be function", call.Callee.String())
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -51,7 +51,7 @@ func (e *Evaluator) webBefore(call *ast.CallExpression, args []runtime.Value) (r
 		return nil, err
 	}
 	if !runtime.IsCallableValue(args[1]) {
-		return nil, fmt.Errorf("%s middleware must be function", call.Callee.String())
+		return nil, native.OptionValueError("%s middleware must be function", call.Callee.String())
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -73,7 +73,7 @@ func (e *Evaluator) webRoute(call *ast.CallExpression, args []runtime.Value) (ru
 	}
 	method, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s method must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s method must be string", call.Callee.String())
 	}
 	return e.registerWebRoute(call, args[0], method.Value, args[2], args[3])
 }
@@ -92,10 +92,10 @@ func (e *Evaluator) registerWebRoute(call *ast.CallExpression, appValue runtime.
 	}
 	path, ok := pathValue.(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s path must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s path must be string", call.Callee.String())
 	}
 	if !runtime.IsCallableValue(handlerValue) {
-		return nil, fmt.Errorf("%s handler must be function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -201,16 +201,24 @@ func (e *Evaluator) webResponseArg(fn runtime.Value, index int, response runtime
 // Each middleware receives request + response as objects or dicts per its own
 // parameter types; the result is normalized back to a dict between hops so the
 // chain stays uniform and the final value is always a response dict.
-func (e *Evaluator) runWebAfterMiddlewares(middlewares []runtime.Value, request runtime.Dict, response runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) runWebAfterMiddlewares(call *ast.CallExpression, middlewares []runtime.Value, request runtime.Dict, response runtime.Value) (runtime.Value, error) {
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		mw := middlewares[i]
-		result, err := e.callValue(mw, []runtime.Value{e.webRequestArg(mw, request), e.webResponseArg(mw, 1, response)})
+		result, err := e.callWebCallback(call, mw, []runtime.Value{e.webRequestArg(mw, request), e.webResponseArg(mw, 1, response)})
 		if err != nil {
 			return nil, err
 		}
 		response = normalizeWebResponse(result)
 	}
 	return response, nil
+}
+
+// callWebCallback re-enters a VM callback on the VM that called web.handle, so it runs inside that caller's request.
+func (e *Evaluator) callWebCallback(call *ast.CallExpression, fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
+	if f, ok := fn.(runtime.Function); ok && f.BridgeInvoke != nil && call != nil && call.NativeHost != nil {
+		return f.BridgeInvoke(call.NativeHost, args)
+	}
+	return e.callValue(fn, args)
 }
 
 func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -223,28 +231,89 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	request, ok := args[1].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s request must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s request must be dict", call.Callee.String())
 	}
 	app.mu.Lock()
 	// Entries are append-only; the ordinal bound excludes callback registrations.
 	routeLimit := len(app.routes)
 	beforeMiddlewares := app.beforeMiddlewares
 	middlewares := app.middlewares
+	policy := app.headerPolicy
 	app.mu.Unlock()
-	request = withWebRoutePath(request)
+	routed := withWebRoutePath(request)
+	if policy == nil {
+		return e.dispatchWebRequest(call, app, routed, routeLimit, beforeMiddlewares, middlewares, nil)
+	}
+	if path, _ := dictStringField(request, "path"); path == "" {
+		routed = copyDict(request)
+	}
+	run := startWebHeaderRun(policy, routed)
+	response, err := e.dispatchWebRequest(call, app, routed, routeLimit, beforeMiddlewares, middlewares, run)
+	if err != nil {
+		return nil, err
+	}
+	if !run.resolved && len(policy.exact) > 0 {
+		method, _ := dictStringField(routed, "method")
+		path, _ := dictStringField(routed, "path")
+		if route, _, found := lookupWebRoute(app, strings.ToUpper(method), path, routeLimit); found {
+			run.routeMatched(route)
+		}
+	}
+	return run.apply(routed, response), nil
+}
+
+func (e *Evaluator) dispatchWebRequest(call *ast.CallExpression, app *webApp, request runtime.Dict, routeLimit int, beforeMiddlewares, middlewares []runtime.Value, run *webHeaderRun) (runtime.Value, error) {
 	for _, middleware := range beforeMiddlewares {
-		result, err := e.callValue(middleware, []runtime.Value{e.webRequestArg(middleware, request)})
+		result, err := e.callWebCallback(call, middleware, []runtime.Value{e.webRequestArg(middleware, request)})
 		if err != nil {
 			return nil, err
 		}
 		if _, ok := result.(runtime.Null); !ok {
 			response := normalizeWebResponse(result)
-			return e.runWebAfterMiddlewares(middlewares, request, response)
+			return e.runWebAfterMiddlewares(call, middlewares, request, response)
 		}
 	}
 	method, _ := dictStringField(request, "method")
 	path, _ := dictStringField(request, "path")
 	method = strings.ToUpper(method)
+	matched, params, found := lookupWebRoute(app, method, path, routeLimit)
+	if found {
+		route := matched
+		requestWithParams := copyDict(request)
+		putDictV(requestWithParams, "params", params)
+		if run != nil {
+			if nonce := run.routeMatched(route); nonce != "" {
+				putDictV(requestWithParams, webNonceRequestKey, runtime.String{Value: nonce})
+			}
+		}
+		response, err := e.callWebCallback(call, route.handler, []runtime.Value{e.webRequestArg(route.handler, requestWithParams)})
+		if err != nil {
+			return nil, err
+		}
+		response = normalizeWebResponse(response)
+		return e.runWebAfterMiddlewares(call, middlewares, requestWithParams, response)
+	}
+	if run != nil {
+		run.resolved = true
+	}
+	app.mu.Lock()
+	allRoutes := app.routes[:routeLimit:routeLimit]
+	app.mu.Unlock()
+	entries := map[string]runtime.DictEntry{}
+	if allowed := webAllowedMethods(allRoutes, splitWebPath(path)); len(allowed) > 0 {
+		putDict(entries, "status", runtime.NewInt64(405))
+		putDict(entries, "body", runtime.String{Value: "method not allowed"})
+		headers := runtime.NewDict()
+		putDictV(headers, "Allow", runtime.String{Value: strings.Join(allowed, ", ")})
+		putDict(entries, "headers", headers)
+		return e.runWebAfterMiddlewares(call, middlewares, request, runtime.DictFromEntries(entries, nil))
+	}
+	putDict(entries, "status", runtime.NewInt64(404))
+	putDict(entries, "body", runtime.String{Value: "not found"})
+	return e.runWebAfterMiddlewares(call, middlewares, request, runtime.DictFromEntries(entries, nil))
+}
+
+func lookupWebRoute(app *webApp, method, path string, routeLimit int) (webRoute, runtime.Dict, bool) {
 	pathParts := splitWebPath(path)
 	app.mu.Lock()
 	staticRoute, staticHit := app.staticRoutes[webRouteKey{method, strings.Trim(path, "/")}]
@@ -254,50 +323,26 @@ func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (r
 	if len(pathParts) > 0 {
 		prefixed = app.dynamicRoutes[webRouteKey{method, pathParts[0]}]
 	}
-	allRoutes := app.routes[:routeLimit:routeLimit]
 	app.mu.Unlock()
+	if staticHit {
+		return staticRoute, runtime.NewDict(), true
+	}
 	var matched webRoute
 	params := runtime.Dict{}
 	found := false
-	if staticHit {
-		matched, params, found = staticRoute, runtime.NewDict(), true
-	} else {
-		for _, candidates := range [][]webRoute{routes, prefixed} {
-			for _, route := range candidates {
-				if route.ordinal >= routeLimit {
-					continue
-				}
-				routeParams, ok := matchWebRouteParts(route, method, pathParts)
-				if !ok || (found && !webRouteMoreSpecific(route, matched)) {
-					continue
-				}
-				matched, params, found = route, routeParams, true
+	for _, candidates := range [][]webRoute{routes, prefixed} {
+		for _, route := range candidates {
+			if route.ordinal >= routeLimit {
+				continue
 			}
+			routeParams, ok := matchWebRouteParts(route, method, pathParts)
+			if !ok || (found && !webRouteMoreSpecific(route, matched)) {
+				continue
+			}
+			matched, params, found = route, routeParams, true
 		}
 	}
-	if found {
-		route := matched
-		requestWithParams := copyDict(request)
-		putDictV(requestWithParams, "params", params)
-		response, err := e.callValue(route.handler, []runtime.Value{e.webRequestArg(route.handler, requestWithParams)})
-		if err != nil {
-			return nil, err
-		}
-		response = normalizeWebResponse(response)
-		return e.runWebAfterMiddlewares(middlewares, requestWithParams, response)
-	}
-	entries := map[string]runtime.DictEntry{}
-	if allowed := webAllowedMethods(allRoutes, pathParts); len(allowed) > 0 {
-		putDict(entries, "status", runtime.NewInt64(405))
-		putDict(entries, "body", runtime.String{Value: "method not allowed"})
-		headers := runtime.NewDict()
-		putDictV(headers, "Allow", runtime.String{Value: strings.Join(allowed, ", ")})
-		putDict(entries, "headers", headers)
-		return e.runWebAfterMiddlewares(middlewares, request, runtime.DictFromEntries(entries, nil))
-	}
-	putDict(entries, "status", runtime.NewInt64(404))
-	putDict(entries, "body", runtime.String{Value: "not found"})
-	return e.runWebAfterMiddlewares(middlewares, request, runtime.DictFromEntries(entries, nil))
+	return matched, params, found
 }
 
 // webRouteMoreSpecific reports whether a beats b: the first segment where they differ is static in a; ties go to the earlier route.
@@ -363,15 +408,15 @@ func webWithHeader(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	}
 	response, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s response must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s response must be dict", call.Callee.String())
 	}
 	name, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s header name must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s header name must be string", call.Callee.String())
 	}
 	value, ok := args[2].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s header value must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s header value must be string", call.Callee.String())
 	}
 	out := copyDict(response)
 	headersValue, ok := dictField(out, "headers")
@@ -381,7 +426,7 @@ func webWithHeader(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	if ok {
 		existing, ok := headersValue.(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s response.headers must be dict", call.Callee.String())
+			return nil, native.OptionValueError("%s response.headers must be dict", call.Callee.String())
 		}
 		entries := map[string]runtime.DictEntry{}
 		var badCookie bool
@@ -412,7 +457,7 @@ func webWithHeader(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 			return true
 		})
 		if badCookie {
-			return nil, fmt.Errorf("%s response Set-Cookie must be string or list<string>", call.Callee.String())
+			return nil, native.OptionValueError("%s response Set-Cookie must be string or list<string>", call.Callee.String())
 		}
 		headers = runtime.DictFromEntries(entries, nil)
 	}
@@ -435,7 +480,7 @@ func webServeFileMarker(call *ast.CallExpression, args []runtime.Value) (runtime
 	}
 	desc, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s descriptor must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s descriptor must be dict", call.Callee.String())
 	}
 	if _, ok := dictStringField(desc, "path"); !ok {
 		return nil, fmt.Errorf("%s descriptor requires a path", call.Callee.String())
@@ -478,7 +523,7 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 	}
 	request, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s request must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s request must be dict", call.Callee.String())
 	}
 
 	headersValue, _ := dictField(request, "headers")
@@ -519,7 +564,7 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 	case nil, runtime.Null:
 		bodyReader = strings.NewReader("")
 	default:
-		return nil, fmt.Errorf("%s request body must be string or bytes (got %s)", call.Callee.String(), bodyValue.TypeName())
+		return nil, native.OptionValueError("%s request body must be string or bytes (got %s)", call.Callee.String(), bodyValue.TypeName())
 	}
 
 	reader := multipart.NewReader(bodyReader, boundary)
@@ -534,13 +579,20 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 			return nil, fmt.Errorf("%s read part: %v", call.Callee.String(), err)
 		}
 		name := part.FormName()
-		filename := part.FileName()
+		_, disposition, _ := mime.ParseMediaType(part.Header.Get("Content-Disposition"))
+		rawFilename := disposition["filename"]
+		decoded, err := native.DecodeEncodedWords(rawFilename)
+		if err != nil {
+			_ = part.Close()
+			return nil, fmt.Errorf("%s part %q filename: %v", call.Callee.String(), name, err)
+		}
+		filename := native.BaseFileName(decoded)
 		data, err := io.ReadAll(part)
 		_ = part.Close()
 		if err != nil {
 			return nil, fmt.Errorf("%s read part body: %v", call.Callee.String(), err)
 		}
-		if filename == "" {
+		if rawFilename == "" {
 			putDict(fieldsEntries, name, runtime.String{Value: string(data)})
 			continue
 		}

@@ -7,6 +7,7 @@ import (
 
 	"geblang/internal/ast"
 	"geblang/internal/parser"
+	"geblang/internal/token"
 )
 
 const maxDepth = 16
@@ -298,4 +299,17 @@ func Qualified(ref *ast.TypeRef) *ast.TypeRef {
 		}
 	}
 	return &out
+}
+
+// NameExpression spells a plain named alias target as the expression naming it, or false for a composite type.
+func NameExpression(target *ast.TypeRef, at token.Token) (ast.Expression, bool) {
+	if target == nil || target.Operator != "" || target.Signature || target.Nullable || target.ListAlias || len(target.Arguments) > 0 || target.Name == "" {
+		return nil, false
+	}
+	parts := strings.Split(target.Name, ".")
+	var expr ast.Expression = &ast.Identifier{Token: at, Value: parts[0]}
+	for _, part := range parts[1:] {
+		expr = &ast.SelectorExpression{Token: at, Object: expr, Name: &ast.Identifier{Token: at, Value: part}}
+	}
+	return expr, true
 }

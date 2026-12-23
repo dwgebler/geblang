@@ -1,0 +1,53 @@
+/**
+ * @title Local function recursion reaches the depth limit
+ * @summary Recursion through a function declared inside another function
+ * raises the call depth limit error on both runtimes with the same trace,
+ * and a caught error's trace lists each frame once.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import streams;
+import sys;
+
+func runSource(string name, string source, list<string> flags): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_local_depth_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), ["run", ...flags, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+const LOCAL = "func outer(): int {\n    func f(int n): int { return f(n + 1); }\n    return f(0);\n}\nouter();\n";
+
+const OVERLOADED = "func outer(): int {\n    func f(int n): int { return f(n + 1); }\n    func f(string s): int { return 0; }\n    return f(0);\n}\nouter();\n";
+
+const IN_METHOD = "class A {\n    func m(): int {\n        func f(int n): int { return f(n + 1); }\n        return f(0);\n    }\n}\nA().m();\n";
+
+const CAUGHT = "import io;\nfunc outer(): string {\n    func f(int n): int {\n        if (n == 3) { throw ValueError(\"boom\"); }\n        return f(n + 1);\n    }\n    try { f(0); } catch (ValueError e) {\n        list<string> out = [];\n        for (fr in e.stackTrace().frames()) { out.push(\"\${fr.function()}:\${fr.line()}\"); }\n        return out.join(\" \");\n    }\n    return \"\";\n}\nio.println(outer());\n";
+
+class LocalFunctionDepthLimitTest extends test.Test {
+    @test
+    func localRecursionStopsAtTheLimitWithTheSameTrace(): void {
+        for (entry in [["local", LOCAL], ["overloaded", OVERLOADED], ["method", IN_METHOD]]) {
+            let vm = runSource(entry[0], entry[1], []);
+            let evaluator = runSource(entry[0], entry[1], ["--disable-vm"]);
+
+            this.assertContains(vm, "uncaught FatalError: maximum call depth exceeded (10000)");
+            this.assertFalse(vm.contains("fatal error"));
+            this.assertEquals(evaluator, vm);
+        }
+    }
+
+    @test
+    func caughtTraceListsEachLocalFrameOnce(): void {
+        for (flags in [[], ["--disable-vm"]]) {
+            let out = runSource("caught", CAUGHT, flags);
+
+            this.assertEquals("f:4 f:5 f:5 f:5 outer:7 <top level>:14\n", out);
+        }
+    }
+}

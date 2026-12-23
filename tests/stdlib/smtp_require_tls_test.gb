@@ -45,7 +45,12 @@ class SmtpRequireTlsTest extends test.Test {
         deliveries = 0;
         let server = sockets.serve("127.0.0.1", 0, plainSmtp);
         let port = (server.localAddr().split(":")[1] as string) as int;
-        let res = smtp.send({"host": "127.0.0.1", "port": port}, {"from": "a@example.com", "to": "b@example.com", "subject": "s", "text": "t"});
+        let res = smtp.send({"host": "127.0.0.1", "port": port}, {
+            "from": "a@example.com",
+            "to": "b@example.com",
+            "subject": "s",
+            "text": "t",
+        });
         sys.sleep(50 as int);
         server.close();
         this.assertTrue(res["ok"] as bool);
@@ -55,7 +60,12 @@ class SmtpRequireTlsTest extends test.Test {
     @test
     func requireTLSMustBeABool(): void {
         this.assertThrows(func(): void {
-            smtp.send({"host": "127.0.0.1", "port": 1, "requireTLS": "no"}, {"from": "a@example.com", "to": "b@example.com", "subject": "s", "text": "t"});
+            smtp.send({"host": "127.0.0.1", "port": 1, "requireTLS": "no"}, {
+                "from": "a@example.com",
+                "to": "b@example.com",
+                "subject": "s",
+                "text": "t",
+            });
         }, "config.requireTLS must be bool");
     }
 

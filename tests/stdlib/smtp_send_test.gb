@@ -29,12 +29,10 @@ func fakeSmtp(sockets.Socket conn): void {
         } else if (verb == "DATA") {
             inData = true;
             conn.write("354 go ahead\r\n");
-        }
- else if (verb == "QUIT") {
+        } else if (verb == "QUIT") {
             conn.write("221 bye\r\n");
             break;
-        }
- else {
+        } else {
             conn.write("250 ok\r\n");
         }
     }
@@ -99,9 +97,11 @@ class SmtpSendTest extends test.Test {
 
     @test
     func rejectsAnInvalidSender(): void {
-        this.assertThrows(func(): void { smtp.send(
-    {"host": "127.0.0.1", "port": 1},
-    {"from": "not an address", "to": "ada@example.com", "subject": "s", "text": "t"}
-); });
+        this.assertThrows(func(): void {
+            smtp.send(
+                {"host": "127.0.0.1", "port": 1},
+                {"from": "not an address", "to": "ada@example.com", "subject": "s", "text": "t"}
+            );
+        });
     }
 }

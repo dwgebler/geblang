@@ -77,6 +77,9 @@ func (a *Analyzer) hintCandidates(callee ast.Expression) ([]methodInfo, []string
 			if bound.functionDeclaration == nil {
 				return nil, nil, nil
 			}
+			if a.shadowsModuleFunction(c.Value) {
+				return []methodInfo{a.methodInfoFromFunction(bound.functionDeclaration)}, nil, nil
+			}
 		}
 		return a.functions[strings.ToLower(c.Value)], nil, nil
 	case *ast.SelectorExpression:

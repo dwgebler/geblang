@@ -143,7 +143,7 @@ io.println(relay(2));
 	if vm != eval {
 		t.Fatalf("cross-module divergence:\n--- vm ---\n%s--- eval ---\n%s", vm, eval)
 	}
-	for _, want := range []string{"uncaught ValueError: cross boom", "  at explode (line ", "  at relay (line 5)", "  at <top level> (line 8)"} {
+	for _, want := range []string{"uncaught ValueError: cross boom", "  at explode (helper.gb:5)", "  at relay (line 5)", "  at <top level> (line 8)"} {
 		if !strings.Contains(vm, want) {
 			t.Fatalf("cross-module output missing %q:\n%s", want, vm)
 		}

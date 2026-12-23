@@ -160,10 +160,14 @@ class CloneHookTest extends test.Test {
     func immutableAndSetOnceFieldsWritableInHook(): void {
         let p = clone.deep(Point(1));
         this.assertEquals(101, p.x);
-        this.assertThrowsOf(func(): void { p.x = 5; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            p.x = 5;
+        }, ImmutableError);
         let a = clone.deep(Account("id"));
         this.assertEquals("id-2", a.id);
-        this.assertThrowsOf(func(): void { a.id = "x"; }, ImmutableError);
+        this.assertThrowsOf(func(): void {
+            a.id = "x";
+        }, ImmutableError);
     }
 
     @test
@@ -176,8 +180,12 @@ class CloneHookTest extends test.Test {
 
     @test
     func throwingHookRefusesTheCopy(): void {
-        this.assertThrowsOf(func(): void { clone.deep(Handle()); }, RuntimeError);
-        this.assertThrowsOf(func(): void { [Handle()].deepCopy(); }, RuntimeError);
+        this.assertThrowsOf(func(): void {
+            clone.deep(Handle());
+        }, RuntimeError);
+        this.assertThrowsOf(func(): void {
+            [Handle()].deepCopy();
+        }, RuntimeError);
     }
 
     @test

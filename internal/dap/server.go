@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -155,6 +154,7 @@ func Serve(r io.Reader, w io.Writer) error {
 
 func (s *Server) run() error {
 	requestCh := make(chan *Message, 4)
+	var readErr error
 	defer s.beginTerminate() // release workers on any exit path
 
 	go func() {
@@ -162,6 +162,9 @@ func (s *Server) run() error {
 		for {
 			msg, err := readMessage(br)
 			if err != nil {
+				if !idehost.ClientGone(err) {
+					readErr = err
+				}
 				s.beginTerminate() // unblock a loop wedged on a paused eval so the session can tear down
 				close(requestCh)
 				return
@@ -180,7 +183,7 @@ func (s *Server) run() error {
 		select {
 		case req, ok := <-requestCh:
 			if !ok {
-				return nil
+				return readErr
 			}
 			if err := s.handleRequest(req); err != nil {
 				return err
@@ -1141,27 +1144,9 @@ func dapVariables(vars []evaluator.DebugVariable) []Variable {
 // ---- protocol framing ----
 
 func readMessage(r *bufio.Reader) (*Message, error) {
-	contentLength := -1
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			break
-		}
-		if strings.HasPrefix(line, "Content-Length: ") {
-			v := strings.TrimPrefix(line, "Content-Length: ")
-			n, err := strconv.Atoi(strings.TrimSpace(v))
-			if err != nil {
-				return nil, fmt.Errorf("invalid Content-Length: %w", err)
-			}
-			contentLength = n
-		}
-	}
-	if contentLength < 0 {
-		return nil, fmt.Errorf("missing Content-Length header")
+	contentLength, err := idehost.ReadFrameLength(r)
+	if err != nil {
+		return nil, err
 	}
 	body := make([]byte, contentLength)
 	if _, err := io.ReadFull(r, body); err != nil {

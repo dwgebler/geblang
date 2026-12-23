@@ -77,7 +77,11 @@ func (r *Resolver) walkCandidates(canonical string, visit func(Candidate) bool) 
 			base = filepath.Join(strings.Split(rest, ".")...)
 		}
 		if !r.DisableStdlib {
-			for _, root := range r.StdlibPaths {
+			stdlib := r.StdlibPaths
+			if root := bundleRoot.Load(); root != nil {
+				stdlib = withinBundle(append([]string(nil), stdlib...), *root)
+			}
+			for _, root := range stdlib {
 				for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
 					if try(root, relative, "stdlib", "") {
 						return nil
@@ -98,6 +102,10 @@ func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []s
 			}
 		}
 	}
+	// A bundle holds every module at its canonical path, so nothing beyond its search paths applies.
+	if confinedToBundle() {
+		return nil
+	}
 	roots, err := r.packageModuleRoots()
 	if err != nil {
 		return err
@@ -105,6 +113,11 @@ func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []s
 	for _, root := range roots {
 		for _, relativeBase := range relativeModuleBases(canonical, root.manifest.Name) {
 			for _, relative := range []string{relativeBase + ".gb", filepath.Join(relativeBase, "init.gb")} {
+				if root.confine != "" {
+					if path := filepath.Join(root.path, relative); !existingPathWithin(path, root.confine) {
+						return fmt.Errorf("vendored package %s: module %s is outside the package", manifestName(root.manifest), path)
+					}
+				}
 				if try(root.path, relative, "package "+root.manifest.Name, root.manifest.Path) {
 					return nil
 				}
@@ -172,10 +185,14 @@ func (r *Resolver) ShadowedSource(canonical string) string {
 		return false
 	}
 	paths := append([]string(nil), r.ModulePaths...)
-	if env := os.Getenv("GEBLANG_PATH"); env != "" {
+	if env := os.Getenv("GEBLANG_PATH"); env != "" && !confinedToBundle() {
 		paths = append(paths, filepath.SplitList(env)...)
 	}
-	if err := r.walkProjectCandidates(canonical, filepath.Join(strings.Split(canonical, ".")...), cleanExistingSearchPaths(paths), try); err != nil {
+	paths = cleanExistingSearchPaths(paths)
+	if root := bundleRoot.Load(); root != nil {
+		paths = withinBundle(paths, *root)
+	}
+	if err := r.walkProjectCandidates(canonical, filepath.Join(strings.Split(canonical, ".")...), paths, try); err != nil {
 		return ""
 	}
 	if found == "" || r.underStdlib(found) {

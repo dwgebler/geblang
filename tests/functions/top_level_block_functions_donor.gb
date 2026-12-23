@@ -1,0 +1,19 @@
+module top_level_block_functions_donor;
+
+export list<func(): string> made = [];
+
+init {
+    func announce(): string {
+        return greeting() + "!";
+    }
+    func greeting(): string {
+        return "init";
+    }
+    made.push(announce);
+    if (true) {
+        func inner(): string {
+            return "init if";
+        }
+        made.push(inner);
+    }
+}

@@ -104,14 +104,18 @@ func (e *Evaluator) csvStream(call *ast.CallExpression, args []runtime.Value) (r
 }
 
 func (e *Evaluator) yamlStream(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 2 {
-		return nil, fmt.Errorf("%s expects source and handler", call.Callee.String())
+	if len(args) != 2 && len(args) != 3 {
+		return nil, fmt.Errorf("%s expects source, handler and optional options", call.Callee.String())
 	}
 	handler, ok := args[1].(*runtime.Instance)
 	if !ok {
 		return nil, fmt.Errorf("%s handler must be an object implementing YamlStreamInterface", call.Callee.String())
 	}
-	readerValue, err := e.yamlReader(call, []runtime.Value{args[0]})
+	readerArgs := []runtime.Value{args[0]}
+	if len(args) == 3 {
+		readerArgs = append(readerArgs, args[2])
+	}
+	readerValue, err := e.yamlReader(call, readerArgs)
 	if err != nil {
 		return nil, err
 	}
@@ -148,8 +152,15 @@ func (e *Evaluator) yamlStream(call *ast.CallExpression, args []runtime.Value) (
 }
 
 func (e *Evaluator) yamlReader(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
+	if len(args) != 1 && len(args) != 2 {
+		return nil, fmt.Errorf("%s expects a source and optional options", call.Callee.String())
+	}
+	allowDup := false
+	if len(args) == 2 {
+		var err error
+		if allowDup, err = native.YAMLParseOptions(args[1], call.Callee.String()); err != nil {
+			return nil, err
+		}
 	}
 	source, err := e.streamSourceReader(call, args[0])
 	if err != nil {
@@ -159,7 +170,7 @@ func (e *Evaluator) yamlReader(call *ast.CallExpression, args []runtime.Value) (
 	e.yamlMu.Lock()
 	defer e.yamlMu.Unlock()
 	id := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.yamlReaders)[id] = &yamlStreamReader{decoder: decoder}
+	ensureMap(&e.yamlReaders)[id] = &yamlStreamReader{decoder: decoder, allowDuplicateKeys: allowDup}
 	return runtime.NativeObject{Kind: "YamlReader", ID: id}, nil
 }
 
@@ -261,6 +272,7 @@ func enqueueYAMLEvents(reader *yamlStreamReader, node *yamllib.Node) {
 
 func failYAMLStream(reader *yamlStreamReader, message string) {
 	parseErr := native.NewParseError(message, "", -1)
+	parseErr.Line = native.ParseLineNumberFromMessage(message)
 	reader.queue = append(reader.queue, yamlEvent("error", native.ParseErrorValue(parseErr)))
 	reader.done = true
 }
@@ -290,10 +302,21 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 	switch node.Kind {
 	case yamllib.MappingNode:
 		reader.queue = append(reader.queue, yamlEvent("startMap", runtime.Null{}))
-		for i := 0; i+1 < len(node.Content); i += 2 {
-			key := yamlKeyText(node.Content[i])
+		pairs, err := native.YAMLMappingPairs(node, reader.allowDuplicateKeys, budget)
+		if err != nil {
+			failYAMLStream(reader, err.Error())
+			return
+		}
+		seen := make(map[string]bool, len(pairs))
+		for _, pair := range pairs {
+			key := yamlKeyText(pair.Key)
+			if seen[key] && !pair.Merged && !reader.allowDuplicateKeys {
+				failYAMLStream(reader, native.YAMLDuplicateKeyError(key, pair.Key.Line).Error())
+				return
+			}
+			seen[key] = true
 			reader.queue = append(reader.queue, yamlEvent("key", runtime.String{Value: key}))
-			enqueueYAMLEventsVisited(reader, node.Content[i+1], visited, budget, inAlias)
+			enqueueYAMLEventsVisited(reader, pair.Value, visited, budget, inAlias || pair.Aliased)
 			if reader.done {
 				return
 			}
@@ -983,7 +1006,7 @@ func nextJSONEvent(reader *jsonStreamReader) (runtime.Value, error) {
 		markJSONValueComplete(reader)
 		return jsonEvent("value", runtime.String{Value: tok}), nil
 	default:
-		value, err := jsonToValue(tok)
+		value, err := jsonToValue(tok, &reader.exponents)
 		if err != nil {
 			reader.done = true
 			parseErr := native.NewParseError(err.Error(), "", -1)

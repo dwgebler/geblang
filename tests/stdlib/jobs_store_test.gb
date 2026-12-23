@@ -28,12 +28,18 @@ class JobsStoreTest extends test.Test {
         defer conn.close();
         let queue = jobs.Queue(conn, {"namespace": "limits", "maxPayloadBytes": 10});
 
-        this.assertThrows(func(): void { queue.enqueue("mail", {"text": "large payload"}); });
-        this.assertThrows(func(): void { queue.enqueue("", {}); });
-        this.assertThrows(func(): void { queue.enqueue("mail", {}, {"runAtMs": 0, "delayMs": 1}); });
-        this.assertThrows(
-            func(): void { jobs.Queue(conn, {"namespace": "bad", "tablePrefix": "bad;sql"}); }
-        );
+        this.assertThrows(func(): void {
+            queue.enqueue("mail", {"text": "large payload"});
+        });
+        this.assertThrows(func(): void {
+            queue.enqueue("", {});
+        });
+        this.assertThrows(func(): void {
+            queue.enqueue("mail", {}, {"runAtMs": 0, "delayMs": 1});
+        });
+        this.assertThrows(func(): void {
+            jobs.Queue(conn, {"namespace": "bad", "tablePrefix": "bad;sql"});
+        });
 
         this.assertEquals(0, queue.stats().pending);
     }

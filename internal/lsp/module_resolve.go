@@ -176,7 +176,7 @@ func (s *server) moduleHover(file, source string, line, char int) string {
 	}
 	qualifier := selectorQualifier(source, line, char)
 	if qualifier != "" {
-		if mod, ok := stdlibCatalog()[qualifier]; ok {
+		if mod, ok := stdlibCatalog()[nativeModule(source, qualifier)]; ok {
 			if fn, ok := mod.Functions[word]; ok {
 				return "```geblang\n" + fn.Signature() + "\n```\n\n" + fn.Doc
 			}
@@ -187,13 +187,16 @@ func (s *server) moduleHover(file, source string, line, char int) string {
 		if hit, ok := s.moduleSymbol(file, source, qualifier, word); ok {
 			return moduleSymbolHover(hit)
 		}
-		return ""
+		return nativeTypeHover(source, qualifier+"."+word)
 	}
 	if findDefinition(source, word) >= 0 {
 		return "" // local symbol; the legacy path renders it
 	}
 	if hit, ok := s.moduleSymbol(file, source, "", word); ok {
 		return moduleSymbolHover(hit)
+	}
+	if content := nativeTypeHover(source, word); content != "" {
+		return content
 	}
 	if _, canonical, ok := s.moduleAliasTarget(file, source, word); ok {
 		return "**" + canonical + "** - project module"

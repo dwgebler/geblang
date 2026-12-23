@@ -1,0 +1,11 @@
+module reaches_donor;
+
+export class Holder {
+    list<any> _stash = [];
+}
+
+export func hold(any value): Holder {
+    let h = Holder();
+    h._stash.push(value);
+    return h;
+}

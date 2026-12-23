@@ -1,0 +1,225 @@
+/**
+ * @title Nested function declaration order
+ * @summary Functions declared in the same block see each other whatever
+ * their order, so nested helpers can be mutually recursive. A call that runs
+ * before the callee's declaration raises RuntimeError.
+ */
+import test;
+import nested_function_order_donor as donor;
+
+class Child extends donor.Counter {
+    func bigger(): list<int> {
+        this.start = 2;
+        return this.countdown();
+    }
+}
+
+class Local {
+    string prefix = "L";
+
+    func label(int n): string {
+        func outer(int k): string {
+            return inner(k) + "!";
+        }
+        func inner(int k): string {
+            return this.prefix + "${k}";
+        }
+        return outer(n);
+    }
+
+    static func twice(int n): int {
+        func one(int k): int {
+            return two(k) + 1;
+        }
+        func two(int k): int {
+            return k * 2;
+        }
+        return one(n);
+    }
+}
+
+class NestedFunctionOrderTest extends test.Test {
+    @test
+    func mutualRecursionInAFunction(): void {
+        func even(int k): bool {
+            if (k == 0) {
+                return true;
+            }
+            return odd(k - 1);
+        }
+        func odd(int k): bool {
+            if (k == 0) {
+                return false;
+            }
+            return even(k - 1);
+        }
+        this.assertTrue(even(10));
+        this.assertFalse(even(7));
+    }
+
+    @test
+    func methodAndStaticMethodBodies(): void {
+        this.assertEquals("L3!", Local().label(3));
+        this.assertEquals(11, Local.twice(5));
+    }
+
+    @test
+    func importedFunctionAndInheritedMethod(): void {
+        this.assertEquals("even", donor.parity(4));
+        this.assertEquals("odd", donor.parity(5));
+        this.assertEquals([2, 1, 0], donor.Counter().countdown());
+        this.assertEquals([3, 2, 1, 0], Child().bigger());
+    }
+
+    @test
+    func laterFunctionKeepsItsOwnCaptures(): void {
+        func first(): string {
+            return second();
+        }
+        string middle = "m";
+        func second(): string {
+            return middle + "!";
+        }
+        this.assertEquals("m!", first());
+    }
+
+    @test
+    func closuresSeeLaterFunctions(): void {
+        callable early = () => later(2);
+        func later(int n): int {
+            return n * 21;
+        }
+        this.assertEquals(42, early());
+    }
+
+    @test
+    func functionsInsideClosureBodies(): void {
+        callable run = (int n) => {
+            func x(int k): int {
+                return y(k) + 1;
+            }
+            func y(int k): int {
+                return k * 3;
+            }
+            return x(n);
+        };
+        this.assertEquals(13, run(4));
+    }
+
+    @test
+    func nestedBlocks(): void {
+        list<string> out = [];
+        for (i in 0..<2) {
+            func f(): string {
+                return g() + "${i}";
+            }
+            func g(): string {
+                return "g";
+            }
+            out.push(f());
+        }
+        int j = 0;
+        while (j < 1) {
+            func p(): string {
+                return q();
+            }
+            func q(): string {
+                return "q";
+            }
+            out.push(p());
+            j++;
+        }
+        try {
+            func r(): string {
+                return s();
+            }
+            func s(): string {
+                return "s";
+            }
+            out.push(r());
+        } catch (Error e) {
+            out.push("caught");
+        }
+        if (true) {
+            func t(): string {
+                return u();
+            }
+            func u(): string {
+                return "u";
+            }
+            out.push(t());
+        }
+        this.assertEquals(["g0", "g1", "q", "s", "u"], out);
+    }
+
+    @test
+    func eachPassBindsItsOwnFunctions(): void {
+        list<callable> saved = [];
+        for (i in 0..<3) {
+            func show(): string {
+                return label();
+            }
+            func label(): string {
+                return "pass${i}";
+            }
+            saved.push(show);
+        }
+        this.assertEquals(["pass0", "pass1", "pass2"], saved.map((callable f) => f()));
+    }
+
+    @test
+    func generatorAndAsyncFunctions(): void {
+        func produce(int n) {
+            for (i in 0..<n) {
+                yield square(i);
+            }
+        }
+        func square(int i): int {
+            return i * i;
+        }
+        list<int> got = [];
+        for (v in produce(4)) {
+            got.push(v);
+        }
+        this.assertEquals([0, 1, 4, 9], got);
+        async func a1(): int {
+            return await a2() + 1;
+        }
+        async func a2(): int {
+            return 41;
+        }
+        this.assertEquals(42, await a1());
+    }
+
+    @test
+    func laterOverloadsAreAllVisible(): void {
+        func caller(): string {
+            return pick(1) + pick("x");
+        }
+        func pick(int n): string {
+            return "i${n}";
+        }
+        func pick(string s): string {
+            return "s${s}";
+        }
+        this.assertEquals("i1sx", caller());
+    }
+
+    @test
+    func callingBeforeTheDeclarationRunsIsARuntimeError(): void {
+        func a(): string {
+            return b();
+        }
+        string message = "";
+        try {
+            a();
+        } catch (RuntimeError e) {
+            message = e.message;
+        }
+        func b(): string {
+            return "late";
+        }
+        this.assertEquals("\"b\" is not declared", message);
+        this.assertEquals("late", a());
+    }
+}

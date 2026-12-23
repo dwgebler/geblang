@@ -58,8 +58,15 @@ type smtpConfig struct {
 	startTLS           bool
 	requireTLS         bool
 	insecureSkipVerify bool
+	minTLSVersion      uint16
 	timeout            time.Duration
 }
+
+var (
+	smtpConfigKeys     = []string{"host", "port", "username", "password", "from", "hello", "tls", "startTLS", "insecureSkipVerify", "timeoutMs", "requireTLS"}
+	smtpMessageKeys    = []string{"from", "replyTo", "subject", "text", "html", "to", "cc", "bcc", "headers", "attachments"}
+	smtpAttachmentKeys = []string{"filename", "contentType", "inline", "contentId", "contentID", "path", "content"}
+)
 
 const (
 	defaultSMTPTimeoutMs = 30000
@@ -72,11 +79,11 @@ func smtpMessageBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime
 	}
 	message, err := smtpMessageFromValue(args[0])
 	if err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpLabelled(call.Callee.String(), err)
 	}
 	data, err := buildSMTPMessage(message)
 	if err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpLabelled(call.Callee.String(), err)
 	}
 	return runtime.String{Value: string(data)}, nil
 }
@@ -87,11 +94,11 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	}
 	config, err := smtpConfigFromValue(args[0])
 	if err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpLabelled(call.Callee.String(), err)
 	}
 	message, err := smtpMessageFromValue(args[1])
 	if err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpLabelled(call.Callee.String(), err)
 	}
 	if message.from == "" {
 		message.from = config.from
@@ -101,7 +108,7 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	}
 	data, err := buildSMTPMessage(message)
 	if err != nil {
-		return nil, fmt.Errorf("%s %v", call.Callee.String(), err)
+		return nil, smtpLabelled(call.Callee.String(), err)
 	}
 	recipients := append(append([]string{}, message.to...), message.cc...)
 	recipients = append(recipients, message.bcc...)
@@ -110,12 +117,12 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	}
 	envelopeFrom, err := envelopeAddress(message.from)
 	if err != nil {
-		return nil, fmt.Errorf("%s from: %v", call.Callee.String(), err)
+		return nil, native.OptionValueError("%s from: %v", call.Callee.String(), err)
 	}
 	envelopeTo := make([]string, len(recipients))
 	for i, recipient := range recipients {
 		if envelopeTo[i], err = envelopeAddress(recipient); err != nil {
-			return nil, fmt.Errorf("%s recipient: %v", call.Callee.String(), err)
+			return nil, native.OptionValueError("%s recipient: %v", call.Callee.String(), err)
 		}
 	}
 	if err := sendSMTP(config, envelopeFrom, envelopeTo, data); err != nil {
@@ -125,6 +132,15 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	putDict(entries, "ok", runtime.Bool{Value: true})
 	putDict(entries, "recipients", runtime.SmallInt{Value: int64(len(recipients))})
 	return runtime.DictFromEntries(entries, nil), nil
+}
+
+// smtpLabelled prefixes the function name and keeps a ValueError a ValueError.
+func smtpLabelled(label string, err error) error {
+	var classified runtime.ClassifiedError
+	if errors.As(err, &classified) {
+		return runtime.ClassifiedError{Class: classified.Class, Message: label + " " + classified.Message}
+	}
+	return fmt.Errorf("%s %v", label, err)
 }
 
 // envelopeAddress reduces "Name <addr>" to the bare address SMTP commands require.
@@ -139,36 +155,62 @@ func envelopeAddress(address string) (string, error) {
 func smtpConfigFromValue(value runtime.Value) (smtpConfig, error) {
 	dict, ok := value.(runtime.Dict)
 	if !ok {
-		return smtpConfig{}, fmt.Errorf("config must be dict")
+		return smtpConfig{}, native.OptionValueError("config must be dict")
+	}
+	if err := native.CheckOptionKeys(dict, "config", smtpConfigKeys); err != nil {
+		return smtpConfig{}, err
 	}
 	config := smtpConfig{port: 587, startTLS: true}
-	var found bool
-	if config.host, found = dictStringField(dict, "host"); !found || config.host == "" {
+	if hostValue, found := dictField(dict, "host"); found {
+		host, ok := hostValue.(runtime.String)
+		if !ok {
+			return smtpConfig{}, native.OptionValueError("config.host must be a string")
+		}
+		config.host = host.Value
+	}
+	if config.host == "" {
 		return smtpConfig{}, fmt.Errorf("config.host is required")
 	}
 	if portValue, ok := dictField(dict, "port"); ok {
 		port, err := intField(portValue, "config.port")
 		if err != nil {
-			return smtpConfig{}, err
+			return smtpConfig{}, native.OptionValueError("%s", err.Error())
 		}
 		config.port = port
 	}
-	config.username, _ = dictStringField(dict, "username")
-	config.password, _ = dictStringField(dict, "password")
-	config.from, _ = dictStringField(dict, "from")
-	config.hello, _ = dictStringField(dict, "hello")
-	config.implicitTLS = dictBoolFieldDefault(dict, "tls", false)
-	_, hasStartTLS := dictField(dict, "startTLS")
-	config.startTLS = dictBoolFieldDefault(dict, "startTLS", true)
-	if config.implicitTLS && !hasStartTLS {
-		config.startTLS = false
+	for _, field := range []struct {
+		key    string
+		target *string
+	}{{"username", &config.username}, {"password", &config.password}, {"from", &config.from}, {"hello", &config.hello}} {
+		value, _, err := optionString(dict, field.key, "config."+field.key)
+		if err != nil {
+			return smtpConfig{}, err
+		}
+		*field.target = value
 	}
-	config.insecureSkipVerify = dictBoolFieldDefault(dict, "insecureSkipVerify", false)
+	implicitTLS, implicitVersion, err := smtpTLSMode(dict, "tls", false)
+	if err != nil {
+		return smtpConfig{}, err
+	}
+	startTLS, startVersion, err := smtpTLSMode(dict, "startTLS", true)
+	if err != nil {
+		return smtpConfig{}, err
+	}
+	config.implicitTLS, config.startTLS, config.minTLSVersion = implicitTLS, startTLS, startVersion
+	if config.implicitTLS {
+		config.minTLSVersion = implicitVersion
+		if _, hasStartTLS := dictField(dict, "startTLS"); !hasStartTLS {
+			config.startTLS = false
+		}
+	}
+	if config.insecureSkipVerify, _, err = optionBool(dict, "insecureSkipVerify", "config.insecureSkipVerify"); err != nil {
+		return smtpConfig{}, err
+	}
 	timeoutMs := int64(defaultSMTPTimeoutMs)
 	if value, found := dictField(dict, "timeoutMs"); found {
 		n, ok := toInt64(value)
 		if !ok || n < 0 {
-			return smtpConfig{}, fmt.Errorf("config.timeoutMs must be a non-negative int")
+			return smtpConfig{}, native.OptionValueError("config.timeoutMs must be a non-negative int")
 		}
 		timeoutMs = n
 	}
@@ -177,7 +219,7 @@ func smtpConfigFromValue(value runtime.Value) (smtpConfig, error) {
 	if value, found := dictField(dict, "requireTLS"); found {
 		flag, ok := value.(runtime.Bool)
 		if !ok {
-			return smtpConfig{}, fmt.Errorf("config.requireTLS must be bool")
+			return smtpConfig{}, native.OptionValueError("config.requireTLS must be bool")
 		}
 		config.requireTLS = flag.Value
 	}
@@ -187,14 +229,22 @@ func smtpConfigFromValue(value runtime.Value) (smtpConfig, error) {
 func smtpMessageFromValue(value runtime.Value) (smtpMessage, error) {
 	dict, ok := value.(runtime.Dict)
 	if !ok {
-		return smtpMessage{}, fmt.Errorf("message must be dict")
+		return smtpMessage{}, native.OptionValueError("message must be dict")
+	}
+	if err := native.CheckOptionKeys(dict, "message", smtpMessageKeys); err != nil {
+		return smtpMessage{}, err
 	}
 	message := smtpMessage{headers: map[string][]string{}}
-	message.from, _ = dictStringField(dict, "from")
-	message.replyTo, _ = dictStringField(dict, "replyTo")
-	message.subject, _ = dictStringField(dict, "subject")
-	message.text, _ = dictStringField(dict, "text")
-	message.html, _ = dictStringField(dict, "html")
+	for _, field := range []struct {
+		key    string
+		target *string
+	}{{"from", &message.from}, {"replyTo", &message.replyTo}, {"subject", &message.subject}, {"text", &message.text}, {"html", &message.html}} {
+		value, _, err := optionString(dict, field.key, "message."+field.key)
+		if err != nil {
+			return smtpMessage{}, err
+		}
+		*field.target = value
+	}
 	var err error
 	message.to, err = addressListField(dict, "to")
 	if err != nil {
@@ -266,7 +316,7 @@ func buildSMTPMessage(message smtpMessage) ([]byte, error) {
 	headers.Set("MIME-Version", "1.0")
 	for key, values := range message.headers {
 		if !validHeaderName(key) {
-			return nil, fmt.Errorf("invalid header name %q", key)
+			return nil, native.OptionValueError("invalid header name %q", key)
 		}
 		canonical := textproto.CanonicalMIMEHeaderKey(key)
 		if reservedSMTPHeader(canonical) {
@@ -447,14 +497,16 @@ func (c *smtpReplyLimitConn) Write(p []byte) (int, error) {
 // smtpSendError keeps the IOError and TimeoutError classes that callers catch.
 func smtpSendError(label string, err error) error {
 	switch class := runtime.RecoverableErrorClass(err); class {
-	case "IOError", "TimeoutError":
+	case "IOError", "TimeoutError", "TlsError":
 		var classified runtime.ClassifiedError
 		if errors.As(err, &classified) {
 			return runtime.ClassifiedError{Class: class, Message: label + " " + classified.Message}
 		}
-		if class == "TimeoutError" {
-			return runtime.ClassifiedError{Class: class, Message: label + " " + err.Error()}
-		}
+		return runtime.ClassifiedError{Class: class, Message: label + " " + err.Error()}
+	}
+	// The server closing the connection mid-dialogue surfaces as a bare EOF.
+	if errors.Is(err, io.EOF) {
+		return runtime.ClassifiedError{Class: "IOError", Message: label + " " + err.Error()}
 	}
 	return fmt.Errorf("%s %v", label, err)
 }
@@ -507,7 +559,29 @@ func sendSMTPWithClient(client *smtp.Client, config smtpConfig, from string, rec
 }
 
 func smtpTLSConfig(config smtpConfig) *tls.Config {
-	return &tls.Config{ServerName: config.host, InsecureSkipVerify: config.insecureSkipVerify} //nolint:gosec
+	return &tls.Config{ServerName: config.host, InsecureSkipVerify: config.insecureSkipVerify, MinVersion: config.minTLSVersion} //nolint:gosec
+}
+
+// smtpTLSMode reads a bool, or a dict that turns the mode on and may set minVersion.
+func smtpTLSMode(dict runtime.Dict, key string, fallback bool) (bool, uint16, error) {
+	value, ok := dictField(dict, key)
+	if !ok {
+		return fallback, 0, nil
+	}
+	switch v := value.(type) {
+	case runtime.Bool:
+		return v.Value, 0, nil
+	case runtime.Dict:
+		if err := native.CheckOptionKeys(v, "config."+key, []string{"minVersion"}); err != nil {
+			return false, 0, err
+		}
+		version, _, err := tlsMinVersionOption(v, "config."+key)
+		if err != nil {
+			return false, 0, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("config.%s.minVersion must be \"1.2\" or \"1.3\"", key)}
+		}
+		return true, version, nil
+	}
+	return false, 0, native.OptionValueError("config.%s must be bool or dict", key)
 }
 
 func addressListField(dict runtime.Dict, key string) ([]string, error) {
@@ -523,13 +597,13 @@ func addressListField(dict runtime.Dict, key string) ([]string, error) {
 		for _, item := range value.Elements {
 			text, ok := item.(runtime.String)
 			if !ok {
-				return nil, fmt.Errorf("message.%s entries must be strings", key)
+				return nil, native.OptionValueError("message.%s entries must be strings", key)
 			}
 			out = append(out, text.Value)
 		}
 		return out, nil
 	default:
-		return nil, fmt.Errorf("message.%s must be string or list<string>", key)
+		return nil, native.OptionValueError("message.%s must be string or list<string>", key)
 	}
 }
 
@@ -537,10 +611,10 @@ func validateAddressList(label string, addresses []string) error {
 	for _, address := range addresses {
 		// An address comment may hold a line break that would start a new header.
 		if strings.ContainsAny(address, "\r\n") {
-			return fmt.Errorf("invalid %s address %q: contains a line break", label, address)
+			return native.OptionValueError("invalid %s address %q: contains a line break", label, address)
 		}
 		if _, err := mail.ParseAddress(address); err != nil {
-			return fmt.Errorf("invalid %s address %q: %w", label, address, err)
+			return native.OptionValueError("invalid %s address %q: %v", label, address, err)
 		}
 	}
 	return nil
@@ -549,14 +623,14 @@ func validateAddressList(label string, addresses []string) error {
 func smtpHeaderMap(value runtime.Value) (map[string][]string, error) {
 	dict, ok := value.(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("message.headers must be dict")
+		return nil, native.OptionValueError("message.headers must be dict")
 	}
 	out := map[string][]string{}
 	for _, __dk := range dict.EntryKeys() {
 		entry, _ := dict.GetEntry(__dk)
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("message.headers keys must be strings")
+			return nil, native.OptionValueError("message.headers keys must be strings")
 		}
 		switch value := entry.Value.(type) {
 		case runtime.String:
@@ -566,13 +640,13 @@ func smtpHeaderMap(value runtime.Value) (map[string][]string, error) {
 			for _, item := range value.Elements {
 				text, ok := item.(runtime.String)
 				if !ok {
-					return nil, fmt.Errorf("message.headers list values must be strings")
+					return nil, native.OptionValueError("message.headers list values must be strings")
 				}
 				values = append(values, text.Value)
 			}
 			out[key.Value] = values
 		default:
-			return nil, fmt.Errorf("message.headers values must be strings or list<string>")
+			return nil, native.OptionValueError("message.headers values must be strings or list<string>")
 		}
 	}
 	return out, nil
@@ -581,13 +655,13 @@ func smtpHeaderMap(value runtime.Value) (map[string][]string, error) {
 func smtpAttachmentsFromValue(value runtime.Value) ([]smtpAttachment, error) {
 	list, ok := value.(*runtime.List)
 	if !ok {
-		return nil, fmt.Errorf("message.attachments must be list<dict>")
+		return nil, native.OptionValueError("message.attachments must be list<dict>")
 	}
 	out := make([]smtpAttachment, 0, len(list.Elements))
 	for _, item := range list.Elements {
 		dict, ok := item.(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("message.attachments entries must be dict")
+			return nil, native.OptionValueError("message.attachments entries must be dict")
 		}
 		attachment, err := smtpAttachmentFromDict(dict)
 		if err != nil {
@@ -599,22 +673,42 @@ func smtpAttachmentsFromValue(value runtime.Value) ([]smtpAttachment, error) {
 }
 
 func smtpAttachmentFromDict(dict runtime.Dict) (smtpAttachment, error) {
+	if err := native.CheckOptionKeys(dict, "attachment", smtpAttachmentKeys); err != nil {
+		return smtpAttachment{}, err
+	}
 	var attachment smtpAttachment
-	attachment.filename, _ = dictStringField(dict, "filename")
-	if contentType, _ := dictStringField(dict, "contentType"); contentType != "" {
+	var err error
+	if attachment.filename, _, err = optionString(dict, "filename", "attachment.filename"); err != nil {
+		return smtpAttachment{}, err
+	}
+	contentType, _, err := optionString(dict, "contentType", "attachment.contentType")
+	if err != nil {
+		return smtpAttachment{}, err
+	}
+	if contentType != "" {
 		mediaType, params, err := mime.ParseMediaType(contentType)
 		if err != nil {
-			return smtpAttachment{}, fmt.Errorf("attachment contentType %q is not a valid media type", contentType)
+			return smtpAttachment{}, native.OptionValueError("attachment contentType %q is not a valid media type", contentType)
 		}
 		delete(params, "name")
 		attachment.contentType = mime.FormatMediaType(mediaType, params)
 	}
-	attachment.inline = dictBoolFieldDefault(dict, "inline", false)
-	attachment.contentID, _ = dictStringField(dict, "contentId")
-	if attachment.contentID == "" {
-		attachment.contentID, _ = dictStringField(dict, "contentID")
+	if attachment.inline, _, err = optionBool(dict, "inline", "attachment.inline"); err != nil {
+		return smtpAttachment{}, err
 	}
-	if path, ok := dictStringField(dict, "path"); ok && path != "" {
+	if attachment.contentID, _, err = optionString(dict, "contentId", "attachment.contentId"); err != nil {
+		return smtpAttachment{}, err
+	}
+	if attachment.contentID == "" {
+		if attachment.contentID, _, err = optionString(dict, "contentID", "attachment.contentID"); err != nil {
+			return smtpAttachment{}, err
+		}
+	}
+	path, _, err := optionString(dict, "path", "attachment.path")
+	if err != nil {
+		return smtpAttachment{}, err
+	}
+	if path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return smtpAttachment{}, err
@@ -630,7 +724,7 @@ func smtpAttachmentFromDict(dict runtime.Dict) (smtpAttachment, error) {
 		case runtime.String:
 			attachment.content = []byte(content.Value)
 		default:
-			return smtpAttachment{}, fmt.Errorf("attachment.content must be bytes or string")
+			return smtpAttachment{}, native.OptionValueError("attachment.content must be bytes or string")
 		}
 	} else {
 		return smtpAttachment{}, fmt.Errorf("attachment requires path or content")
@@ -650,18 +744,6 @@ func intField(value runtime.Value, label string) (int, error) {
 		return 0, fmt.Errorf("%s is out of range", label)
 	}
 	return int(n), nil
-}
-
-func dictBoolFieldDefault(dict runtime.Dict, key string, fallback bool) bool {
-	value, ok := dictField(dict, key)
-	if !ok {
-		return fallback
-	}
-	boolValue, ok := value.(runtime.Bool)
-	if !ok {
-		return fallback
-	}
-	return boolValue.Value
 }
 
 func reservedSMTPHeader(key string) bool {

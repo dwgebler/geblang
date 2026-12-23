@@ -1,0 +1,4 @@
+/** Serve-mode fixture: handle is a callable value imported from another module, taking a request dict. */
+import routes;
+
+export let handle = routes.handler;

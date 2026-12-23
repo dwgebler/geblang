@@ -11,7 +11,6 @@ import store;
 import time;
 
 class SysSignalsTest extends test.Test {
-
     func waitFor(any s, string key, int wanted): bool {
         # Monotonic deadline: a wall-clock jump must not trip the timeout early.
         let deadline = time.monotonic() + 5000;
@@ -69,12 +68,14 @@ class SysSignalsTest extends test.Test {
     @test
     func killCannotBeTrapped(): void {
         this.assertThrows(func(): void {
-            sys.onSignal("SIGKILL", func(string name): void { });
+            sys.onSignal("SIGKILL", func(string name): void {});
         });
     }
 
     @test
     func unknownSignalRejected(): void {
-        this.assertThrows(func(): void { sys.raise("SIGNOPE"); });
+        this.assertThrows(func(): void {
+            sys.raise("SIGNOPE");
+        });
     }
 }

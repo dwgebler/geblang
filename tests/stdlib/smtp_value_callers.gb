@@ -1,0 +1,10 @@
+module smtp_value_callers;
+import smtp;
+
+export class RemoteRenderer {
+    func render(dict<string, any> message): string {
+        return smtp.message(message) as string;
+    }
+}
+
+export class RemoteSubRenderer extends RemoteRenderer {}

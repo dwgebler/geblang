@@ -18,7 +18,7 @@ var NativeModuleNames = map[string]struct{}{
 	"complex": {}, "geo": {}, "stats": {}, "physics": {},
 	"pcre": {}, "proc": {}, "procnative": {}, "process": {}, "profile": {},
 	"profiler": {}, "random": {}, "re": {}, "reflect": {}, "resources_native": {}, "schema": {},
-	"secrets": {}, "secureRandom": {}, "serde": {}, "smtp": {}, "sockets": {},
+	"secrets": {}, "secureRandom": {}, "semver": {}, "serde": {}, "servenative": {}, "smtp": {}, "sockets": {},
 	"ssh": {}, "sshnative": {}, "store": {}, "strbuilder": {},
 	"streams": {}, "string": {}, "strings": {}, "sys": {}, "template": {},
 	"test": {}, "time": {}, "toml": {}, "trace": {}, "transformers": {}, "unicode": {}, "url": {},

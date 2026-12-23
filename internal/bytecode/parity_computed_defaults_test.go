@@ -221,7 +221,7 @@ class Local extends exploding.Exploding {}
 
 Local();
 `)
-	want := "uncaught ValueError: module boom\n  at boom (line 3)\n  at Exploding (line 5)\n  at <top level> (line 4)"
+	want := "uncaught ValueError: module boom\n  at boom (exploding.gb:3)\n  at Exploding (exploding.gb:5)\n  at <top level> (line 4)"
 	if ev != vm || vm != want {
 		t.Fatalf("evaluator:\n%s\nvm:\n%s\nwant:\n%s", ev, vm, want)
 	}

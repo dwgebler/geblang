@@ -159,7 +159,7 @@ func pathReal(call *ast.CallExpression, args []runtime.Value) (runtime.Value, er
 	if err != nil {
 		return nil, err
 	}
-	resolved, err := filepath.EvalSymlinks(abs)
+	resolved, err := native.RealPath(abs)
 	if err != nil {
 		return nil, err
 	}

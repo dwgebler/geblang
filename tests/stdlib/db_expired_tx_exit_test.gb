@@ -33,16 +33,25 @@ class DbExpiredTxExitTest extends test.Test {
 
     @test
     func expiredTransactionLeftOpen(): void {
-        this.check("import io;\nimport db;\nimport time;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(20);\ntime.sleep(60);\nio.println(conn.queryOne(\"select 1 as one\"));\n", "{\"one\": 1}\n");
+        this.check(
+            "import io;\nimport db;\nimport time;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(20);\ntime.sleep(60);\nio.println(conn.queryOne(\"select 1 as one\"));\n",
+            "{\"one\": 1}\n"
+        );
     }
 
     @test
     func expiredTransactionInFunctionLeftOpen(): void {
-        this.check("import io;\nimport db;\nimport time;\nfunc work(db.Connection conn): void {\n    let tx = conn.begin(20);\n    tx.exec(\"create table t (id integer)\");\n    time.sleep(60);\n}\nlet conn = db.connect(\"sqlite::memory:\");\nwork(conn);\nio.println(\"done\");\n", "done\n");
+        this.check(
+            "import io;\nimport db;\nimport time;\nfunc work(db.Connection conn): void {\n    let tx = conn.begin(20);\n    tx.exec(\"create table t (id integer)\");\n    time.sleep(60);\n}\nlet conn = db.connect(\"sqlite::memory:\");\nwork(conn);\nio.println(\"done\");\n",
+            "done\n"
+        );
     }
 
     @test
     func liveTransactionLeftOpen(): void {
-        this.check("import io;\nimport db;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(60000);\ntx.exec(\"create table t (id integer)\");\nio.println(\"done\");\n", "done\n");
+        this.check(
+            "import io;\nimport db;\nlet conn = db.connect(\"sqlite::memory:\");\nlet tx = conn.begin(60000);\ntx.exec(\"create table t (id integer)\");\nio.println(\"done\");\n",
+            "done\n"
+        );
     }
 }

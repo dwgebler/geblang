@@ -25,10 +25,18 @@ class StatsTestsTest extends test.Test {
     @test
     func tTestErrors(): void {
         let threw = false;
-        try { stats.tTestPaired([1, 2, 3], [1, 2]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.tTestPaired([1, 2, 3], [1, 2]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
         let threw2 = false;
-        try { stats.tTestOneSample([1, 2, 3], 0.0, {"alternative": "sideways"}); } catch (RuntimeError e) { threw2 = true; }
+        try {
+            stats.tTestOneSample([1, 2, 3], 0.0, {"alternative": "sideways"});
+        } catch (RuntimeError e) {
+            threw2 = true;
+        }
         this.assertTrue(threw2);
     }
 
@@ -41,7 +49,11 @@ class StatsTestsTest extends test.Test {
         this.assertTrue(this.approx(r2["statistic"], 16.0f));
         this.assertTrue(r2["pvalue"] > 0.025f && r2["pvalue"] < 0.035f);
         let threw = false;
-        try { stats.mannWhitneyU([], [1, 2, 3]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.mannWhitneyU([], [1, 2, 3]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -54,7 +66,11 @@ class StatsTestsTest extends test.Test {
         this.assertTrue(this.approx(r2["statistic"], 0.0f));
         this.assertTrue(r2["pvalue"] > 0.99f);
         let threw = false;
-        try { stats.ksTest([], [1, 2]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.ksTest([], [1, 2]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -72,7 +88,11 @@ class StatsTestsTest extends test.Test {
         this.assertTrue(this.approx(ind["df"], 1.0f));
         this.assertTrue(ind["pvalue"] > 0.01f);
         let threw = false;
-        try { stats.chiSquareTest([5, 5], [1, 2, 3]); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.chiSquareTest([5, 5], [1, 2, 3]);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -88,7 +108,11 @@ class StatsTestsTest extends test.Test {
         this.assertTrue(this.approx(ciDiff["low"], -6.64611f));
         this.assertTrue(this.approx(ciDiff["high"], 0.64611f));
         let threw = false;
-        try { stats.confidenceIntervalMean([1, 2, 3], 1.5); } catch (RuntimeError e) { threw = true; }
+        try {
+            stats.confidenceIntervalMean([1, 2, 3], 1.5);
+        } catch (RuntimeError e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

@@ -138,7 +138,7 @@ func optTimeout(d runtime.Dict, name string) (time.Duration, error) {
 		return 0, err
 	}
 	if ms <= 0 {
-		return 0, fmt.Errorf("%s: timeoutMs must be positive", name)
+		return 0, native.OptionValueError("%s: timeoutMs must be positive", name)
 	}
 	return time.Duration(ms) * time.Millisecond, nil
 }
@@ -286,6 +286,8 @@ func (e *Evaluator) browserLaunch(call *ast.CallExpression, args []runtime.Value
 	}
 	if ms, err := optInt(o, "timeoutMs", "browser.launch", 0); err != nil {
 		return nil, err
+	} else if ms < 0 {
+		return nil, native.OptionValueError("browser.launch: timeoutMs must be a non-negative int")
 	} else if ms > 0 {
 		opts.Timeout = time.Duration(ms) * time.Millisecond
 	}

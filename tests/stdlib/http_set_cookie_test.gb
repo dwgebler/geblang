@@ -18,8 +18,13 @@ class HttpSetCookieTest extends test.Test {
 
     @test
     func sameCookieNameReplacesOnlyThatCookie(): void {
-        let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookieOptions("a", "3", {"path": "/"});
-        this.assertEquals(["b=2; SameSite=Lax", "a=3; Path=/; SameSite=Lax"], r.headerValues("Set-Cookie"));
+        let r = wh.Response(200, "").cookie("a", "1").cookie("b", "2").cookieOptions("a", "3", {
+            "path": "/",
+        });
+        this.assertEquals(
+            ["b=2; SameSite=Lax", "a=3; Path=/; SameSite=Lax"],
+            r.headerValues("Set-Cookie")
+        );
     }
 
     @test
@@ -31,21 +36,39 @@ class HttpSetCookieTest extends test.Test {
 
     @test
     func dictCookieHelpersAccumulate(): void {
-        let d = wh.withCookie(wh.withCookieOptions({"status": 200, "body": ""}, "s", "x", {"httpOnly": true}), "t", "y");
-        this.assertEquals(["s=x; SameSite=Lax; HttpOnly", "t=y; SameSite=Lax"], wh.headerValues(d, "set-cookie"));
+        let d = wh.withCookie(
+            wh.withCookieOptions({"status": 200, "body": ""}, "s", "x", {"httpOnly": true}),
+            "t",
+            "y"
+        );
+        this.assertEquals(
+            ["s=x; SameSite=Lax; HttpOnly", "t=y; SameSite=Lax"],
+            wh.headerValues(d, "set-cookie")
+        );
         this.assertEquals("s=x; SameSite=Lax; HttpOnly", wh.header(d, "Set-Cookie"));
         let cleared = wh.deleteCookie(d, "s");
-        this.assertEquals(["t=y; SameSite=Lax", "s=; Path=/; Max-Age=0; SameSite=Lax"], wh.headerValues(cleared, "Set-Cookie"));
+        this.assertEquals(
+            ["t=y; SameSite=Lax", "s=; Path=/; Max-Age=0; SameSite=Lax"],
+            wh.headerValues(cleared, "Set-Cookie")
+        );
     }
 
     @test
     func cookieHelpersRejectAttributeInjectionInValues(): void {
         let base = {"status": 200, "body": ""};
         for (bad in ["x; Domain=evil.example", "a,b", "a b", "a\"b", "a\\b", "a\tb", "a\u{7f}"]) {
-            this.assertThrows(func(): void { wh.withCookie(base, "s", bad); }, "invalid cookie value");
-            this.assertThrows(func(): void { wh.withCookieOptions(base, "s", bad, {}); }, "invalid cookie value");
-            this.assertThrows(func(): void { wh.Response(200, "").cookie("s", bad); }, "invalid cookie value");
-            this.assertThrows(func(): void { wh.Response(200, "").cookieOptions("s", bad, {}); }, "invalid cookie value");
+            this.assertThrows(func(): void {
+                wh.withCookie(base, "s", bad);
+            }, "invalid cookie value");
+            this.assertThrows(func(): void {
+                wh.withCookieOptions(base, "s", bad, {});
+            }, "invalid cookie value");
+            this.assertThrows(func(): void {
+                wh.Response(200, "").cookie("s", bad);
+            }, "invalid cookie value");
+            this.assertThrows(func(): void {
+                wh.Response(200, "").cookieOptions("s", bad, {});
+            }, "invalid cookie value");
         }
     }
 
@@ -53,49 +76,88 @@ class HttpSetCookieTest extends test.Test {
     func cookieHelpersRejectNonTokenNames(): void {
         let base = {"status": 200, "body": ""};
         for (bad in ["", "a b", "a=b", "a;b", "a\"b", "a,b", "a/b"]) {
-            this.assertThrows(func(): void { wh.withCookie(base, bad, "v"); }, "must be an RFC 6265 token");
-            this.assertThrows(func(): void { wh.Response(200, "").cookie(bad, "v"); }, "must be an RFC 6265 token");
+            this.assertThrows(func(): void {
+                wh.withCookie(base, bad, "v");
+            }, "must be an RFC 6265 token");
+            this.assertThrows(func(): void {
+                wh.Response(200, "").cookie(bad, "v");
+            }, "must be an RFC 6265 token");
         }
     }
 
     @test
     func cookieOptionsRejectInjectedAttributes(): void {
         let base = {"status": 200, "body": ""};
-        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"path": "/; Secure"}); }, "invalid cookie path");
-        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"domain": "a.example\nX: y"}); }, "invalid cookie domain");
-        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"sameSite": "None; Domain=evil"}); }, "invalid cookie sameSite");
-        this.assertThrows(func(): void { wh.withCookieOptions(base, "s", "v", {"maxAge": "1; Domain=evil"}); }, "invalid cookie maxAge");
+        this.assertThrows(func(): void {
+            wh.withCookieOptions(base, "s", "v", {"path": "/; Secure"});
+        }, "invalid cookie path");
+        this.assertThrows(func(): void {
+            wh.withCookieOptions(base, "s", "v", {"domain": "a.example\nX: y"});
+        }, "invalid cookie domain");
+        this.assertThrows(func(): void {
+            wh.withCookieOptions(base, "s", "v", {"sameSite": "None; Domain=evil"});
+        }, "invalid cookie sameSite");
+        this.assertThrows(func(): void {
+            wh.withCookieOptions(base, "s", "v", {"maxAge": "1; Domain=evil"});
+        }, "invalid cookie maxAge");
     }
 
     @test
     func cookieDefaultsToSameSiteLaxUnlessSet(): void {
         let base = {"status": 200, "body": ""};
-        this.assertEquals("s=v; SameSite=Lax", wh.header(wh.withCookie(base, "s", "v"), "Set-Cookie"));
-        this.assertEquals("s=v; SameSite=Strict", wh.header(wh.withCookieOptions(base, "s", "v", {"sameSite": "Strict"}), "Set-Cookie"));
-        this.assertEquals("s=a=b==; Max-Age=60; SameSite=Lax", wh.header(wh.withCookieOptions(base, "s", "a=b==", {"maxAge": 60}), "Set-Cookie"));
+        this.assertEquals(
+            "s=v; SameSite=Lax",
+            wh.header(wh.withCookie(base, "s", "v"), "Set-Cookie")
+        );
+        this.assertEquals(
+            "s=v; SameSite=Strict",
+            wh.header(wh.withCookieOptions(base, "s", "v", {"sameSite": "Strict"}), "Set-Cookie")
+        );
+        this.assertEquals(
+            "s=a=b==; Max-Age=60; SameSite=Lax",
+            wh.header(wh.withCookieOptions(base, "s", "a=b==", {"maxAge": 60}), "Set-Cookie")
+        );
     }
 
     @test
     func webWithHeaderAppendsSetCookieAcrossCasings(): void {
-        let d = web.withHeader({"status": 200, "body": "", "headers": {"set-cookie": ["a=1", "b=2"]}}, "Set-Cookie", "c=3");
+        let d = web.withHeader(
+            {"status": 200, "body": "", "headers": {"set-cookie": ["a=1", "b=2"]}},
+            "Set-Cookie",
+            "c=3"
+        );
         this.assertEquals({"Set-Cookie": ["a=1", "b=2", "c=3"]}, d["headers"]);
-        let other = web.withHeader(web.withHeader({"status": 200, "body": ""}, "X-A", "1"), "x-a", "2");
+        let other = web.withHeader(
+            web.withHeader({"status": 200, "body": ""}, "X-A", "1"),
+            "x-a",
+            "2"
+        );
         this.assertEquals({"x-a": "2"}, other["headers"]);
     }
 
     @test
     func httpResponseWithHeaderAppendsSetCookie(): void {
-        let r = http.response("", 200).withHeader("Set-Cookie", "a=1").withHeader("set-cookie", "b=2").withHeader("Set-Cookie", "a=9");
+        let r = http.response("", 200).withHeader("Set-Cookie", "a=1").withHeader("set-cookie", "b=2").withHeader(
+            "Set-Cookie",
+            "a=9"
+        );
         this.assertEquals({"Set-Cookie": ["b=2", "a=9"]}, r.headers());
         this.assertEquals("b=2", r.header("Set-Cookie"));
         this.assertEquals(["b=2", "a=9"], r.headerValues("SET-COOKIE"));
         this.assertEquals([], r.headerValues("X-Missing"));
-        this.assertEquals(["b=2", "a=9"], r.withStatus(201).withBody("x").headerValues("Set-Cookie"));
+        this.assertEquals(
+            ["b=2", "a=9"],
+            r.withStatus(201).withBody("x").headerValues("Set-Cookie")
+        );
     }
 
     @test
     func requestWrapperReadsRepeatedHeaders(): void {
-        let req = wh.Request({"method": "GET", "path": "/", "headers": {"Cookie": ["a=1", "b=2"], "X-M": ["p", "q"]}});
+        let req = wh.Request({
+            "method": "GET",
+            "path": "/",
+            "headers": {"Cookie": ["a=1", "b=2"], "X-M": ["p", "q"]},
+        });
         this.assertEquals({"a": "1", "b": "2"}, req.cookies());
         this.assertEquals(["p", "q"], req.headerValues("x-m"));
         this.assertEquals("p", req.header("X-M"));
@@ -106,10 +168,16 @@ class HttpSetCookieTest extends test.Test {
     @test
     func clientReceivesEveryCookieFromServer(): void {
         let server = http.listen("127.0.0.1:0", func(Request q): Response {
-            return http.response("ok").withHeader("Set-Cookie", "a=1; Path=/").withHeader("Set-Cookie", "b=2");
+            return http.response("ok").withHeader("Set-Cookie", "a=1; Path=/").withHeader(
+                "Set-Cookie",
+                "b=2"
+            );
         });
         let resp = http.get("http://" + http.serverAddr(server) + "/");
-        let stream = http.requestStream({"method": "GET", "url": "http://" + http.serverAddr(server) + "/"});
+        let stream = http.requestStream({
+            "method": "GET",
+            "url": "http://" + http.serverAddr(server) + "/",
+        });
         let streamHeaders = stream.headers();
         let streamValues = stream.headerValues("set-cookie");
         stream.close();
@@ -129,7 +197,10 @@ class HttpSetCookieTest extends test.Test {
         });
         let resp = http.get("http://" + http.serverAddr(server) + "/");
         http.close(server);
-        this.assertEquals(["c=3; SameSite=Lax", "d=4; SameSite=Lax"], resp.headerValues("Set-Cookie"));
+        this.assertEquals(
+            ["c=3; SameSite=Lax", "d=4; SameSite=Lax"],
+            resp.headerValues("Set-Cookie")
+        );
     }
 
     @tag("integration")
@@ -137,21 +208,44 @@ class HttpSetCookieTest extends test.Test {
     func serverRequestKeepsRepeatedHeaderValues(): void {
         let server = http.listen("127.0.0.1:0", echoRequestHeaders);
         let dictServer = http.listen("127.0.0.1:0", echoDictRequestHeaders);
-        let sent = http.Headers().add("Cookie", "a=1").add("Cookie", "b=2").add("X-Multi", "p").add("X-Multi", "q");
-        let rich = http.requestWithOptions({"method": "GET", "url": "http://" + http.serverAddr(server) + "/", "headers": sent});
-        let plain = http.requestWithOptions({"method": "GET", "url": "http://" + http.serverAddr(dictServer) + "/", "headers": sent});
+        let sent = http.Headers().add("Cookie", "a=1").add("Cookie", "b=2").add("X-Multi", "p").add(
+            "X-Multi",
+            "q"
+        );
+        let rich = http.requestWithOptions({
+            "method": "GET",
+            "url": "http://" + http.serverAddr(server) + "/",
+            "headers": sent,
+        });
+        let plain = http.requestWithOptions({
+            "method": "GET",
+            "url": "http://" + http.serverAddr(dictServer) + "/",
+            "headers": sent,
+        });
         http.close(server);
         http.close(dictServer);
-        this.assertEquals({"cookie": "a=1; b=2", "b": "2", "values": ["p", "q"], "first": "p,q"}, rich.json());
+        this.assertEquals(
+            {"cookie": "a=1; b=2", "b": "2", "values": ["p", "q"], "first": "p,q"},
+            rich.json()
+        );
         this.assertEquals({"cookie": "a=1; b=2", "multi": "p,q", "b": "2"}, plain.json());
     }
 }
 
 func echoRequestHeaders(Request q): Response {
-    return http.jsonResponse({"cookie": q.header("Cookie"), "b": q.cookie("b"), "values": q.headerValues("X-Multi"), "first": q.header("X-Multi")});
+    return http.jsonResponse({
+        "cookie": q.header("Cookie"),
+        "b": q.cookie("b"),
+        "values": q.headerValues("X-Multi"),
+        "first": q.header("X-Multi"),
+    });
 }
 
 func echoDictRequestHeaders(dict<string, any> q): dict<string, any> {
     let headers = q["headers"] as dict<string, any>;
-    return wh.jsonResponse({"cookie": headers["Cookie"], "multi": headers["X-Multi"], "b": wh.Request(q).cookie("b")});
+    return wh.jsonResponse({
+        "cookie": headers["Cookie"],
+        "multi": headers["X-Multi"],
+        "b": wh.Request(q).cookie("b"),
+    });
 }

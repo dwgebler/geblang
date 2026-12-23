@@ -1,0 +1,19 @@
+module class_value_donor;
+
+export class Base {}
+
+export class Kid extends Base {}
+
+export class Q {}
+
+export class Holder<T> {
+    T item;
+
+    func Holder(T item) {
+        this.item = item;
+    }
+
+    static func make<U>(U x): Holder<U> {
+        return Holder<U>(x);
+    }
+}

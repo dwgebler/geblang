@@ -1,0 +1,9 @@
+module collection_type_param_value_donor;
+
+export func name<T>(T x): string {
+    return "${T.type}";
+}
+
+export func give<T>(): any {
+    return T;
+}

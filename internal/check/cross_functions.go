@@ -53,6 +53,9 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 			return nil, false
 		}
 		sigs, ok := semantic.ModuleCallSignatures(prog, member)
+		if !ok {
+			sigs, ok = semantic.ConstructorlessSubclassSignatures(prog, canonical, member, sourceProgramLoader(opts, cache))
+		}
 		canonicalize := typealias.Canonicalizer(prog, canonical)
 		scope := graph.module(canonical)
 		for i := range sigs {
@@ -65,14 +68,26 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 	}
 }
 
+func sourceProgramLoader(opts Options, cache *ModuleCache) func(string) (*ast.Program, bool) {
+	return func(canonical string) (*ast.Program, bool) {
+		path, err := opts.Resolver.Resolve(canonical)
+		if err != nil {
+			return nil, false
+		}
+		parsed, _, err := cache.load(path)
+		return parsed, err == nil
+	}
+}
+
 // portableModuleReturn rewrites a return type declared in another module as the checked file reads it, or nil when it cannot.
 func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef, imported func(string) bool) *ast.TypeRef {
 	if ref == nil || ref.Left != nil || ref.Right != nil || ref.Signature {
 		return nil
 	}
-	if semantic.IsAmbientTypeName(ref.Name) {
+	ref = typealias.Expand(ref, native.ScopedTypeLookup(prog, "", noAliases))
+	if namesSameTypeEverywhere(ref.Name) {
 		for _, arg := range ref.Arguments {
-			if !semantic.IsAmbientTypeName(arg.Name) || len(arg.Arguments) > 0 || arg.Left != nil {
+			if !namesSameTypeEverywhere(arg.Name) || len(arg.Arguments) > 0 || arg.Left != nil {
 				return nil
 			}
 		}
@@ -94,6 +109,16 @@ func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef,
 		return ref
 	}
 	return &ast.TypeRef{Token: ref.Token, Name: qualifier + "." + ref.Name, Nullable: ref.Nullable}
+}
+
+func noAliases(string) (string, bool) { return "", false }
+
+// namesSameTypeEverywhere reports a name every module reads alike: a built-in type or a native type with its module.
+func namesSameTypeEverywhere(name string) bool {
+	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+		return native.IsNativeType(name[:dot], name[dot+1:])
+	}
+	return semantic.IsAmbientTypeName(name) && !native.IsAmbientNativeType(name)
 }
 
 // nativeClassReturn respells a native class from the other module's import alias to its canonical module.

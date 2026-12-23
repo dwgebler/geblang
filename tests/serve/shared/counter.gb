@@ -1,0 +1,13 @@
+/** Serve-mode fixture: serverOptions shares the handler, so module state persists across requests. */
+import http;
+
+int hits = 0;
+
+export func handle(Request req): Response {
+    hits = hits + 1;
+    return http.response("hits=${hits}");
+}
+
+export func serverOptions(): dict<string, any> {
+    return {"shareHandler": true};
+}

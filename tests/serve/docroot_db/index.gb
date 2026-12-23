@@ -1,0 +1,16 @@
+/* doctest:region file */
+import http;
+import _lib.db as db;
+import _lib.layout as layout;
+
+export func handle(http.Request req): http.Response {
+    let rows = db.conn().query("select id, title from notes order by id");
+    defer rows.close();
+    string items = "";
+    while (rows.next()) {
+        let row = rows.row();
+        items = items + "<li><a href=\"/note/${row["id"]}\">${layout.e(row["title"])}</a></li>";
+    }
+    return layout.page("Notes", "<ul>${items}</ul><a href=\"/new\">New note</a>");
+}
+/* doctest:endregion */

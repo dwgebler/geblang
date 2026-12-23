@@ -71,6 +71,15 @@ Wildcard hosts that listen on every interface (`0.0.0.0`, `::`, `[::]` and other
 unspecified forms) are rejected with exit status 2; pass the address of the
 interface you intend to expose instead.
 
+On every transport the servers accept only `Content-Length` and
+`Content-Type` header lines, each up to 4 KiB, and message bodies up to 64
+MiB; any other header ends the session, so a web page cannot send them
+requests through a browser. A frame the server cannot read (a disallowed
+header, a body shorter than its `Content-Length`, or a body that is not JSON)
+ends the session with the reason on stderr, prefixed `lsp:` or `dap:`, and
+exit status 1. End of input between messages exits with status 0, and so
+does a client resetting a TCP connection.
+
 The VS Code extension uses TCP when launching the servers through WSL from
 Windows. Its `geblang.serverHost` setting defaults to `127.0.0.1`, using WSL
 localhost forwarding. If forwarding is disabled, set it to the WSL interface
@@ -196,8 +205,10 @@ mistaken for the module.
 
 The same resolution covers methods on your own classes: calling a method that
 does not exist on a typed instance's class - across its parent chain and
-implemented interfaces, including classes imported from other modules - is an
-error:
+implemented interfaces, including classes imported from other modules and the
+classes of standard library modules written in Geblang, such as
+`sockets.Listener`, `strings.StringBuilder` and `cli.widgets.ProgressBar` - is
+an error:
 
 ```sh
 $ geblang check app.gb
@@ -208,6 +219,11 @@ The method check is conservative to avoid false positives: it stays silent when
 the receiver's type is not a statically known class, when the class (or any
 ancestor) defines `__call`, when the class carries decorators that may inject
 members, or when any part of the hierarchy cannot be resolved.
+
+Calling a method on a method that was not called, such as
+`box.addr.split(":")` where `addr` is a method, is an error under the same
+conditions: `box.addr` is a `func` value, whose only method is `__invoke`
+(`box.addr.__invoke()` calls it). Write `box.addr().split(":")`.
 
 Calls into your own modules are checked against the called function's or
 constructor's parameters - `mod.f(...)`, `mod.Class(...)` and names brought in
@@ -242,6 +258,29 @@ and type-argument cases the compiler cannot see on its own, such as passing a
 ```sh
 $ geblang check app.gb
 app.gb:9:11: error[semantic]: f expects Box<string> for argument 1, got Box<int>; generic class type arguments are invariant
+```
+
+Arguments to your own functions and constructors are checked as method
+arguments are: a `typeof` result, an enum variant, a class or function passed
+by name, or a field whose type the parameter cannot take is an error.
+
+```sh
+$ geblang check app.gb
+app.gb:5:6: error[semantic]: take expects string for parameter 's', got Type
+```
+
+Calls to nested functions, declared inside a function or block, are checked
+the same way, including calls to a sibling declared later in the block: a
+wrong argument count, an unknown named argument or a wrong-typed argument is
+an error. Decorated nested functions are not checked, since the decorator can
+replace the signature.
+
+For an overloaded function, such an argument that no overload can take is
+an error:
+
+```sh
+$ geblang check app.gb
+app.gb:9:1: error[semantic]: no matching overload for take: got (Type)
 ```
 
 These checks also run inside class method and constructor bodies, not just
@@ -336,9 +375,11 @@ that arrives through `any`, are checked when the program runs, and a mismatch
 raises `TypeError`.
 
 Passing arguments to a class that declares no constructor is an error too,
-since both runtimes reject it. The check stays silent when an ancestor
-outside the module, such as a built-in error class, may supply the
-constructor, and for decorated classes such as dataclasses.
+since both runtimes reject it. This covers a subclass of a class in another
+module and an imported constructor-less subclass. The check stays silent when
+a built-in ancestor such as an error class may take the arguments, when an
+ancestor cannot be resolved from source, and for decorated classes such as
+dataclasses.
 
 Calling a function that is not defined - not a top-level function,
 imported name, class constructor, in-scope variable, or built-in - is an
@@ -384,6 +425,9 @@ through other modules, because running the file loads them. This includes an
 An error inside an imported module (a parse error, an inheritance cycle, a
 wrong-kind `extends`) is reported at its own file and line, once even when
 several checked files import that module, and makes `check` exit non-zero.
+An imported module's own imports resolve as they do when the program runs:
+from the module's directory, then the importing file's search paths, so a
+module in `lib/` can `import lib.other` when the entry file sits above `lib/`.
 When an imported module does not parse, only its parse errors are reported:
 uses of that module in the importing file are not checked against the partial
 parse, so no misleading follow-on errors appear. Only errors are reported for
@@ -487,6 +531,20 @@ the qualified form is metadata and never calls the function (see chapter 6):
 $ geblang check app.gb
 app.gb:3:1: warning[decorator]: @aspects.logged is metadata only and never calls aspects.logged; use `from aspects import logged` and @logged to apply it
 ```
+
+A built-in type from a module, such as `Request`, used without importing it is
+reported as `ambient-type`. The message says what to write for the imports the
+file already has:
+
+```sh
+$ geblang check app.gb
+app.gb:3:13: warning[ambient-type]: Request is http.Request; add 'import http;' and write http.Request
+```
+
+The code still runs, but `--strict` fails on it. Editors using the language
+server offer the change as a quick fix. A class, alias, import or type
+parameter of your own with that name anywhere in the file turns the warning off
+for the name (see [Selective imports](07-modules-packages.md#selective-imports)).
 
 ## Bare Builtins
 

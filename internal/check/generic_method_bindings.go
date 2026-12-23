@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
-	"geblang/internal/semantic"
 )
 
 func (g *classGraph) boundMethodRef(scope *moduleScope, ref *ast.TypeRef, classParams, methodParams []string, bindings map[string]*ast.TypeRef) *ast.TypeRef {
@@ -39,6 +38,7 @@ func (g *classGraph) boundRef(scope *moduleScope, ref *ast.TypeRef, classParams,
 		out := *bound
 		return &out
 	}
+	ref = scope.nativeSpelling(ref)
 	if ref.Signature {
 		failed := false
 		mapped := ref.WithSignatureMapped(func(part *ast.TypeRef) *ast.TypeRef {
@@ -91,7 +91,7 @@ func (g *classGraph) boundRef(scope *moduleScope, ref *ast.TypeRef, classParams,
 
 func (g *classGraph) portableMethodBase(scope *moduleScope, ref *ast.TypeRef, fileNamed bool) *ast.TypeRef {
 	// The analyzer cannot follow a bare name the graph resolves only through its fallback index.
-	if !fileNamed || scope == g.file || ref.Name == "" || semantic.IsAmbientTypeName(ref.Name) {
+	if !fileNamed || scope == g.file || ref.Name == "" || namesSameTypeEverywhere(ref.Name) {
 		if portable := g.portableReturn(scope, ref); portable != nil {
 			return portable
 		}

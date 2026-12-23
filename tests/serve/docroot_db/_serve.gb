@@ -1,0 +1,7 @@
+/* doctest:region file */
+import _lib.db as db;
+
+export func shutdown(): void {
+    db.close();
+}
+/* doctest:endregion */

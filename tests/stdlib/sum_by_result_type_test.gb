@@ -7,7 +7,9 @@
 import test;
 import collections;
 
-func same(any x): any { return x; }
+func same(any x): any {
+    return x;
+}
 
 class SumByResultTypeTest extends test.Test {
     @test

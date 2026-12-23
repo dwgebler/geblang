@@ -323,7 +323,12 @@ class ConversationTest extends test.Test {
                 return {"hits": 2, "limit": args["limit"]};
             },
         };
-        let both = {"name": "both", "parameters": {"type": "object"}, "function": nothing, "handler": search["handler"]};
+        let both = {
+            "name": "both",
+            "parameters": {"type": "object"},
+            "function": nothing,
+            "handler": search["handler"],
+        };
         let fake = llm.fake([
             llm.toolTurn([
                 {"name": "search", "arguments": {"query": "geb", "limit": 3}},

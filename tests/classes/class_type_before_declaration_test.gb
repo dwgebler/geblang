@@ -1,0 +1,51 @@
+/**
+ * @title .type on a class before its declaration runs
+ * @summary `.type` on a class whose declaration has not run yet raises
+ * "is not declared", as any other use of the class does; once it has run,
+ * `.type` gives the class name.
+ */
+import test;
+
+func typeOf(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+func readAll(): list<string> {
+    return [
+        typeOf(func(): any { return Later.type; }),
+        typeOf(func(): any { return Child.type; }),
+        typeOf(func(): any { return LaterAlias.type; }),
+        typeOf(func(): any { return Later().own(); }),
+    ];
+}
+
+list<string> before = readAll();
+
+class Later {
+    func own(): string {
+        return "${Later.type}";
+    }
+}
+
+class Child extends Later {}
+
+type LaterAlias = Later;
+
+class ClassTypeBeforeDeclarationTest extends test.Test {
+    @test
+    func typeBeforeDeclarationIsNotDeclared(): void {
+        this.assertEquals("\"Later\" is not declared", before[0]);
+        this.assertEquals("\"Child\" is not declared", before[1]);
+        this.assertEquals("\"Later\" is not declared", before[2]);
+        this.assertEquals("\"Later\" is not declared", before[3]);
+    }
+
+    @test
+    func typeAfterDeclarationIsTheClass(): void {
+        this.assertEquals(["Later", "Child", "Later", "Later"], readAll());
+    }
+}

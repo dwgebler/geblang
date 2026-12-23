@@ -1,0 +1,46 @@
+/**
+ * @title MCP {name} template values cannot climb a path (1.53.3)
+ * @summary A {name} value that decodes to text with a "." or ".." segment,
+ * a leading "/" or drive letter, a "\" or NUL does not match the template, over the template
+ * class and a served resource; an encoded "/" between plain segments still
+ * matches, and {+name} still spans segments.
+ */
+import test;
+import mcp;
+import mcp.uritemplate as ut;
+
+func note(string id): string {
+    return "note ${id}";
+}
+
+class McpUriTemplateSegmentTest extends test.Test {
+    @test
+    func encodedSeparatorsAndDotSegmentsDoNotMatch(): void {
+        let t = ut.UriTemplate("notes://{id}");
+
+        for (uri in ["notes://..%2F..%2Fsecret", "notes://..", "notes://.", "notes://a%2F..", "notes://a%2F.%2Fb", "notes://%2Fetc", "notes://C:%2Fx", "notes://c:", "notes://a%5Cb", "notes://a%00b"]) {
+            this.assertNull(t.match(uri as string));
+        }
+        this.assertEquals({"id": "x/y"}, t.match("notes://x%2Fy"));
+        this.assertEquals({"id": "c-42"}, t.match("notes://c%2D42"));
+        this.assertEquals({"id": "a.b"}, t.match("notes://a.b"));
+    }
+
+    @test
+    func reservedExpansionStillSpansSegments(): void {
+        let t = ut.UriTemplate("files:///{+path}");
+
+        this.assertEquals({"path": "src/app.gb"}, t.match("files:///src/app.gb"));
+    }
+
+    @test
+    func aServedTemplateRejectsAnEncodedTraversal(): void {
+        let server = mcp.server({"name": "notes"}).resourceTemplate("notes://{id}", note);
+        let client = mcp.connectTo(server);
+
+        this.assertEquals("note 7", client.readResource("notes://7")[0]["text"]);
+        this.assertThrowsOf(func(): void {
+            client.readResource("notes://..%2F..%2Fsecret");
+        }, mcp.McpError);
+    }
+}

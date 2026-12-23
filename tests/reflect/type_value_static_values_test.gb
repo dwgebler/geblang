@@ -1,0 +1,56 @@
+/**
+ * @title Type namespace statics read from Type values
+ * @summary Reading a `string.` or `bytes.` static as a value from a Type
+ * value held in a variable or returned by `typeof` is an unknown method,
+ * as calling it is; the type name itself still gives the function.
+ */
+import test;
+
+func reading(func(): void body): string {
+    try {
+        body();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class Holder {
+    func read(any t): any {
+        return t.compare;
+    }
+}
+
+func generic<T>(T x): string {
+    let f = bytes.fromHex;
+    return f("0a").toHex();
+}
+
+class TypeValueStaticValuesTest extends test.Test {
+    @test
+    func staticReadFromTypeValueIsUnknownMethod(): void {
+        any held = string;
+        any of = typeof("x");
+        any raw = typeof(bytes.fromString("x"));
+        this.assertEquals("unknown method Type.compare", reading(func(): void {
+            let h = held.compare;
+        }));
+        this.assertEquals("unknown method Type.compare", reading(func(): void {
+            let h = of.compare;
+        }));
+        this.assertEquals("unknown method Type.fromHex", reading(func(): void {
+            let h = raw.fromHex;
+        }));
+        this.assertEquals("unknown method Type.compare", reading(func(): void {
+            Holder().read(string);
+        }));
+    }
+
+    @test
+    func staticReadFromTypeNameGivesTheFunction(): void {
+        let cmp = string.compare;
+        this.assertEquals(-1, cmp("a", "b"));
+        this.assertEquals(["A"], [65].map(string.fromCodePoint));
+        this.assertEquals("0a", generic(1));
+    }
+}

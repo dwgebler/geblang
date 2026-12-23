@@ -70,8 +70,12 @@ class LogLevelsTest extends test.Test {
 
     @test
     func unknownLevelsAreRejected(): void {
-        this.assertThrows(func(): void { log.stdout({"level": "loud"}); }, "options.level must be debug, info, warn or error");
+        this.assertThrows(func(): void {
+            log.stdout({"level": "loud"});
+        }, "options.level must be debug, info, warn or error");
         log.Logger logger = log.toStream(streams.memory());
-        this.assertThrows(func(): void { logger.setLevel("trace"); }, "level must be debug, info, warn or error");
+        this.assertThrows(func(): void {
+            logger.setLevel("trace");
+        }, "level must be debug, info, warn or error");
     }
 }

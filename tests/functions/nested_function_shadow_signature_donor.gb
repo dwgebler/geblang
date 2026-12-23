@@ -1,0 +1,14 @@
+module nested_function_shadow_signature_donor;
+
+export func label(string s): string {
+    return "top ${s}";
+}
+
+export class Base {
+    func run(): string {
+        func label(int n): string {
+            return "base ${n}";
+        }
+        return label(1);
+    }
+}

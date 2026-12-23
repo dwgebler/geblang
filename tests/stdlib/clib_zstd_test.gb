@@ -10,13 +10,20 @@ import io;
 
 class ClibZstdTest extends test.Test {
     func available(): bool {
-        try { zstd.compress(bytes.fromString("probe"), 3); return true; }
-        catch (Error e) { io.println("skipping: libzstd not available"); return false; }
+        try {
+            zstd.compress(bytes.fromString("probe"), 3);
+            return true;
+        } catch (Error e) {
+            io.println("skipping: libzstd not available");
+            return false;
+        }
     }
 
     @test
     func roundTrip(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let original = bytes.fromString("the quick brown fox jumps over the lazy dog");
         let packed = zstd.compress(original, 3);
         let restored = zstd.decompress(packed);
@@ -25,7 +32,9 @@ class ClibZstdTest extends test.Test {
 
     @test
     func roundTripWithDefaultLevel(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let original = bytes.fromString("default level should round-trip too");
         let restored = zstd.decompress(zstd.compress(original));
         this.assertEquals(original, restored);
@@ -33,9 +42,13 @@ class ClibZstdTest extends test.Test {
 
     @test
     func compressShrinksRepetitiveInput(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let data = "";
-        for (let int i = 0; i < 500; i++) { data = data + "ABCD"; }
+        for (let int i = 0; i < 500; i++) {
+            data = data + "ABCD";
+        }
         let raw = bytes.fromString(data);
         let packed = zstd.compress(raw, 9);
         this.assertTrue(packed.length() < raw.length());
@@ -44,10 +57,15 @@ class ClibZstdTest extends test.Test {
 
     @test
     func decompressRejectsCorruptInput(): void {
-        if (!this.available()) { return; }
+        if (!this.available()) {
+            return;
+        }
         let threw = false;
-        try { zstd.decompress(bytes.fromString("not a zstd frame")); }
-        catch (Error e) { threw = true; }
+        try {
+            zstd.decompress(bytes.fromString("not a zstd frame"));
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 }

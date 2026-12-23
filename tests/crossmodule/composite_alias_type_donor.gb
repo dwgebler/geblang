@@ -1,0 +1,11 @@
+module composite_alias_type_donor;
+
+export class Box<T> {}
+
+export type Lst = list<int>;
+
+export type Un = int | string;
+
+export type Nl = ?int;
+
+export type IB = Box<int>;

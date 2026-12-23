@@ -38,13 +38,19 @@ class NetworkReadAllCapTest extends test.Test {
             return c;
         }
         let big = dial("big");
-        this.assertThrows(func(): void { big.readAll(); }, "stream data exceeds 67108864 bytes");
+        this.assertThrows(func(): void {
+            big.readAll();
+        }, "stream data exceeds 67108864 bytes");
         release.send(true);
         big.close();
-        this.assertThrows(func(): void { dial("small").readAll(5); }, "stream data exceeds 5 bytes");
+        this.assertThrows(func(): void {
+            dial("small").readAll(5);
+        }, "stream data exceeds 5 bytes");
         this.assertEquals("small data", dial("small").readAll(0));
         this.assertEquals("small data", dial("small").readAll());
-        this.assertThrows(func(): void { io.readLines(dial("lines").stream.handle, 1000); }, "stream data exceeds 1000 bytes");
+        this.assertThrows(func(): void {
+            io.readLines(dial("lines").stream.handle, 1000);
+        }, "stream data exceeds 1000 bytes");
         this.assertEquals(30, io.readLines(dial("lines").stream.handle).length());
         net.closeListener(srv["handle"]);
 

@@ -10,7 +10,6 @@ import (
 	neturl "net/url"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -87,27 +86,9 @@ type rawMessage struct {
 }
 
 func (s *server) readMessage() (*rawMessage, error) {
-	contentLength := -1
-	for {
-		line, err := s.r.ReadString('\n')
-		if err != nil {
-			return nil, err
-		}
-		line = strings.TrimRight(line, "\r\n")
-		if line == "" {
-			break
-		}
-		if strings.HasPrefix(line, "Content-Length: ") {
-			v := strings.TrimPrefix(line, "Content-Length: ")
-			n, err := strconv.Atoi(strings.TrimSpace(v))
-			if err != nil {
-				return nil, fmt.Errorf("invalid Content-Length: %w", err)
-			}
-			contentLength = n
-		}
-	}
-	if contentLength < 0 {
-		return nil, fmt.Errorf("missing Content-Length")
+	contentLength, err := idehost.ReadFrameLength(s.r)
+	if err != nil {
+		return nil, err
 	}
 	body := make([]byte, contentLength)
 	if _, err := io.ReadFull(s.r, body); err != nil {
@@ -150,7 +131,7 @@ func (s *server) run() error {
 	for {
 		msg, err := s.readMessage()
 		if err != nil {
-			if err == io.EOF {
+			if idehost.ClientGone(err) {
 				return nil
 			}
 			return err

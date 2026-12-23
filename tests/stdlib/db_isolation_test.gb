@@ -36,8 +36,12 @@ class DatabaseIsolationTest extends test.Test {
             }));
 
             this.assertEquals(15, conn.query("SELECT SUM(n) AS n FROM values_table").all()[0]["n"]);
-            this.assertThrows(func(): void { conn.begin(1000, {"isolation": "unknown"}); });
-            this.assertThrows(func(): void { conn.begin(1000, {"isolation": 7}); });
+            this.assertThrows(func(): void {
+                conn.begin(1000, {"isolation": "unknown"});
+            });
+            this.assertThrows(func(): void {
+                conn.begin(1000, {"isolation": 7});
+            });
             let valid = conn.begin();
             valid.rollback();
             if (conn instanceof IsolationConnection) {

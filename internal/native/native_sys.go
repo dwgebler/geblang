@@ -3,6 +3,7 @@ package native
 import (
 	"fmt"
 	"geblang/internal/runtime"
+	"geblang/internal/version"
 	"strings"
 )
 
@@ -44,6 +45,12 @@ func registerSys(r *Registry) {
 			return nil, fmt.Errorf("sys.platform expects no arguments")
 		}
 		return runtime.String{Value: sysPlatform()}, nil
+	})
+	r.Register("sys", "version", func(args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("sys.version expects no arguments")
+		}
+		return runtime.String{Value: version.Geblang}, nil
 	})
 	r.Register("sys", "arch", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {

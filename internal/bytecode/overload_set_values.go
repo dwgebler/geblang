@@ -16,10 +16,13 @@ func (vm *VM) overloadSetMethodValue(bound runtime.Value, instance *runtime.Inst
 	module, className := instance.Class.Module, instance.Class.Name
 	call := func(caller *VM, args []runtime.Value, names []string) (runtime.Value, error) {
 		if loader == nil {
-			if len(names) > 0 {
-				return vm.CallMethodFastNamed(instance, name, args, names)
+			if caller == nil {
+				caller = vm
 			}
-			return vm.CallMethod(instance, name, args)
+			if len(names) > 0 {
+				return caller.CallMethodFastNamed(instance, name, args, names)
+			}
+			return caller.CallMethod(instance, name, args)
 		}
 		if len(names) > 0 {
 			return loader.CallModuleMethodNamed(module, className, name, instance, args, names, caller)
@@ -66,10 +69,13 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 	class := runtime.BytecodeClass{Module: vm.moduleName, Name: classInfo.Name, Index: classIndex}
 	call := func(caller *VM, args []runtime.Value, names []string) (runtime.Value, error) {
 		if loader == nil {
-			if len(names) > 0 {
-				return vm.CallStaticMethodNamed(classIndex, name, args, names)
+			if caller == nil {
+				caller = vm
 			}
-			return vm.CallStaticMethod(classIndex, name, args)
+			if len(names) > 0 {
+				return caller.CallStaticMethodNamed(classIndex, name, args, names)
+			}
+			return caller.CallStaticMethod(classIndex, name, args)
 		}
 		if len(names) > 0 {
 			return loader.CallModuleStaticMethodNamed(class, name, args, names, caller)
@@ -82,12 +88,13 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 }
 
 func withOverloadSetDispatch(fn runtime.Function, bridged bool, call func(*VM, []runtime.Value, []string) (runtime.Value, error), typed func(*VM, []runtime.Value, []string, []string) (runtime.Value, error)) runtime.Function {
-	fn.MethodTarget, fn.Rebinding = nil, nil
+	fn.MethodTarget, fn.Rebinding, fn.NativeFrom = nil, nil, nil
 	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return call(nil, args, nil)
 	}
-	fn.NativeNamed = func(_ *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
-		return call(nil, args, names)
+	fn.NativeNamed = func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+		invoker, _ := caller.(*VM)
+		return call(invoker, args, names)
 	}
 	fn.NativeTyped = func(host any, args []runtime.Value, names []string, types []string) (runtime.Value, error) {
 		caller := host.(*VM)

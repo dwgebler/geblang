@@ -1,0 +1,54 @@
+/**
+ * @title Reassigning a later nested function
+ * @summary A nested function cannot be reassigned from an earlier sibling,
+ * a closure inside it, a method or a constructor; both runtimes and check
+ * reject the write before the program runs.
+ */
+import test;
+import io;
+import pathlib;
+import proc;
+import sys;
+import streams;
+
+func runSource(string name, string source, list<string> args): string {
+    let path = pathlib.join(sys.tmpdir(), "geblang_nested_forward_${sys.pid()}_${name}.gb").toString();
+    io.writeText(path, source);
+    let p = proc.spawn(sys.executable(), [...args, path]);
+    let out = p.stdout.readAll() + (p.stderr as streams.IOStream).readAll();
+    p.wait();
+    io.remove(path);
+    return out;
+}
+
+class NestedFunctionForwardAssignTest extends test.Test {
+    @test
+    func earlierSiblingCannotReplaceLaterFunction(): void {
+        let replace = "second = func(): int { return 3; };";
+        let sources = {
+            "assign": "func outer(): int {\n    func first(): void { ${replace} }\n    func second(): int { return 2; }\n    first();\n    return second();\n}\nouter();\n",
+            "compound": "func outer(): int {\n    func first(): void { second += 1; }\n    func second(): int { return 2; }\n    first();\n    return second();\n}\nouter();\n",
+            "closure": "func outer(): int {\n    func first(): void { let f = func(): void { ${replace} }; f(); }\n    func second(): int { return 2; }\n    first();\n    return second();\n}\nouter();\n",
+            "method": "class C {\n    func run(): int {\n        func first(): void { ${replace} }\n        func second(): int { return 2; }\n        first();\n        return second();\n    }\n}\nC().run();\n",
+            "constructor": "class C {\n    func C() {\n        func first(): void { ${replace} }\n        func second(): int { return 2; }\n        first();\n    }\n}\nC();\n",
+        };
+        for (args in [["run"], ["run", "--disable-vm"], ["check"]]) {
+            for (name, source in sources) {
+                let out = runSource(name, source, args);
+
+                this.assertContains(out, "cannot assign to constant \"second\"");
+            }
+        }
+    }
+
+    @test
+    func earlierSiblingCallsLaterFunction(): void {
+        func first(): int {
+            return second() + 1;
+        }
+        func second(): int {
+            return 2;
+        }
+        this.assertEquals(3, first());
+    }
+}

@@ -27,13 +27,19 @@ class DatetimeSleepTest extends test.Test {
 
     @test
     func sleepsForAtLeastTheRequestedTime(): void {
-        this.assertTrue(this.elapsedMs(func(): void { datetime.sleep(20); }) >= 20);
+        this.assertTrue(this.elapsedMs(func(): void {
+            datetime.sleep(20);
+        }) >= 20);
     }
 
     @test
     func sleepsFromFunctionsAndMethods(): void {
-        this.assertTrue(this.elapsedMs(func(): void { pause(15); }) >= 15);
-        this.assertTrue(this.elapsedMs(func(): void { Waiter().wait(15); }) >= 15);
+        this.assertTrue(this.elapsedMs(func(): void {
+            pause(15);
+        }) >= 15);
+        this.assertTrue(this.elapsedMs(func(): void {
+            Waiter().wait(15);
+        }) >= 15);
     }
 
     @test

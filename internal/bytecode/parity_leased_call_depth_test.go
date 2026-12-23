@@ -38,9 +38,9 @@ func TestParityLeasedCallsHitDepthLimit(t *testing.T) {
 		{"inherited method at the limit", "class Local extends leasedepthdonor.Walker {}\nlet l = Local();\nfunc r(int n): int { if (n == 39) { return l.step(n); } return r(n + 1); }\nio.println(r(0));\n",
 			limit + "  at r (line 5)\n  at r (line 5) [x39]\n  at <top level> (line 6)"},
 		{"callback ping-pong", "func hop(int n): int { return 1 + leasedepthdonor.bounce(hop, n); }\nhop(0);\n",
-			limit + strings.Repeat("  at bounce (line 3)\n  at hop (line 3)\n", 20) + "  at <top level> (line 4)"},
+			limit + strings.Repeat("  at bounce (leasedepthdonor.gb:3)\n  at hop (line 3)\n", 20) + "  at <top level> (line 4)"},
 		{"imported recursion continues caller depth", "func r(int n): int { if (n == 30) { return leasedepthdonor.down(20); } return r(n + 1); }\nr(0);\n",
-			limit + "  at down (line 4)\n  at down (line 4) [x8]\n  at r (line 3) [x31]\n  at <top level> (line 4)"},
+			limit + "  at down (leasedepthdonor.gb:4)\n  at down (leasedepthdonor.gb:4) [x8]\n  at r (line 3) [x31]\n  at <top level> (line 4)"},
 	}
 	for _, c := range cases {
 		ev, vm := depthLimitOutputs(t, dir, prelude+c.body, 40)

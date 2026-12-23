@@ -44,6 +44,11 @@ they take raw addresses. The library allow-list applies to `dlopen`;
 once FFI is enabled, the memory functions are available to the whole
 program.
 
+The manifest block applies only to scripts inside the project's module roots
+(test files anywhere in the project), only when the manifest is not a
+symbolic link and, on Unix, only when it is owned by you and not writable by others; see [Capabilities in built binaries](../13-bundling.md#capabilities-in-built-binaries) for the full
+rule.
+
 Patterns containing `*`, `?`, or `[` are treated as globs; bare
 paths are exact-match. Either form works in the manifest or on
 the CLI; the CLI overlay additively extends what the manifest

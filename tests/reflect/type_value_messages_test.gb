@@ -1,0 +1,65 @@
+/**
+ * @title Type value messages
+ * @summary Calling a method on a Type value is an unknown method whatever
+ * the name and argument count, `.type` on a Type value is `Type`, and an
+ * unknown static reached through a held `string` or `bytes` type is an
+ * unknown method.
+ */
+import test;
+
+func calling(func(): void body): string {
+    try {
+        body();
+        return "no error";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+class TypeValueMessagesTest extends test.Test {
+    @test
+    func methodsOnTypeValueAreUnknown(): void {
+        any t = typeof(1);
+        this.assertEquals("unknown method Type.contains", calling(func(): void {
+            t.contains();
+        }));
+        this.assertEquals("unknown method Type.contains", calling(func(): void {
+            t.contains(1, 2);
+        }));
+        this.assertEquals("unknown method Type.add", calling(func(): void {
+            t.add();
+        }));
+        this.assertEquals("unknown method Type.isEmpty", calling(func(): void {
+            t.isEmpty();
+        }));
+        this.assertEquals("unknown method Type.abs", calling(func(): void {
+            t.abs();
+        }));
+        this.assertEquals("unknown method Type.length", calling(func(): void {
+            t.length(1);
+        }));
+    }
+
+    @test
+    func typeSelectorOnTypeValue(): void {
+        any t = typeof(1);
+        any s = string;
+        this.assertEquals("Type", "${t.type}");
+        this.assertEquals("Type", "${typeof(1).type}");
+        this.assertEquals("Type", "${s.type}");
+        this.assertEquals("int", "${int.type}");
+    }
+
+    @test
+    func unknownTypeNamespaceStatic(): void {
+        any text = string;
+        any raw = bytes;
+        this.assertEquals("unknown method Type.nosuch", calling(func(): void {
+            text.nosuch();
+        }));
+        this.assertEquals("unknown method Type.nosuch", calling(func(): void {
+            raw.nosuch();
+        }));
+        this.assertEquals(-1, string.compare("a", "b"));
+    }
+}

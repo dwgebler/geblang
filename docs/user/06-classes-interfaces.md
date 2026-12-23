@@ -23,6 +23,15 @@ parameter (`any cls = User; cls(name: "ada")`) constructs it exactly as
 calling it by name does, including named arguments, defaults, overloads and
 dict spread, whether the class is declared here or imported.
 
+A class value is not an instance of the class. Passing `User` itself where a
+`User` (or a parent class or interface) is expected raises `TypeError`
+"... got class", and `geblang check` reports it for a class of the same
+module. Declare a parameter that takes class values as `any` or a type
+parameter.
+
+A class held in a variable reaches the class's static methods and fields,
+inherited ones included: `let cls = User; cls.find(1);` calls `User.find`.
+
 A member is a constructor only when its name matches the class name
 exactly. A method whose name differs by case, such as `box()` on a class
 `Box`, is an ordinary method.
@@ -32,7 +41,10 @@ their declaration. A function declared above a class may name it, but calling
 that function before the declaration has run (to construct the class, read,
 write or call a static member, or use the class as a value) throws
 `RuntimeError` (`"Box" is not declared`), and `instanceof` against the class is
-`false`. The same holds for an imported module's top level.
+`false`. The same holds for an imported module's top level. An interface name
+used as a value, or its `.type`, before the interface declaration has run
+raises `"Shape" is not declared` too; type annotations, `implements`, casts
+and `instanceof` against the interface work before it.
 
 <!-- doctest:run -->
 ```gb
@@ -917,7 +929,7 @@ A deep copy keeps an instance's immutability: `clone.deep(p)` of an
 `@immutable` instance (and a `deepCopy()` or `store.Store` snapshot that holds
 one) is frozen as well, and set-once fields stay locked in the copy. See
 [clone](stdlib/20-utilities.md#clone---deep-copies). A
-[`__clone` hook](#copy-hook-__clone) may still assign them while it finishes
+[`__clone` hook](#copy-hook---clone) may still assign them while it finishes
 the copy.
 
 ### Set-once fields
@@ -1127,6 +1139,13 @@ class Report implements Printable, Serializable {
 This is the main way to model "multiple inheritance" style contracts in
 Geblang: one concrete parent class for implementation inheritance, many
 interfaces for capabilities.
+
+A class or enum that declares `implements` must have every method the interface
+requires, whether it declares the method, inherits it, or takes an interface
+default. A missing method is an error before the program runs. For an interface
+from another module or a built-in one such as `log.LogInterface`, the method
+name and number of parameters are checked. `@abstract` classes follow the same
+rule.
 
 Interfaces are named contracts: a class satisfies one only by declaring
 `implements`, never by happening to have matching methods. They work well for
@@ -2503,7 +2522,7 @@ changes the program's output or exit status. Close a handle yourself when its
 close result matters.
 
 A copy made by `clone.deep` or `deepCopy()` is destroyed the same way as a
-constructed instance; see [Copy Hook](#copy-hook-__clone) for classes that own
+constructed instance; see [Copy Hook](#copy-hook---clone) for classes that own
 a resource.
 
 At the program-exit sweep, destructors fire in reverse-creation order (LIFO)

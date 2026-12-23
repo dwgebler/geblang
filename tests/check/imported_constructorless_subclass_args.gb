@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag arguments passed to an imported
+ * constructor-less subclass: `donor.PlainSub(5)` fails when it runs.
+ */
+import donors.constructorless_parent_donor as donor;
+
+let item = donor.PlainSub(5);

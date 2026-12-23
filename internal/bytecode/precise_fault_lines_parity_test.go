@@ -135,21 +135,21 @@ func TestPreciseFaultLinesParity(t *testing.T) {
 		t.Fatalf("fault lines diverge\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
 	for _, want := range []string{
-		`divide {"function": "divide", "line": 7}`,
-		`callArgs {"function": "callArgs", "line": 12}`,
-		`comp {"function": "comp", "line": 18}`,
-		`compIter {"function": "compIter", "line": 26}`,
-		`compCond {"function": "compCond", "line": 35}`,
-		`idx {"function": "idx", "line": 41}`,
-		`member {"function": "member", "line": 46}`,
-		`castFault {"function": "castFault", "line": 52}`,
-		`unary {"function": "unary", "line": 58}`,
-		`ternary {"function": "ternary", "line": 63}`,
-		`matchFault {"function": "matchFault", "line": 69}`,
-		`chain {"function": "chain", "line": 80}`,
-		`dictSpread {"function": "dictSpread", "line": 86}`,
-		`setSpread {"function": "setSpread", "line": 93}`,
-		`listSpread {"function": "listSpread", "line": 100}`,
+		`divide {"function": "divide", "line": 7, "module": "", "file": null}`,
+		`callArgs {"function": "callArgs", "line": 12, "module": "", "file": null}`,
+		`comp {"function": "comp", "line": 18, "module": "", "file": null}`,
+		`compIter {"function": "compIter", "line": 26, "module": "", "file": null}`,
+		`compCond {"function": "compCond", "line": 35, "module": "", "file": null}`,
+		`idx {"function": "idx", "line": 41, "module": "", "file": null}`,
+		`member {"function": "member", "line": 46, "module": "", "file": null}`,
+		`castFault {"function": "castFault", "line": 52, "module": "", "file": null}`,
+		`unary {"function": "unary", "line": 58, "module": "", "file": null}`,
+		`ternary {"function": "ternary", "line": 63, "module": "", "file": null}`,
+		`matchFault {"function": "matchFault", "line": 69, "module": "", "file": null}`,
+		`chain {"function": "chain", "line": 80, "module": "", "file": null}`,
+		`dictSpread {"function": "dictSpread", "line": 86, "module": "", "file": null}`,
+		`setSpread {"function": "setSpread", "line": 93, "module": "", "file": null}`,
+		`listSpread {"function": "listSpread", "line": 100, "module": "", "file": null}`,
 	} {
 		if !strings.Contains(vm, want+"\n") {
 			t.Fatalf("missing %q in:\n%s", want, vm)
@@ -207,7 +207,7 @@ helper.ratio(0);
 	if ev != vm {
 		t.Fatalf("cross-module function diverges\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
-	if !strings.Contains(vm, "at ratio (line 4)") {
+	if !strings.Contains(vm, "at ratio (helper.gb:4)") {
 		t.Fatalf("imprecise cross-module line:\n%s", vm)
 	}
 	main = `import helper;
@@ -218,7 +218,7 @@ Sub().pick();
 	if ev != vm {
 		t.Fatalf("cross-module inherited method diverges\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
-	if !strings.Contains(vm, "(line 10)") {
+	if !strings.Contains(vm, "at Base.pick (helper.gb:10)") {
 		t.Fatalf("imprecise inherited method line:\n%s", vm)
 	}
 }

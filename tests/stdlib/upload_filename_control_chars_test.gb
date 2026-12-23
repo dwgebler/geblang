@@ -1,0 +1,64 @@
+/**
+ * @title Decoded upload and attachment names lose control characters (1.53.3)
+ * @summary web.parseMultipart and mailparse remove C0 and C1 control
+ * characters, DEL and bidi override and isolate characters from a file name
+ * after RFC 2047 decoding, so a name never carries a line break.
+ */
+import test;
+import web;
+import mailparse;
+
+func uploadName(string encoded): string {
+    let request = {
+        "headers": {"Content-Type": "multipart/form-data; boundary=XX"},
+        "body": "--XX\r\nContent-Disposition: form-data; name=\"f\"; filename=\""
+            + encoded
+            + "\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n--XX--\r\n",
+    };
+    return web.parseMultipart(request)["files"]["f"]["filename"];
+}
+
+func attachmentName(string encoded): string {
+    string raw = "From: a@example.com\r\nMIME-Version: 1.0\r\n"
+        + "Content-Type: multipart/mixed; boundary=\"m\"\r\n\r\n"
+        + "--m\r\nContent-Type: text/plain\r\n\r\nhi\r\n"
+        + "--m\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=\""
+        + encoded
+        + "\"\r\n\r\nx\r\n--m--\r\n";
+    return mailparse.parse(raw).attachments()[0].filename;
+}
+
+class UploadFilenameControlCharsTest extends test.Test {
+    dict<string, string> cases = {
+        "=?UTF-8?Q?a=0D=0Ab.txt?=": "ab.txt",
+        "=?UTF-8?Q?a=09b=7F.txt?=": "ab.txt",
+        "=?UTF-8?Q?a=C2=85b=C2=9F.txt?=": "ab.txt",
+        "=?UTF-8?Q?=E2=80=AEtxt.exe?=": "txt.exe",
+        "=?UTF-8?Q?=E2=80=AAa=E2=80=ACb.txt?=": "ab.txt",
+        "=?UTF-8?Q?=E2=81=A6a=E2=81=A9.txt?=": "a.txt",
+        "=?UTF-8?Q?.=0A.?=": "",
+        "=?UTF-8?Q?caf=C3=A9.txt?=": "caf\u{e9}.txt",
+    };
+
+    @test
+    func uploadNamesLoseControlAndBidiCharacters(): void {
+        dict<string, string> got = {};
+
+        for (encoded, want in this.cases) {
+            got[encoded] = uploadName(encoded);
+        }
+
+        this.assertEquals(this.cases, got);
+    }
+
+    @test
+    func attachmentNamesLoseControlAndBidiCharacters(): void {
+        dict<string, string> got = {};
+
+        for (encoded, want in this.cases) {
+            got[encoded] = attachmentName(encoded);
+        }
+
+        this.assertEquals(this.cases, got);
+    }
+}

@@ -1,5 +1,4 @@
 module reflect_alias_donor;
-
 import reflect as rr;
 
 export class DonorThing {}

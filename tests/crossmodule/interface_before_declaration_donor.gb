@@ -1,0 +1,19 @@
+module interface_before_declaration_donor;
+
+export string seen = "";
+
+init {
+    seen = early();
+}
+
+export func early(): string {
+    try {
+        return "${Shape} ${Shape.type}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+export interface Shape {
+    func area(): int;
+}

@@ -1,0 +1,54 @@
+/**
+ * @title blockPrivateNetworks on module-level requests
+ * @summary http.requestWithOptions and http.requestStream take
+ * blockPrivateNetworks, refusing loopback, private and link-local targets by
+ * name or literal; without it they still reach a local server.
+ */
+import test;
+import http;
+
+class HttpModuleBlockPrivateNetworksTest extends test.Test {
+    @test
+    func requestWithOptionsRefusesNonPublicTargets(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; });
+        defer http.shutdown(server, 2000);
+        string port = http.serverAddr(server).split(":")[1];
+
+        let reached = http.requestWithOptions({"url": "http://127.0.0.1:${port}/"}).status();
+
+        this.assertEquals(200, reached);
+        for (url in ["http://127.0.0.1:${port}/", "http://localhost:${port}/", "http://[::ffff:127.0.0.1]:${port}/", "http://169.254.169.254:${port}/"]) {
+            this.assertThrows(func(): void {
+                http.requestWithOptions({"url": url, "blockPrivateNetworks": true});
+            }, "non-public address");
+        }
+    }
+
+    @test
+    func requestStreamRefusesNonPublicTargets(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; });
+        defer http.shutdown(server, 2000);
+        string port = http.serverAddr(server).split(":")[1];
+        let open = http.requestStream({"url": "http://127.0.0.1:${port}/"});
+
+        let status = open.status();
+        open.close();
+
+        this.assertEquals(200, status);
+        for (url in ["http://127.0.0.1:${port}/", "http://localhost:${port}/"]) {
+            this.assertThrows(func(): void {
+                http.requestStream({"url": url, "blockPrivateNetworks": true});
+            }, "non-public address");
+        }
+    }
+
+    @test
+    func theOptionMustBeABool(): void {
+        this.assertThrows(func(): void {
+            http.requestWithOptions({"url": "http://127.0.0.1:9/", "blockPrivateNetworks": "yes"});
+        }, "must be a bool");
+        this.assertThrows(func(): void {
+            http.requestStream({"url": "http://127.0.0.1:9/", "blockPrivateNetworks": 1});
+        }, "must be a bool");
+    }
+}

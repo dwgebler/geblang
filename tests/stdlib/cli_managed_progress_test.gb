@@ -24,14 +24,18 @@ class ManagedProgressTest extends test.Test {
         progress.step();
         this.assertEquals(1, progress.current);
         progress.cancel();
-        this.assertThrowsOf(func(): void { base.advance(); }, "CancelledError");
+        this.assertThrowsOf(func(): void {
+            base.advance();
+        }, "CancelledError");
     }
 
     @test
     func cancellationRequestsCrossIsolatedCallbackBoundary(): void {
         this.assertThrowsOf(func(): void {
             widgets.withProgress(2, "Work", func(widgets.ManagedProgress progress): void {
-                let task = async.run(func(): void { progress.cancel(); });
+                let task = async.run(func(): void {
+                    progress.cancel();
+                });
                 await task;
                 progress.checkCancelled();
             }, {"enabled": false});
@@ -60,8 +64,12 @@ class ManagedProgressTest extends test.Test {
     func lowLevelRenderingRejectsBadWidthsAndHandlesLargeCounts(): void {
         let errorOutput = io.memory();
         cli.withContext({"stderr": errorOutput}, func(): void {
-            this.assertThrowsOf(func(): void { cli.progressRender(1, 2, -1); }, "ValueError");
-            this.assertThrowsOf(func(): void { cli.progressRender(1, 2, 1001); }, "ValueError");
+            this.assertThrowsOf(func(): void {
+                cli.progressRender(1, 2, -1);
+            }, "ValueError");
+            this.assertThrowsOf(func(): void {
+                cli.progressRender(1, 2, 1001);
+            }, "ValueError");
             cli.progressRender(9223372036854775806, 9223372036854775807, 30);
         });
         this.assertTrue(io.toString(errorOutput).contains("99%"));
@@ -108,7 +116,11 @@ class ManagedProgressTest extends test.Test {
                 });
             }, "ValueError");
             this.assertThrowsOf(
-                func(): void { widgets.withProgress(2, "Work", func(widgets.ManagedProgress progress): void { progress.cancel(); }); },
+                func(): void {
+                    widgets.withProgress(2, "Work", func(widgets.ManagedProgress progress): void {
+                        progress.cancel();
+                    });
+                },
                 "CancelledError"
             );
         });
@@ -122,11 +134,15 @@ class ManagedProgressTest extends test.Test {
             widgets.withProgress(
                 1,
                 "Work",
-                func(widgets.ManagedProgress progress): void { progress.advance(); },
+                func(widgets.ManagedProgress progress): void {
+                    progress.advance();
+                },
                 {"enabled": false}
             );
             this.assertThrowsOf(
-                func(): void { widgets.withProgress(0, "Work", func(any progress): void {}); },
+                func(): void {
+                    widgets.withProgress(0, "Work", func(any progress): void {});
+                },
                 "ValueError"
             );
         });

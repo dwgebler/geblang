@@ -1,0 +1,70 @@
+/**
+ * @title YAML duplicate mapping keys
+ * @summary A key repeated within one YAML mapping is a ParseError naming
+ * the key and its line, in yaml.parse, yaml.parseAs, yaml.validate,
+ * yaml.reader and config.parse; the same key in different mappings is fine.
+ */
+import test;
+import yaml;
+import config;
+
+class Point {
+    int x = 0;
+}
+
+class YamlDuplicateKeysTest extends test.Test {
+    @test
+    func repeatedKeyIsAParseError(): void {
+        try {
+            yaml.parse("a: 1\nb: 2\na: 3\n");
+            this.fail("expected ParseError");
+        } catch (ParseError e) {
+            this.assertEquals("yaml: line 3: duplicate mapping key \"a\"", e.message);
+            this.assertEquals(3, e.line);
+        }
+    }
+
+    @test
+    func nestedAndScalarSpellingsCount(): void {
+        this.assertThrows(func(): void {
+            yaml.parse("outer:\n  x: 1\n  x: 2\n");
+        }, "ParseError");
+        this.assertThrows(func(): void {
+            yaml.parse("1: a\n'1': b\n");
+        }, "ParseError");
+        this.assertThrows(func(): void {
+            yaml.parseAs("x: 1\nx: 2\n", Point);
+        }, "ParseError");
+        this.assertThrows(func(): void {
+            config.parse("yaml", "k: 1\nk: 2\n");
+        }, "ParseError");
+        this.assertFalse(yaml.validate("k: 1\nk: 2\n"));
+        this.assertFalse(yaml.tryParse("k: 1\nk: 2\n")["ok"] as bool);
+    }
+
+    @test
+    func sameKeyInDifferentMappingsIsAllowed(): void {
+        let doc = yaml.parse("a: 1\nb:\n  a: 2\n") as dict<string, any>;
+
+        this.assertEquals(1, doc["a"]);
+        this.assertEquals(2, (doc["b"] as dict<string, any>)["a"]);
+    }
+
+    @test
+    func readerEndsWithAnErrorEvent(): void {
+        let r = yaml.reader("a: 1\na: 2\n");
+        list<string> types = [];
+        any last = null;
+        while (r.hasNext()) {
+            let ev = r.next();
+            types.push(ev["type"] as string);
+            last = ev["value"];
+        }
+
+        this.assertEquals(["startMap", "key", "value", "error"], types);
+        this.assertEquals(
+            "yaml: line 2: duplicate mapping key \"a\"",
+            (last as dict<string, any>)["message"]
+        );
+    }
+}

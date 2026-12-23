@@ -1,0 +1,34 @@
+module net_option_callers;
+import redis;
+import smtp;
+import sockets;
+import ssh;
+
+export class RemoteConnector {
+    func redisClient(dict<string, any> opts): any {
+        return redis.connect("127.0.0.1:9", opts);
+    }
+
+    func socket(dict<string, any> opts): any {
+        return sockets.dial("127.0.0.1", 9, opts);
+    }
+
+    func listen(dict<string, any> opts): any {
+        return sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {}, opts);
+    }
+
+    func sshClient(dict<string, any> opts): any {
+        return ssh.connect("u@127.0.0.1", opts);
+    }
+
+    func mail(dict<string, any> config): any {
+        return smtp.send(config, {
+            "from": "a@example.com",
+            "to": ["b@example.com"],
+            "subject": "s",
+            "text": "t",
+        });
+    }
+}
+
+export class RemoteSubConnector extends RemoteConnector {}

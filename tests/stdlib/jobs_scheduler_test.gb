@@ -70,8 +70,12 @@ class JobsSchedulerTest extends test.Test {
         let scheduler = jobs.Scheduler(queue);
         scheduler.add("one", "* * * * *", "work", {"n": 1});
 
-        this.assertThrows(func(): void { scheduler.add("one", "* * * * *", "work", {"n": 2}); });
-        this.assertThrows(func(): void { jobs.Scheduler(queue, {"timezone": "Europe/London"}); });
+        this.assertThrows(func(): void {
+            scheduler.add("one", "* * * * *", "work", {"n": 2});
+        });
+        this.assertThrows(func(): void {
+            jobs.Scheduler(queue, {"timezone": "Europe/London"});
+        });
 
         this.assertTrue(scheduler.disable("one"));
         this.assertEquals(0, scheduler.tick());
@@ -86,9 +90,9 @@ class JobsSchedulerTest extends test.Test {
 
         this.assertEquals(1704672000, standard);
         this.assertTrue(compatible > standard);
-        this.assertThrows(
-            func(): void { cron.nextAfter("* * * * *", after, {"dayMatch": "invalid"}); }
-        );
+        this.assertThrows(func(): void {
+            cron.nextAfter("* * * * *", after, {"dayMatch": "invalid"});
+        });
     }
     @test
     func latestCatchUpRecordsSkippedRangeAndCoalescedOccurrence(): void {

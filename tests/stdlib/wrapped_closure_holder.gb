@@ -1,0 +1,27 @@
+module wrapped_closure_holder;
+
+let int calls = 0;
+
+export func keep(dict<string, any> box): void {
+    box["kept"] = true;
+}
+
+export func run(dict<string, any> box, int x): int {
+    let f = box["fn"] as callable;
+    return f(x);
+}
+
+export func makeBox(): dict<string, any> {
+    return {"fn": func(int x): int {
+        calls = calls + 1;
+        return x * 2 + calls;
+    }};
+}
+
+export func callCount(): int {
+    return calls;
+}
+
+export func reset(): void {
+    calls = 0;
+}

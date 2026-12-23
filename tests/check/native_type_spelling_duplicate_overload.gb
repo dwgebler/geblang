@@ -1,0 +1,15 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag overloads that differ only in how they spell
+ *          a native type.
+ */
+import http;
+from http import Request as Rq;
+
+func handle(Rq request): int {
+    return 1;
+}
+
+func handle(http.Request request): int {
+    return 2;
+}

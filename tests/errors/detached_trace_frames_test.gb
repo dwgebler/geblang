@@ -139,7 +139,10 @@ class DetachedTraceFramesTest extends test.Test {
         this.assertEquals(["<top level>:50"], this.describe(topFault));
         this.assertEquals("  at <top level> (line 50)", (topFault as Error).stackTrace().toString());
         this.assertEquals(["<top level>:57"], this.describe(topThrow));
-        this.assertEquals([{"function": "<top level>", "line": 57}], errors.frames(topThrow as Error));
+        let top = errors.frames(topThrow as Error);
+        this.assertEquals(1, top.length());
+        this.assertEquals(["<top level>", 57, ""], [top[0]["function"], top[0]["line"], top[0]["module"]]);
+        this.assertTrue((top[0]["file"] as string).endsWith("detached_trace_frames_test.gb"));
     }
 
     @test

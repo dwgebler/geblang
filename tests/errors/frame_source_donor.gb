@@ -1,0 +1,76 @@
+module frame_source_donor;
+
+export func fail(): int {
+    throw ValueError("fail");
+}
+
+export class Base {
+    int x;
+    func Base(int x) {
+        if (x < 0) {
+            throw ValueError("ctor");
+        }
+        this.x = x;
+    }
+    func m(): int {
+        throw ValueError("method");
+    }
+    static func s(): int {
+        throw ValueError("static");
+    }
+}
+
+export func mapWith(list<int> xs, any f): list<any> {
+    return xs.map(f);
+}
+
+export func failing(): any {
+    return func(int v): int {
+        throw ValueError("closure");
+    };
+}
+
+export func gen(): generator<int> {
+    yield 1;
+    throw ValueError("gen");
+}
+
+export async func task(): int {
+    throw ValueError("task");
+}
+
+export func logged(any next): any {
+    return func(int x): int { return next(x); };
+}
+
+@logged
+export func decorated(int x): int {
+    throw ValueError("decorated");
+}
+
+export func sortWith(list<int> xs): list<int> {
+    return xs.sorted(func(int a, int b): int {
+        throw ValueError("cmp");
+    });
+}
+
+func boom(): int {
+    throw ValueError("default");
+}
+
+export class Holder {
+    int y = boom();
+}
+
+export interface Greeter {
+    func name(): string;
+    func greet(): string {
+        throw ValueError("iface default");
+    }
+}
+
+export class Loud {
+    func __string(): string {
+        throw ValueError("dunder");
+    }
+}

@@ -39,9 +39,17 @@ class FFISQLiteTest extends test.Test {
         /* sqlite3_close(db) -> int */
         let closeDb = lib.symbol("sqlite3_close", [ffi.PTR], ffi.INT32);
         /* sqlite3_exec(db, sql, callback, arg, errMsg) -> int */
-        let exec = lib.symbol("sqlite3_exec", [ffi.PTR, ffi.CSTRING, ffi.PTR, ffi.PTR, ffi.PTR], ffi.INT32);
+        let exec = lib.symbol(
+            "sqlite3_exec",
+            [ffi.PTR, ffi.CSTRING, ffi.PTR, ffi.PTR, ffi.PTR],
+            ffi.INT32
+        );
         /* sqlite3_prepare_v2(db, sql, n, &stmt, &tail) -> int */
-        let prepare = lib.symbol("sqlite3_prepare_v2", [ffi.PTR, ffi.CSTRING, ffi.INT32, ffi.PTR, ffi.PTR], ffi.INT32);
+        let prepare = lib.symbol(
+            "sqlite3_prepare_v2",
+            [ffi.PTR, ffi.CSTRING, ffi.INT32, ffi.PTR, ffi.PTR],
+            ffi.INT32
+        );
         /* sqlite3_step(stmt) -> int */
         let step = lib.symbol("sqlite3_step", [ffi.PTR], ffi.INT32);
         /* sqlite3_column_int(stmt, col) -> int */

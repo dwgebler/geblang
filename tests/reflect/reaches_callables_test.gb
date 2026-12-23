@@ -1,0 +1,159 @@
+/**
+ * @title reflect.reaches through enum payloads, bound methods and closures
+ * @summary reflect.reaches walks an enum variant's payload, a bound method's
+ * receiver and the variables a closure captures from an enclosing function or
+ * block (module-level variables are not captured), in one module and across
+ * modules; cycles through them end the walk.
+ */
+import test;
+import reflect;
+import reaches_callables_donor as donor;
+
+enum Res {
+    Ok(any),
+    Err(string),
+    Empty
+}
+
+class Box {
+    list<int> items = [];
+
+    func size(): int { return this.items.length(); }
+
+    func adder(): func(int): void {
+        return func(int x): void { this.items.push(x); };
+    }
+}
+
+class SubBox extends Box {
+}
+
+let moduleLevel = [0];
+
+func captureOne(): list<any> {
+    let inner = [1];
+    let other = [2];
+    let f = func(): int { return inner.length(); };
+    return [f, inner, other];
+}
+
+func shadowed(): list<any> {
+    let x = [3];
+    let f = func(): int { let x = [4]; return x.length(); };
+    return [f, x];
+}
+
+func nestedLiteral(): list<any> {
+    let deep = [5];
+    let outer = func(): any { return func(): int { return deep.length(); }; };
+    return [outer, deep];
+}
+
+func namedNested(): list<any> {
+    let held = [6];
+    func helper(): int { return held.length(); }
+    return [helper, held];
+}
+
+func mutated(): list<any> {
+    int n = 0;
+    let holder = [7];
+    let inc = func(): int { n += 1; return holder.length() + n; };
+    inc();
+    return [inc, holder];
+}
+
+func selfCycle(): any {
+    list<any> box = [];
+    let f = func(): int { return box.length(); };
+    box.push(f);
+    return f;
+}
+
+func viaOtherModule(): list<any> {
+    let held = [8];
+    let g = func(): int { return held.length(); };
+    return [donor.roundTrip(g), held];
+}
+
+class ReachesCallablesTest extends test.Test {
+    @test
+    func walksEnumVariantPayloads(): void {
+        let payload = [1];
+        let ok = Res.Ok(payload);
+        list<any> loop = [];
+        let cyclic = Res.Ok(loop);
+        loop.push(cyclic);
+
+        this.assertTrue(reflect.reaches(ok, payload));
+        this.assertTrue(reflect.reaches([Res.Err("x"), {"k": ok}], payload));
+        this.assertFalse(reflect.reaches(Res.Empty, payload));
+        this.assertFalse(reflect.reaches(Res.Err("x"), payload));
+        this.assertTrue(reflect.reaches(loop, cyclic));
+        this.assertFalse(reflect.reaches(cyclic, [0]));
+        this.assertTrue(reflect.reaches(donor.wrap(payload), payload));
+        this.assertTrue(reflect.reaches(donor.Wrap.Some(payload), payload));
+        this.assertFalse(reflect.reaches(donor.Wrap.None, payload));
+    }
+
+    @test
+    func walksABoundMethodsReceiver(): void {
+        let box = Box();
+        let sub = SubBox();
+        let prim = [1];
+        let child = donor.Child();
+
+        this.assertTrue(reflect.reaches(box.size, box));
+        this.assertTrue(reflect.reaches(box.size, box.items));
+        this.assertTrue(reflect.reaches(sub.size, sub.items));
+        this.assertTrue(reflect.reaches(prim.push, prim));
+        this.assertTrue(reflect.reaches(child.count, child.data));
+        this.assertFalse(reflect.reaches(donor.Holder().count, [1]));
+    }
+
+    @test
+    func walksVariablesAClosureCaptures(): void {
+        let one = captureOne();
+        let shadow = shadowed();
+        let nested = nestedLiteral();
+        let named = namedNested();
+        let counted = mutated();
+        let moduleFn = func(): int { return moduleLevel.length(); };
+
+        this.assertTrue(reflect.reaches(one[0], one[1]));
+        this.assertFalse(reflect.reaches(one[0], one[2]));
+        this.assertFalse(reflect.reaches(shadow[0], shadow[1]));
+        this.assertTrue(reflect.reaches(nested[0], nested[1]));
+        this.assertTrue(reflect.reaches(named[0], named[1]));
+        this.assertTrue(reflect.reaches(counted[0], counted[1]));
+        this.assertFalse(reflect.reaches(moduleFn, moduleLevel));
+    }
+
+    @test
+    func closuresCaptureTheReceiverTheyUse(): void {
+        let box = Box();
+        let sub = SubBox();
+        let child = donor.Child();
+
+        this.assertTrue(reflect.reaches(box.adder(), box));
+        this.assertTrue(reflect.reaches(sub.adder(), sub.items));
+        this.assertTrue(reflect.reaches(child.watcher(), child));
+    }
+
+    @test
+    func closuresAcrossModules(): void {
+        let seed = [1];
+        let back = viaOtherModule();
+
+        this.assertTrue(reflect.reaches(donor.capturing(seed), seed));
+        this.assertTrue(reflect.reaches(back[0], back[1]));
+    }
+
+    @test
+    func closureCyclesEndTheWalk(): void {
+        let f = selfCycle();
+
+        this.assertFalse(reflect.reaches(f, [0]));
+        this.assertTrue(reflect.reaches([f], f));
+    }
+}

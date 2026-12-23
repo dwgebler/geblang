@@ -289,8 +289,9 @@ GEBLANG_PPROF=localhost:6060 ./myapp
 go tool pprof "http://localhost:6060/debug/pprof/profile?seconds=10"
 ```
 
-Bind it to localhost (or a private interface) only - the endpoint is
-unauthenticated by design.
+The endpoint has no authentication, so it must name a concrete interface:
+a wildcard address such as `:6060` or `0.0.0.0:6060` is refused with a
+message and the program runs without it.
 
 ## Common Bottlenecks
 
@@ -359,3 +360,7 @@ with `--repeats`) across geblang/python/php/node for comparison.
       the main program blocks in `http.wait(server)`.
 - [ ] Crash reports include the toolchain version (`geblang --version`;
       built binaries answer `--version` too).
+- [ ] Public servers set `maxConcurrent` and `maxConnections`, list their
+      proxies in `trustedProxies`, and pass `blockPrivateNetworks: true` on
+      HTTP calls to URLs that come from users; see [Security](17a-security.md)
+      for the defaults and what is left to your program.

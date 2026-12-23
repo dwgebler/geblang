@@ -1,5 +1,4 @@
 module messaging.stomp;
-
 import messaging.contract;
 import messaging.managed as managed;
 import net;
@@ -11,6 +10,20 @@ import secrets;
 const int DEFAULT_TIMEOUT_MS = 30000;
 const int DEFAULT_MAX_FRAME_BYTES = 16777216;
 const int MAX_HEADERS = 100;
+const list<string> ACK_MODES = ["auto", "client", "client-individual"];
+const list<string> OPTION_KEYS = [
+    "driver",
+    "host",
+    "port",
+    "destination",
+    "login",
+    "passcode",
+    "virtualHost",
+    "ackMode",
+    "tls",
+    "timeoutMs",
+    "maxFrameBytes",
+];
 
 /**
  * STOMP 1.2 backend for messaging.MessageQueue. Speaks the
@@ -41,12 +54,21 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
             throw ValueError("stomp.publishWithId: messageId must be non-empty without newlines, colons or backslashes");
         }
         let body = payloadToString(payload);
-        let frame = "SEND\n" +
-            "destination:" + this.destination + "\n" +
-            "content-type:" + contentTypeOf(payload) + "\n" +
-            "content-length:" + (bytes.fromString(body).length() as string) + "\n" +
-            "geblang-message-id:" + messageId + "\n" +
-            "\n" + body;
+        let frame = "SEND\n"
+            + "destination:"
+            + this.destination
+            + "\n"
+            + "content-type:"
+            + contentTypeOf(payload)
+            + "\n"
+            + "content-length:"
+            + (bytes.fromString(body).length() as string)
+            + "\n"
+            + "geblang-message-id:"
+            + messageId
+            + "\n"
+            + "\n"
+            + body;
         this.sock.write(frame);
         /* Frames terminate with the NULL byte (\x00). We write it
          * as a separate byte sequence because string literals can't
@@ -96,7 +118,7 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
             "id":            (headers["geblang-message-id"] ?? messageId) as string,
             "handle":        ackId,
             "redelivered":   redelivered == null ? null : redelivered == "true",
-            "deliveryCount": null
+            "deliveryCount": null,
         };
     }
 
@@ -126,18 +148,24 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
     func consume(callable handler): void {
         while (this._closed == false) {
             let msg = this.receive(0);
-            if (msg == null) { continue; }
+            if (msg == null) {
+                continue;
+            }
             managed.handle(this, handler, msg);
         }
     }
 
     func consumeUntil(callable handler, callable shouldStop): void {
         let socket = this.sock;
-        managed.consume(this, handler, shouldStop, func(): void { net.close(socket.handle); });
+        managed.consume(this, handler, shouldStop, func(): void {
+            net.close(socket.handle);
+        });
     }
 
     func close(): void {
-        if (this._closed) { return; }
+        if (this._closed) {
+            return;
+        }
         this._closed = true;
         let frame = "DISCONNECT\n\n";
         try {
@@ -148,8 +176,7 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
         }
         try {
             this.sock.close();
-        } catch (Error e) {
-        }
+        } catch (Error e) {}
     }
 }
 
@@ -162,6 +189,11 @@ export class StompQueue implements contract.MessageQueue, contract.ManagedMessag
  *   timeoutMs (default 30000), maxFrameBytes (default 16 MiB).
  */
 export func connect(dict<string, any> opts): StompQueue {
+    for (key in opts.keys()) {
+        if (!OPTION_KEYS.contains(key)) {
+            throw ValueError("messaging.stomp: unknown option \"${key}\"");
+        }
+    }
     if (opts.contains("host") == false) {
         throw RuntimeError("messaging.stomp: opts.host is required");
     }
@@ -171,13 +203,20 @@ export func connect(dict<string, any> opts): StompQueue {
     if (opts.contains("destination") == false) {
         throw RuntimeError("messaging.stomp: opts.destination is required");
     }
-    string host = opts["host"] as string;
-    int port = opts["port"] as int;
-    string destination = opts["destination"] as string;
-    string login = opts.contains("login") ? (opts["login"] as string) : "";
-    string passcode = opts.contains("passcode") ? (opts["passcode"] as string) : "";
-    string vhost = opts.contains("virtualHost") ? (opts["virtualHost"] as string) : "/";
-    string ackMode = opts.contains("ackMode") ? (opts["ackMode"] as string) : "client-individual";
+    string host = stringOption(opts, "host", "");
+    let portValue = opts["port"];
+    if (!(portValue instanceof int) || (portValue as int) < 1 || (portValue as int) > 65535) {
+        throw ValueError("messaging.stomp: opts.port must be an int from 1 to 65535");
+    }
+    int port = portValue as int;
+    string destination = stringOption(opts, "destination", "");
+    string login = stringOption(opts, "login", "");
+    string passcode = stringOption(opts, "passcode", "");
+    string vhost = stringOption(opts, "virtualHost", "/");
+    string ackMode = stringOption(opts, "ackMode", "client-individual");
+    if (!ACK_MODES.contains(ackMode)) {
+        throw ValueError("messaging.stomp: opts.ackMode must be \"auto\", \"client\" or \"client-individual\"");
+    }
     int timeoutMs = limitOption(opts, "timeoutMs", DEFAULT_TIMEOUT_MS);
     int maxFrameBytes = limitOption(opts, "maxFrameBytes", DEFAULT_MAX_FRAME_BYTES);
     for (name, value in {"host": host, "destination": destination, "login": login, "passcode": passcode, "virtualHost": vhost, "ackMode": ackMode}) {
@@ -194,9 +233,11 @@ export func connect(dict<string, any> opts): StompQueue {
     let sock = sockets.dial(host, port, dialOpts);
     /* STOMP CONNECT frame. STOMP 1.2 mandates accept-version and
      * host headers. */
-    string connectFrame = "CONNECT\n" +
-        "accept-version:1.2\n" +
-        "host:" + vhost + "\n";
+    string connectFrame = "CONNECT\n"
+        + "accept-version:1.2\n"
+        + "host:"
+        + vhost
+        + "\n";
     if (login != "") {
         connectFrame = connectFrame + "login:" + login + "\n";
     }
@@ -218,16 +259,24 @@ export func connect(dict<string, any> opts): StompQueue {
         }
     } catch (Error e) {
         /* The handshake error is the one worth reporting, not a close failure on a dead peer. */
-        try { sock.close(); } catch { }
+        try {
+            sock.close();
+        } catch {}
         throw e;
     }
 
     string subId = "sub-1";
-    string subFrame = "SUBSCRIBE\n" +
-        "id:" + subId + "\n" +
-        "destination:" + destination + "\n" +
-        "ack:" + ackMode + "\n" +
-        "\n";
+    string subFrame = "SUBSCRIBE\n"
+        + "id:"
+        + subId
+        + "\n"
+        + "destination:"
+        + destination
+        + "\n"
+        + "ack:"
+        + ackMode
+        + "\n"
+        + "\n";
     sock.write(subFrame);
     sock.write(bytes.toString(bytes.fromHex("00")));
     net.clearDeadline(sock.handle);
@@ -253,20 +302,28 @@ export func connect(dict<string, any> opts): StompQueue {
 export class StompTopic implements contract.MessageTopic, contract.ManagedMessageTopic {
     StompQueue inner;
 
-    func publish(any payload): void { this.inner.publish(payload); }
+    func publish(any payload): void {
+        this.inner.publish(payload);
+    }
 
     func subscribe(callable handler): void {
         while (this.inner._closed == false) {
             let msg = this.inner.receive(0);
-            if (msg == null) { continue; }
+            if (msg == null) {
+                continue;
+            }
             handler(msg);
             this.inner.ack(msg["handle"]);
         }
     }
 
-    func close(): void { this.inner.close(); }
+    func close(): void {
+        this.inner.close();
+    }
 
-    func subscribeUntil(callable handler, callable shouldStop): void { this.inner.consumeUntil(handler, shouldStop); }
+    func subscribeUntil(callable handler, callable shouldStop): void {
+        this.inner.consumeUntil(handler, shouldStop);
+    }
 }
 
 /**
@@ -279,6 +336,9 @@ export class StompTopic implements contract.MessageTopic, contract.ManagedMessag
 export func topic(dict<string, any> opts): StompTopic {
     if (opts.contains("destination") == false) {
         throw RuntimeError("messaging.stomp.topic: opts.destination is required");
+    }
+    if (!(opts["destination"] instanceof string)) {
+        throw ValueError("messaging.stomp: opts.destination must be a string");
     }
     let dest = opts["destination"] as string;
     if (dest.startsWith("/topic/") == false && dest.startsWith("/exchange/") == false) {
@@ -315,7 +375,9 @@ func readFrame(sockets.Socket sock, int maxFrameBytes): ?dict<string, any> {
 func readCommand(sockets.Socket sock): ?string {
     while (true) {
         let line = sock.readLine();
-        if (line == null) { return null; }
+        if (line == null) {
+            return null;
+        }
         if ((line as string) != "") {
             return line as string;
         }
@@ -333,7 +395,9 @@ func readFrameRest(sockets.Socket sock, string command, int maxFrameBytes): dict
             throw RuntimeError("stomp: connection closed mid-frame");
         }
         let l = line as string;
-        if (l == "") { break; }
+        if (l == "") {
+            break;
+        }
         headerCount += 1;
         if (headerCount > MAX_HEADERS) {
             throw IOError("stomp: frame has more than ${MAX_HEADERS} headers");
@@ -389,7 +453,7 @@ func readFrameRest(sockets.Socket sock, string command, int maxFrameBytes): dict
     return {
         "command": command,
         "headers": headers,
-        "body":    body
+        "body":    body,
     };
 }
 
@@ -408,6 +472,17 @@ func armDeadline(sockets.Socket sock, int ms): void {
     }
 }
 
+func stringOption(dict<string, any> opts, string name, string fallback): string {
+    if (!opts.contains(name)) {
+        return fallback;
+    }
+    let value = opts[name];
+    if (!(value instanceof string)) {
+        throw ValueError("messaging.stomp: opts." + name + " must be a string");
+    }
+    return value as string;
+}
+
 func limitOption(dict<string, any> opts, string name, int fallback): int {
     if (!opts.contains(name)) {
         return fallback;
@@ -422,12 +497,14 @@ func limitOption(dict<string, any> opts, string name, int fallback): int {
 # A CR, LF or NUL in a header value would end the header or frame early.
 func requireHeaderValue(string name, string value): void {
     if (value.contains("\r") || value.contains("\n") || value.contains("\u{0}")) {
-        throw RuntimeError("messaging.stomp: opts." + name + " must not contain CR, LF or NUL");
+        throw ValueError("messaging.stomp: opts." + name + " must not contain CR, LF or NUL");
     }
 }
 
 func payloadToString(any payload): string {
-    if (payload instanceof string) { return payload as string; }
+    if (payload instanceof string) {
+        return payload as string;
+    }
     if (payload instanceof bytes) {
         try {
             return bytes.toString(payload as bytes);
@@ -439,7 +516,11 @@ func payloadToString(any payload): string {
 }
 
 func contentTypeOf(any payload): string {
-    if (payload instanceof string) { return "text/plain"; }
-    if (payload instanceof bytes)  { return "application/octet-stream"; }
+    if (payload instanceof string) {
+        return "text/plain";
+    }
+    if (payload instanceof bytes) {
+        return "application/octet-stream";
+    }
     return "application/json";
 }

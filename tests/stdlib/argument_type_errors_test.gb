@@ -1,0 +1,108 @@
+/**
+ * @title Wrong-typed crypt, http, web and telemetry arguments are ValueError (1.53.3)
+ * @summary Non-dict options to crypt, db, messaging, metrics and trace
+ * functions, wrong-typed http URLs, methods, bodies, header names and
+ * values, Client and Builder setter arguments, web routing arguments and
+ * an unknown websocket.connect option raise ValueError.
+ */
+import test;
+import crypt;
+import db;
+import http;
+import kafka;
+import metrics;
+import process;
+import trace;
+import web;
+import websocket;
+import argument_type_errors_callers as callers;
+
+const any FIVE = 5;
+
+class Hasher {
+    func certificate(any opts): any {
+        return crypt.generateSelfSignedCert(opts);
+    }
+}
+
+class ArgumentTypeErrorsTest extends test.Test {
+    @test
+    func cryptOptionsThatAreNotADict(): void {
+        let argon = crypt.argon2idHash;
+
+        this.assertThrowsOf(func(): void {
+            crypt.passwordHash("p", FIVE);
+        }, "ValueError", "crypt.passwordHash opts must be dict");
+        this.assertThrowsOf(func(): void {
+            argon("p", FIVE);
+        }, "ValueError", "crypt.argon2idHash options must be dict");
+        this.assertThrowsOf(func(): void {
+            Hasher().certificate(FIVE);
+        }, "ValueError", "crypt.generateSelfSignedCert options must be dict");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubHasher().hash(FIVE);
+        }, "ValueError", "crypt.passwordHash opts must be dict");
+        this.assertThrowsOf(func(): void {
+            crypt.generateRsaKey("2048" as any);
+        }, "ValueError", "crypt.generateRsaKey expects an integer argument");
+    }
+
+    @test
+    func httpArgumentsOfTheWrongType(): void {
+        let get = http.get;
+        let client = http.newClient();
+
+        this.assertThrowsOf(func(): void {
+            http.request(FIVE, "http://127.0.0.1:9/", "");
+        }, "ValueError", "http.request method must be string");
+        this.assertThrowsOf(func(): void {
+            get(FIVE);
+        }, "ValueError", "http.get URL must be string");
+        this.assertThrowsOf(func(): void {
+            client.setBaseUrl(FIVE);
+        }, "ValueError", "Client.setBaseUrl argument must be string");
+        this.assertThrowsOf(func(): void {
+            client.setDefaultHeader("a", FIVE);
+        }, "ValueError", "Client.setDefaultHeader value must be string");
+        this.assertThrowsOf(func(): void {
+            client.attachCookieJar(FIVE);
+        }, "ValueError", "Client.attachCookieJar argument must be a CookieJar instance");
+        this.assertThrowsOf(func(): void {
+            http.Headers({}).get(FIVE);
+        }, "ValueError", "http.Headers.get name must be string");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubHasher().fetch(FIVE);
+        }, "ValueError", "Client.get url must be string");
+    }
+
+    @test
+    func websocketConnectRejectsUnknownOptions(): void {
+        this.assertThrowsOf(func(): void {
+            websocket.connect("ws://127.0.0.1:9/", {}, {"maxMesageBytes": 1});
+        }, "ValueError", "websocket.connect: unknown option \"maxMesageBytes\"");
+    }
+
+    @test
+    func webDbMessagingAndTelemetryArguments(): void {
+        let app = web.new();
+
+        this.assertThrowsOf(func(): void {
+            web.handle(app, FIVE);
+        }, "ValueError", "web.handle request must be dict");
+        this.assertThrowsOf(func(): void {
+            db.configure(db.open("sqlite", ":memory:"), FIVE);
+        }, "ValueError", "db.configure options must be dict");
+        this.assertThrowsOf(func(): void {
+            kafka.writer(FIVE);
+        }, "ValueError", "kafka.writer: opts must be dict");
+        this.assertThrowsOf(func(): void {
+            metrics.counter("argument_type_errors_total", FIVE);
+        }, "ValueError", "metrics.counter opts must be dict");
+        this.assertThrowsOf(func(): void {
+            trace.start("s", {}, FIVE);
+        }, "ValueError", "trace.start opts must be dict");
+        this.assertThrowsOf(func(): void {
+            process.runWithOptions(FIVE);
+        }, "ValueError", "process.runWithOptions options must be dict");
+    }
+}

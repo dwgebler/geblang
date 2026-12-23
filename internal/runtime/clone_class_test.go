@@ -12,7 +12,7 @@ func TestCloneClassPreservesPublicMetadata(t *testing.T) {
 	env := NewEnvironment()
 	decorator := ast.Decorator{Name: &ast.Identifier{Value: "Label"}}
 	cls := &Class{
-		Name: "Child", Doc: "documented", Module: "fixture", DefinitionModule: "fixture",
+		Name: "Child", Doc: "documented", Module: "fixture", DefinitionModule: "fixture", DefinitionPath: "fixture.gb",
 		DefinitionLine: 7, DefinitionColumn: 3, Parent: &Class{Name: "Parent", Declared: true},
 		ParentArguments: []string{"string"}, ParentType: "Parent<string>", Implements: []*Interface{{Name: "Shape"}},
 		ImplementsArguments: [][]string{{"string"}}, TypeParameters: []string{"T"},

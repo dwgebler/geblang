@@ -1,0 +1,20 @@
+/**
+ * @title .type on an enum declared later in another module
+ * @summary A module reading `.type` on an enum it declares later compiles;
+ * its init block sees "is not declared" and importers see the enum.
+ */
+import test;
+import enum_type_before_declaration_donor as donor;
+
+class EnumTypeBeforeDeclarationCrossmoduleTest extends test.Test {
+    @test
+    func donorInitSeesNotDeclared(): void {
+        this.assertEquals("\"Color\" is not declared", donor.seen);
+    }
+
+    @test
+    func importersSeeTheEnum(): void {
+        this.assertEquals("Color", donor.early());
+        this.assertEquals("Color", "${donor.Color.type}");
+    }
+}

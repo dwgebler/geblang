@@ -1,0 +1,18 @@
+module frame_source_top_donor;
+import errors;
+
+export list<any> frames = [];
+export string rendered = "";
+
+func boom(): int {
+    throw ValueError("caught in init");
+}
+
+init {
+    try {
+        boom();
+    } catch (Error e) {
+        frames = errors.frames(e);
+        rendered = e.stackTrace().toString();
+    }
+}

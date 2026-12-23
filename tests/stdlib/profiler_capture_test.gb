@@ -1,0 +1,333 @@
+/**
+ * @title profiler call capture
+ * @summary profiler.beginCapture()/endCapture() record the database and
+ * outgoing HTTP calls the current task makes, in order, with nesting,
+ * per-kind options, errors, streaming row counts, the overflow marker,
+ * captures that cross a module boundary, startNs on the time.monotonicNs
+ * clock and captureDepth().
+ */
+import test;
+import dataframe as df;
+import db;
+import http;
+import profiler;
+import time;
+import profiler_capture_donor as donor;
+
+func openDb(): any {
+    let conn = db.open("sqlite", ":memory:");
+    db.exec(conn, "create table items (id integer, name text)");
+    return conn;
+}
+
+func startServer(): any {
+    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+        if (req["path"] == "/missing") {
+            return {"status": 404, "body": "no"};
+        }
+        return {"status": 200, "body": "ok"};
+    });
+}
+
+func summary(dict<string, any> ev): string {
+    if (ev["kind"] == "db") {
+        return "db ${ev["op"]} ${ev["sql"]} ${ev["params"]} rows=${ev["rows"]} error=${ev["error"] != null}";
+    }
+    if (ev["kind"] == "http") {
+        return "http ${ev["method"]} ${ev["status"]} error=${ev["error"] != null}";
+    }
+    return "${ev["kind"]} ${ev["dropped"]}";
+}
+
+func summaries(list<dict<string, any>> events): list<string> {
+    return events.map(summary);
+}
+
+class ProfilerCaptureTest extends test.Test {
+    @test
+    func recordsDatabaseCallsInOrder(): void {
+        let conn = openDb();
+        profiler.beginCapture();
+        db.exec(conn, "insert into items values (?, ?)", 1, "a");
+        db.exec(conn, "insert into items values (?, ?)", [2, "b"]);
+        db.exec(conn, "insert into items values (:id, :name)", {"id": 3, "name": "c"});
+        let found = db.query(conn, "select id from items where id > ?", 1);
+        let events = profiler.endCapture();
+
+        this.assertEquals(2, found.length());
+        this.assertEquals([
+            "db exec insert into items values (?, ?) [1, \"a\"] rows=1 error=false",
+            "db exec insert into items values (?, ?) [2, \"b\"] rows=1 error=false",
+            "db exec insert into items values (:id, :name) {\"id\": 3, \"name\": \"c\"} rows=1 error=false",
+            "db query select id from items where id > ? [1] rows=2 error=false",
+        ], summaries(events));
+        this.assertTrue((events[0]["durationNs"] as int) >= 0);
+    }
+
+    @test
+    func recordsClassApiTransactionsStatementsAndStreamingRows(): void {
+        let conn = db.connect("sqlite", ":memory:");
+        conn.exec("create table items (id integer)");
+        conn.exec("insert into items values (1), (2), (3)");
+        profiler.beginCapture();
+        for (row in conn.query("select id from items")) {}
+        let partial = conn.query("select id from items");
+        partial.next();
+        partial.close();
+        let tx = conn.begin();
+        tx.exec("update items set id = id + 10 where id > ?", 1);
+        tx.query("select id from items").all();
+        tx.commit();
+        let stmt = conn.prepare("select id from items where id > ?");
+        stmt.query(11).all();
+        stmt.close();
+        conn.execWithTimeout(1000, "delete from items where id = ?", 1);
+        conn.queryWithTimeout(1000, "select id from items").all();
+        let open = conn.query("select id from items");
+        let events = profiler.endCapture();
+        open.close();
+
+        this.assertEquals([
+            "db query select id from items [] rows=3 error=false",
+            "db query select id from items [] rows=1 error=false",
+            "db exec update items set id = id + 10 where id > ? [1] rows=2 error=false",
+            "db query select id from items [] rows=3 error=false",
+            "db query select id from items where id > ? [11] rows=2 error=false",
+            "db exec delete from items where id = ? [1] rows=1 error=false",
+            "db query select id from items [] rows=2 error=false",
+            "db query select id from items [] rows=null error=false",
+        ], summaries(events));
+    }
+
+    @test
+    func recordsFunctionalTransactionStatementAndDataframeCalls(): void {
+        let conn = openDb();
+        db.exec(conn, "insert into items values (1, 'a'), (2, 'b')");
+        profiler.beginCapture();
+        let tx = db.begin(conn);
+        db.txExec(tx, "update items set name = ? where id = ?", "z", 2);
+        db.txQuery(tx, "select id from items");
+        db.commit(tx);
+        let stmt = db.prepare(conn, "select id from items where id >= ?");
+        db.stmtQuery(stmt, 2);
+        db.stmtClose(stmt);
+        let stmt2 = db.prepare(conn, "delete from items where id = ?");
+        db.stmtExec(stmt2, 1);
+        db.stmtClose(stmt2);
+        let frame = df.fromQuery(conn, "select id, name from items where id > ?", 0);
+        let events = profiler.endCapture();
+
+        this.assertEquals(1, frame.rows());
+        this.assertEquals([
+            "db exec update items set name = ? where id = ? [\"z\", 2] rows=1 error=false",
+            "db query select id from items [] rows=2 error=false",
+            "db query select id from items where id >= ? [2] rows=1 error=false",
+            "db exec delete from items where id = ? [1] rows=1 error=false",
+            "db query select id, name from items where id > ? [0] rows=1 error=false",
+        ], summaries(events));
+    }
+
+    @test
+    func recordsStreamingHttpRequest(): void {
+        let server = startServer();
+        defer http.shutdown(server);
+        profiler.beginCapture();
+        let open = http.requestStream({"url": "http://" + http.serverAddr(server) + "/missing"});
+        let events = profiler.endCapture();
+        open.close();
+
+        this.assertEquals(["http GET 404 error=false"], summaries(events));
+    }
+
+    @test
+    func recordsFailedStatementWithError(): void {
+        let conn = openDb();
+        profiler.beginCapture();
+        this.assertThrows(func(): void {
+            db.exec(conn, "insert into missing values (1)");
+        });
+        let events = profiler.endCapture();
+
+        this.assertEquals(["db exec insert into missing values (1) [] rows=null error=true"], summaries(events));
+        this.assertTrue((events[0]["error"] as string).contains("missing"));
+    }
+
+    @test
+    func recordsHttpCallsWithStatusAndTransportErrors(): void {
+        let server = startServer();
+        defer http.shutdown(server);
+        let base = "http://" + http.serverAddr(server);
+        profiler.beginCapture();
+        http.get(base + "/ok");
+        http.get(base + "/missing");
+        this.assertThrows(func(): void {
+            http.get("http://127.0.0.1:1/");
+        });
+        let events = profiler.endCapture();
+
+        this.assertEquals([
+            "http GET 200 error=false",
+            "http GET 404 error=false",
+            "http GET null error=true",
+        ], summaries(events));
+        this.assertEquals(base + "/ok", events[0]["url"]);
+    }
+
+    @test
+    func nestedCapturesRecordIntoTheInnermost(): void {
+        let conn = openDb();
+        let server = startServer();
+        defer http.shutdown(server);
+        let base = "http://" + http.serverAddr(server);
+        profiler.beginCapture();
+        db.exec(conn, "insert into items (id) values (1)");
+        profiler.beginCapture({"http": false});
+        db.exec(conn, "insert into items (id) values (2)");
+        http.get(base + "/ok");
+        let inner = profiler.endCapture();
+        http.get(base + "/ok");
+        profiler.beginCapture({"db": false});
+        db.exec(conn, "insert into items (id) values (3)");
+        let httpOnly = profiler.endCapture();
+        let outer = profiler.endCapture();
+
+        this.assertEquals(["db exec insert into items (id) values (2) [] rows=1 error=false"], summaries(inner));
+        this.assertEquals([], summaries(httpOnly));
+        this.assertEquals([
+            "db exec insert into items (id) values (1) [] rows=1 error=false",
+            "http GET 200 error=false",
+        ], summaries(outer));
+    }
+
+    @test
+    func endWithoutBeginRaises(): void {
+        this.assertThrowsOf(func(): void {
+            profiler.endCapture();
+        }, RuntimeError);
+    }
+
+    @test
+    func rejectsBadOptions(): void {
+        this.assertThrowsOf(func(): void {
+            profiler.beginCapture({"sql": true});
+        }, ValueError);
+        this.assertThrowsOf(func(): void {
+            profiler.beginCapture({"db": "yes"});
+        }, ValueError);
+    }
+
+    @test
+    func countsEventsPastTheLimit(): void {
+        let conn = openDb();
+        profiler.beginCapture();
+        for (i in range(1, 1003)) {
+            db.exec(conn, "insert into items (id) values (?)", i);
+        }
+        let events = profiler.endCapture();
+
+        this.assertEquals(1001, events.length());
+        this.assertEquals("overflow 3", summary(events[1000]));
+    }
+
+    @test
+    func capturesCallsMadeInAnotherModule(): void {
+        let conn = openDb();
+        let server = startServer();
+        defer http.shutdown(server);
+        let base = "http://" + http.serverAddr(server);
+        profiler.beginCapture();
+        donor.insertRow(conn, 7);
+        this.assertEquals(404, donor.fetchStatus(base + "/missing"));
+        let events = profiler.endCapture();
+        donor.startCapture();
+        db.exec(conn, "delete from items");
+        http.get(base + "/ok");
+        let crossed = donor.finishCapture();
+
+        this.assertEquals([
+            "db exec insert into items (id) values (?) [7] rows=1 error=false",
+            "http GET 404 error=false",
+        ], summaries(events));
+        this.assertEquals(["db exec delete from items [] rows=1 error=false"], summaries(crossed));
+    }
+
+    @test
+    func noCaptureRecordsNothing(): void {
+        let conn = openDb();
+        db.exec(conn, "insert into items (id) values (1)");
+        profiler.beginCapture();
+        let events = profiler.endCapture();
+        this.assertEquals(0, events.length());
+    }
+
+    @test
+    func startNsUsesTheMonotonicNsClockInCallOrder(): void {
+        let conn = openDb();
+        let server = startServer();
+        defer http.shutdown(server);
+        let base = "http://" + http.serverAddr(server);
+        let before = time.monotonicNs();
+        profiler.beginCapture();
+        db.exec(conn, "insert into items (id) values (1)");
+        let afterInsert = time.monotonicNs();
+        http.get(base + "/ok");
+        let afterGet = time.monotonicNs();
+        let rows = db.query(conn, "select id from items");
+        let events = profiler.endCapture();
+        let after = time.monotonicNs();
+
+        this.assertEquals(1, rows.length());
+        this.assertEquals(
+            ["int", "int", "int"],
+            events.map(func(dict<string, any> ev): string { return "${typeof(ev["startNs"])}"; })
+        );
+        this.assertTrue(events[0]["startNs"] >= before && events[0]["startNs"] <= afterInsert);
+        this.assertTrue(events[1]["startNs"] >= afterInsert && events[1]["startNs"] <= afterGet);
+        this.assertTrue(events[2]["startNs"] >= afterGet && events[2]["startNs"] <= after);
+    }
+
+    @test
+    func streamingRowsStartNsIsWhenTheQueryStarted(): void {
+        let conn2 = db.connect("sqlite", ":memory:");
+        conn2.exec("create table items (id integer)");
+        conn2.exec("insert into items values (1)");
+        let before = time.monotonicNs();
+        profiler.beginCapture();
+        let rows = conn2.query("select id from items");
+        let queried = time.monotonicNs();
+        for (row in rows) {}
+        let events = profiler.endCapture();
+
+        this.assertTrue(events[0]["startNs"] >= before && events[0]["startNs"] <= queried);
+        this.assertEquals(1, events[0]["rows"]);
+    }
+
+    @test
+    func captureDepthCountsNestedCapturesOnThisTask(): void {
+        let seen = [profiler.captureDepth()];
+        profiler.beginCapture();
+        seen.push(profiler.captureDepth());
+        donor.startCapture();
+        seen.push(profiler.captureDepth());
+        seen.push(donor.depth());
+        donor.finishCapture();
+        seen.push(profiler.captureDepth());
+        profiler.endCapture();
+        seen.push(profiler.captureDepth());
+
+        this.assertEquals([0, 1, 2, 2, 1, 0], seen);
+    }
+
+    @test
+    func captureDepthIsZeroOnAnotherTask(): void {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
+            return {"status": 200, "body": "${profiler.captureDepth()}"};
+        });
+        defer http.shutdown(server);
+        profiler.beginCapture();
+        let body = http.get("http://" + http.serverAddr(server) + "/")["body"];
+        profiler.endCapture();
+
+        this.assertEquals("0", body);
+    }
+}

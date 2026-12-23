@@ -11,9 +11,11 @@ import net;
 import async.net as anet;
 
 func startTlsServer(): any {
-    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-        return {"status": 200, "body": "secure"};
-    }, {"tls": {"selfSigned": true}});
+    return http.listen(
+        "127.0.0.1:0",
+        func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "secure"}; },
+        {"tls": {"selfSigned": true}}
+    );
 }
 
 class AsyncNetTlsTest extends test.Test {
@@ -28,7 +30,9 @@ class AsyncNetTlsTest extends test.Test {
         string reply = "";
         while (true) {
             let chunk = await anet.read(conn, 4096) as bytes;
-            if (chunk.isEmpty()) { break; }
+            if (chunk.isEmpty()) {
+                break;
+            }
             reply = reply + chunk.toString();
         }
         await anet.close(conn);

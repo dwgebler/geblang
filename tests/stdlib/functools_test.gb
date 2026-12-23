@@ -53,9 +53,7 @@ class FunctoolsTest extends test.Test {
 
     @test
     func partialWithMultipleBoundArgs(): void {
-        let join3 = func(string a, string b, string c): string {
-            return a + b + c;
-        };
+        let join3 = func(string a, string b, string c): string { return a + b + c; };
         let prefix = functools.partial(join3, "[", "info]");
         this.assertEquals("[info]hello", prefix("hello"));
     }

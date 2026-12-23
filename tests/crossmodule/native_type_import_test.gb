@@ -1,0 +1,53 @@
+/**
+ * @title From-importing native object types
+ * @summary `from io import IOBuffer` names the type like io.IOBuffer does,
+ *          with or without a rename, in one file and across modules.
+ */
+import test;
+import io;
+import native_type_import_donor as donor;
+from io import IOBuffer;
+from http import StreamResponse;
+
+class Child extends donor.Base implements donor.Writer {
+    func Child(IOBuffer sink) {
+        parent(sink);
+    }
+
+    func target(IOBuffer sink): IOBuffer {
+        return sink;
+    }
+}
+
+func accepts(?StreamResponse response): bool {
+    return response == null;
+}
+
+class NativeTypeImportTest extends test.Test {
+    @test
+    func namesTheSameTypeAsTheQualifiedForm(): void {
+        IOBuffer own = io.buffer();
+        io.IOBuffer qualified = own;
+
+        this.assertTrue(qualified instanceof IOBuffer);
+        this.assertFalse((1 as any) instanceof IOBuffer);
+        this.assertTrue(accepts(null));
+    }
+
+    @test
+    func flowsThroughAnotherModulesRenamedImport(): void {
+        list<IOBuffer> buffers = donor.fresh();
+        Child child = Child(buffers[0]);
+
+        this.assertEquals(2, buffers.length());
+        this.assertTrue(child.current() instanceof io.IOBuffer);
+        this.assertTrue(child.target(buffers[1]) instanceof IOBuffer);
+    }
+
+    @test
+    func rejectsAValueOfAnotherType(): void {
+        this.assertThrows(func(): void {
+            Child(1 as any);
+        }, "TypeError");
+    }
+}

@@ -30,5 +30,5 @@ func TestFatalErrorAcrossAwaitAcrossLanes(t *testing.T) {
 	dir, app := buildExitApp(t, bin, fatalAwaitProgram, map[string]string{"fadonor.gb": fatalAwaitDonorModule})
 	mainFile := filepath.Join(dir, "main.gb")
 	exitLanes(t, bin, dir, app, mainFile, []string{"local"}, 1, "uncaught FatalError: boom\n  at fatal (line 5)\n  at main (line 12)\n  at <top level> (line 8)")
-	exitLanes(t, bin, dir, app, mainFile, []string{"cross"}, 1, "uncaught FatalError: donor\n  at fatal (line 2)\n  at main (line 10)\n  at <top level> (line 8)")
+	exitLanes(t, bin, dir, app, mainFile, []string{"cross"}, 1, "uncaught FatalError: donor\n  at fatal (fadonor.gb:2)\n  at main (line 10)\n  at <top level> (line 8)")
 }

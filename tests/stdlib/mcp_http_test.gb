@@ -47,11 +47,19 @@ func newServer(): mcp.Server {
 }
 
 func meta(): dict<string, any> {
-    return {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}};
+    return {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    };
 }
 
 func headers(string method, ?string name = null): dict<string, string> {
-    dict<string, string> out = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2026-07-28", "Mcp-Method": method};
+    dict<string, string> out = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": method,
+    };
     if (name != null) {
         out["Mcp-Name"] = name;
     }
@@ -59,11 +67,21 @@ func headers(string method, ?string name = null): dict<string, string> {
 }
 
 func post(string url, dict<string, any> message, dict<string, string> hdrs): http.Response {
-    return http.requestWithOptions({"method": "POST", "url": url, "headers": hdrs, "body": json.stringify(message)});
+    return http.requestWithOptions({
+        "method": "POST",
+        "url": url,
+        "headers": hdrs,
+        "body": json.stringify(message),
+    });
 }
 
 func call(int id, string name, dict<string, any> arguments, dict<string, any> extraMeta = {}): dict<string, any> {
-    return {"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": name, "arguments": arguments, "_meta": {...meta(), ...extraMeta}}};
+    return {
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments, "_meta": {...meta(), ...extraMeta}},
+    };
 }
 
 class McpHttpTest extends test.Test {
@@ -73,7 +91,11 @@ class McpHttpTest extends test.Test {
         string url = "http://${http.serverAddr(srv)}/mcp";
 
         let r = post(url, call(1, "add", {"a": 2, "b": 5}), headers("tools/call", "add"));
-        let encoded = post(url, call(2, "add", {"a": 1, "b": 1}), headers("tools/call", "=?base64?YWRk?="));
+        let encoded = post(
+            url,
+            call(2, "add", {"a": 1, "b": 1}),
+            headers("tools/call", "=?base64?YWRk?=")
+        );
         http.close(srv);
 
         this.assertEquals(200, r.status());
@@ -108,13 +130,36 @@ class McpHttpTest extends test.Test {
         let srv = http.listen("127.0.0.1:0", newServer().httpHandler());
         string url = "http://${http.serverAddr(srv)}/mcp";
 
-        let unknown = post(url, {"jsonrpc": "2.0", "id": 1, "method": "nope/x", "params": {"_meta": meta()}}, headers("nope/x"));
-        let noMeta = post(url, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, headers("tools/list"));
-        let note = post(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, headers("notifications/initialized"));
-        let garbage = http.requestWithOptions({"method": "POST", "url": url, "headers": headers("tools/list"), "body": "{nope"});
+        let unknown = post(
+            url,
+            {"jsonrpc": "2.0", "id": 1, "method": "nope/x", "params": {"_meta": meta()}},
+            headers("nope/x")
+        );
+        let noMeta = post(
+            url,
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers("tools/list")
+        );
+        let note = post(
+            url,
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            headers("notifications/initialized")
+        );
+        let garbage = http.requestWithOptions({
+            "method": "POST",
+            "url": url,
+            "headers": headers("tools/list"),
+            "body": "{nope",
+        });
         let get = http.requestWithOptions({"method": "GET", "url": url});
-        let evil = post(url, call(3, "add", {"a": 1, "b": 1}), {...headers("tools/call", "add"), "Origin": "https://evil.example"});
-        let local = post(url, call(4, "add", {"a": 1, "b": 1}), {...headers("tools/call", "add"), "Origin": "http://localhost:3000"});
+        let evil = post(url, call(3, "add", {"a": 1, "b": 1}), {
+            ...headers("tools/call", "add"),
+            "Origin": "https://evil.example",
+        });
+        let local = post(url, call(4, "add", {"a": 1, "b": 1}), {
+            ...headers("tools/call", "add"),
+            "Origin": "http://localhost:3000",
+        });
         http.close(srv);
 
         this.assertEquals(404, unknown.status());
@@ -133,7 +178,11 @@ class McpHttpTest extends test.Test {
         let srv = http.listen("127.0.0.1:0", newServer().httpHandler());
         string url = "http://${http.serverAddr(srv)}/mcp";
 
-        let r = post(url, call(9, "work", {}, {"progressToken": "p", "io.modelcontextprotocol/logLevel": "info"}), headers("tools/call", "work"));
+        let r = post(
+            url,
+            call(9, "work", {}, {"progressToken": "p", "io.modelcontextprotocol/logLevel": "info"}),
+            headers("tools/call", "work")
+        );
         http.close(srv);
 
         this.assertEquals("text/event-stream", r.header("Content-Type"));
@@ -154,49 +203,104 @@ class McpHttpTest extends test.Test {
     @test
     func bearerAuthChallengesAndPassesTheCaller(): void {
         let handler = newServer().httpHandler({
-            "authenticate": func(string token, dict<string, any> request): any { return token == "s3cret" ? "ada" : null; },
+            "authenticate": func(string token, dict<string, any> request): any {
+                return token == "s3cret" ? "ada" : null;
+            },
             "resourceMetadata": {"authorization_servers": ["https://auth.example"]},
         });
         let srv = http.listen("127.0.0.1:0", handler);
         string base = "http://${http.serverAddr(srv)}";
 
         let denied = post("${base}/mcp", call(1, "whoami", {}), headers("tools/call", "whoami"));
-        let wrong = post("${base}/mcp", call(2, "whoami", {}), {...headers("tools/call", "whoami"), "Authorization": "Bearer nope"});
-        let allowed = post("${base}/mcp", call(3, "whoami", {}), {...headers("tools/call", "whoami"), "Authorization": "Bearer s3cret"});
+        let wrong = post("${base}/mcp", call(2, "whoami", {}), {
+            ...headers("tools/call", "whoami"),
+            "Authorization": "Bearer nope",
+        });
+        let allowed = post("${base}/mcp", call(3, "whoami", {}), {
+            ...headers("tools/call", "whoami"),
+            "Authorization": "Bearer s3cret",
+        });
         let metadata = http.get("${base}/.well-known/oauth-protected-resource/mcp");
         http.close(srv);
 
         this.assertEquals(401, denied.status());
-        this.assertEquals("Bearer resource_metadata=\"${base}/.well-known/oauth-protected-resource/mcp\"", denied.header("WWW-Authenticate"));
+        this.assertEquals(
+            "Bearer resource_metadata=\"${base}/.well-known/oauth-protected-resource/mcp\"",
+            denied.header("WWW-Authenticate")
+        );
         this.assertEquals(401, wrong.status());
-        this.assertEquals("ada", (allowed.json() as dict<string, any>)["result"]["content"][0]["text"]);
-        this.assertEquals({"resource": "${base}/mcp", "authorization_servers": ["https://auth.example"]}, metadata.json());
+        this.assertEquals(
+            "ada",
+            (allowed.json() as dict<string, any>)["result"]["content"][0]["text"]
+        );
+        this.assertEquals(
+            {"resource": "${base}/mcp", "authorization_servers": ["https://auth.example"]},
+            metadata.json()
+        );
     }
 
     @test
     func legacyClientsUseSessions(): void {
         let srv = http.listen("127.0.0.1:0", newServer().httpHandler());
         string url = "http://${http.serverAddr(srv)}/mcp";
-        dict<string, string> plain = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"};
+        dict<string, string> plain = {
+            "Content-Type": "application/json",
+            "Accept": "application/json, text/event-stream",
+        };
 
-        let opened = post(url, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "c", "version": "1"}}}, plain);
+        let opened = post(
+            url,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-11-25",
+                    "capabilities": {},
+                    "clientInfo": {"name": "c", "version": "1"},
+                },
+            },
+            plain
+        );
         string sid = opened.header("Mcp-Session-Id") ?? "";
         dict<string, string> withSession = {...plain};
         withSession["Mcp-Session-Id"] = sid;
         withSession["MCP-Protocol-Version"] = "2025-11-25";
         let ack = post(url, {"jsonrpc": "2.0", "method": "notifications/initialized"}, withSession);
         let listed = post(url, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, withSession);
-        let level = post(url, {"jsonrpc": "2.0", "id": 3, "method": "logging/setLevel", "params": {"level": "info"}}, withSession);
-        let logged = post(url, {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "work", "arguments": {}}}, withSession);
-        let stranger = post(url, {"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, {...plain, "Mcp-Session-Id": "nope"});
+        let level = post(
+            url,
+            {"jsonrpc": "2.0", "id": 3, "method": "logging/setLevel", "params": {"level": "info"}},
+            withSession
+        );
+        let logged = post(
+            url,
+            {
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {"name": "work", "arguments": {}},
+            },
+            withSession
+        );
+        let stranger = post(url, {"jsonrpc": "2.0", "id": 5, "method": "tools/list"}, {
+            ...plain,
+            "Mcp-Session-Id": "nope",
+        });
         let ended = http.requestWithOptions({"method": "DELETE", "url": url, "headers": withSession});
         let after = post(url, {"jsonrpc": "2.0", "id": 6, "method": "tools/list"}, withSession);
         http.close(srv);
 
-        this.assertEquals("2025-11-25", (opened.json() as dict<string, any>)["result"]["protocolVersion"]);
+        this.assertEquals(
+            "2025-11-25",
+            (opened.json() as dict<string, any>)["result"]["protocolVersion"]
+        );
         this.assertEquals(32, sid.length());
         this.assertEquals(202, ack.status());
-        this.assertEquals(4, ((listed.json() as dict<string, any>)["result"]["tools"] as list<any>).length());
+        this.assertEquals(
+            4,
+            ((listed.json() as dict<string, any>)["result"]["tools"] as list<any>).length()
+        );
         this.assertEquals(200, level.status());
         this.assertEquals("text/event-stream", logged.header("Content-Type"));
         this.assertTrue(logged.text().contains("\"method\":\"notifications/message\""));
@@ -209,13 +313,34 @@ class McpHttpTest extends test.Test {
     func legacyCancellationReachesTheRunningRequest(): void {
         let srv = http.listen("127.0.0.1:0", newServer().httpHandler());
         string url = "http://${http.serverAddr(srv)}/mcp";
-        dict<string, string> plain = {"Content-Type": "application/json", "Accept": "application/json"};
-        let opened = post(url, {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}}}, plain);
+        dict<string, string> plain = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        };
+        let opened = post(
+            url,
+            {
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"protocolVersion": "2025-11-25", "capabilities": {}},
+            },
+            plain
+        );
         dict<string, string> withSession = {...plain};
         withSession["Mcp-Session-Id"] = opened.header("Mcp-Session-Id") ?? "";
 
         let running = async.run(func(): http.Response {
-            return post(url, {"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "linger", "arguments": {}}}, withSession);
+            return post(
+                url,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 7,
+                    "method": "tools/call",
+                    "params": {"name": "linger", "arguments": {}},
+                },
+                withSession
+            );
         });
         for (i in 1..1000) {
             if (started.has("linger")) {
@@ -223,11 +348,22 @@ class McpHttpTest extends test.Test {
             }
             await async.sleep(5);
         }
-        let cancel = post(url, {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 7, "reason": "user"}}, withSession);
+        let cancel = post(
+            url,
+            {
+                "jsonrpc": "2.0",
+                "method": "notifications/cancelled",
+                "params": {"requestId": 7, "reason": "user"},
+            },
+            withSession
+        );
         let answer = await running;
         http.close(srv);
 
         this.assertEquals(202, cancel.status());
-        this.assertEquals("cancelled", (answer.json() as dict<string, any>)["result"]["content"][0]["text"]);
+        this.assertEquals(
+            "cancelled",
+            (answer.json() as dict<string, any>)["result"]["content"][0]["text"]
+        );
     }
 }

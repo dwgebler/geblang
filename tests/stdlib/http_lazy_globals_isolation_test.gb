@@ -113,7 +113,10 @@ class HttpLazyGlobalsIsolationTest extends test.Test {
     }
 
     func assertProgramUntouched(): void {
-        this.assertEquals("0 [1, 2] [1, 2] {\"inner\": [1, 2]} 0 50000", "${hits} ${shared} ${alias} ${nested} ${counter.n} ${big.length()}");
+        this.assertEquals(
+            "0 [1, 2] [1, 2] {\"inner\": [1, 2]} 0 50000",
+            "${hits} ${shared} ${alias} ${nested} ${counter.n} ${big.length()}"
+        );
         this.assertEquals(7, lazy_globals_donor.size());
         this.assertEquals(3, table.length());
     }

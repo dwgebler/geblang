@@ -1,0 +1,21 @@
+/**
+ * @title An enum name written before its declaration in another module
+ * @summary A module whose init block uses an enum declared later in it sees
+ * "is not declared"; importers see the enum.
+ */
+import test;
+import enum_name_before_declaration_donor as donor;
+from enum_name_before_declaration_donor import Color;
+
+class EnumNameBeforeDeclarationCrossmoduleTest extends test.Test {
+    @test
+    func donorInitSeesNotDeclared(): void {
+        this.assertEquals("\"Color\" is not declared", donor.seen);
+    }
+
+    @test
+    func importersSeeTheEnum(): void {
+        this.assertEquals("<enum Color>", donor.early());
+        this.assertEquals("<enum Color> Color.Red", "${Color} ${donor.Color.Red}");
+    }
+}

@@ -42,7 +42,7 @@ func TestCallDepthLimitIsFatalOnEveryLane(t *testing.T) {
 	depth := "uncaught FatalError: maximum call depth exceeded (10000)\n"
 	cases := []struct{ name, out string }{
 		{"tail", depth + "  at tailRec (line 5)\n  at tailRec (line 5) [x9998]\n  at main (line 11)\n  at <top level> (line 7)"},
-		{"cross", depth + "  at descend (line 3)\n  at descend (line 3) [x9998]\n  at main (line 13)\n  at <top level> (line 7)"},
+		{"cross", depth + "  at descend (depthdonor.gb:3)\n  at descend (depthdonor.gb:3) [x9998]\n  at main (line 13)\n  at <top level> (line 7)"},
 		{"plain", "uncaught FatalError: plain\n  at main (line 15)\n  at <top level> (line 7)"},
 	}
 	for _, c := range cases {

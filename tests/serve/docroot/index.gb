@@ -1,0 +1,6 @@
+/** Document-root fixture: the root folder's index page. */
+import http;
+
+export func handle(Request req): Response {
+    return http.response("home route=${req.routePath} info=[${req.pathInfo}]");
+}

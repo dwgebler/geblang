@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/big"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -47,7 +48,7 @@ func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, arg
 	site := &vm.primitiveSites[ip&(methodSiteCacheSize-1)]
 	typeName := receiver.TypeName()
 	if site.ip != ip || site.typeName != typeName || site.name != name {
-		if native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
+		if !native.IsPrimitiveMethod(typeName, name) && (native.IsPrimitiveType(typeName) || isConversionMethod(name) || isTypeValue(receiver)) {
 			return vm.primitiveMethod(receiver, name, args)
 		}
 		*site = primitiveSite{ip: ip, typeName: typeName, name: name}
@@ -63,10 +64,21 @@ func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, arg
 
 func (vm *VM) builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	// The cases below are shared across types and check arity first, so reject a foreign name up front.
-	if typeName := receiver.TypeName(); native.IsPrimitiveType(typeName) && !native.IsPrimitiveMethod(typeName, name) {
+	if typeName := receiver.TypeName(); !native.IsPrimitiveMethod(typeName, name) && (native.IsPrimitiveType(typeName) || isConversionMethod(name) || isTypeValue(receiver)) {
 		return nil, native.UnknownMethodError(typeName, name)
 	}
 	return vm.checkedPrimitiveMethod(receiver, name, args)
+}
+
+// isTypeValue reports a Type receiver, which has no methods of its own.
+func isTypeValue(receiver runtime.Value) bool {
+	_, ok := receiver.(runtime.Type)
+	return ok
+}
+
+// isConversionMethod names the conversions only primitives carry; other values reject them as unknown methods.
+func isConversionMethod(name string) bool {
+	return slices.Contains(native.PrimitiveConversionMethods, name)
 }
 
 // checkedPrimitiveMethod runs a method whose name is known to belong to the receiver's type.
@@ -1800,7 +1812,7 @@ func vmSingleHeaderName(method string, args []runtime.Value) (string, error) {
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return "", fmt.Errorf("http.Headers.%s name must be string", method)
+		return "", native.OptionValueError("http.Headers.%s name must be string", method)
 	}
 	return http.CanonicalHeaderKey(name.Value), nil
 }
@@ -1811,11 +1823,11 @@ func vmHeaderNameValue(method string, args []runtime.Value) (string, string, err
 	}
 	name, ok := args[0].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("http.Headers.%s name must be string", method)
+		return "", "", native.OptionValueError("http.Headers.%s name must be string", method)
 	}
 	value, ok := args[1].(runtime.String)
 	if !ok {
-		return "", "", fmt.Errorf("http.Headers.%s value must be string", method)
+		return "", "", native.OptionValueError("http.Headers.%s value must be string", method)
 	}
 	return http.CanonicalHeaderKey(name.Value), value.Value, nil
 }

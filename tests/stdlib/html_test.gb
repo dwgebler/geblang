@@ -3,7 +3,9 @@ import html;
 
 class HtmlTest extends test.Test {
     func sample(): any {
-        return html.parse("<html><body><h1 class=\"title\" id=\"main\">Hello</h1><ul><li>a</li><li>b</li></ul><a href=\"http://x\">link</a></body></html>");
+        return html.parse(
+            "<html><body><h1 class=\"title\" id=\"main\">Hello</h1><ul><li>a</li><li>b</li></ul><a href=\"http://x\">link</a></body></html>"
+        );
     }
 
     @test

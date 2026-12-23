@@ -38,17 +38,44 @@ class DbPlaceholderDialectsLiveTest extends test.Test {
         let escaped = this.first(conn, "select E'it\\'s :not' as s, :y::text as y", {"y": "ok"});
         this.assertEquals(["it's :not", "ok"], [escaped["s"], escaped["y"]]);
         let doc = "{\"a\": 1, \"b\": 2}";
-        let jsonb = this.first(conn, "select ?::jsonb ?? 'a' as has, ?::jsonb ??| array['x', 'b'] as any, ?::jsonb ??& array['a', 'z'] as every, '??' as text", [doc, doc, doc]);
-        this.assertEquals([true, true, false, "??"], [jsonb["has"], jsonb["any"], jsonb["every"], jsonb["text"]]);
-        this.assertEquals(3, conn.query("select count(*) as n from unnest(:ids::int[]) as t", {"ids": [4, 5, 6]}).toList()[0]["n"]);
+        let jsonb = this.first(
+            conn,
+            "select ?::jsonb ?? 'a' as has, ?::jsonb ??| array['x', 'b'] as any, ?::jsonb ??& array['a', 'z'] as every, '??' as text",
+            [doc, doc, doc]
+        );
+        this.assertEquals([true, true, false, "??"], [
+            jsonb["has"],
+            jsonb["any"],
+            jsonb["every"],
+            jsonb["text"],
+        ]);
+        this.assertEquals(
+            3,
+            conn.query("select count(*) as n from unnest(:ids::int[]) as t", {"ids": [4, 5, 6]}).toList()[0]["n"]
+        );
         this.assertEquals(true, this.first(conn, "select 2 = any(?) as hit", [[1, 2, 3]])["hit"]);
-        this.assertEquals(true, this.first(conn, "select 'b' = any(:names) as hit", {"names": ["a", "b"]})["hit"]);
-        this.assertEquals(true, this.first(conn, "select 2.50::numeric = any(:prices) as hit", {"prices": [1.25, 2.50]})["hit"]);
-        this.assertEquals(true, this.first(conn, "select '{\"t\": 1}'::jsonb ??| :keys as hit", {"keys": ["s", "t"]})["hit"]);
-        this.assertThrows(func(): void { conn.query("select 1 = any(:x)", {"x": [1, "a"]}); }, "mixes int and string");
+        this.assertEquals(
+            true,
+            this.first(conn, "select 'b' = any(:names) as hit", {"names": ["a", "b"]})["hit"]
+        );
+        this.assertEquals(
+            true,
+            this.first(conn, "select 2.50::numeric = any(:prices) as hit", {"prices": [1.25, 2.50]})["hit"]
+        );
+        this.assertEquals(
+            true,
+            this.first(conn, "select '{\"t\": 1}'::jsonb ??| :keys as hit", {"keys": ["s", "t"]})["hit"]
+        );
+        this.assertThrows(func(): void {
+            conn.query("select 1 = any(:x)", {"x": [1, "a"]});
+        }, "mixes int and string");
         let identDollar = this.first(conn, "select 1 as a$b$, :x::text as x", {"x": "ok"});
         this.assertEquals("ok", identDollar["x"]);
-        let elseQuote = this.first(conn, "select case when false then 'x' else'C:\\' end as p, :x::text as x", {"x": "ok"});
+        let elseQuote = this.first(
+            conn,
+            "select case when false then 'x' else'C:\\' end as p, :x::text as x",
+            {"x": "ok"}
+        );
         this.assertEquals(["C:\\", "ok"], [elseQuote["p"], elseQuote["x"]]);
         conn.close();
     }

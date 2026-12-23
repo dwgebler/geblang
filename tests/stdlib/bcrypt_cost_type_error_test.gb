@@ -1,0 +1,27 @@
+/**
+ * @title bcryptHash cost of the wrong type raises ValueError
+ * @summary crypt.bcryptHash with a cost that is not an int raises ValueError
+ * naming the cost argument, as an out-of-range cost does.
+ */
+import test;
+import crypt;
+
+class BcryptCostTypeErrorTest extends test.Test {
+    @test
+    func nonIntCostRaisesValueErrorNamingCost(): void {
+        any cost = "12";
+
+        let call = func(): void {
+            crypt.bcryptHash("secret", cost);
+        };
+
+        this.assertThrowsOf(call, "ValueError", "crypt.bcryptHash cost must be int, got string");
+    }
+
+    @test
+    func intCostStillHashes(): void {
+        let hash = crypt.bcryptHash("secret", 4);
+
+        this.assertTrue(crypt.bcryptVerify("secret", hash));
+    }
+}

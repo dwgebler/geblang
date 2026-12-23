@@ -8,7 +8,6 @@ import vecmath;
 import binary;
 
 class VecmathTest extends test.Test {
-
     @test
     func scoreMetrics(): void {
         this.assertTrue(vecmath.score("cosine", [1.0, 0.0], [1.0, 0.0]) > 0.999f);
@@ -30,7 +29,7 @@ class VecmathTest extends test.Test {
         let vs = [
             binary.pack("<2f", 1.0f, 0.0f),
             binary.pack("<2f", 0.0f, 1.0f),
-            binary.pack("<2f", 0.9f, 0.1f)
+            binary.pack("<2f", 0.9f, 0.1f),
         ];
         let r = vecmath.topK(vs, [1.0, 0.0], 2, "cosine");
         this.assertEquals(2, r.length());

@@ -155,7 +155,7 @@ func (e *Evaluator) httpBodyReader(value runtime.Value, label string) (io.Reader
 			return e.httpBodyReader(inner, label)
 		}
 	}
-	return nil, fmt.Errorf("%s body must be string, bytes, or IOStream (got %s)", label, value.TypeName())
+	return nil, native.OptionValueError("%s body must be string, bytes, or IOStream (got %s)", label, value.TypeName())
 }
 
 func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -164,16 +164,16 @@ func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) 
 	if len(args) == 1 {
 		return e.httpBuild(call, args)
 	}
-	if len(args) != 3 && len(args) != 4 {
-		return nil, fmt.Errorf("%s expects a url, or method, url, body and optional headers", call.Callee.String())
+	if len(args) < 3 || len(args) > 5 {
+		return nil, fmt.Errorf("%s expects a url, or method, url, body and optional headers and options", call.Callee.String())
 	}
 	method, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s method must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s method must be string", call.Callee.String())
 	}
 	url, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
 	bodyReader, err := e.httpBodyReader(args[2], call.Callee.String())
 	if err != nil {
@@ -183,41 +183,41 @@ func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	if len(args) == 4 {
-		if err := applyRequestHeaders(call, req, args[3]); err != nil {
+	if len(args) >= 4 {
+		if err := applyRequestHeaders(call.Callee.String(), req, args[3]); err != nil {
 			return nil, err
 		}
 	}
-	return doHTTPRequest(defaultHTTPClient, req)
+	return doSimpleHTTPRequest(req, args, 4, call.Callee.String())
 }
 
 func httpGet(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 && len(args) != 2 {
-		return nil, fmt.Errorf("%s expects url and optional headers", call.Callee.String())
+	if len(args) < 1 || len(args) > 3 {
+		return nil, fmt.Errorf("%s expects url and optional headers and options", call.Callee.String())
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
 	req, err := http.NewRequest(http.MethodGet, url.Value, nil)
 	if err != nil {
 		return nil, err
 	}
-	if len(args) == 2 {
-		if err := applyRequestHeaders(call, req, args[1]); err != nil {
+	if len(args) >= 2 {
+		if err := applyRequestHeaders(call.Callee.String(), req, args[1]); err != nil {
 			return nil, err
 		}
 	}
-	return doHTTPRequest(defaultHTTPClient, req)
+	return doSimpleHTTPRequest(req, args, 2, call.Callee.String())
 }
 
 func (e *Evaluator) httpPost(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 2 && len(args) != 3 {
-		return nil, fmt.Errorf("%s expects url, body, and optional headers", call.Callee.String())
+	if len(args) < 2 || len(args) > 4 {
+		return nil, fmt.Errorf("%s expects url, body, and optional headers and options", call.Callee.String())
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
 	bodyReader, err := e.httpBodyReader(args[1], call.Callee.String())
 	if err != nil {
@@ -227,21 +227,21 @@ func (e *Evaluator) httpPost(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
-	if len(args) == 3 {
-		if err := applyRequestHeaders(call, req, args[2]); err != nil {
+	if len(args) >= 3 {
+		if err := applyRequestHeaders(call.Callee.String(), req, args[2]); err != nil {
 			return nil, err
 		}
 	}
-	return doHTTPRequest(defaultHTTPClient, req)
+	return doSimpleHTTPRequest(req, args, 3, call.Callee.String())
 }
 
 func (e *Evaluator) httpPostJSON(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 2 && len(args) != 3 {
-		return nil, fmt.Errorf("%s expects url, value, and optional headers", call.Callee.String())
+	if len(args) < 2 || len(args) > 4 {
+		return nil, fmt.Errorf("%s expects url, value, and optional headers and options", call.Callee.String())
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
 	body, err := e.jsonStringFromValue(args[1])
 	if err != nil {
@@ -252,12 +252,32 @@ func (e *Evaluator) httpPostJSON(call *ast.CallExpression, args []runtime.Value)
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if len(args) == 3 {
-		if err := applyRequestHeaders(call, req, args[2]); err != nil {
+	if len(args) >= 3 {
+		if err := applyRequestHeaders(call.Callee.String(), req, args[2]); err != nil {
 			return nil, err
 		}
 	}
-	return doHTTPRequest(defaultHTTPClient, req)
+	return doSimpleHTTPRequest(req, args, 3, call.Callee.String())
+}
+
+// doSimpleHTTPRequest sends req, honouring the options dict at args[optsIndex] when given.
+func doSimpleHTTPRequest(req *http.Request, args []runtime.Value, optsIndex int, label string) (runtime.Value, error) {
+	if len(args) <= optsIndex {
+		return doHTTPRequest(defaultHTTPClient, req)
+	}
+	opts, ok := args[optsIndex].(runtime.Dict)
+	if !ok {
+		return nil, native.OptionValueError("%s options must be dict", label)
+	}
+	for _, name := range httpRequestShapeKeys {
+		if _, found := dictField(opts, name); found {
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s options cannot set %s; pass it as an argument", label, name)}
+		}
+	}
+	if err := native.CheckOptionKeys(opts, label, httpClientOptionKeys); err != nil {
+		return nil, err
+	}
+	return sendWithRequestOptions(req, opts, label)
 }
 
 func httpParseJSON(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -269,13 +289,13 @@ func httpParseJSON(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	case runtime.Dict:
 		text, ok := dictStringField(response, "body")
 		if !ok {
-			return nil, fmt.Errorf("%s response.body must be string", call.Callee.String())
+			return nil, native.OptionValueError("%s response.body must be string", call.Callee.String())
 		}
 		body = text
 	case *runtime.Instance:
 		body = responseBodyText(response)
 	default:
-		return nil, fmt.Errorf("%s response must be a Response or dict", call.Callee.String())
+		return nil, native.OptionValueError("%s response must be a Response or dict", call.Callee.String())
 	}
 	value, parseErr := native.ParseJSONText(body)
 	if parseErr != nil {
@@ -284,10 +304,10 @@ func httpParseJSON(call *ast.CallExpression, args []runtime.Value) (runtime.Valu
 	return value, nil
 }
 
-func applyRequestHeaders(call *ast.CallExpression, req *http.Request, value runtime.Value) error {
+func applyRequestHeaders(label string, req *http.Request, value runtime.Value) error {
 	headers, ok := httpHeaderValue(value)
 	if !ok {
-		return fmt.Errorf("%s headers must be dict or http.Headers", call.Callee.String())
+		return native.OptionValueError("%s headers must be dict or http.Headers", label)
 	}
 	for key, values := range headers.Values {
 		for i, value := range values {
@@ -307,22 +327,27 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 	}
 	options, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s options must be dict", call.Callee.String())
 	}
-	method := "GET"
-	if value, ok := dictStringField(options, "method"); ok {
-		method = value
+	if err := native.CheckOptionKeys(options, call.Callee.String(), httpRequestOptionKeys); err != nil {
+		return nil, err
 	}
-	url, ok := dictStringField(options, "url")
-	if !ok {
-		return nil, fmt.Errorf("%s options.url is required", call.Callee.String())
+	method, hasMethod, err := optionString(options, "method", call.Callee.String()+" options.method")
+	if err != nil {
+		return nil, err
+	}
+	if !hasMethod {
+		method = "GET"
+	}
+	url, err := requiredURLOption(options, call.Callee.String())
+	if err != nil {
+		return nil, err
 	}
 	var bodyReader io.Reader
 	if value, found := dictField(options, "body"); found {
-		var err error
 		bodyReader, err = e.httpBodyReader(value, call.Callee.String())
 		if err != nil {
-			return nil, err
+			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
 	req, err := http.NewRequest(method, url, bodyReader)
@@ -330,28 +355,52 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 		return nil, err
 	}
 	if headersValue, ok := dictField(options, "headers"); ok {
-		if err := applyRequestHeaders(call, req, headersValue); err != nil {
-			return nil, err
+		if err := applyRequestHeaders(call.Callee.String(), req, headersValue); err != nil {
+			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
+	return sendWithRequestOptions(req, options, call.Callee.String())
+}
+
+// requiredURLOption reads options.url, which must be a string.
+func requiredURLOption(options runtime.Dict, label string) (string, error) {
+	value, found := dictField(options, "url")
+	if !found {
+		return "", fmt.Errorf("%s options.url is required", label)
+	}
+	text, ok := value.(runtime.String)
+	if !ok {
+		return "", native.OptionValueError("%s options.url must be a string", label)
+	}
+	return text.Value, nil
+}
+
+// sendWithRequestOptions sends req with the client options requestWithOptions accepts.
+func sendWithRequestOptions(req *http.Request, options runtime.Dict, label string) (runtime.Value, error) {
 	client := defaultHTTPClient
 	if value, ok := dictField(options, "timeoutMs"); ok {
 		n, ok := native.AsInt64(value)
 		if !ok || n < 0 {
-			return nil, fmt.Errorf("%s options.timeoutMs must be a non-negative int", call.Callee.String())
+			return nil, native.OptionValueError("%s options.timeoutMs must be a non-negative int", label)
 		}
 		client = newHTTPClient(time.Duration(n) * time.Millisecond)
 	}
-	maxResponse, err := parseMaxResponseBytes(options, call.Callee.String())
+	maxResponse, err := parseMaxResponseBytes(options, label)
 	if err != nil {
 		return nil, err
 	}
-	phase, err := parseHTTPPhaseTimeouts(options, call.Callee.String(), httpPhaseTimeouts{})
+	phase, err := parseHTTPPhaseTimeouts(options, label, httpPhaseTimeouts{})
 	if err != nil {
 		return nil, err
 	}
-	client, err = httpClientWithRedirectOptions(client, options, call.Callee.String())
+	client, err = httpClientWithRedirectOptions(client, options, label)
 	if err != nil {
+		return nil, err
+	}
+	if client, err = withRequestTLS(client, options, label); err != nil {
+		return nil, err
+	}
+	if client, err = withPrivateNetworkGuard(client, options, label); err != nil {
 		return nil, err
 	}
 	applyDefaultUserAgent(req)
@@ -373,7 +422,7 @@ func httpClientWithRedirectOptions(client *http.Client, opts runtime.Dict, label
 	}
 	follow, ok := value.(runtime.Bool)
 	if !ok {
-		return nil, fmt.Errorf("%s options.followRedirects must be bool", label)
+		return nil, native.OptionValueError("%s options.followRedirects must be bool", label)
 	}
 	configured := *client
 	configured.CheckRedirect = safeRedirects
@@ -391,7 +440,7 @@ func parseMaxResponseBytes(opts runtime.Dict, label string) (int64, error) {
 	}
 	n, ok := toInt64(v)
 	if !ok || n < 0 {
-		return 0, fmt.Errorf("%s options.maxResponseBytes must be a non-negative int", label)
+		return 0, native.OptionValueError("%s options.maxResponseBytes must be a non-negative int", label)
 	}
 	if n == 0 {
 		return -1, nil
@@ -471,6 +520,21 @@ func defaultRetryStatuses() map[int]struct{} {
 // exponential backoff plus full jitter. The request body is buffered up
 // front so it can be re-sent on each attempt.
 func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpRetryOptions) (runtime.Value, error) {
+	ev := native.StartCapturedCall(native.CaptureHTTP)
+	if ev == nil {
+		value, _, err := doHTTPRequestAttempts(client, req, opts)
+		return value, err
+	}
+	ev.SetRequest(req.Method, req.URL.String())
+	value, status, err := doHTTPRequestAttempts(client, req, opts)
+	if status > 0 {
+		ev.SetStatus(status)
+	}
+	ev.Finish(err)
+	return value, err
+}
+
+func doHTTPRequestAttempts(client *http.Client, req *http.Request, opts httpRetryOptions) (runtime.Value, int, error) {
 	attempts := opts.attempts
 	if attempts < 1 {
 		attempts = 1
@@ -485,7 +549,7 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 		bodyBytes, err = io.ReadAll(req.Body)
 		_ = req.Body.Close()
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 	}
 	resetBody := func() {
@@ -506,7 +570,7 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 				resetBody()
 				continue
 			}
-			return nil, err
+			return nil, 0, err
 		}
 		responseBody, readErr := readResponseBody(resp.Body, opts.maxResponseBytes)
 		resp.Body.Close()
@@ -517,7 +581,7 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 				resetBody()
 				continue
 			}
-			return nil, readErr
+			return nil, resp.StatusCode, readErr
 		}
 		_, shouldRetry := statuses[resp.StatusCode]
 		if shouldRetry && attempt < attempts {
@@ -536,19 +600,19 @@ func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpR
 		if httpResponseResultClass != nil {
 			response := newResponseInstance(httpResponseResultClass, status, body, headerDict, urlVal)
 			response.SetField("_headerValues", rawHeaderValuesDict(resp.Header))
-			return response, nil
+			return response, resp.StatusCode, nil
 		}
 		entries := map[string]runtime.DictEntry{}
 		putDict(entries, "status", status)
 		putDict(entries, "body", body)
 		putDict(entries, "headers", headerDict)
 		putDict(entries, "url", urlVal)
-		return runtime.DictFromEntries(entries, nil), nil
+		return runtime.DictFromEntries(entries, nil), resp.StatusCode, nil
 	}
 	if lastErr != nil {
-		return nil, lastErr
+		return nil, 0, lastErr
 	}
-	return nil, fmt.Errorf("http request: exhausted %d attempts", attempts)
+	return nil, 0, fmt.Errorf("http request: exhausted %d attempts", attempts)
 }
 
 // httpRetrySleep waits before retry N (1-indexed). Sleep is exponential
@@ -581,31 +645,27 @@ func httpRetrySleep(opts httpRetryOptions, attempt int) {
 // leave the zero-value (which disables retries).
 func httpRetryOptionsFromDict(opts runtime.Dict) (httpRetryOptions, error) {
 	out := httpRetryOptions{}
-	if v, ok := dictField(opts, "retries"); ok {
-		if n, ok := toInt64(v); ok {
-			out.attempts = int(n)
-		}
+	retries, _, err := optionNonNegativeInt(opts, "retries", "Client.request options.retries")
+	if err != nil {
+		return out, err
 	}
-	if v, ok := dictField(opts, "retryBackoffMs"); ok {
-		if n, ok := toInt64(v); ok {
-			out.backoffMs = n
-		}
+	out.attempts = int(retries)
+	if out.backoffMs, _, err = optionNonNegativeInt(opts, "retryBackoffMs", "Client.request options.retryBackoffMs"); err != nil {
+		return out, err
 	}
-	if v, ok := dictField(opts, "retryBackoffMaxMs"); ok {
-		if n, ok := toInt64(v); ok {
-			out.backoffMaxMs = n
-		}
+	if out.backoffMaxMs, _, err = optionNonNegativeInt(opts, "retryBackoffMaxMs", "Client.request options.retryBackoffMaxMs"); err != nil {
+		return out, err
 	}
 	if v, ok := dictField(opts, "retryStatuses"); ok {
 		list, ok := v.(*runtime.List)
 		if !ok {
-			return out, fmt.Errorf("retryStatuses must be list<int>")
+			return out, native.OptionValueError("retryStatuses must be list<int>")
 		}
 		statuses := map[int]struct{}{}
 		for _, elem := range list.Elements {
 			n, ok := toInt64(elem)
 			if !ok {
-				return out, fmt.Errorf("retryStatuses must be list<int>")
+				return out, native.OptionValueError("retryStatuses must be list<int>")
 			}
 			statuses[int(n)] = struct{}{}
 		}
@@ -626,12 +686,12 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 	}
 	url, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s URL must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
 	var optsArg runtime.Value = runtime.Null{}
 	if len(args) == 3 {
 		if _, ok := args[2].(runtime.Dict); !ok {
-			return nil, fmt.Errorf("%s opts must be dict<string, any>", call.Callee.String())
+			return nil, native.OptionValueError("%s opts must be dict<string, any>", call.Callee.String())
 		}
 		optsArg = args[2]
 	}
@@ -643,14 +703,14 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 	if len(args) >= 2 {
 		headerDict, ok := args[1].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s headers must be dict<string, string>", call.Callee.String())
+			return nil, native.OptionValueError("%s headers must be dict<string, string>", call.Callee.String())
 		}
 		for _, __dk := range headerDict.EntryKeys() {
 			entry, _ := headerDict.GetEntry(__dk)
 			key, keyOK := entry.Key.(runtime.String)
 			value, valueOK := entry.Value.(runtime.String)
 			if !keyOK || !valueOK {
-				return nil, fmt.Errorf("%s headers must be dict<string, string>", call.Callee.String())
+				return nil, native.OptionValueError("%s headers must be dict<string, string>", call.Callee.String())
 			}
 			headers.Set(key.Value, value.Value)
 		}
@@ -662,6 +722,8 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 	return e.registerClientWebSocket(e.callOwner(call), conn, opts), nil
 }
 
+var webSocketClientOptionKeys = []string{"maxMessageBytes", "idleTimeoutMs", "writeTimeoutMs", "pingIntervalMs"}
+
 // parseWebSocketClientOptions reads websocket.connect opts; the size and write limits match the server defaults.
 func parseWebSocketClientOptions(opts runtime.Value, label string) (wsOptions, error) {
 	ws := wsOptions{maxMessageBytes: defaultWebSocketMessageBytes, writeTimeout: defaultWebSocketWriteTimeout}
@@ -669,10 +731,13 @@ func parseWebSocketClientOptions(opts runtime.Value, label string) (wsOptions, e
 	if !ok {
 		return ws, nil
 	}
+	if err := native.CheckOptionKeys(dict, label, webSocketClientOptionKeys); err != nil {
+		return wsOptions{}, err
+	}
 	if v, ok := dictField(dict, "maxMessageBytes"); ok {
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return wsOptions{}, fmt.Errorf("%s opts.maxMessageBytes must be a non-negative int", label)
+			return wsOptions{}, native.OptionValueError("%s opts.maxMessageBytes must be a non-negative int", label)
 		}
 		ws.maxMessageBytes = n
 	}
@@ -691,7 +756,7 @@ func parseWebSocketClientOptions(opts runtime.Value, label string) (wsOptions, e
 		}
 		n, ok := toInt64(v)
 		if !ok || n < 0 {
-			return wsOptions{}, fmt.Errorf("%s opts.%s must be a non-negative int", label, field.name)
+			return wsOptions{}, native.OptionValueError("%s opts.%s must be a non-negative int", label, field.name)
 		}
 		*field.target = time.Duration(n) * time.Millisecond
 	}
@@ -704,7 +769,7 @@ func websocketUpgradeResponse(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	handler, ok := args[0].(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s handler must be function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
 	entries := map[string]runtime.DictEntry{}
 	putDict(entries, "websocket", handler)
@@ -717,7 +782,7 @@ func httpStreamResponse(call *ast.CallExpression, args []runtime.Value) (runtime
 	}
 	handler, ok := args[0].(runtime.Function)
 	if !ok {
-		return nil, fmt.Errorf("%s handler must be function", call.Callee.String())
+		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
 	entries := map[string]runtime.DictEntry{}
 	putDict(entries, "stream", handler)
@@ -881,7 +946,7 @@ func (e *Evaluator) httpStreamWrite(call *ast.CallExpression, args []runtime.Val
 	}
 	text, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s text must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s text must be string", call.Callee.String())
 	}
 	_, err = io.WriteString(handle.writer, text.Value)
 	if err != nil {
@@ -933,7 +998,7 @@ func (e *Evaluator) websocketSendText(call *ast.CallExpression, args []runtime.V
 	}
 	text, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s text must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s text must be string", call.Callee.String())
 	}
 	if err := h.writeMessage(websocket.TextMessage, []byte(text.Value)); err != nil {
 		return nil, websocketIOError(err)
@@ -1068,20 +1133,25 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transportChanged := false
+	blockPrivate := false
 	if len(args) == 1 {
 		opts, ok := args[0].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+			return nil, native.OptionValueError("%s options must be dict", call.Callee.String())
+		}
+		if err := native.CheckOptionKeys(opts, call.Callee.String(), httpNewClientKeys); err != nil {
+			return nil, err
 		}
 		configured, err := httpClientWithRedirectOptions(h.client, opts, call.Callee.String())
 		if err != nil {
 			return nil, err
 		}
 		h.client = configured
-		if v, ok := dictField(opts, "timeoutMs"); ok {
-			if ms, ok := toInt64(v); ok {
-				h.client.Timeout = time.Duration(ms) * time.Millisecond
-			}
+		label := call.Callee.String()
+		if ms, ok, err := optionNonNegativeInt(opts, "timeoutMs", label+" options.timeoutMs"); err != nil {
+			return nil, err
+		} else if ok {
+			h.client.Timeout = time.Duration(ms) * time.Millisecond
 		}
 		maxResponse, err := parseMaxResponseBytes(opts, call.Callee.String())
 		if err != nil {
@@ -1091,15 +1161,17 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 		if h.phase, err = parseHTTPPhaseTimeouts(opts, call.Callee.String(), httpPhaseTimeouts{}); err != nil {
 			return nil, err
 		}
-		if base, ok := dictStringField(opts, "baseUrl"); ok {
-			h.baseURL = base
+		if h.baseURL, _, err = optionString(opts, "baseUrl", label+" options.baseUrl"); err != nil {
+			return nil, err
 		}
 		if hdrsVal, ok := dictField(opts, "headers"); ok {
-			if hdrs, ok := httpHeaderValue(hdrsVal); ok {
-				for k, vals := range hdrs.Values {
-					for _, v := range vals {
-						h.headers.Add(k, v)
-					}
+			hdrs, ok := httpHeaderValue(hdrsVal)
+			if !ok {
+				return nil, native.OptionValueError("%s headers must be dict or http.Headers", label)
+			}
+			for k, vals := range hdrs.Values {
+				for _, v := range vals {
+					h.headers.Add(k, v)
 				}
 			}
 		}
@@ -1110,27 +1182,44 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 			}
 			h.client.Jar = jar
 		}
-		if keepAlive, ok := dictBoolField(opts, "keepAlive"); ok {
+		if keepAlive, ok, err := optionBool(opts, "keepAlive", label+" options.keepAlive"); err != nil {
+			return nil, err
+		} else if ok {
 			transport.DisableKeepAlives = !keepAlive
 			transportChanged = true
 		}
-		if maxIdle, ok := dictField(opts, "maxIdleConns"); ok {
-			if n, ok := toInt64(maxIdle); ok {
-				transport.MaxIdleConns = int(n)
-				transport.MaxIdleConnsPerHost = int(n)
-				transportChanged = true
-			}
+		if n, ok, err := optionNonNegativeInt(opts, "maxIdleConns", label+" options.maxIdleConns"); err != nil {
+			return nil, err
+		} else if ok {
+			transport.MaxIdleConns = int(n)
+			transport.MaxIdleConnsPerHost = int(n)
+			transportChanged = true
 		}
-		if proxyURL, ok := dictStringField(opts, "proxy"); ok {
+		proxyURL, hasProxy, err := optionString(opts, "proxy", label+" options.proxy")
+		if err != nil {
+			return nil, err
+		}
+		useEnv, hasUseEnv, err := optionBool(opts, "proxyFromEnv", label+" options.proxyFromEnv")
+		if err != nil {
+			return nil, err
+		}
+		if hasProxy {
 			parsed, err := neturl.Parse(proxyURL)
 			if err != nil {
-				return nil, fmt.Errorf("%s proxy: %v", call.Callee.String(), err)
+				return nil, native.OptionValueError("%s proxy: %v", call.Callee.String(), err)
 			}
 			transport.Proxy = http.ProxyURL(parsed)
 			transportChanged = true
-		} else if useEnv, ok := dictBoolField(opts, "proxyFromEnv"); ok && useEnv {
-			transport.Proxy = http.ProxyFromEnvironment
+		} else if hasUseEnv && !useEnv {
+			transport.Proxy = nil
 			transportChanged = true
+		}
+		if block, ok := dictField(opts, "blockPrivateNetworks"); ok {
+			flag, isBool := block.(runtime.Bool)
+			if !isBool {
+				return nil, native.OptionValueError("%s blockPrivateNetworks must be a bool", call.Callee.String())
+			}
+			blockPrivate = flag.Value
 		}
 		if tlsVal, ok := dictField(opts, "tls"); ok {
 			cfg, err := buildHTTPClientTLSConfig(tlsVal, call.Callee.String())
@@ -1143,7 +1232,9 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 			}
 		}
 	}
-	if transportChanged {
+	if blockPrivate {
+		h.client.Transport = guardPrivateNetworks(transport)
+	} else if transportChanged {
 		h.client.Transport = transport
 	}
 	e.httpClientMu.Lock()
@@ -1169,17 +1260,17 @@ func (e *Evaluator) cookieJarFromValue(v runtime.Value, label string) (http.Cook
 	}
 	inst, ok := v.(*runtime.Instance)
 	if !ok || inst.Class == nil || inst.Class.Name != "CookieJar" {
-		return nil, fmt.Errorf("%s cookieJar must be an http.CookieJar instance or true", label)
+		return nil, native.OptionValueError("%s cookieJar must be an http.CookieJar instance or true", label)
 	}
 	id, ok := handleField(inst, native.HTTPCookieJarHandle)
 	if !ok {
-		return nil, fmt.Errorf("%s cookieJar handle invalid", label)
+		return nil, native.OptionValueError("%s cookieJar handle invalid", label)
 	}
 	e.httpCookieJarMu.Lock()
 	jar, found := e.lookupCookieJar(id)
 	e.httpCookieJarMu.Unlock()
 	if !found {
-		return nil, fmt.Errorf("%s cookieJar handle not found", label)
+		return nil, native.OptionValueError("%s cookieJar handle not found", label)
 	}
 	return jar, nil
 }
@@ -1202,7 +1293,7 @@ func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	urlStr, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s url must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s url must be string", call.Callee.String())
 	}
 	if e.httpBuilderClass == nil {
 		return nil, fmt.Errorf("Builder class is not initialized")
@@ -1218,24 +1309,29 @@ func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (r
 }
 
 func httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
-	method := "GET"
-	if v, ok := dictStringField(spec, "method"); ok {
-		method = strings.ToUpper(v)
+	method, body, err := requestSpecShape(spec, "request spec ")
+	if err != nil {
+		return nil, "", err
 	}
-	urlStr, ok := dictStringField(spec, "url")
-	if !ok {
+	if method == "" {
+		method = "GET"
+	}
+	method = strings.ToUpper(method)
+	urlValue, found := dictField(spec, "url")
+	if !found {
 		return nil, "", fmt.Errorf("request spec missing url")
 	}
-	body := ""
-	if v, ok := dictStringField(spec, "body"); ok {
-		body = v
+	urlText, ok := urlValue.(runtime.String)
+	if !ok {
+		return nil, "", native.OptionValueError("request spec url must be a string")
 	}
+	urlStr := urlText.Value
 	req, err := http.NewRequest(method, urlStr, strings.NewReader(body))
 	if err != nil {
 		return nil, urlStr, err
 	}
 	if hdrs, ok := dictField(spec, "headers"); ok {
-		if err := applyRequestHeaders(nil, req, hdrs); err != nil {
+		if err := applyRequestHeaders("request spec", req, hdrs); err != nil {
 			return nil, urlStr, err
 		}
 	}
@@ -1287,18 +1383,22 @@ func httpPrepareElement(el runtime.Value) (*http.Request, *http.Client, error) {
 
 // httpBatchLimit reads an optional {limit} concurrency cap from a trailing
 // options dict. Zero means unbounded.
-func httpBatchLimit(args []runtime.Value, from int) int {
+func httpBatchLimit(args []runtime.Value, from int, label string) (int, error) {
 	if len(args) <= from {
-		return 0
+		return 0, nil
 	}
-	if opts, ok := args[from].(runtime.Dict); ok {
-		if v, ok := dictField(opts, "limit"); ok {
-			if n, ok := toInt64(v); ok && n > 0 {
-				return int(n)
-			}
-		}
+	opts, ok := args[from].(runtime.Dict)
+	if !ok {
+		return 0, native.OptionValueError("%s options must be a dict", label)
 	}
-	return 0
+	if err := native.CheckOptionKeys(opts, label, httpBatchOptionKeys); err != nil {
+		return 0, err
+	}
+	n, _, err := optionNonNegativeInt(opts, "limit", label+" options.limit")
+	if err != nil || n <= 0 {
+		return 0, err
+	}
+	return int(n), nil
 }
 
 // httpRunBatch runs prepare+request for each element concurrently, capped at
@@ -1348,7 +1448,14 @@ func (e *Evaluator) httpFetchAll(call *ast.CallExpression, args []runtime.Value)
 	if !ok {
 		return nil, fmt.Errorf("%s argument must be a list", call.Callee.String())
 	}
-	return httpRunBatch(list.Elements, httpBatchLimit(args, 1), httpPrepareElement), nil
+	if err := checkHTTPBatchSpecs(list.Elements, call.Callee.String()); err != nil {
+		return nil, err
+	}
+	limit, err := httpBatchLimit(args, 1, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	return httpRunBatch(list.Elements, limit, httpPrepareElement), nil
 }
 
 func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1357,17 +1464,21 @@ func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (
 	}
 	list, ok := args[0].(*runtime.List)
 	if !ok {
-		return nil, fmt.Errorf("%s argument must be a list of urls", call.Callee.String())
+		return nil, native.OptionValueError("%s argument must be a list of urls", call.Callee.String())
 	}
 	prepare := func(el runtime.Value) (*http.Request, *http.Client, error) {
 		url, ok := el.(runtime.String)
 		if !ok {
-			return nil, nil, fmt.Errorf("getAll urls must be strings")
+			return nil, nil, native.OptionValueError("getAll urls must be strings")
 		}
 		req, err := http.NewRequest(http.MethodGet, url.Value, nil)
 		return req, defaultHTTPClient, err
 	}
-	return httpRunBatch(list.Elements, httpBatchLimit(args, 1), prepare), nil
+	limit, err := httpBatchLimit(args, 1, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
+	return httpRunBatch(list.Elements, limit, prepare), nil
 }
 
 func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1380,6 +1491,9 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 	}
 	if e.httpFetchStreamClass == nil {
 		return nil, fmt.Errorf("FetchStream class is not initialized")
+	}
+	if err := checkHTTPBatchSpecs(list.Elements, call.Callee.String()); err != nil {
+		return nil, err
 	}
 	specs := list.Elements
 	ch := make(chan runtime.Value, len(specs))

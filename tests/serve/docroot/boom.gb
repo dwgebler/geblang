@@ -1,0 +1,4 @@
+/** A page that throws, answered by _error.gb. */
+export func handle(Request req): Response {
+    throw ValueError("boom");
+}

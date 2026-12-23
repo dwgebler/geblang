@@ -901,6 +901,10 @@ and `"${value}"` (`[1, 2].toString()` is `"[1, 2]"`). The other conversion
 methods raise `TypeError` ("cannot cast list to int") for a collection, as
 `as` does.
 
+Only primitives carry them: on a function, method value or type value
+(`int`) every conversion method raises `RuntimeError`
+("unknown method func.toInt"), while `value as string` still renders it.
+
 Unlike `as`, the conversion methods need a receiver: `x.toString()` raises
 a `RuntimeError` when `x` is null, while `x as string` yields `"null"`.
 
@@ -1233,6 +1237,18 @@ A value of another kind fails the check like any other mismatch: assigning
 an `io.IOBuffer` to an `io.IOStream` is a `TypeError`. The `streams` module's
 wrappers (`streams.memory()` and friends) are a separate class,
 `streams.IOStream`, even though `typeof` names both `IOStream`.
+
+`from io import IOStream` imports the type by name, with an optional `as`
+rename, so it can be written without the module prefix. These names are types
+only, so using one as a value is an error. `random.Generator` is the
+exception: it is also the function that creates one.
+
+Every spelling of a built-in type names the same type. After
+`import http as h;` and `from http import Response as Reply;`, the names
+`h.Response` and `Reply` are interchangeable in declarations, collection
+elements, signatures, casts and `instanceof`. Two overloads that differ only in
+the spelling are duplicates, which is an error. A class, alias or type
+parameter of your own with the same name takes priority over the built-in one.
 
 ## Type Aliases
 
@@ -1574,8 +1590,10 @@ What `T` evaluates to depends on its binding:
 |---------|----------------|
 | A class (`User`) | The class, exactly as writing `User`. |
 | A generic class (`Box<int>`) | The class carrying its type arguments, shown as `<class Box<int>>`. |
+| An interface or enum (`Shape`, `Color`) | The interface or enum, exactly as writing `Shape`. Calling `T()` raises a `TypeError`. |
+| A generic interface (`Holder<int>`) | The plain interface, exactly as writing `Holder`, so `T == Holder` is `true`. Calling `T()` raises a `TypeError`. |
 | A builtin type (`int`, `string`) | The same `Type` value as writing `int`. |
-| A collection, union or nullable type (`list<User>`, `int \| string`, `?User`) | A `TypeError` naming `T` and its binding. |
+| A collection, union or nullable type (`list`, `list<User>`, `dict`, `set`, `int \| string`, `?User`) | A `TypeError` naming `T` and its binding. A bare `list`, `dict` or `set`, written or inferred from an argument such as `[1]`, counts as a collection. |
 | Unbound | A `TypeError` naming `T`; pass a type argument. |
 
 A generic class binding keeps its arguments wherever the class is used.
@@ -1714,6 +1732,10 @@ func first<T>(list<T> items): ?T {
 let names = ["Ada", "Grace"];
 let name = first(names);   # T inferred as string; returns ?string
 ```
+
+Any expression can supply the argument, including another call: with
+`func ident<T>(T x): T`, `ident(getOne())` binds `T` to the type of
+`getOne()`'s result.
 
 For classes, specify the type parameter at construction when inference is not
 possible from the constructor arguments:

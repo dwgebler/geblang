@@ -12,7 +12,10 @@ class CryptCertValidityTest extends test.Test {
     func issue(dict<string, any> leafOpts): dict<string, any> {
         let caKey = crypt.generateEcKey("P-256");
         let ca = crypt.generateSelfSignedCert({"subject": {"commonName": "Root"}, "key": caKey});
-        let csr = crypt.generateCsr({"key": crypt.generateEcKey("P-256"), "subject": {"commonName": "leaf"}});
+        let csr = crypt.generateCsr({
+            "key": crypt.generateEcKey("P-256"),
+            "subject": {"commonName": "leaf"},
+        });
         leafOpts["csr"] = csr;
         leafOpts["caCert"] = ca["cert"];
         leafOpts["caKey"] = caKey;
@@ -43,10 +46,16 @@ class CryptCertValidityTest extends test.Test {
 
     @test
     func explicitNotBefore(): void {
-        let self = crypt.generateSelfSignedCert({"subject": {"commonName": "x"}, "notBefore": "2026-01-02T03:04:05Z"});
+        let self = crypt.generateSelfSignedCert({
+            "subject": {"commonName": "x"},
+            "notBefore": "2026-01-02T03:04:05Z",
+        });
         let c = this.issue({"notBefore": "2026-02-03T04:05:06Z"});
 
-        this.assertEquals("2026-01-02T03:04:05Z", crypt.parseCert(self["cert"] as string)["notBefore"]);
+        this.assertEquals(
+            "2026-01-02T03:04:05Z",
+            crypt.parseCert(self["cert"] as string)["notBefore"]
+        );
         this.assertEquals("2026-02-03T04:05:06Z", crypt.parseCert(c["leaf"] as string)["notBefore"]);
     }
 
@@ -64,6 +73,9 @@ class CryptCertValidityTest extends test.Test {
     func backdatedChainVerifies(): void {
         let c = this.issue({});
 
-        this.assertEquals(2, crypt.verifyCertChain({"leaf": c["leaf"], "roots": [c["ca"]]}).length());
+        this.assertEquals(
+            2,
+            crypt.verifyCertChain({"leaf": c["leaf"], "roots": [c["ca"]]}).length()
+        );
     }
 }

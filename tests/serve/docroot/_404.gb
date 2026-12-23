@@ -1,0 +1,6 @@
+/** Answers unmatched paths. */
+import http;
+
+export func handle(Request req): Response {
+    return http.response("missing ${req.path}", 404);
+}

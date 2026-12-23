@@ -1,0 +1,15 @@
+# A decimal field passed to an overloaded function taking string or int.
+func take(string s): string {
+    return "s";
+}
+
+func take(int n): string {
+    return "i";
+}
+
+class Box {
+    decimal d = 1.5;
+}
+
+Box box = Box();
+take(box.d);

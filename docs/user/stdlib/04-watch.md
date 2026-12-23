@@ -84,7 +84,8 @@ may change that metadata, but `wait` does not enumerate children or watch
 recursively. Editing a child's contents is detected only if the directory's
 own compared fields also change. Changes between polls can be missed.
 
-`timeoutMs` must be nonnegative and `intervalMs` must be positive. A timeout of
+`timeoutMs` must be nonnegative and `intervalMs` must be positive, or the call
+raises `ValueError`. A timeout of
 `0` performs the baseline and one immediate comparison without sleeping.
 Timeouts are checked after each comparison; sleeps use the full polling
 interval, so return can be later than the timeout by a polling interval plus

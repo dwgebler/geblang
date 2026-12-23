@@ -1,0 +1,103 @@
+/**
+ * @title jwtVerify issuer and audience options
+ * @summary opts.issuer requires a matching iss claim and opts.audience a
+ * matching aud (or a list of strings containing it); without them iss and aud
+ * are not checked.
+ */
+import test;
+import crypt;
+import jwt_claims_donor as donor;
+
+class JwtIssuerAudienceTest extends test.Test {
+    func signed(any claims): string {
+        return crypt.jwtSign(claims, "k");
+    }
+
+    @test
+    func issuerMustMatchExactly(): void {
+        this.assertNotNull(crypt.jwtVerify(this.signed({"iss": "a"}), "k", {"issuer": "a"}));
+        this.assertNull(crypt.jwtVerify(this.signed({"iss": "A"}), "k", {"issuer": "a"}));
+        this.assertNull(crypt.jwtVerify(this.signed({}), "k", {"issuer": "a"}));
+        this.assertNull(crypt.jwtVerify(this.signed({"iss": ["a"]}), "k", {"issuer": "a"}));
+    }
+
+    @test
+    func audienceMatchesStringOrListOfStrings(): void {
+        this.assertNotNull(crypt.jwtVerify(this.signed({"aud": "api"}), "k", {"audience": "api"}));
+        this.assertNotNull(
+            crypt.jwtVerify(this.signed({"aud": ["web", "api"]}), "k", {"audience": "api"})
+        );
+        this.assertNull(crypt.jwtVerify(this.signed({"aud": ["web"]}), "k", {"audience": "api"}));
+        this.assertNull(crypt.jwtVerify(this.signed({"aud": ["api", 7]}), "k", {"audience": "api"}));
+        this.assertNull(crypt.jwtVerify(this.signed({"aud": 7}), "k", {"audience": "api"}));
+        this.assertNull(crypt.jwtVerify(this.signed({}), "k", {"audience": "api"}));
+    }
+
+    @test
+    func withoutOptionsClaimsAreNotChecked(): void {
+        this.assertNotNull(crypt.jwtVerify(this.signed({"iss": "x", "aud": 7}), "k"));
+        this.assertNotNull(crypt.jwtVerify(this.signed(["not", "a", "dict"]), "k"));
+        this.assertNull(
+            crypt.jwtVerify(this.signed(["not", "a", "dict"]), "k", {"audience": "api"})
+        );
+    }
+
+    @test
+    func detailedReportsTheFailingClaim(): void {
+        let both = {"issuer": "a", "audience": "api"};
+        this.assertEquals(
+            "invalid_issuer",
+            crypt.jwtVerifyDetailed(this.signed({"iss": "b", "aud": "api"}), "k", both)["reason"]
+        );
+        this.assertEquals(
+            "invalid_audience",
+            crypt.jwtVerifyDetailed(this.signed({"iss": "a", "aud": "web"}), "k", both)["reason"]
+        );
+        this.assertTrue(
+            crypt.jwtVerifyDetailed(this.signed({"iss": "a", "aud": "api"}), "k", both)["valid"] as bool
+        );
+        this.assertEquals(
+            "bad_signature",
+            crypt.jwtVerifyDetailed(this.signed({"iss": "b"}), "other", both)["reason"]
+        );
+    }
+
+    @test
+    func appliesToJwksAndPemKeysAcrossModules(): void {
+        let priv = crypt.generateEcKey("P-256");
+        let pub = crypt.publicKey(priv);
+        let set = crypt.jwks([{"pem": pub, "kid": "k1"}]);
+        let token = crypt.jwtSign({"iss": "a", "aud": ["api"]}, priv, {"alg": "ES256", "kid": "k1"});
+        this.assertNotNull(donor.ClaimCheck({"issuer": "a", "audience": "api"}).verify(token, set));
+        this.assertNull(donor.ClaimCheck({"audience": "web"}).verify(token, set));
+        this.assertNotNull(donor.IssuerCheck("a").verify(token, pub));
+        this.assertNull(donor.IssuerCheck("b").verify(token, pub));
+    }
+
+    @test
+    func nonStringOptionRaises(): void {
+        this.assertThrows(func(): void {
+            crypt.jwtVerify(this.signed({}), "k", {"issuer": 1});
+        });
+        this.assertThrows(func(): void {
+            crypt.jwtVerify(this.signed({}), "k", {"audience": ["api"]});
+        });
+    }
+
+    @test
+    func emptyIssuerOrAudienceRaisesValueError(): void {
+        let token = this.signed({"iss": "", "aud": ""});
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerify(token, "k", {"issuer": ""});
+        }, ValueError, "crypt.jwtVerify opts.issuer must not be empty");
+        this.assertThrowsOf(func(): void {
+            crypt.jwtVerifyDetailed(token, "k", {"issuer": "a", "audience": ""});
+        }, ValueError, "crypt.jwtVerifyDetailed opts.audience must not be empty");
+        this.assertThrowsOf(func(): void {
+            donor.IssuerCheck("").verify(token, "k");
+        }, ValueError, "opts.issuer must not be empty");
+        this.assertThrowsOf(func(): void {
+            donor.ClaimCheck({"audience": ""}).verify("junk", "k");
+        }, ValueError, "opts.audience must not be empty");
+    }
+}

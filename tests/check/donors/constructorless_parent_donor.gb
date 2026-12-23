@@ -1,0 +1,18 @@
+module constructorless_parent_donor;
+
+export class Base {
+    int n = 0;
+    func Base(int n) {
+        this.n = n;
+    }
+}
+
+export class Mid extends Base {}
+
+export class Plain {
+    int n = 0;
+}
+
+export class PlainSub extends Plain {}
+
+export class AppError extends Error {}

@@ -78,6 +78,9 @@ func ClassifyTypeParamBinding(ref *ast.TypeRef) (TypeParamBindingKind, string, [
 		return TypeParamBindingUnsupported, "", nil
 	}
 	if IsBuiltinTypeName(ref.Name) {
+		if isCollectionTypeName(ref.Name) {
+			return TypeParamBindingUnsupported, "", nil
+		}
 		if len(ref.Arguments) == 0 {
 			return TypeParamBindingBuiltin, strings.ToLower(ref.Name), nil
 		}
@@ -88,6 +91,33 @@ func ClassifyTypeParamBinding(ref *ast.TypeRef) (TypeParamBindingKind, string, [
 		args[i] = arg.String()
 	}
 	return TypeParamBindingClass, ref.Name, args
+}
+
+// isCollectionTypeName keeps a bare list, dict or set binding a collection type, as list<int> is.
+func isCollectionTypeName(name string) bool {
+	switch strings.ToLower(name) {
+	case "list", "dict", "set":
+		return true
+	}
+	return false
+}
+
+// NominalTypeBindingName is the name `.type` gives a type parameter bound to a named type that is not a class, such as an interface or an enum.
+func NominalTypeBindingName(ref *ast.TypeRef) (string, bool) {
+	kind, name, _ := ClassifyTypeParamBinding(ref)
+	if kind != TypeParamBindingClass {
+		return "", false
+	}
+	return name[strings.LastIndexByte(name, '.')+1:], true
+}
+
+// IsNominalTypeValue reports an interface or enum declaration value, which a type parameter bound to it gives.
+func IsNominalTypeValue(v Value) bool {
+	switch v.(type) {
+	case *Interface, *EnumDef:
+		return true
+	}
+	return false
 }
 
 func TypeParamUnboundError(param, owner string) error {
@@ -101,6 +131,15 @@ func TypeParamNotConstructibleError(param, bound string) error {
 	return ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type parameter %s is bound to %s, which cannot be constructed", param, bound)}
 }
 
+// TypeNotDeclaredError is reading a type whose declaration has not run, as a direct read of its name reports.
+type TypeNotDeclaredError struct{ Name string }
+
+func (e TypeNotDeclaredError) Error() string { return fmt.Sprintf("%q is not declared", e.Name) }
+
 func TypeParamNotClassError(param, bound string) error {
 	return ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type parameter %s is bound to %s, which is not a class", param, bound)}
+}
+
+func TypeAliasNotClassError(alias, target string) error {
+	return ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type alias %s is %s, which is not a class", alias, target)}
 }

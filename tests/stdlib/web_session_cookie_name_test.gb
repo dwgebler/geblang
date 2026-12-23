@@ -31,10 +31,17 @@ class SessionCookieNameTest extends test.Test {
 
     func exercise(any store): void {
         let id = sessionId(store.save({}, {"user": "ada"}, {}) as dict<string, any>, "app_sid");
-        this.assertEquals("ada", (store.load(cookieRequest("app_sid", id)) as dict<string, any>)["user"]);
+        this.assertEquals(
+            "ada",
+            (store.load(cookieRequest("app_sid", id)) as dict<string, any>)["user"]
+        );
         this.assertEquals({}, store.load(cookieRequest("geb_sid", id)));
         let cleared = store.clear({}, cookieRequest("app_sid", id)) as dict<string, any>;
-        this.assertTrue(((cleared["headers"] as dict<string, any>)["Set-Cookie"] as string).startsWith("app_sid="));
+        this.assertTrue(
+            ((cleared["headers"] as dict<string, any>)["Set-Cookie"] as string).startsWith(
+                "app_sid="
+            )
+        );
         this.assertEquals({}, store.load(cookieRequest("app_sid", id)));
     }
 

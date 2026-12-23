@@ -1,0 +1,103 @@
+/**
+ * @title Closures stored in a collection passed to another module
+ * @summary A closure kept in a dict that has been passed to another module
+ *          still behaves as the same closure: called here, from another
+ *          module or inside a server request, it updates its own module's
+ *          variables, honours default and named arguments and raises its
+ *          own errors.
+ *
+ * The server test is tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import wrapped_closure_holder as holder;
+
+let int hits = 0;
+
+class Maker {
+    func make(): dict<string, any> {
+        return {"fn": func(int x): int {
+            hits = hits + 1;
+            return x + hits;
+        }};
+    }
+}
+
+class SubMaker extends Maker {
+}
+
+func boom(int x): int {
+    throw ValueError("boom ${x}");
+}
+
+class WrappedClosureCallTest extends test.Test {
+    @test
+    func calledHereAndFromAnotherModule(): void {
+        hits = 0;
+        let box = SubMaker().make();
+        holder.keep(box);
+        this.assertEquals(2, (box["fn"] as callable)(1));
+        this.assertEquals(4, box["fn"](2));
+        this.assertEquals(6, holder.run(box, 3));
+        this.assertEquals(3, hits);
+    }
+
+    @test
+    func foreignClosureUpdatesItsOwnModule(): void {
+        holder.reset();
+        let box = holder.makeBox();
+        holder.keep(box);
+        this.assertEquals(11, (box["fn"] as callable)(5));
+        this.assertEquals(14, holder.run(box, 6));
+        this.assertEquals(2, holder.callCount());
+    }
+
+    @test
+    func defaultAndNamedArguments(): void {
+        let box = {"fn": func(int x, int y = 5): int { return x * 10 + y; }};
+        holder.keep(box);
+        let f = box["fn"] as callable;
+        this.assertEquals(15, f(1));
+        this.assertEquals(12, f(1, 2));
+        this.assertEquals(35, f(x: 3));
+        this.assertEquals(41, f(y: 1, x: 4));
+    }
+
+    @test
+    func errorsReachTheCaller(): void {
+        let box = {"fn": boom};
+        holder.keep(box);
+        string thrown = "none";
+        try {
+            holder.run(box, 7);
+        } catch (ValueError e) {
+            thrown = e.message;
+        }
+        this.assertEquals("boom 7", thrown);
+    }
+
+    @test
+    @tag("integration")
+    func isolatedRequestsUseTheirOwnCopies(): void {
+        hits = 0;
+        holder.reset();
+        let box = SubMaker().make();
+        holder.keep(box);
+        let hbox = holder.makeBox();
+        holder.keep(hbox);
+        let s = http.listen("127.0.0.1:0", func(dict<string, any> req): any {
+            let a = (box["fn"] as callable)(10);
+            let b = holder.run(box, 20);
+            let c = (hbox["fn"] as callable)(30);
+            return {"status": 200, "body": "${a},${b},${c} ${hits} ${holder.callCount()}", "headers": {}};
+        });
+        let base = "http://" + http.serverAddr(s);
+        let first = http.get(base + "/").text();
+        let second = http.get(base + "/").text();
+        http.close(s);
+        this.assertEquals("11,22,61 2 1", first);
+        this.assertEquals(first, second);
+        this.assertEquals(0, hits);
+        this.assertEquals(0, holder.callCount());
+    }
+}

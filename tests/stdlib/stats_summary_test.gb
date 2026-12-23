@@ -10,12 +10,15 @@ import math;
 class Sensor {
     list<float> readings = [];
 
-    func record(float v): void { this.readings.push(v); }
-    func spread(): float { return stats.stdev(this.readings); }
+    func record(float v): void {
+        this.readings.push(v);
+    }
+    func spread(): float {
+        return stats.stdev(this.readings);
+    }
 }
 
 class StatsSummaryTest extends test.Test {
-
     func failure(func f): string {
         try {
             f();
@@ -31,7 +34,9 @@ class StatsSummaryTest extends test.Test {
         this.assertEquals(4.0f, stats.variance(xs, {"population": true}));
         this.assertEquals(2.0f, stats.stdev(xs, {"population": true}));
         this.assertTrue(math.abs(stats.variance(xs) - 4.571428571428571f) < 1e-12f);
-        this.assertEquals("stats.variance: sample variance needs at least 2 values", this.failure(func(): void { stats.variance([1]); }));
+        this.assertEquals("stats.variance: sample variance needs at least 2 values", this.failure(func(): void {
+            stats.variance([1]);
+        }));
     }
 
     @test
@@ -39,7 +44,9 @@ class StatsSummaryTest extends test.Test {
         this.assertEquals(1.25f, stats.weightedMean([1, 2], [3, 1]));
         this.assertTrue(math.abs(stats.geometricMean([1, 2, 4]) - 2.0f) < 1e-12f);
         this.assertTrue(math.abs(stats.harmonicMean([1, 2, 4]) - 1.7142857142857142f) < 1e-12f);
-        this.assertEquals("stats.geometricMean: values must be positive", this.failure(func(): void { stats.geometricMean([0, 1]); }));
+        this.assertEquals("stats.geometricMean: values must be positive", this.failure(func(): void {
+            stats.geometricMean([0, 1]);
+        }));
     }
 
     @test
@@ -53,7 +60,9 @@ class StatsSummaryTest extends test.Test {
     @test
     func zscoresUseSampleStdev(): void {
         this.assertEquals([-1.0f, 0.0f, 1.0f], stats.zscores([1, 2, 3]));
-        this.assertEquals("stats.zscores: zero variance", this.failure(func(): void { stats.zscores([3, 3]); }));
+        this.assertEquals("stats.zscores: zero variance", this.failure(func(): void {
+            stats.zscores([3, 3]);
+        }));
     }
 
     @test
@@ -64,7 +73,9 @@ class StatsSummaryTest extends test.Test {
         this.assertEquals(1.75f, d["q1"]);
         this.assertEquals(3.25f, d["q3"]);
         this.assertTrue(math.isNaN(stats.describe([7])["stdev"]));
-        this.assertEquals("stats.describe: list must not be empty", this.failure(func(): void { stats.describe([]); }));
+        this.assertEquals("stats.describe: list must not be empty", this.failure(func(): void {
+            stats.describe([]);
+        }));
     }
 
     @test

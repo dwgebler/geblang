@@ -1,0 +1,61 @@
+/**
+ * @title An interface used before its declaration runs
+ * @summary Reading an interface as a value, or its `.type`, before the
+ * interface declaration has run raises "is not declared", from a function,
+ * closure or method; `instanceof` and inherited defaults are unaffected.
+ */
+import test;
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+class Sq implements Shape {
+    func area(): int {
+        return 1;
+    }
+
+    func kind(): string {
+        return "${Shape.type}";
+    }
+}
+
+class Big extends Sq {}
+
+func readAll(): list<string> {
+    return [
+        attempt(func(): any { return Shape; }),
+        attempt(func(): any { return Shape.type; }),
+        attempt(func(): any { return Sq().kind(); }),
+        attempt(func(): any { return Big().kind(); }),
+        attempt(func(): any { return Big() instanceof Shape; }),
+        attempt(func(): any { return Big().twice(); }),
+    ];
+}
+
+list<string> before = readAll();
+
+interface Shape {
+    func area(): int;
+
+    func twice(): int {
+        return this.area() * 2;
+    }
+}
+
+class InterfaceBeforeDeclarationTest extends test.Test {
+    @test
+    func useBeforeDeclarationIsNotDeclared(): void {
+        string notDeclared = "\"Shape\" is not declared";
+        this.assertEquals([notDeclared, notDeclared, notDeclared, notDeclared, "true", "2"], before);
+    }
+
+    @test
+    func useAfterDeclarationIsTheInterface(): void {
+        this.assertEquals(["<interface Shape>", "Shape", "Shape", "Shape", "true", "2"], readAll());
+    }
+}

@@ -1,5 +1,7 @@
 package native
 
+import "geblang/internal/runtime"
+
 // PrimitiveMethods is the authoritative list of methods callable on each
 // built-in type, used by `dir`, the LSP catalog, and the static
 // unknown-method check. It is kept honest by a runtime guard test
@@ -116,4 +118,16 @@ func IsPrimitiveMethod(typeName, name string) bool {
 		}
 	}
 	return false
+}
+
+// UnknownPrimitiveMethod reports whether receiver is a primitive or Type value with no method called name.
+func UnknownPrimitiveMethod(receiver runtime.Value, name string) bool {
+	switch receiver.(type) {
+	case runtime.Type:
+		return true
+	case *runtime.Instance:
+		return false
+	}
+	typeName := receiver.TypeName()
+	return IsPrimitiveType(typeName) && !IsPrimitiveMethod(typeName, name)
 }

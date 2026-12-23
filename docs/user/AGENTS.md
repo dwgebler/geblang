@@ -1245,7 +1245,9 @@ geblang build --entry app.main --out build/app --native     # experimental
   language.
 - Grant capabilities with `--allow-ffi <glob>`, `--allow-onnx`,
   `--allow-process-control`, `--allow-browser`, or the manifest's
-  `permissions:`.
+  `permissions:`, which applies only to scripts inside the project's module
+  roots (for `geblang test`, anywhere under the manifest's directory) and, on Unix, only when the manifest is owned by the current user and
+  not group- or world-writable.
 
 ## Standard library
 
@@ -1296,9 +1298,9 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `crypt` | hashing, HMAC, AES, bcrypt/argon passwords, JWT (`jwtSign(payload, key, {alg})`, `jwtVerify`), JWK, X.509 | [security](stdlib/12-security.md) |
-| `secrets` | random tokens, constant-time compare, `requireEnv(name)` | [security](stdlib/12-security.md) |
-| `secureRandom` | provably-fair audited random draws | [security](stdlib/12-security.md) |
+| `crypt` | hashing, HMAC, AES, bcrypt/argon passwords, JWT (`jwtSign(payload, key, {alg})`, `jwtVerify`), JWK, X.509 | [security modules](stdlib/12-security.md) |
+| `secrets` | random tokens, constant-time compare, `requireEnv(name)` | [security modules](stdlib/12-security.md) |
+| `secureRandom` | provably-fair audited random draws | [security modules](stdlib/12-security.md) |
 | `dotenv` | `.env` files; applying never overwrites variables already set, so load the most specific file first | [env-ext](stdlib/19-env-ext.md) |
 | `config` | layered configuration from files and the environment | [config](stdlib/16-data-stores/03-config.md) |
 

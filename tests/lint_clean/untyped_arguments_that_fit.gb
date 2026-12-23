@@ -1,0 +1,46 @@
+/**
+ * @category Tests
+ * @summary Arguments the compiler cannot type but that fit their parameter
+ * stay clean: any-typed fields, Type interpolated into a string, enum variants,
+ * class values and functions passed to matching or any parameters.
+ */
+import io;
+
+enum Color {
+    Red,
+    Green
+}
+
+class Holder {
+    any loose = "x";
+    string label = "l";
+}
+
+func takeString(string s): string {
+    return s;
+}
+
+func takeAny(any v): string {
+    return "${v}";
+}
+
+func takeColor(Color c): Color {
+    return c;
+}
+
+func takeCallable(func(): string fn): string {
+    return fn();
+}
+
+func greet(): string {
+    return "hi";
+}
+
+Holder h = Holder();
+io.println(takeString(h.loose));
+io.println(takeString(h.label));
+io.println(takeString("${typeof(1)}"));
+io.println(takeAny(typeof(1)));
+io.println(takeAny(Holder));
+io.println(takeColor(Color.Red));
+io.println(takeCallable(greet));

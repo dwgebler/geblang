@@ -1,0 +1,42 @@
+/**
+ * @title bcryptHash with a bad password or argument count raises ValueError
+ * @summary crypt.bcryptHash with a password that is not a string, or with
+ * other than one or two arguments, raises ValueError, as a bad cost does.
+ */
+import test;
+import crypt;
+
+class BcryptHashArgsErrorTest extends test.Test {
+    @test
+    func nonStringPasswordRaisesValueError(): void {
+        any password = 5;
+
+        let call = func(): void {
+            crypt.bcryptHash(password);
+        };
+
+        this.assertThrowsOf(call, "ValueError", "crypt.bcryptHash password must be string, got int");
+    }
+
+    @test
+    func wrongArgumentCountRaisesValueError(): void {
+        list<any> args = ["secret", 4, 5];
+
+        let call = func(): void {
+            crypt.bcryptHash(...args);
+        };
+
+        this.assertThrowsOf(
+            call,
+            "ValueError",
+            "crypt.bcryptHash expects password and optional cost"
+        );
+    }
+
+    @test
+    func stringPasswordStillHashes(): void {
+        let hash = crypt.bcryptHash("secret", 4);
+
+        this.assertTrue(crypt.bcryptVerify("secret", hash));
+    }
+}

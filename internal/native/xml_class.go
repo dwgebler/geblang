@@ -1,6 +1,7 @@
 package native
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -73,7 +74,7 @@ func xmlElementFields(ctx ConversionContext, class runtime.Value, element runtim
 				continue
 			}
 			text, _ := entry.Value.(runtime.String)
-			value, err = xmlScalar(text.Value, field.Type, field.Name)
+			value, err = xmlScalar(ctx, text.Value, field.Type, field.Name)
 		default:
 			continue
 		}
@@ -128,7 +129,7 @@ func xmlTypedValue(ctx ConversionContext, declared string, declaring runtime.Val
 		}
 		return xmlElementFields(ctx, class, element, depth+1)
 	}
-	return xmlScalar(text, declared, field)
+	return xmlScalar(ctx, text, declared, field)
 }
 
 func xmlTypedList(ctx ConversionContext, element string, declaring runtime.Value, elements []runtime.Dict, field string, depth int) (runtime.Value, error) {
@@ -178,7 +179,7 @@ func xmlListElementType(declared string) (string, bool) {
 	return "", false
 }
 
-func xmlScalar(text string, declared string, field string) (runtime.Value, error) {
+func xmlScalar(ctx ConversionContext, text string, declared string, field string) (runtime.Value, error) {
 	t := strings.TrimSpace(declared)
 	nullable := strings.HasPrefix(t, "?")
 	base := strings.TrimSpace(strings.TrimPrefix(t, "?"))
@@ -199,7 +200,14 @@ func xmlScalar(text string, declared string, field string) (runtime.Value, error
 		}
 		return v, nil
 	case "decimal":
-		v, err := runtime.ParseDecimalText(text)
+		parse := runtime.ParseDecimalText
+		if ctx.exponents != nil {
+			parse = ctx.exponents.ParseDecimal
+		}
+		v, err := parse(text)
+		if errors.Is(err, runtime.ErrExponentBudget) {
+			return nil, err
+		}
 		if err != nil {
 			return nil, invalid()
 		}

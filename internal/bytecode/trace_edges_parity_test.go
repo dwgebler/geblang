@@ -46,15 +46,15 @@ func TestTraceEdgesParity(t *testing.T) {
 		t.Fatalf("trace edges diverge\nevaluator:\n%s\nvm:\n%s", ev, vm)
 	}
 	for _, want := range []string{
-		`loop [{"function": "boom", "line": 3}, {"function": "gen", "line": 5}, {"function": "<top level>", "line": 19}]`,
-		`func [{"function": "boom", "line": 3}, {"function": "gen", "line": 5}, {"function": "inFunc", "line": 16}, {"function": "<top level>", "line": 20}]`,
-		`nested [{"function": "boom", "line": 3}, {"function": "gen", "line": 5}, {"function": "outerGen", "line": 8}, {"function": "<top level>", "line": 21}]`,
-		`fault [{"function": "lazyZero", "line": 12}, {"function": "<top level>", "line": 22}]`,
-		`next [{"function": "boom", "line": 3}, {"function": "gen", "line": 5}, {"function": "<top level>", "line": 23}]`,
-		`comp [{"function": "boom", "line": 3}, {"function": "gen", "line": 5}, {"function": "<top level>", "line": 24}]`,
-		`await [{"function": "boom", "line": 3}, {"function": "task", "line": 14}, {"function": "<top level>", "line": 25}]`,
-		`top [{"function": "<top level>", "line": 29}] true [  at <top level> (line 29)]`,
-		`throw [{"function": "<top level>", "line": 31}]`,
+		`loop [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "gen", "line": 5, "module": "", "file": null}, {"function": "<top level>", "line": 19, "module": "", "file": null}]`,
+		`func [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "gen", "line": 5, "module": "", "file": null}, {"function": "inFunc", "line": 16, "module": "", "file": null}, {"function": "<top level>", "line": 20, "module": "", "file": null}]`,
+		`nested [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "gen", "line": 5, "module": "", "file": null}, {"function": "outerGen", "line": 8, "module": "", "file": null}, {"function": "<top level>", "line": 21, "module": "", "file": null}]`,
+		`fault [{"function": "lazyZero", "line": 12, "module": "", "file": null}, {"function": "<top level>", "line": 22, "module": "", "file": null}]`,
+		`next [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "gen", "line": 5, "module": "", "file": null}, {"function": "<top level>", "line": 23, "module": "", "file": null}]`,
+		`comp [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "gen", "line": 5, "module": "", "file": null}, {"function": "<top level>", "line": 24, "module": "", "file": null}]`,
+		`await [{"function": "boom", "line": 3, "module": "", "file": null}, {"function": "task", "line": 14, "module": "", "file": null}, {"function": "<top level>", "line": 25, "module": "", "file": null}]`,
+		`top [{"function": "<top level>", "line": 29, "module": "", "file": null}] true [  at <top level> (line 29)]`,
+		`throw [{"function": "<top level>", "line": 31, "module": "", "file": null}]`,
 		`fresh false []`,
 	} {
 		if !strings.Contains(vm, want+"\n") {

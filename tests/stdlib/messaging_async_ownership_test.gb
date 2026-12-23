@@ -11,7 +11,9 @@ class BrokerOwnershipTest extends test.Test {
             "groupId": "ownership",
         });
 
-        async.await(async.run(func(): void { kafka.close(reader); }));
+        async.await(async.run(func(): void {
+            kafka.close(reader);
+        }));
 
         bool closed = false;
         try {

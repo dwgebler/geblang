@@ -1,0 +1,131 @@
+/**
+ * @title Options on the simple HTTP calls
+ * @summary http.get, http.post, http.postJson and http.request take a
+ * trailing options dict after the headers with the client options of
+ * http.requestWithOptions, validated the same way; method, url, body and
+ * headers there are a ValueError.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+
+class HttpSimpleCallOptionsTest extends test.Test {
+    func blocked(string url): dict<string, func(): any> {
+        let o = {"blockPrivateNetworks": true};
+        return {
+            "get": func(): any { return http.get(url, {}, o); },
+            "post": func(): any { return http.post(url, "x", {}, o); },
+            "postJson": func(): any { return http.postJson(url, {"a": 1}, {}, o); },
+            "request": func(): any { return http.request("PUT", url, "x", {}, o); },
+        };
+    }
+
+    @tag("integration")
+    @test
+    func blockPrivateNetworksRefusesNonPublicTargets(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; });
+        defer http.shutdown(server, 2000);
+        string url = "http://" + http.serverAddr(server) + "/";
+
+        let reached = http.get(url, {}, {"blockPrivateNetworks": false}).text();
+
+        this.assertEquals("ok", reached);
+        let calls = this.blocked(url);
+        for (name in calls.keys()) {
+            this.assertThrows(calls[name as string] as func(): any, "non-public address");
+        }
+    }
+
+    @tag("integration")
+    @test
+    func tlsOptionsApplyPerCall(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any { return "ok"; }, {
+            "tls": {"selfSigned": true},
+        });
+        defer http.shutdown(server, 2000);
+        string url = "https://" + http.serverAddr(server) + "/";
+        let tls = {"tls": {"caCerts": http.serverCert(server), "minVersion": "1.3"}};
+
+        let viaGet = http.get(url, {}, tls).text();
+        let viaPost = http.post(url, "x", {}, tls).text();
+        let viaJson = http.postJson(url, {"a": 1}, {}, tls).text();
+        let viaRequest = http.request("GET", url, "", {}, tls).text();
+
+        this.assertEquals(["ok", "ok", "ok", "ok"], [viaGet, viaPost, viaJson, viaRequest]);
+        this.assertThrows(func(): void {
+            http.get(url);
+        }, "certificate");
+    }
+
+    @test
+    func requestShapeKeysAndBadValuesAreRefused(): void {
+        string url = "http://127.0.0.1:9/";
+
+        this.assertThrowsOf(func(): void {
+            http.get(url, {}, {"headers": {"X": "1"}});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            http.post(url, "x", {}, {"body": "y"});
+        }, "options cannot set body");
+        this.assertThrows(func(): void {
+            http.request("GET", url, "", {}, {"method": "PUT"});
+        }, "options cannot set method");
+        this.assertThrows(func(): void {
+            http.postJson(url, {}, {}, {"url": url});
+        }, "options cannot set url");
+        this.assertThrowsOf(func(): void {
+            http.postJson(url, {}, {}, {"tls": {"minVersion": "1.1"}});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            http.request("GET", url, "", {}, {"blockPrivateNetworks": 1});
+        }, "must be a bool");
+        this.assertThrows(func(): void {
+            http.get(url, {}, {"timeoutMs": -1});
+        }, "options.timeoutMs must be a non-negative int");
+        this.assertThrows(func(): void {
+            http.post(url, "x", {}, {"maxResponseBytes": "big"});
+        }, "options.maxResponseBytes must be a non-negative int");
+        this.assertThrows(func(): void {
+            http.get(url, {}, {"followRedirects": "no"});
+        }, "options.followRedirects must be bool");
+        this.assertThrows(func(): void {
+            http.get(url, {}, {"readTimeoutMs": -5});
+        }, "options.readTimeoutMs must be a non-negative int");
+    }
+
+    @tag("integration")
+    @test
+    func clientOptionsApplyPerCall(): void {
+        let server = http.listen("127.0.0.1:0", func(Request req): any {
+            if (req.path == "/hop") {
+                return http.redirect("/big");
+            }
+            return "0123456789";
+        });
+        defer http.shutdown(server, 2000);
+        string base = "http://" + http.serverAddr(server);
+
+        let followed = http.get(base + "/hop").text();
+        let stopped = http.get(base + "/hop", {}, {"followRedirects": false});
+
+        this.assertEquals("0123456789", followed);
+        this.assertEquals(302, stopped.status);
+        this.assertThrows(func(): void {
+            http.post(base + "/big", "x", {}, {"retries": 3});
+        }, "http.post: unknown option \"retries\"");
+        this.assertThrows(func(): void {
+            http.get(base + "/big", {}, {"maxResponseBytes": 4});
+        }, "exceeds 4 bytes");
+        this.assertThrows(func(): void {
+            http.postJson(base + "/big", {"a": 1}, {}, {"maxResponseBytes": 4});
+        }, "exceeds 4 bytes");
+        this.assertEquals(
+            302,
+            http.request("GET", base + "/hop", "", {}, {"followRedirects": false, "maxResponseBytes": 1}).status
+        );
+        this.assertThrows(func(): void {
+            http.request("GET", base + "/hop", "", {}, {"maxResponseBytes": 1});
+        }, "exceeds 1 bytes");
+    }
+}

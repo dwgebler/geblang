@@ -16,7 +16,12 @@ class WebHttpRoutePathTest extends test.Test {
             return {"status": 200, "body": r.path() + " " + r.routePath()};
         });
 
-        let response = router.handle(app, {"method": "GET", "path": "/docs/", "headers": {}, "body": ""});
+        let response = router.handle(app, {
+            "method": "GET",
+            "path": "/docs/",
+            "headers": {},
+            "body": "",
+        });
 
         this.assertEquals("/docs/ /docs", response["body"] as string);
     }

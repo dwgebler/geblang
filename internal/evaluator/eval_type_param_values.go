@@ -28,7 +28,10 @@ func (e *Evaluator) typeParamValue(name string, env *runtime.Environment) (value
 	case runtime.TypeParamBindingClass:
 		class, found := e.classByBoundName(className, env)
 		if !found {
-			return nil, true, runtime.TypeParamNotClassError(name, bound)
+			if nominal, ok := e.nominalByBoundName(className, env); ok {
+				return nominal, true, nil
+			}
+			return nil, true, runtime.TypeNotDeclaredError{Name: className[strings.LastIndexByte(className, '.')+1:]}
 		}
 		if len(args) == 0 {
 			return class, true, nil
@@ -36,6 +39,25 @@ func (e *Evaluator) typeParamValue(name string, env *runtime.Environment) (value
 		return runtime.BoundClass{Class: class, TypeArgs: args}, true, nil
 	}
 	return nil, true, runtime.TypeParamNotClassError(name, bound)
+}
+
+func (e *Evaluator) nominalTypeParamName(object ast.Expression, env *runtime.Environment) (string, bool) {
+	ident, ok := object.(*ast.Identifier)
+	if !ok {
+		return "", false
+	}
+	if _, bound := env.Get(ident.Value); bound {
+		return "", false
+	}
+	if _, isParam := e.typeParamOwner(ident.Value); !isParam {
+		return "", false
+	}
+	bound, has := env.GetTypeBinding(ident.Value)
+	if !has || bound == "" {
+		return "", false
+	}
+	ref, _ := parsedBoundTypeRef(bound)
+	return runtime.NominalTypeBindingName(ref)
 }
 
 func (e *Evaluator) lexicalClassTypeParams() []string {
@@ -135,6 +157,32 @@ func (e *Evaluator) classByBoundName(name string, env *runtime.Environment) (*ru
 		}
 	}
 	return e.bareClass(strings.TrimSpace(name))
+}
+
+// nominalByBoundName resolves a binding naming an interface or enum, spelled as classByBoundName expects.
+func (e *Evaluator) nominalByBoundName(name string, env *runtime.Environment) (runtime.Value, bool) {
+	if prefix, member, qualified := cutLastDot(name); qualified {
+		if module := e.moduleForPrefix(prefix, env); module != nil && runtime.IsNominalTypeValue(module.Exports[member]) {
+			return module.Exports[member], true
+		}
+		if iface, ok := e.interfaceInModule(prefix, member); ok {
+			return iface, true
+		}
+		if enum, ok := e.enumInModule(prefix, member); ok {
+			return enum, true
+		}
+		return nil, false
+	}
+	if value, ok := env.Get(name); ok && runtime.IsNominalTypeValue(value) {
+		return value, true
+	}
+	if iface, ok := e.bareInterface(name); ok {
+		return iface, true
+	}
+	if enum, ok := e.bareEnum(name); ok {
+		return enum, true
+	}
+	return nil, false
 }
 
 func boundTypeBindings(class *runtime.Class, typeArgs []string) map[string]string {

@@ -179,8 +179,8 @@ let f = s.kaboom;
 io.println(f(5));
 `
 		want := `uncaught ValueError: xm boom
-  at kaboom (line 12)
-  at Svc.kaboom (line 4)
+  at kaboom (svcdonor.gb:12)
+  at Svc.kaboom (svcdonor.gb:4)
   at <top level> (line 5)`
 		evGot, vmGot := uncaughtOnBothBackendsModulesDir(t, map[string]string{"svcdonor": donor}, main)
 		if evGot != vmGot {

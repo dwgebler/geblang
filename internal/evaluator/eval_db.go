@@ -99,7 +99,9 @@ func (e *Evaluator) dbExec(call *ast.CallExpression, args []runtime.Value) (runt
 	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", args[1], args[2:])
 	result, err := db.Exec(query, sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +132,9 @@ func (e *Evaluator) dbExecStandard(call *ast.CallExpression, args []runtime.Valu
 	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", args[1], args[2:])
 	result, err := db.Exec(query, sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -161,11 +165,13 @@ func (e *Evaluator) dbQuery(call *ast.CallExpression, args []runtime.Value) (run
 	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", args[1], args[2:])
 	rows, err := db.Query(query, sqlArgs...)
 	if err != nil {
+		ev.Finish(err)
 		return nil, err
 	}
-	return sqlRowsToRuntime(rows)
+	return dbCaptureRowsToRuntime(ev, rows)
 }
 
 func (e *Evaluator) dbQueryRows(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -187,11 +193,13 @@ func (e *Evaluator) dbQueryRows(call *ast.CallExpression, args []runtime.Value) 
 	if err := e.dbPoolCheck(call, db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", args[1], args[2:])
 	rows, err := db.Query(query, sqlArgs...)
+	ev.Finish(err)
 	if err != nil {
 		return nil, err
 	}
-	return e.registerDBRows(rows)
+	return e.registerDBRows(rows, ev)
 }
 
 func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -210,7 +218,7 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 	if len(args) == 3 {
 		config, ok := args[2].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s transaction options must be a dictionary", call.Callee.String())
+			return nil, native.OptionValueError("%s transaction options must be a dictionary", call.Callee.String())
 		}
 		level := sql.LevelDefault
 		if value, exists := dictField(config, "isolation"); exists {
@@ -278,7 +286,9 @@ func (e *Evaluator) dbTxExec(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", query, args[2:])
 	result, err := tx.tx.ExecContext(tx.ctx, query.Value, sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +312,9 @@ func (e *Evaluator) dbTxExecStandard(call *ast.CallExpression, args []runtime.Va
 	if err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", args[1], args[2:])
 	result, err := tx.tx.ExecContext(tx.ctx, query, sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -330,11 +342,13 @@ func (e *Evaluator) dbTxQuery(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", query, args[2:])
 	rows, err := tx.tx.QueryContext(tx.ctx, query.Value, sqlArgs...)
 	if err != nil {
+		ev.Finish(err)
 		return nil, err
 	}
-	return sqlRowsToRuntime(rows)
+	return dbCaptureRowsToRuntime(ev, rows)
 }
 
 func (e *Evaluator) dbTxQueryRows(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -349,11 +363,13 @@ func (e *Evaluator) dbTxQueryRows(call *ast.CallExpression, args []runtime.Value
 	if err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", args[1], args[2:])
 	rows, err := tx.tx.QueryContext(tx.ctx, query, sqlArgs...)
+	ev.Finish(err)
 	if err != nil {
 		return nil, err
 	}
-	return e.registerDBRows(rows)
+	return e.registerDBRows(rows, ev)
 }
 
 func (e *Evaluator) dbCommit(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -414,7 +430,7 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db, stmt: stmt, driver: driver, paramNames: paramNames}
+	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db, stmt: stmt, driver: driver, paramNames: paramNames, sql: query.Value}
 	return native.DBStatementHandle.Value(hid), nil
 }
 
@@ -433,7 +449,9 @@ func (e *Evaluator) dbStmtExec(call *ast.CallExpression, args []runtime.Value) (
 	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", runtime.String{Value: stmt.sql}, args[1:])
 	result, err := stmt.stmt.Exec(sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +478,9 @@ func (e *Evaluator) dbStmtExecStandard(call *ast.CallExpression, args []runtime.
 	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("exec", runtime.String{Value: stmt.sql}, args[1:])
 	result, err := stmt.stmt.Exec(sqlArgs...)
+	dbCaptureExec(ev, result, err)
 	if err != nil {
 		return nil, err
 	}
@@ -487,11 +507,13 @@ func (e *Evaluator) dbStmtQuery(call *ast.CallExpression, args []runtime.Value) 
 	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", runtime.String{Value: stmt.sql}, args[1:])
 	rows, err := stmt.stmt.Query(sqlArgs...)
 	if err != nil {
+		ev.Finish(err)
 		return nil, err
 	}
-	return sqlRowsToRuntime(rows)
+	return dbCaptureRowsToRuntime(ev, rows)
 }
 
 func (e *Evaluator) dbStmtQueryRows(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -509,11 +531,13 @@ func (e *Evaluator) dbStmtQueryRows(call *ast.CallExpression, args []runtime.Val
 	if err := e.dbPoolCheck(call, stmt.db); err != nil {
 		return nil, err
 	}
+	ev := dbCaptureStart("query", runtime.String{Value: stmt.sql}, args[1:])
 	rows, err := stmt.stmt.Query(sqlArgs...)
+	ev.Finish(err)
 	if err != nil {
 		return nil, err
 	}
-	return e.registerDBRows(rows)
+	return e.registerDBRows(rows, ev)
 }
 
 func (e *Evaluator) dbStmtClose(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -609,7 +633,7 @@ func (e *Evaluator) dbConfigure(call *ast.CallExpression, args []runtime.Value) 
 	pinned := e.dbIsPinned(handle)
 	options, ok := args[1].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+		return nil, native.OptionValueError("%s options must be dict", call.Callee.String())
 	}
 	if value, ok := dictField(options, "maxOpenConns"); ok {
 		n, err := intOption(call, value, "maxOpenConns")
@@ -786,7 +810,7 @@ func intOption(call *ast.CallExpression, value runtime.Value, name string) (int,
 		return 0, err
 	}
 	if n < 0 || n > int64(^uint(0)>>1) {
-		return 0, fmt.Errorf("%s %s out of range", call.Callee.String(), name)
+		return 0, native.OptionValueError("%s %s out of range", call.Callee.String(), name)
 	}
 	return int(n), nil
 }

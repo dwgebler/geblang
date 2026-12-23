@@ -52,7 +52,7 @@ func watchWait(call *ast.CallExpression, args []runtime.Value) (runtime.Value, e
 		interval = n
 	}
 	if timeout < 0 || interval <= 0 {
-		return nil, fmt.Errorf("%s timeoutMs must be >= 0 and intervalMs must be > 0", call.Callee.String())
+		return nil, native.OptionValueError("%s timeoutMs must be >= 0 and intervalMs must be > 0", call.Callee.String())
 	}
 	before := watchSnapshotValue(path.Value)
 	deadline := time.Now().Add(time.Duration(timeout) * time.Millisecond)

@@ -1,0 +1,13 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag arguments passed to a constructor-less
+ * class two levels below an imported constructor-less class: `Ledger`
+ * extends `Entry`, which extends the imported `Mid`.
+ */
+from donors.constructorless_parent_donor import Mid;
+
+class Entry extends Mid {}
+
+class Ledger extends Entry {}
+
+let ledger = Ledger(3);

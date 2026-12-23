@@ -16,7 +16,10 @@ class CollectionsTest extends test.Test {
         /* json.parse yields SmallInt for small ints; sumBy/averageBy must
            accept them on both backends (regression). */
         let rows = json.parse("[{\"v\": 10}, {\"v\": 20}]");
-        this.assertEquals(30, rows.sumBy(func(any r): any { return (r as dict<string, any>)["v"]; }));
+        this.assertEquals(
+            30,
+            rows.sumBy(func(any r): any { return (r as dict<string, any>)["v"]; })
+        );
     }
 
     @test
@@ -42,7 +45,11 @@ class CollectionsTest extends test.Test {
 
     @test
     func reduce(): void {
-        let sum = collections.reduce([1, 2, 3, 4, 5], func(int acc, int n): int { return acc + n; }, 0);
+        let sum = collections.reduce(
+            [1, 2, 3, 4, 5],
+            func(int acc, int n): int { return acc + n; },
+            0
+        );
         this.assertEquals(15, sum);
     }
 
@@ -77,10 +84,14 @@ class CollectionsTest extends test.Test {
     @test
     func flatMap(): void {
         let xs = [1, 2, 3];
-        this.assertEquals([1, 10, 2, 20, 3, 30],
-            xs.flatMap(func(int x): list<int> { return [x, x * 10]; }));
-        this.assertEquals([1, 2, 3],
-            collections.flatMap(xs, func(int x): list<int> { return [x]; }));
+        this.assertEquals(
+            [1, 10, 2, 20, 3, 30],
+            xs.flatMap(func(int x): list<int> { return [x, x * 10]; })
+        );
+        this.assertEquals(
+            [1, 2, 3],
+            collections.flatMap(xs, func(int x): list<int> { return [x]; })
+        );
     }
 
     @test
@@ -134,8 +145,10 @@ class CollectionsTest extends test.Test {
     @test
     func scan(): void {
         let xs = [1, 2, 3, 4];
-        this.assertEquals([0, 1, 3, 6, 10],
-            xs.scan(0, func(int acc, int x): int { return acc + x; }));
+        this.assertEquals(
+            [0, 1, 3, 6, 10],
+            xs.scan(0, func(int acc, int x): int { return acc + x; })
+        );
         list<int> empty = [];
         this.assertEquals([0], empty.scan(0, func(int acc, int x): int { return acc + x; }));
     }

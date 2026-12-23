@@ -49,12 +49,22 @@ class HttpClientPhaseTimeoutsTest extends test.Test {
     @tag("integration")
     @test
     func connectTimeoutBoundsTlsHandshake(): void {
-        let stall = net.serve("127.0.0.1", 0, func(dict<string, any> sock): void { sys.sleep(800); });
+        let stall = net.serve("127.0.0.1", 0, func(dict<string, any> sock): void {
+            sys.sleep(800);
+        });
         let url = "https://" + (stall["localAddr"] as string) + "/";
-        let direct = phaseTimeoutMessage(func(): any { return http.requestWithOptions({"url": url, "connectTimeoutMs": 200}); });
-        let viaClient = phaseTimeoutMessage(func(): any { return http.newClient({"connectTimeoutMs": 200}).get(url); });
+        let direct = phaseTimeoutMessage(
+            func(): any { return http.requestWithOptions({"url": url, "connectTimeoutMs": 200}); }
+        );
+        let viaClient = phaseTimeoutMessage(
+            func(): any { return http.newClient({"connectTimeoutMs": 200}).get(url); }
+        );
         net.closeListener(stall["handle"]);
-        this.assertTrue(direct.startsWith("http connectTimeoutMs (200ms) exceeded while connecting to 127.0.0.1:"));
+        this.assertTrue(
+            direct.startsWith(
+                "http connectTimeoutMs (200ms) exceeded while connecting to 127.0.0.1:"
+            )
+        );
         this.assertTrue(viaClient.startsWith("http connectTimeoutMs (200ms) exceeded"));
     }
 
@@ -63,15 +73,25 @@ class HttpClientPhaseTimeoutsTest extends test.Test {
     func readTimeoutBoundsResponseHeaders(): void {
         let server = http.listen("127.0.0.1:0", phaseSlowHeaders);
         let url = "http://" + http.serverAddr(server) + "/";
-        let direct = phaseTimeoutMessage(func(): any { return http.requestWithOptions({"url": url, "readTimeoutMs": 200}); });
+        let direct = phaseTimeoutMessage(
+            func(): any { return http.requestWithOptions({"url": url, "readTimeoutMs": 200}); }
+        );
         let client = http.newClient({"readTimeoutMs": 200});
         let viaClient = phaseTimeoutMessage(func(): any { return client.get(url); });
-        let viaAsync = phaseTimeoutMessage(func(): any { return await client.requestAsync({"url": url}); });
+        let viaAsync = phaseTimeoutMessage(
+            func(): any { return await client.requestAsync({"url": url}); }
+        );
         let overridden = client.request({"url": url, "readTimeoutMs": 2000});
         http.close(server);
-        this.assertTrue(direct.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers"));
-        this.assertTrue(viaClient.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers"));
-        this.assertTrue(viaAsync.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers"));
+        this.assertTrue(
+            direct.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers")
+        );
+        this.assertTrue(
+            viaClient.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers")
+        );
+        this.assertTrue(
+            viaAsync.startsWith("http readTimeoutMs (200ms) exceeded awaiting response headers")
+        );
         this.assertEquals("late", overridden.text());
     }
 
@@ -82,24 +102,42 @@ class HttpClientPhaseTimeoutsTest extends test.Test {
         let paused = http.listen("127.0.0.1:0", phasePausedBody);
         let slowUrl = "http://" + http.serverAddr(slow) + "/";
         let pausedUrl = "http://" + http.serverAddr(paused) + "/";
-        let stalled = phaseTimeoutMessage(func(): any { return http.requestWithOptions({"url": slowUrl, "readTimeoutMs": 200}); });
+        let stalled = phaseTimeoutMessage(
+            func(): any { return http.requestWithOptions({"url": slowUrl, "readTimeoutMs": 200}); }
+        );
         let complete = http.requestWithOptions({"url": pausedUrl, "readTimeoutMs": 400});
-        let capped = phaseTimeoutMessage(func(): any { return http.requestWithOptions({"url": pausedUrl, "readTimeoutMs": 400, "timeoutMs": 250}); });
+        let capped = phaseTimeoutMessage(func(): any {
+            return http.requestWithOptions({
+                "url": pausedUrl,
+                "readTimeoutMs": 400,
+                "timeoutMs": 250,
+            });
+        });
         let stream = http.requestStream({"url": slowUrl, "readTimeoutMs": 200});
         let firstLine = stream.read();
         let streamed = phaseTimeoutMessage(func(): any { return stream.read(); });
         http.close(slow);
         http.close(paused);
-        this.assertTrue(stalled.startsWith("http readTimeoutMs (200ms) exceeded waiting for response body data"));
+        this.assertTrue(
+            stalled.startsWith("http readTimeoutMs (200ms) exceeded waiting for response body data")
+        );
         this.assertEquals("line 0\nline 1\nline 2\n", complete.text());
         this.assertTrue(capped != "no timeout");
         this.assertEquals("first", firstLine);
-        this.assertTrue(streamed.startsWith("http readTimeoutMs (200ms) exceeded waiting for response body data"));
+        this.assertTrue(
+            streamed.startsWith(
+                "http readTimeoutMs (200ms) exceeded waiting for response body data"
+            )
+        );
     }
 
     @test
     func rejectsNegativeTimeouts(): void {
-        this.assertThrows(func(): void { http.requestWithOptions({"url": "http://127.0.0.1:1/", "connectTimeoutMs": -1}); });
-        this.assertThrows(func(): void { http.newClient({"readTimeoutMs": -5}); });
+        this.assertThrows(func(): void {
+            http.requestWithOptions({"url": "http://127.0.0.1:1/", "connectTimeoutMs": -1});
+        });
+        this.assertThrows(func(): void {
+            http.newClient({"readTimeoutMs": -5});
+        });
     }
 }

@@ -17,7 +17,9 @@ func runTasks(int count, func(int): void body): void {
     list<any> tasks = [];
     for (t in 0..<count) {
         int id = t;
-        tasks.push(async.run(func(): void { body(id); }));
+        tasks.push(async.run(func(): void {
+            body(id);
+        }));
     }
     for (task in tasks) {
         async.await(task);

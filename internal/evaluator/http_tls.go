@@ -10,13 +10,20 @@ import (
 	"fmt"
 	"math/big"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"time"
 
 	"golang.org/x/crypto/acme/autocert"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
+)
+
+var (
+	clientTLSKeys = []string{"minVersion", "verify", "caCerts", "caCertsOnly", "clientCert", "clientKey", "serverName"}
+	serverTLSKeys = []string{"cert", "key", "selfSigned", "autoCert", "autoCertCacheDir", "autoCertEmail", "minVersion", "clientCa", "clientAuth"}
 )
 
 func pemBytesFromValue(v runtime.Value, label string) ([]byte, error) {
@@ -26,7 +33,7 @@ func pemBytesFromValue(v runtime.Value, label string) ([]byte, error) {
 	case runtime.Bytes:
 		return x.Value, nil
 	default:
-		return nil, fmt.Errorf("%s must be a PEM string or bytes", label)
+		return nil, native.OptionValueError("%s must be a PEM string or bytes", label)
 	}
 }
 
@@ -35,11 +42,43 @@ func pemBytesFromValue(v runtime.Value, label string) ([]byte, error) {
 func buildHTTPClientTLSConfig(tlsVal runtime.Value, label string) (*tls.Config, error) {
 	opts, ok := tlsVal.(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("%s tls must be a dict", label)
+		return nil, native.OptionValueError("%s tls must be a dict", label)
 	}
+	if err := native.CheckOptionKeys(opts, label+" tls", clientTLSKeys); err != nil {
+		return nil, err
+	}
+	return clientTLSConfig(opts, label)
+}
+
+func clientTLSConfig(opts runtime.Dict, label string) (*tls.Config, error) {
 	cfg := &tls.Config{} //nolint:gosec // verify:false is an explicit opt-in below
 	changed := false
-	if verify, ok := dictBoolField(opts, "verify"); ok && !verify {
+	if version, ok, err := tlsMinVersionOption(opts, label); err != nil {
+		return nil, err
+	} else if ok {
+		cfg.MinVersion = version
+		changed = true
+	}
+	verify, hasVerify, err := optionBool(opts, "verify", label+" tls.verify")
+	if err != nil {
+		return nil, err
+	}
+	caCertsOnly, _, err := optionBool(opts, "caCertsOnly", label+" tls.caCertsOnly")
+	if err != nil {
+		return nil, err
+	}
+	if _, hasCA := dictField(opts, "caCerts"); caCertsOnly && !hasCA {
+		return nil, native.OptionValueError("%s tls.caCertsOnly needs tls.caCerts", label)
+	}
+	if name, ok := dictField(opts, "serverName"); ok {
+		s, ok := name.(runtime.String)
+		if !ok {
+			return nil, native.OptionValueError("%s tls.serverName must be string", label)
+		}
+		cfg.ServerName = s.Value
+		changed = true
+	}
+	if hasVerify && !verify {
 		cfg.InsecureSkipVerify = true
 		changed = true
 	}
@@ -49,7 +88,7 @@ func buildHTTPClientTLSConfig(tlsVal runtime.Value, label string) (*tls.Config, 
 			return nil, err
 		}
 		var pool *x509.CertPool
-		if only, _ := dictBoolField(opts, "caCertsOnly"); only {
+		if caCertsOnly {
 			pool = x509.NewCertPool()
 		} else if sys, err := x509.SystemCertPool(); err == nil && sys != nil {
 			pool = sys
@@ -57,7 +96,7 @@ func buildHTTPClientTLSConfig(tlsVal runtime.Value, label string) (*tls.Config, 
 			pool = x509.NewCertPool()
 		}
 		if !pool.AppendCertsFromPEM(caPEM) {
-			return nil, fmt.Errorf("%s tls.caCerts: no valid certificate found", label)
+			return nil, native.OptionValueError("%s tls.caCerts: no valid certificate found", label)
 		}
 		cfg.RootCAs = pool
 		changed = true
@@ -90,17 +129,20 @@ func buildHTTPServerTLSConfig(optsVal runtime.Value, addr, label string) (*tls.C
 	}
 	tlsOpts, ok := tlsVal.(runtime.Dict)
 	if !ok {
-		return nil, nil, fmt.Errorf("%s tls must be a dict", label)
+		return nil, nil, native.OptionValueError("%s tls must be a dict", label)
+	}
+	if err := native.CheckOptionKeys(tlsOpts, label+" tls", serverTLSKeys); err != nil {
+		return nil, nil, err
 	}
 	_, hasCert := dictField(tlsOpts, "cert")
 	_, hasKey := dictField(tlsOpts, "key")
 	selfVal, hasSelf := dictField(tlsOpts, "selfSigned")
 	autoCertVal, hasAutoCert := dictField(tlsOpts, "autoCert")
 	if (hasCert || hasKey) && hasSelf {
-		return nil, nil, fmt.Errorf("%s tls: use either cert/key or selfSigned, not both", label)
+		return nil, nil, native.OptionValueError("%s tls: use either cert/key or selfSigned, not both", label)
 	}
 	if hasAutoCert && (hasCert || hasKey || hasSelf) {
-		return nil, nil, fmt.Errorf("%s tls: use either autoCert or cert/key/selfSigned, not both", label)
+		return nil, nil, native.OptionValueError("%s tls: use either autoCert or cert/key/selfSigned, not both", label)
 	}
 	if hasAutoCert {
 		mgr, err := autocertManager(tlsOpts, autoCertVal, label)
@@ -108,7 +150,7 @@ func buildHTTPServerTLSConfig(optsVal runtime.Value, addr, label string) (*tls.C
 			return nil, nil, err
 		}
 		cfg := mgr.TLSConfig()
-		if err := applyServerClientAuth(cfg, tlsOpts, label); err != nil {
+		if err := applyServerTLSOptions(cfg, tlsOpts, label); err != nil {
 			return nil, nil, err
 		}
 		return cfg, nil, nil
@@ -134,12 +176,61 @@ func buildHTTPServerTLSConfig(optsVal runtime.Value, addr, label string) (*tls.C
 		}
 		cfg, certPEM = &tls.Config{Certificates: []tls.Certificate{cert}}, pem
 	default:
-		return nil, nil, fmt.Errorf("%s tls: provide cert/key or selfSigned: true", label)
+		return nil, nil, native.OptionValueError("%s tls: provide cert/key or selfSigned: true", label)
 	}
-	if err := applyServerClientAuth(cfg, tlsOpts, label); err != nil {
+	if err := applyServerTLSOptions(cfg, tlsOpts, label); err != nil {
 		return nil, nil, err
 	}
 	return cfg, certPEM, nil
+}
+
+func applyServerTLSOptions(cfg *tls.Config, tlsOpts runtime.Dict, label string) error {
+	if version, ok, err := tlsMinVersionOption(tlsOpts, label); err != nil {
+		return err
+	} else if ok {
+		cfg.MinVersion = version
+	}
+	return applyServerClientAuth(cfg, tlsOpts, label)
+}
+
+// tlsMinVersionOption reads tls.minVersion, "1.2" or "1.3".
+func tlsMinVersionOption(opts runtime.Dict, label string) (uint16, bool, error) {
+	value, ok := dictField(opts, "minVersion")
+	if !ok {
+		return 0, false, nil
+	}
+	if text, isString := value.(runtime.String); isString {
+		switch text.Value {
+		case "1.2":
+			return tls.VersionTLS12, true, nil
+		case "1.3":
+			return tls.VersionTLS13, true, nil
+		}
+	}
+	return 0, false, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s tls.minVersion must be \"1.2\" or \"1.3\"", label)}
+}
+
+// withRequestTLS returns a copy of client using the tls block of a per-call options dict.
+func withRequestTLS(client *http.Client, opts runtime.Dict, label string) (*http.Client, error) {
+	tlsVal, ok := dictField(opts, "tls")
+	if !ok {
+		return client, nil
+	}
+	cfg, err := buildHTTPClientTLSConfig(tlsVal, label)
+	if err != nil || cfg == nil {
+		return client, err
+	}
+	base := http.DefaultTransport.(*http.Transport)
+	if own, ok := client.Transport.(*http.Transport); ok {
+		base = own
+	}
+	transport := base.Clone()
+	// Serves one call, so a kept-alive connection could never be reused.
+	transport.DisableKeepAlives = true
+	transport.TLSClientConfig = cfg
+	configured := *client
+	configured.Transport = transport
+	return &configured, nil
 }
 
 // autocertManager builds an ACME (Let's Encrypt) certificate manager from
@@ -156,21 +247,29 @@ func autocertManager(tlsOpts runtime.Dict, autoCertVal runtime.Value, label stri
 		for i, el := range v.Elements {
 			s, ok := el.(runtime.String)
 			if !ok {
-				return nil, fmt.Errorf("%s tls.autoCert[%d] must be a string host", label, i)
+				return nil, native.OptionValueError("%s tls.autoCert[%d] must be a string host", label, i)
 			}
 			hosts = append(hosts, s.Value)
 		}
 	default:
-		return nil, fmt.Errorf("%s tls.autoCert must be a host string or list of hosts", label)
+		return nil, native.OptionValueError("%s tls.autoCert must be a host string or list of hosts", label)
 	}
 	if len(hosts) == 0 {
-		return nil, fmt.Errorf("%s tls.autoCert needs at least one host", label)
+		return nil, native.OptionValueError("%s tls.autoCert needs at least one host", label)
 	}
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(hosts...),
 	}
-	if dir, ok := dictStringField(tlsOpts, "autoCertCacheDir"); ok && dir != "" {
+	dir, _, err := optionString(tlsOpts, "autoCertCacheDir", label+" tls.autoCertCacheDir")
+	if err != nil {
+		return nil, err
+	}
+	email, _, err := optionString(tlsOpts, "autoCertEmail", label+" tls.autoCertEmail")
+	if err != nil {
+		return nil, err
+	}
+	if dir != "" {
 		m.Cache = autocert.DirCache(dir)
 	} else {
 		// A shared temp dir would let another local user plant or read the ACME account key.
@@ -180,9 +279,7 @@ func autocertManager(tlsOpts runtime.Dict, autoCertVal runtime.Value, label stri
 		}
 		m.Cache = autocert.DirCache(filepath.Join(base, "geblang-autocert"))
 	}
-	if email, ok := dictStringField(tlsOpts, "autoCertEmail"); ok {
-		m.Email = email
-	}
+	m.Email = email
 	return m, nil
 }
 
@@ -197,7 +294,7 @@ func applyServerClientAuth(cfg *tls.Config, tlsOpts runtime.Dict, label string) 
 		return nil
 	}
 	if !hasCa {
-		return fmt.Errorf("%s tls.clientAuth requires tls.clientCa", label)
+		return native.OptionValueError("%s tls.clientAuth requires tls.clientCa", label)
 	}
 	caPEM, err := pemBytesFromValue(caVal, label+" tls.clientCa")
 	if err != nil {
@@ -205,14 +302,14 @@ func applyServerClientAuth(cfg *tls.Config, tlsOpts runtime.Dict, label string) 
 	}
 	pool := x509.NewCertPool()
 	if !pool.AppendCertsFromPEM(caPEM) {
-		return fmt.Errorf("%s tls.clientCa: no valid certificate found", label)
+		return native.OptionValueError("%s tls.clientCa: no valid certificate found", label)
 	}
 	cfg.ClientCAs = pool
 	mode := "require"
 	if hasMode {
 		s, ok := modeVal.(runtime.String)
 		if !ok {
-			return fmt.Errorf("%s tls.clientAuth must be a string", label)
+			return native.OptionValueError("%s tls.clientAuth must be a string", label)
 		}
 		mode = s.Value
 	}
@@ -222,7 +319,7 @@ func applyServerClientAuth(cfg *tls.Config, tlsOpts runtime.Dict, label string) 
 	case "optional":
 		cfg.ClientAuth = tls.VerifyClientCertIfGiven
 	default:
-		return fmt.Errorf("%s tls.clientAuth must be \"require\" or \"optional\"", label)
+		return native.OptionValueError("%s tls.clientAuth must be \"require\" or \"optional\"", label)
 	}
 	return nil
 }
@@ -255,7 +352,7 @@ func tlsKeyPairFromOpts(opts runtime.Dict, certKey, keyKey, label string) (*tls.
 	certVal, hasCert := dictField(opts, certKey)
 	keyVal, hasKey := dictField(opts, keyKey)
 	if hasCert != hasKey {
-		return nil, fmt.Errorf("%s tls: %s and %s must be provided together", label, certKey, keyKey)
+		return nil, native.OptionValueError("%s tls: %s and %s must be provided together", label, certKey, keyKey)
 	}
 	if !hasCert {
 		return nil, nil
@@ -270,7 +367,7 @@ func tlsKeyPairFromOpts(opts runtime.Dict, certKey, keyKey, label string) (*tls.
 	}
 	pair, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return nil, fmt.Errorf("%s tls.%s/%s: %v", label, certKey, keyKey, err)
+		return nil, native.OptionValueError("%s tls.%s/%s: %v", label, certKey, keyKey, err)
 	}
 	return &pair, nil
 }
@@ -280,7 +377,7 @@ func selfSignedHosts(selfVal runtime.Value, addr, label string) ([]string, error
 	switch v := selfVal.(type) {
 	case runtime.Bool:
 		if !v.Value {
-			return nil, fmt.Errorf("%s tls.selfSigned must be true or a list of hosts", label)
+			return nil, native.OptionValueError("%s tls.selfSigned must be true or a list of hosts", label)
 		}
 		if host, _, err := net.SplitHostPort(addr); err == nil && host != "" && host != "0.0.0.0" && host != "::" {
 			base = append(base, host)
@@ -291,7 +388,7 @@ func selfSignedHosts(selfVal runtime.Value, addr, label string) ([]string, error
 		for i, elem := range v.Elements {
 			s, ok := elem.(runtime.String)
 			if !ok {
-				return nil, fmt.Errorf("%s tls.selfSigned[%d] must be a string host", label, i)
+				return nil, native.OptionValueError("%s tls.selfSigned[%d] must be a string host", label, i)
 			}
 			hosts = append(hosts, s.Value)
 		}
@@ -300,7 +397,7 @@ func selfSignedHosts(selfVal runtime.Value, addr, label string) ([]string, error
 		}
 		return hosts, nil
 	default:
-		return nil, fmt.Errorf("%s tls.selfSigned must be true or a list of hosts", label)
+		return nil, native.OptionValueError("%s tls.selfSigned must be true or a list of hosts", label)
 	}
 }
 

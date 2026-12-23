@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST reject `.type` on a name that is not
+ * declared, the same error as using the name itself.
+ */
+import io;
+
+func describe(): string {
+    return "${nosuch.type}";
+}
+
+io.println(describe());

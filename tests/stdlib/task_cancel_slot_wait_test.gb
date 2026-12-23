@@ -31,7 +31,9 @@ class TaskCancelSlotWaitTest extends test.Test {
         });
         started.wait();
         async.cancel(waiter);
-        this.assertThrowsOf(func(): void { await waiter; }, "CancelledError");
+        this.assertThrowsOf(func(): void {
+            await waiter;
+        }, "CancelledError");
         exited.wait();
         gate.release();
         this.assertTrue(gate.tryAcquire());

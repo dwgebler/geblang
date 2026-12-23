@@ -1,0 +1,12 @@
+# A nested function calling a sibling declared later with a wrong-typed argument.
+func outer(): int {
+    func first(): int {
+        return later("x");
+    }
+    func later(int n): int {
+        return n;
+    }
+    return first();
+}
+
+outer();

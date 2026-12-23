@@ -427,7 +427,7 @@ func compilePCREWithOptions(pattern, flags string, optsValue runtime.Value) (*re
 	if value, found := dictLookup(dict, "timeoutMs"); found {
 		ms, ok := AsInt64(value)
 		if !ok || ms < 0 {
-			return nil, fmt.Errorf("options.timeoutMs must be a non-negative int")
+			return nil, OptionValueError("options.timeoutMs must be a non-negative int")
 		}
 		timeout = time.Duration(ms) * time.Millisecond
 		if ms == 0 {

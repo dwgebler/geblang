@@ -24,8 +24,12 @@ class HttpMethodErrorClassTest extends test.Test {
     @test
     func refusedConnectionsRaiseIOError(): void {
         let c = http.newClient({});
-        this.assertEquals("IOError", this.classOf(func(): void { c.get("http://127.0.0.1:1/"); }));
-        this.assertEquals("IOError", this.classOf(func(): void { http.request("http://127.0.0.1:1/").send(); }));
+        this.assertEquals("IOError", this.classOf(func(): void {
+            c.get("http://127.0.0.1:1/");
+        }));
+        this.assertEquals("IOError", this.classOf(func(): void {
+            http.request("http://127.0.0.1:1/").send();
+        }));
     }
 
     @tag("integration")
@@ -36,7 +40,9 @@ class HttpMethodErrorClassTest extends test.Test {
             return {"status": 200, "body": "late"};
         });
         let c = http.newClient({"timeoutMs": 200});
-        let outcome = this.classOf(func(): void { c.get("http://${http.serverAddr(slow)}/"); });
+        let outcome = this.classOf(func(): void {
+            c.get("http://${http.serverAddr(slow)}/");
+        });
         bool caughtAsIOError = false;
         try {
             c.get("http://${http.serverAddr(slow)}/");

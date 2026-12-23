@@ -8,7 +8,7 @@ import http;
 /* Declare the parameter as `Request` to opt into the rich request object and
  * return a `Response` from the http builders. http.response sends text/plain
  * 200 by default. (A dict-in/dict-out handler still works for back-compat.) */
-func app(Request req): Response {
+func app(http.Request req): http.Response {
     return http.response("Geblang ${req.method} ${req.path}");
 }
 

@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag arguments passed to a constructor-less
+ * subclass of a class in another module: constructors are not inherited, so
+ * `Account(5)` fails when it runs even though `donor.Base` takes an int.
+ */
+import donors.constructorless_parent_donor as donor;
+
+class Account extends donor.Base {}
+
+let account = Account(5);

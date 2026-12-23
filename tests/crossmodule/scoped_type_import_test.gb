@@ -1,0 +1,53 @@
+/**
+ * @title Types imported inside a body
+ * @summary `from ... import` in a function, method or block names a type there
+ *          and leaves the rest of the file unchanged.
+ */
+import test;
+import scoped_type_import_donor as donor;
+
+class Shape {
+    func sides(): int {
+        return 100;
+    }
+}
+
+func circleSides(): int {
+    from scoped_type_import_donor import Circle as Shape;
+    Shape shape = Shape();
+    list<Shape> shapes = [shape];
+    return shapes[0].sides();
+}
+
+func isSquare(any value): bool {
+    from scoped_type_import_donor import Square;
+    return value instanceof Square;
+}
+
+class ScopedTypeImportTest extends test.Test {
+    @test
+    func hidesTheFilesOwnTypeOnlyInsideTheBody(): void {
+        Shape own = Shape();
+
+        this.assertEquals(0, circleSides());
+        this.assertEquals(100, own.sides());
+    }
+
+    @test
+    func worksInInstanceofAndInAnImportedModule(): void {
+        this.assertTrue(isSquare(donor.Square()));
+        this.assertFalse(isSquare(donor.Circle()));
+        this.assertEquals(7, donor.squareSides());
+    }
+
+    @test
+    func worksInAMethodBody(): void {
+        from scoped_type_import_donor import Square as Local;
+        func count(Local item): int {
+            return item.sides();
+        }
+        Local item = Local();
+
+        this.assertEquals(4, count(item));
+    }
+}

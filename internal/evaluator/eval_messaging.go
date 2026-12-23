@@ -86,7 +86,7 @@ func (e *Evaluator) amqpDeclareQueue(call *ast.CallExpression, args []runtime.Va
 	if len(args) == 3 {
 		opts, ok := args[2].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("amqp.declareQueue: opts must be dict")
+			return nil, native.OptionValueError("amqp.declareQueue: opts must be dict")
 		}
 		durable = dictBoolDefault(opts, "durable", true)
 		autoDelete = dictBoolDefault(opts, "autoDelete", false)
@@ -132,7 +132,7 @@ func (e *Evaluator) amqpDeclareExchange(call *ast.CallExpression, args []runtime
 	if len(args) == 4 {
 		opts, ok := args[3].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("amqp.declareExchange: opts must be dict")
+			return nil, native.OptionValueError("amqp.declareExchange: opts must be dict")
 		}
 		durable = dictBoolDefault(opts, "durable", true)
 		autoDelete = dictBoolDefault(opts, "autoDelete", false)
@@ -212,7 +212,7 @@ func (e *Evaluator) amqpPublish(call *ast.CallExpression, args []runtime.Value) 
 	if len(args) == 5 {
 		opts, ok := args[4].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("amqp.publish: opts must be dict")
+			return nil, native.OptionValueError("amqp.publish: opts must be dict")
 		}
 		if v := dictStringDefault(opts, "contentType", ""); v != "" {
 			contentType = v
@@ -452,7 +452,7 @@ func (e *Evaluator) kafkaWriter(call *ast.CallExpression, args []runtime.Value) 
 	}
 	opts, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("kafka.writer: opts must be dict")
+		return nil, native.OptionValueError("kafka.writer: opts must be dict")
 	}
 	brokers := dictStringList(opts, "brokers")
 	if len(brokers) == 0 {
@@ -525,7 +525,7 @@ func (e *Evaluator) kafkaReader(call *ast.CallExpression, args []runtime.Value) 
 	}
 	opts, ok := args[0].(runtime.Dict)
 	if !ok {
-		return nil, fmt.Errorf("kafka.reader: opts must be dict")
+		return nil, native.OptionValueError("kafka.reader: opts must be dict")
 	}
 	brokers := dictStringList(opts, "brokers")
 	if len(brokers) == 0 {
@@ -565,6 +565,9 @@ func (e *Evaluator) kafkaRead(call *ast.CallExpression, args []runtime.Value) (r
 		n, ok := native.AsInt64(args[1])
 		if !ok {
 			return nil, fmt.Errorf("kafka.read: timeoutMs must be int")
+		}
+		if n < 0 {
+			return nil, native.OptionValueError("kafka.read: timeoutMs must be a non-negative int")
 		}
 		timeoutMs = n
 	}

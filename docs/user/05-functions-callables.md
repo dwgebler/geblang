@@ -20,6 +20,57 @@ export func loadUser(string id): ?User {
 }
 ```
 
+## Nested Functions
+
+A function declared inside a function, method or closure body, or inside a
+top-level block (`if`, `else`, `for`, `while`, `try`, `catch`, `finally`, or a
+module's `init` block), is local to the block it is declared in. Top-level
+functions are hoisted: code anywhere in the file can call them. Nested
+functions follow a narrower rule:
+
+- The bodies of functions and closures in the same block see every function
+  declared in that block, whatever the order, so nested helpers can call each
+  other and be mutually recursive.
+- A nested function captures the variables declared before its declaration,
+  like any closure. Variables keep the declare-before-use rule.
+- The block's own code, outside those bodies, may use a nested function only
+  after its declaration. Using it earlier is a compile error,
+  `"name" is used before its declaration`, also when an outer function of the
+  same name exists.
+- A nested function shadows a top-level or imported function of the same
+  name inside its block: calls there use the nested function's signature.
+- A nested function exists once execution reaches its declaration. A sibling
+  or closure that calls it before then raises
+  `RuntimeError: "name" is not declared`.
+- A nested function's name cannot be assigned to: `f = func...;` is a compile
+  error, `cannot assign to constant "f"`, even in a branch that never runs. A
+  variable of the same name declared in an inner block can be assigned.
+
+```gb
+import io;
+
+func parity(int n): string {
+    func even(int k): bool {
+        if (k == 0) {
+            return true;
+        }
+        return odd(k - 1);
+    }
+    func odd(int k): bool {
+        if (k == 0) {
+            return false;
+        }
+        return even(k - 1);
+    }
+    return even(n) ? "even" : "odd";
+}
+
+io.println(parity(7)); # odd
+```
+
+Each pass through a loop body declares its nested functions again, so a
+function saved from one pass keeps that pass's siblings and captures.
+
 ## Multiple Return Values
 
 A function can return several values by separating them with commas, and the
@@ -853,6 +904,9 @@ function, decorated callable, or object implementing `__invoke`.
 A subclass inherits `__invoke`, and an interface can declare it, so a value
 typed as such a class or interface is accepted wherever `callable` is
 expected.
+
+Calling `__invoke` on a function value calls it: `fn.__invoke(2)` is
+`fn(2)`, with the same named, default and spread arguments.
 
 ```gb
 func twice(callable fn, int value): int {

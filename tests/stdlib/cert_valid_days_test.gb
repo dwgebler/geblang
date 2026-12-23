@@ -1,0 +1,37 @@
+/**
+ * @title Certificate validDays range (1.53.3)
+ * @summary generateSelfSignedCert and signCertificate take a validDays from 1
+ * to 36500 and raise ValueError for any other value, instead of issuing a
+ * certificate with a wrong validity period.
+ */
+import test;
+import crypt;
+
+class CertValidDaysTest extends test.Test {
+    @test
+    func outOfRangeValuesAreRefused(): void {
+        let ca = crypt.generateSelfSignedCert({"subject": {"commonName": "ca"}});
+        let csr = crypt.generateCsr({"key": ca["key"], "subject": {"commonName": "leaf"}});
+
+        for (days in [0, -1, 36501, 213504]) {
+            this.assertThrowsOf(func(): void {
+                crypt.generateSelfSignedCert({"validDays": days});
+            }, "ValueError", "crypt.generateSelfSignedCert validDays must be from 1 to 36500");
+            this.assertThrowsOf(func(): void {
+                crypt.signCertificate({"csr": csr, "caCert": ca["cert"], "caKey": ca["key"], "validDays": days});
+            }, "ValueError", "crypt.signCertificate validDays must be from 1 to 36500");
+        }
+    }
+
+    @test
+    func theWholeRangeIsAccepted(): void {
+        let ca = crypt.generateSelfSignedCert({"validDays": 36500});
+        let csr = crypt.generateCsr({"key": ca["key"], "subject": {"commonName": "leaf"}});
+
+        let short = crypt.generateSelfSignedCert({"validDays": 1});
+        let leaf = crypt.signCertificate({"csr": csr, "caCert": ca["cert"], "caKey": ca["key"], "validDays": 36500});
+
+        this.assertTrue((crypt.parseCert(short["cert"])["notAfter"] as string) < "2100");
+        this.assertTrue((crypt.parseCert(leaf)["notAfter"] as string) > "2100");
+    }
+}

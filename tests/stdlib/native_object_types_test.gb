@@ -32,7 +32,9 @@ class NativeObjectTypesTest extends test.Test {
     @test
     func wrongKindIsATypeError(): void {
         any buffer = io.buffer();
-        this.assertThrowsOf(func(): void { io.IOStream s = buffer as io.IOStream; }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            io.IOStream s = buffer as io.IOStream;
+        }, "TypeError");
     }
 
     @test

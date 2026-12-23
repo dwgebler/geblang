@@ -27,17 +27,28 @@ func startMockSqs(): dict<string, any> {
         let body = req["body"] as string;
         if (body.contains("Action=SendMessage")) {
             io.writeText(path.join(dir, "lastBody"), body);
-            return {"status": 200, "headers": {}, "body": "<SendMessageResponse><SendMessageResult><MessageId>m-published</MessageId></SendMessageResult></SendMessageResponse>"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "<SendMessageResponse><SendMessageResult><MessageId>m-published</MessageId></SendMessageResult></SendMessageResponse>",
+            };
         }
         if (body.contains("Action=ReceiveMessage")) {
             if (io.exists(path.join(dir, "delivered"))) {
-                return {"status": 200, "headers": {}, "body": "<ReceiveMessageResponse><ReceiveMessageResult></ReceiveMessageResult></ReceiveMessageResponse>"};
+                return {
+                    "status": 200,
+                    "headers": {},
+                    "body": "<ReceiveMessageResponse><ReceiveMessageResult></ReceiveMessageResult></ReceiveMessageResponse>",
+                };
             }
             io.writeText(path.join(dir, "delivered"), "1");
-            return {"status": 200, "headers": {}, "body":
-                "<ReceiveMessageResponse><ReceiveMessageResult><Message>" +
-                "<MessageId>m-1</MessageId><ReceiptHandle>handle-abc</ReceiptHandle>" +
-                "<Body>payload data</Body></Message></ReceiveMessageResult></ReceiveMessageResponse>"};
+            return {
+                "status": 200,
+                "headers": {},
+                "body": "<ReceiveMessageResponse><ReceiveMessageResult><Message>"
+                    + "<MessageId>m-1</MessageId><ReceiptHandle>handle-abc</ReceiptHandle>"
+                    + "<Body>payload data</Body></Message></ReceiveMessageResult></ReceiveMessageResponse>",
+            };
         }
         if (body.contains("Action=DeleteMessage")) {
             io.writeText(path.join(dir, "acked"), "1");
@@ -56,7 +67,7 @@ func newSqs(string url): any {
         "region":    "us-east-1",
         "queueUrl":  url,
         "accessKey": "AKIAEXAMPLE",
-        "secretKey": "secret-key"
+        "secretKey": "secret-key",
     });
 }
 
@@ -68,7 +79,9 @@ class MessagingSqsTest extends test.Test {
         let q = newSqs(mock["url"] as string);
         q.publish("hello world");
         let body = io.readText(path.join(mock["dir"] as string, "lastBody"));
-        this.assertTrue(body.contains("MessageBody=hello+world") || body.contains("MessageBody=hello%20world"));
+        this.assertTrue(
+            body.contains("MessageBody=hello+world") || body.contains("MessageBody=hello%20world")
+        );
         http.shutdown(mock["server"]);
     }
 
@@ -79,7 +92,9 @@ class MessagingSqsTest extends test.Test {
         let q = newSqs(mock["url"] as string);
         q.publish(bytes.fromString("hi bytes"));
         let body = io.readText(path.join(mock["dir"] as string, "lastBody"));
-        this.assertTrue(body.contains("MessageBody=hi+bytes") || body.contains("MessageBody=hi%20bytes"));
+        this.assertTrue(
+            body.contains("MessageBody=hi+bytes") || body.contains("MessageBody=hi%20bytes")
+        );
         http.shutdown(mock["server"]);
     }
 
@@ -90,7 +105,7 @@ class MessagingSqsTest extends test.Test {
             "region":    "us-east-1",
             "queueUrl":  "http://127.0.0.1:1/q",
             "accessKey": "AK",
-            "secretKey": "SK"
+            "secretKey": "SK",
         });
         string seen = "";
         try {
@@ -170,7 +185,9 @@ class MessagingSqsTest extends test.Test {
         this.assertTrue(auth.startsWith("AWS4-HMAC-SHA256"));
         this.assertTrue(auth.contains("Credential=AKIAEXAMPLE/"));
         this.assertTrue(auth.contains("/us-east-1/sqs/aws4_request"));
-        this.assertTrue(auth.contains("SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date"));
+        this.assertTrue(
+            auth.contains("SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date")
+        );
         this.assertTrue(auth.contains("Signature="));
         http.shutdown(mock["server"]);
     }

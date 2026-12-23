@@ -11,7 +11,11 @@ class IndexedRouterTest extends test.Test {
         profile.gc();
         let before = profiler.snapshot();
         for (i in 0..<1000) {
-            web.get(app, "/item-${i}", func(any request): any { return {"status": 200, "body": "ok"}; });
+            web.get(
+                app,
+                "/item-${i}",
+                func(any request): any { return {"status": 200, "body": "ok"}; }
+            );
         }
         let stats = profiler.delta(before);
         this.assertTrue(stats["allocs"] < 32000000);
@@ -23,12 +27,25 @@ class IndexedRouterTest extends test.Test {
         let app = web.new();
         web.get(app, "/:section/:id", func(any request): any { return {"body": "first"}; });
         web.get(app, "/pages/new", func(any request): any { return {"body": "second"}; });
-        this.assertEquals("second", web.handle(app, {"method": "get", "path": "/pages/new/"})["body"]);
-        this.assertEquals("first", web.handle(app, {"method": "get", "path": "/pages/old/"})["body"]);
+        this.assertEquals(
+            "second",
+            web.handle(app, {"method": "get", "path": "/pages/new/"})["body"]
+        );
+        this.assertEquals(
+            "first",
+            web.handle(app, {"method": "get", "path": "/pages/old/"})["body"]
+        );
         let other = web.new();
         web.get(other, "/pages/new", func(any request): any { return {"body": "fixed"}; });
-        web.get(other, "/pages/:id", func(any request): any { return {"body": request["params"]["id"]}; });
-        this.assertEquals("fixed", web.handle(other, {"method": "GET", "path": "/pages/new"})["body"]);
+        web.get(
+            other,
+            "/pages/:id",
+            func(any request): any { return {"body": request["params"]["id"]}; }
+        );
+        this.assertEquals(
+            "fixed",
+            web.handle(other, {"method": "GET", "path": "/pages/new"})["body"]
+        );
         this.assertEquals("7", web.handle(other, {"method": "GET", "path": "/pages/7"})["body"]);
     }
 }
@@ -39,7 +56,11 @@ class ConcurrentRouterTest extends test.Test {
         let app = web.new();
         let register = async.run(func(): int {
             for (i in 0..<100) {
-                web.get(app, "/item-${i}", func(any request): any { return {"status": 200, "body": "ok"}; });
+                web.get(
+                    app,
+                    "/item-${i}",
+                    func(any request): any { return {"status": 200, "body": "ok"}; }
+                );
             }
             return 100;
         });

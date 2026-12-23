@@ -47,7 +47,9 @@ class ProcessManagementTest extends test.Test {
         let self = process.pid();
         let found = false;
         for (entry in all) {
-            if (entry["pid"] == self) { found = true; }
+            if (entry["pid"] == self) {
+                found = true;
+            }
         }
         this.assertTrue(found);
     }

@@ -1,0 +1,15 @@
+module http_net_argument_errors_callers;
+import http;
+import net;
+
+export class RemoteStarter {
+    func listen(any address, any handler): any {
+        return http.listen(address, handler);
+    }
+
+    func dial(any host, any port): any {
+        return net.dial(host, port);
+    }
+}
+
+export class RemoteSubStarter extends RemoteStarter {}

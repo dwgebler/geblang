@@ -6,6 +6,7 @@ import (
 	argbinding "geblang/internal/binding"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"geblang/internal/token"
 	"maps"
 	"slices"
 	"sort"
@@ -33,10 +34,6 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			// their canonical `module.Class` form for cross-module
 			// parent-class dispatch.
 			c.setModuleAlias(alias, canonical, true)
-			if c.chunk.ModuleAliases == nil {
-				c.chunk.ModuleAliases = map[string]string{}
-			}
-			c.chunk.ModuleAliases[alias] = canonical
 			canonicalIndex := int64(len(c.chunk.Constants))
 			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical})
 			aliasIndex := int64(len(c.chunk.Constants))
@@ -50,21 +47,17 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		// handles unaliased calls. The unaliased form maps a name to
 		// itself, which is a harmless no-op in canonicalModule().
 		c.setModuleAlias(stmt.ModuleName(), strings.Join(stmt.Path, "."), false)
-		if c.chunk.ModuleAliases == nil {
-			c.chunk.ModuleAliases = map[string]string{}
-		}
-		c.chunk.ModuleAliases[stmt.ModuleName()] = strings.Join(stmt.Path, ".")
 		return nil
 	case *ast.FromImportStatement:
 		if isEvaluatorOnlyBuiltinImport(stmt.Path) {
 			return c.withStatementLocation(stmt, parityErrorf("bytecode compiler does not support builtin module %s yet", strings.Join(stmt.Path, ".")))
 		}
 		canonical := strings.Join(stmt.Path, ".")
-		native := isBytecodeImportModule(stmt.Path)
+		isNative := isBytecodeImportModule(stmt.Path)
 		canonicalIdx := int64(len(c.chunk.Constants))
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical})
 		nativeFlag := int64(0)
-		if native {
+		if isNative {
 			nativeFlag = 1
 		}
 		operands := []int64{canonicalIdx, nativeFlag, int64(len(stmt.Names))}
@@ -79,11 +72,11 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 				c.scopedFromImports[slot] = canonical + "." + item.Name.Value
 			}
 			operands = append(operands, nameIdx, slot)
-			if !native {
-				if c.chunk.FromImports == nil {
-					c.chunk.FromImports = map[string]string{}
-				}
-				c.chunk.FromImports[item.Local()] = canonical + "." + item.Name.Value
+			if !c.inGlobalScope() && !c.claimScopedImportType(item.Local(), canonical+"."+item.Name.Value) {
+				continue
+			}
+			if !isNative || native.IsNativeType(canonical, item.Name.Value) {
+				c.recordTypeImport(item.Local(), canonical+"."+item.Name.Value)
 			}
 		}
 		c.emitAt(OpImportFrom, stmt.Token.Line, stmt.Token.Column, operands...)
@@ -829,7 +822,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	 * statics, and for registering the resulting function index
 	 * under `class.StaticMethods` rather than `class.Methods` (see
 	 * compileClassStatement). */
-	nestedStatement := c.inFunc > 0 && receiverName == "" && !strings.Contains(name, ".")
+	nestedStatement := c.blockScoped() && receiverName == "" && !strings.Contains(name, ".")
 	var index int64
 	if nestedStatement {
 		index = c.declareFunction(fmt.Sprintf("<nested:%d>", len(c.chunk.Functions)))
@@ -848,10 +841,15 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 			return err
 		}
 		b, exists := c.scopes[len(c.scopes)-1][name]
-		if !exists || b.deleted {
+		forwardSlot, forward := c.forwardFuncs[len(c.scopes)-1][name]
+		switch {
+		case !exists && forward:
+			callableSlot = forwardSlot
+			c.scopes[len(c.scopes)-1][name] = binding{kind: "local", slot: forwardSlot, typ: "callable"}
+		case !exists || b.deleted:
 			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
 			callableSlot = c.emitLocalDeclaration(name, "callable", nil, stmt.Token.Line, stmt.Token.Column)
-		} else {
+		default:
 			callableSlot = b.slot
 		}
 		b = c.scopes[len(c.scopes)-1][name]
@@ -862,7 +860,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		c.captureReflectLocals(scanner)
 		scanner.free[name] = true
 		for free := range scanner.free {
-			if b, ok := c.resolveName(free); ok && b.kind == "local" {
+			if b, ok := c.resolveNameOrForward(free); ok && b.kind == "local" {
 				captures = append(captures, struct {
 					name     string
 					slot     int64
@@ -1033,7 +1031,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 	c.returnTypes = c.returnTypes[:len(c.returnTypes)-1]
 	c.popScope()
 	c.patchJump(skipJump)
-	if c.inFunc == 0 && receiverName == "" && !strings.Contains(name, ".") && len(c.chunk.Functions[index].Decorators) > 0 {
+	if !c.blockScoped() && receiverName == "" && !strings.Contains(name, ".") && len(c.chunk.Functions[index].Decorators) > 0 {
 		c.chunk.Functions[index].SourceOrderDecorated = true
 		c.emitAt(OpDecorateFunction, stmt.Token.Line, stmt.Token.Column, index)
 	}
@@ -1163,6 +1161,38 @@ func (c *Compiler) compileTryStatement(stmt *ast.TryStatement) error {
 	return nil
 }
 
+// claimScopedImportType records what a type name imported inside a body stands for, unless the file already uses the name for something else.
+func (c *Compiler) claimScopedImportType(local, qualified string) bool {
+	key := strings.ToLower(local)
+	_, isClass := c.classes[key]
+	_, isInterface := c.interfaces[key]
+	_, isEnum := c.enums[key]
+	_, isAlias := c.typeAliases[key]
+	if isClass || isInterface || isEnum || isAlias {
+		return false
+	}
+	if known, taken := c.importedTypeName(local); taken {
+		return known == qualified
+	}
+	c.scopedImportTypes[local] = qualified
+	return true
+}
+
+func (c *Compiler) recordTypeImport(local, qualified string) {
+	if c.chunk.FromImports == nil {
+		c.chunk.FromImports = map[string]string{}
+	}
+	c.chunk.FromImports[local] = qualified
+}
+
+func (c *Compiler) importedTypeName(name string) (string, bool) {
+	if qualified, ok := c.fromImports[name]; ok {
+		return qualified, true
+	}
+	qualified, ok := c.scopedImportTypes[name]
+	return qualified, ok
+}
+
 // qualifyFromImports spells from-imported names by their declaring module so an alias matches at runtime.
 func (c *Compiler) qualifyFromImports(ref *ast.TypeRef) *ast.TypeRef {
 	out := cloneTypeRef(ref)
@@ -1171,7 +1201,7 @@ func (c *Compiler) qualifyFromImports(ref *ast.TypeRef) *ast.TypeRef {
 		if r == nil {
 			return
 		}
-		if qual, ok := c.fromImports[r.Name]; ok && r.Operator == "" {
+		if qual, ok := c.importedTypeName(r.Name); ok && r.Operator == "" {
 			r.Name = qual
 		}
 		for _, arg := range r.Arguments {
@@ -1765,12 +1795,76 @@ func (c *Compiler) compileMatchStatement(stmt *ast.MatchStatement) error {
 func (c *Compiler) compileBlock(block *ast.BlockStatement) error {
 	c.pushScope()
 	defer c.popScope()
+	if c.blockScoped() && len(block.FunctionNames()) > 0 {
+		depth := len(c.scopes) - 1
+		defer delete(c.forwardFuncs, depth)
+		if err := c.declareForwardFunctions(block, depth); err != nil {
+			return err
+		}
+	}
 	for _, stmt := range block.Statements {
 		if err := c.compileStatement(stmt); err != nil {
 			return c.withStatementLocation(stmt, err)
 		}
 	}
 	return nil
+}
+
+// blockScoped reports whether a function declared here is local to its block rather than a module-level function.
+func (c *Compiler) blockScoped() bool {
+	return c.inFunc > 0 || len(c.scopes) > 1
+}
+
+// declareForwardFunctions reserves a slot per nested function so sibling and closure bodies can call it before its declaration.
+func (c *Compiler) declareForwardFunctions(block *ast.BlockStatement, depth int) error {
+	slots := map[string]int64{}
+	for i, stmt := range block.Statements {
+		fn, ok := stmt.(*ast.FunctionStatement)
+		if !ok || fn.Static || fn.Name == nil {
+			continue
+		}
+		name := fn.Name.Value
+		if _, seen := slots[name]; seen {
+			continue
+		}
+		earlier := &freeVarSet{defined: map[string]bool{}, free: map[string]bool{}, sameFrame: true}
+		for _, prior := range block.Statements[:i] {
+			earlier.scanStatement(prior)
+		}
+		if earlier.defined[name] {
+			continue
+		}
+		if earlier.free[name] {
+			line, column := firstIdentifierUse(block.Statements[:i], name, fn.Token)
+			return locatedError{line: line, column: column, err: fmt.Errorf("%q is used before its declaration", name)}
+		}
+		slot := c.allocateLocal()
+		slots[name] = slot
+		nameIndex := int64(len(c.chunk.Constants))
+		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: name})
+		c.emitAt(OpDeclareFunction, fn.Token.Line, fn.Token.Column, slot, nameIndex)
+	}
+	if c.forwardFuncs == nil {
+		c.forwardFuncs = map[int]map[string]int64{}
+	}
+	c.forwardFuncs[depth] = slots
+	return nil
+}
+
+func firstIdentifierUse(stmts []ast.Statement, name string, fallback token.Token) (int, int) {
+	found := fallback
+	done := false
+	for _, stmt := range stmts {
+		ast.Inspect(stmt, func(node any) {
+			if ident, ok := node.(*ast.Identifier); ok && !done && ident.Value == name {
+				found, done = ident.Token, true
+			}
+		})
+		if done {
+			break
+		}
+	}
+	return found.Line, found.Column
 }
 
 func (c *Compiler) compileMatchExpression(expr *ast.MatchExpression) error {

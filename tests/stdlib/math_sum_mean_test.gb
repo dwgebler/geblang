@@ -9,13 +9,18 @@ import math;
 class Basket {
     list<decimal> prices = [];
 
-    func add(decimal price): void { this.prices.push(price); }
-    func total(): decimal { return math.sum(this.prices); }
-    func average(): float { return math.mean(this.prices); }
+    func add(decimal price): void {
+        this.prices.push(price);
+    }
+    func total(): decimal {
+        return math.sum(this.prices);
+    }
+    func average(): float {
+        return math.mean(this.prices);
+    }
 }
 
 class MathSumMeanTest extends test.Test {
-
     func failure(func f): string {
         try {
             f();
@@ -53,7 +58,9 @@ class MathSumMeanTest extends test.Test {
     @test
     func sumRejectsDecimalFloatMix(): void {
         list<any> mixed = [1.5, 2.5f];
-        this.assertTrue(this.failure(func(): void { math.sum(mixed); }).startsWith("math.sum: cannot mix decimal and float"));
+        this.assertTrue(this.failure(func(): void {
+            math.sum(mixed);
+        }).startsWith("math.sum: cannot mix decimal and float"));
     }
 
     @test
@@ -66,8 +73,12 @@ class MathSumMeanTest extends test.Test {
     @test
     func meanRejectsBadInput(): void {
         list<any> strs = [1, "a"];
-        this.assertEquals("math.mean: list must not be empty", this.failure(func(): void { math.mean([]); }));
-        this.assertEquals("math.mean: list element 1: expected numeric value, got string", this.failure(func(): void { math.mean(strs); }));
+        this.assertEquals("math.mean: list must not be empty", this.failure(func(): void {
+            math.mean([]);
+        }));
+        this.assertEquals("math.mean: list element 1: expected numeric value, got string", this.failure(func(): void {
+            math.mean(strs);
+        }));
     }
 
     @test

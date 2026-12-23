@@ -1,0 +1,78 @@
+/**
+ * @title A type parameter bound to a bare list, dict or set
+ * @summary A bare `list`, `dict` or `set` binding is a collection type, as
+ * `list<int>` is: `T.type`, `T` as a value and `T()` raise TypeError naming
+ * the binding, whether it is explicit or inferred, local or from another
+ * module.
+ */
+import test;
+import collection_type_param_value_donor as lib;
+
+func name<T>(T x): string {
+    return "${T.type}";
+}
+
+func value<T>(T x): any {
+    let v = T;
+    return v;
+}
+
+func make<T>(): any {
+    return T();
+}
+
+func isa<T>(T x, any y): bool {
+    return y instanceof T;
+}
+
+class CollectionTypeParamValueTest extends test.Test {
+    @test
+    func inferredBindingsRaiseOnType(): void {
+        this.assertThrowsOf(func(): void {
+            name([1]);
+        }, "TypeError", "type parameter T is bound to list, which is not a class");
+        this.assertThrowsOf(func(): void {
+            name({"a": 1});
+        }, "TypeError", "type parameter T is bound to dict, which is not a class");
+        this.assertThrowsOf(func(): void {
+            name({1, 2});
+        }, "TypeError", "type parameter T is bound to set, which is not a class");
+    }
+
+    @test
+    func explicitBindingsRaiseLikeParameterised(): void {
+        this.assertThrowsOf(func(): void {
+            name<list>([1]);
+        }, "TypeError", "type parameter T is bound to list, which is not a class");
+        this.assertThrowsOf(func(): void {
+            name<list<int>>([1]);
+        }, "TypeError", "type parameter T is bound to list<int>, which is not a class");
+    }
+
+    @test
+    func valueAndConstructionRaise(): void {
+        this.assertThrowsOf(func(): void {
+            value([1]);
+        }, "TypeError", "type parameter T is bound to list, which is not a class");
+        this.assertThrowsOf(func(): void {
+            make<dict>();
+        }, "TypeError", "type parameter T is bound to dict, which is not a class");
+    }
+
+    @test
+    func crossModuleBindingsRaise(): void {
+        this.assertThrowsOf(func(): void {
+            lib.name([1]);
+        }, "TypeError", "type parameter T is bound to list, which is not a class");
+        this.assertThrowsOf(func(): void {
+            lib.give<set>();
+        }, "TypeError", "type parameter T is bound to set, which is not a class");
+    }
+
+    @test
+    func instanceofAndScalarBindingsStillWork(): void {
+        this.assertTrue(isa([1], [2]));
+        this.assertFalse(isa({"a": 1}, [2]));
+        this.assertEquals("int", name(7));
+    }
+}

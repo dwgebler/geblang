@@ -7,7 +7,6 @@ import test;
 import store;
 
 class StoreTest extends test.Test {
-
     @test
     func functionalGetSetHasDelete(): void {
         let s = store.new();
@@ -77,13 +76,12 @@ class StoreTest extends test.Test {
     @test
     func updateAppliesFunctionAtomically(): void {
         let s = store.Store();
-        let r1 = s.update("total", func(any old): any {
-            return (old == null ? 0 : old as int) + 5;
-        });
+        let r1 = s.update(
+            "total",
+            func(any old): any { return (old == null ? 0 : old as int) + 5; }
+        );
         this.assertEquals(5, r1);
-        let r2 = s.update("total", func(any old): any {
-            return (old as int) * 2;
-        });
+        let r2 = s.update("total", func(any old): any { return (old as int) * 2; });
         this.assertEquals(10, r2);
         this.assertEquals(10, s.get("total"));
     }

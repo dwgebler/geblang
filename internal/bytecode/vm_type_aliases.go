@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
@@ -43,10 +44,16 @@ func (vm *VM) typeAliasTarget(name string) (string, bool) {
 		if canonical, imported := chunk.ModuleAliases[prefix]; imported {
 			prefix = canonical
 		}
-		return lookup.ModuleTypeAlias(prefix, name[dot+1:])
+		if target, ok := lookup.ModuleTypeAlias(prefix, name[dot+1:]); ok {
+			return target, true
+		}
+		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:])
 	}
 	if target, imported := chunk.FromImports[name]; imported {
 		if dot := strings.LastIndexByte(target, '.'); dot > 0 {
+			if native.IsNativeType(target[:dot], target[dot+1:]) {
+				return target, true
+			}
 			return lookup.ModuleTypeAlias(target[:dot], target[dot+1:])
 		}
 	}
@@ -314,6 +321,9 @@ func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
 		}
 		if module != vm.moduleName && vm.moduleLoader != nil {
 			if loaded, err := vm.moduleLoader.LoadModule(module, module); err == nil {
+				if target, ok := loaded.TypeAliases[member]; ok {
+					return vm.canonicalAliasTarget(target, depth+1)
+				}
 				if value, ok := loaded.Exports[member]; ok {
 					switch v := value.(type) {
 					case runtime.BytecodeClass:
@@ -360,6 +370,21 @@ func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
 		}
 	}
 	return name
+}
+
+// canonicalAliasTarget follows an exported alias target through aliases it names in other modules.
+func (vm *VM) canonicalAliasTarget(target string, depth int) string {
+	ref, err := parser.ParseTypeRef(target)
+	if err != nil {
+		return target
+	}
+	return typealias.Expand(ref, func(leaf string) (string, bool) {
+		if !strings.Contains(leaf, ".") {
+			return leaf, false
+		}
+		qualified := vm.canonicalNominalNameAt(leaf, depth)
+		return qualified, qualified != leaf
+	}).String()
 }
 
 // BundleSourcePrefix marks an AliasSource path recorded relative to a bundle root by geblang build.

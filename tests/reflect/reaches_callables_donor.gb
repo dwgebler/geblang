@@ -1,0 +1,33 @@
+module reaches_callables_donor;
+
+export enum Wrap {
+    Some(any),
+    None
+}
+
+export class Holder {
+    list<int> data = [];
+
+    func count(): int { return this.data.length(); }
+
+    func watcher(): func(): int {
+        let extra = [99];
+        return func(): int { return this.data.length() + extra.length(); };
+    }
+}
+
+export class Child extends Holder {
+}
+
+export func capturing(list<int> seed): func(): int {
+    let kept = seed;
+    return func(): int { return kept.length(); };
+}
+
+export func roundTrip(any f): any {
+    return f;
+}
+
+export func wrap(any v): Wrap {
+    return Wrap.Some(v);
+}

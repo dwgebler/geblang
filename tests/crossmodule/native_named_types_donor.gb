@@ -1,0 +1,9 @@
+module native_named_types_donor;
+
+export class Client {
+    func who(): string {
+        return "donor client";
+    }
+}
+
+export class Pattern {}

@@ -1,5 +1,4 @@
 module messaging.sqs;
-
 import messaging.contract;
 import messaging.managed as managed;
 import bytes;
@@ -34,11 +33,15 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
     }
 
     func receive(int timeoutMs): ?dict<string, any> {
+        if (timeoutMs < 0) {
+            throw ValueError("messaging.sqs: receive timeoutMs must be a non-negative int");
+        }
         /* SQS WaitTimeSeconds is granular per-second up to 20. Round
          * the millisecond budget up so a 1500ms request waits 2s. */
         int waitSec = (timeoutMs + 999) // 1000;
-        if (waitSec < 0) { waitSec = 0; }
-        if (waitSec > 20) { waitSec = 20; }
+        if (waitSec > 20) {
+            waitSec = 20;
+        }
         string params = "Action=ReceiveMessage&Version=2012-11-05&AttributeName.1=ApproximateReceiveCount&MaxNumberOfMessages=1&WaitTimeSeconds=" + (waitSec as string);
         let resp = this.request("POST", params, timeoutMs + 1500);
         let status = resp["status"] as int;
@@ -58,7 +61,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
             "id":            messageId,
             "handle":        handle,
             "redelivered":   count == null ? null : (count as int) > 1,
-            "deliveryCount": count
+            "deliveryCount": count,
         };
     }
 
@@ -124,7 +127,9 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
          * persistent connections (RabbitMQ, Kafka). */
     }
 
-    func consumeUntil(callable handler, callable shouldStop): void { managed.consume(this, handler, shouldStop); }
+    func consumeUntil(callable handler, callable shouldStop): void {
+        managed.consume(this, handler, shouldStop);
+    }
 
     func request(string method, string params, int timeoutMs = 30000): http.Response {
         string host = hostFromUrl(this.queueUrl);
@@ -137,7 +142,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
             "content-type":         "application/x-www-form-urlencoded",
             "host":                 host,
             "x-amz-content-sha256": payloadHash,
-            "x-amz-date":           amzDate
+            "x-amz-date":           amzDate,
         };
         if (!this.sessionToken.isEmpty()) {
             headers["x-amz-security-token"] = this.sessionToken;
@@ -148,14 +153,20 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
         let key = signingKey(this.secretKey, dateStamp, this.region, "sqs");
         let signature = crypt.hmacSha256(key, stringToSign);
         string signedHeaders = joinSlice(sortedKeys(headers), ";");
-        string authHeader = "AWS4-HMAC-SHA256 Credential=" + this.accessKey + "/" + scope +
-            ",SignedHeaders=" + signedHeaders + ",Signature=" + signature;
+        string authHeader = "AWS4-HMAC-SHA256 Credential="
+            + this.accessKey
+            + "/"
+            + scope
+            + ",SignedHeaders="
+            + signedHeaders
+            + ",Signature="
+            + signature;
         dict<string, string> sent = {
             "Content-Type":         "application/x-www-form-urlencoded",
             "Host":                 host,
             "X-Amz-Content-Sha256": payloadHash,
             "X-Amz-Date":           amzDate,
-            "Authorization":        authHeader
+            "Authorization":        authHeader,
         };
         if (!this.sessionToken.isEmpty()) {
             sent["X-Amz-Security-Token"] = this.sessionToken;
@@ -165,7 +176,7 @@ export class SqsQueue implements contract.MessageQueue, contract.ManagedMessageQ
             "url":     this.queueUrl,
             "headers": sent,
             "body": params,
-            "timeoutMs": timeoutMs
+            "timeoutMs": timeoutMs,
         });
     }
 }
@@ -257,8 +268,17 @@ func canonicalRequest(string method, string canonicalUri, string canonicalQuery,
         canonicalHeaders = canonicalHeaders + (name as string) + ":" + headers[name as string] + "\n";
     }
     string signedHeaders = joinSlice(headerNames, ";");
-    return method + "\n" + canonicalUri + "\n" + canonicalQuery + "\n" +
-           canonicalHeaders + "\n" + signedHeaders + "\n" + payloadHash;
+    return method
+        + "\n"
+        + canonicalUri
+        + "\n"
+        + canonicalQuery
+        + "\n"
+        + canonicalHeaders
+        + "\n"
+        + signedHeaders
+        + "\n"
+        + payloadHash;
 }
 
 func sortedKeys(dict<string, string> d): list<string> {
@@ -281,7 +301,9 @@ func sortedKeys(dict<string, string> d): list<string> {
 func joinSlice(list<string> parts, string sep): string {
     string out = "";
     for (let i = 0; i < parts.length(); i = i + 1) {
-        if (i > 0) { out = out + sep; }
+        if (i > 0) {
+            out = out + sep;
+        }
         out = out + parts[i];
     }
     return out;
@@ -302,7 +324,9 @@ func receiptHandle(string label, any message): string {
 
 func receiveCount(string xml): ?int {
     int at = xml.indexOf("<Name>ApproximateReceiveCount</Name>");
-    if (at < 0) { return null; }
+    if (at < 0) {
+        return null;
+    }
     string value = extractTag(xml.substring(at, xml.length()), "Value");
     return value.isInt() ? value as int : null;
 }
@@ -311,9 +335,13 @@ func extractTag(string xml, string tag): string {
     string open = "<" + tag + ">";
     string close = "</" + tag + ">";
     let start = xml.indexOf(open);
-    if (start < 0) { return ""; }
+    if (start < 0) {
+        return "";
+    }
     let bodyStart = start + open.length();
     let end = xml.indexOf(close);
-    if (end < 0 || end < bodyStart) { return ""; }
+    if (end < 0 || end < bodyStart) {
+        return "";
+    }
     return encoding.htmlUnescape(xml.substring(bodyStart, end));
 }

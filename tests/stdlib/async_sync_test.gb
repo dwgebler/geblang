@@ -12,7 +12,6 @@ import async.sync as sync;
 import async.atomic as atomic;
 
 class AsyncSyncTest extends test.Test {
-
     @test
     func mutexTryLockReflectsState(): void {
         let m = sync.Mutex();
@@ -50,7 +49,11 @@ class AsyncSyncTest extends test.Test {
     @test
     func semaphoreRejectsNonPositivePermits(): void {
         let threw = false;
-        try { sync.Semaphore(0); } catch (Error e) { threw = true; }
+        try {
+            sync.Semaphore(0);
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 
@@ -58,7 +61,11 @@ class AsyncSyncTest extends test.Test {
     func semaphoreOverReleaseThrows(): void {
         let s = sync.Semaphore(1);
         let threw = false;
-        try { s.release(); } catch (Error e) { threw = true; }
+        try {
+            s.release();
+        } catch (Error e) {
+            threw = true;
+        }
         this.assertTrue(threw);
     }
 

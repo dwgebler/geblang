@@ -1,0 +1,146 @@
+/**
+ * @title Encoded separators and dot segments in request paths
+ * @summary A server answers 400 before the handler runs when the raw request
+ * path holds an encoded slash or backslash, or a segment that only decodes to
+ * a dot segment, or a literal backslash. This holds when the path also has a
+ * character the server re-encodes (`|`, `{`, `}`, `^`, backtick, `"`), on a
+ * WebSocket upgrade and for http.server. Other encoded characters still
+ * decode and plain dot segments are still cleaned.
+ */
+import test;
+import http;
+import http.server as files;
+import sockets;
+import websocket;
+import web.router as router;
+
+class HttpEncodedPathTest extends test.Test {
+    func get(string target): http.Response {
+        let s = http.listen(
+            "127.0.0.1:0",
+            func(http.Request r): http.Response {
+                return http.response(r.path + " " + r.rawPath, 200);
+            }
+        );
+        defer http.close(s);
+        return http.get("http://" + http.serverAddr(s) + target);
+    }
+
+    func rawStatus(any server, string target, string extraHeaders = "Connection: close\r\n"): string {
+        let port = http.serverAddr(server).split(":")[1] as int;
+        let c = sockets.dial("127.0.0.1", port);
+        defer c.close();
+        c.write("GET ${target} HTTP/1.1\r\nHost: x\r\n${extraHeaders}\r\n");
+        return (c.readLine() ?? "").trim();
+    }
+
+    @tag("integration")
+    @test
+    func reencodedCharactersDoNotHideEncodedSeparators(): void {
+        let s = http.listen(
+            "127.0.0.1:0",
+            func(http.Request r): http.Response { return http.response(r.path, 200); }
+        );
+        defer http.close(s);
+        list<string> seen = [];
+        for (target in ["/users/a|%2Fb/delete", "/users/a%2Fb/delete{", "/users/a}%2Fb", "/x/%2e%2e/y^", "/a%2F..%2F..%2Fadmin`", "/a%5Cb\"", "http://x/a|%2Fb", "/a\\b", "/a|b", "/a%252Fb|"]) {
+            seen.push(this.rawStatus(s, target));
+        }
+
+        let refused = "HTTP/1.1 400 Bad Request";
+        let ok = "HTTP/1.1 200 OK";
+        this.assertEquals([refused, refused, refused, refused, refused, refused, refused, refused, ok, ok], seen);
+    }
+
+    @tag("integration")
+    @test
+    func webSocketUpgradesAndFileServersRefuseThem(): void {
+        let ws = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> request): dict<string, any> {
+                return websocket.upgrade(func(any conn): void {});
+            }
+        );
+        defer http.close(ws);
+        let fileServer = http.listen("127.0.0.1:0", files.handler("."));
+        defer http.close(fileServer);
+        let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n";
+
+        let wsRefused = this.rawStatus(ws, "/ws/a|%2Fb", upgrade);
+        let wsAccepted = this.rawStatus(ws, "/ws/a|b", upgrade);
+        let fileRefused = this.rawStatus(fileServer, "/a|%2F..%2F..%2Fetc%2Fpasswd");
+
+        this.assertEquals("HTTP/1.1 400 Bad Request", wsRefused);
+        this.assertEquals("HTTP/1.1 101 Switching Protocols", wsAccepted);
+        this.assertEquals("HTTP/1.1 400 Bad Request", fileRefused);
+    }
+
+    @tag("integration")
+    @test
+    func encodedSeparatorsAreRefused(): void {
+        list<string> seen = [];
+        for (target in ["/users/..%2Fadmin/delete", "/users/a%2fb/delete", "/a%5Cb", "/a%5cb", "/users/x%2F..%2F..%2Fadmin/delete"]) {
+            let r = this.get(target);
+            seen.push("${r.status()} ${r.header("X-Content-Type-Options")} ${r.text().trim()}");
+        }
+
+        let refused = "400 nosniff invalid request path";
+
+        this.assertEquals([refused, refused, refused, refused, refused], seen);
+    }
+
+    @tag("integration")
+    @test
+    func segmentsThatDecodeToDotsAreRefused(): void {
+        list<int> statuses = [];
+        for (target in ["/users/%2E%2E/delete", "/x/%2e%2E/y", "/x/.%2e/y", "/x/%2E./y", "/x/%2e/y", "/%2e%2e"]) {
+            statuses.push(this.get(target).status());
+        }
+
+        this.assertEquals([400, 400, 400, 400, 400, 400], statuses);
+    }
+
+    @tag("integration")
+    @test
+    func otherEncodingsStillDecodeOnce(): void {
+        let doubled = this.get("/a%252Fb/%252e%252e").text();
+        let text = this.get("/a%20b/caf%C3%A9").text();
+        let dots = this.get("/a/x/../b").text();
+
+        this.assertEquals("/a%2Fb/%2e%2e /a%252Fb/%252e%252e", doubled);
+        this.assertEquals("/a b/caf\u{E9} /a%20b/caf%C3%A9", text);
+        this.assertEquals("/a/b /a/x/../b", dots);
+    }
+
+    @tag("integration")
+    @test
+    func routerHandlersNeverSeeTheRefusedPath(): void {
+        let app = router.newRouter();
+        router.post(
+            app,
+            "/admin/delete",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "admin"};
+            }
+        );
+        router.post(
+            app,
+            "/users/:id/delete",
+            func(dict<string, any> req): dict<string, any> {
+                return {"status": 200, "body": "user"};
+            }
+        );
+        let s = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> req): dict<string, any> { return router.handle(app, req); }
+        );
+        defer http.close(s);
+        let origin = "http://" + http.serverAddr(s);
+
+        let escaped = http.post(origin + "/users/..%2Fadmin/delete", "");
+        let user = http.post(origin + "/users/7/delete", "");
+
+        this.assertEquals(400, escaped.status());
+        this.assertEquals("user", user.text());
+    }
+}

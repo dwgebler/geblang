@@ -107,6 +107,9 @@ class XmlClassMappingTest extends test.Test {
 
     @test
     func elementDictsStillStringify(): void {
-        this.assertEquals("<a k=\"v\">t</a>", xml.stringify({"name": "a", "attributes": {"k": "v"}, "children": [], "text": "t"}));
+        this.assertEquals(
+            "<a k=\"v\">t</a>",
+            xml.stringify({"name": "a", "attributes": {"k": "v"}, "children": [], "text": "t"})
+        );
     }
 }

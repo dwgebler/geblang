@@ -279,7 +279,7 @@ func outer(): void {
 outer();
 `,
 			want: `uncaught RuntimeError: boom foreign fn
-  at keyFn (line 3)
+  at keyFn (keymod.gb:3)
   at level1 (line 4)
   at level2 (line 8)
   at outer (line 11)
@@ -314,7 +314,7 @@ func outer(): void {
 outer();
 `,
 			want: `uncaught RuntimeError: boom foreign closure
-  at <closure> (line 5)
+  at <closure> (clomod.gb:5)
   at level1 (line 5)
   at level2 (line 9)
   at outer (line 12)
@@ -373,7 +373,7 @@ outer();
 `,
 			want: `uncaught RuntimeError: boom from main keyFn
   at keyFn (line 5)
-  at runHof (line 4)
+  at runHof (donor.gb:4)
   at level2 (line 10)
   at outer (line 15)
   at <top level> (line 18)`,
@@ -401,7 +401,7 @@ outer();
 `,
 			want: `uncaught RuntimeError: boom capturing 9
   at <closure> (line 7)
-  at runHof (line 4)
+  at runHof (donor.gb:4)
   at level2 (line 6)
   at outer (line 14)
   at <top level> (line 17)`,

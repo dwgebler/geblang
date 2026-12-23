@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"geblang/internal/ast"
+	"geblang/internal/bytecode"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
@@ -355,7 +356,16 @@ func dirValue(value runtime.Value) []string {
 	names := []string{}
 	switch value := value.(type) {
 	case *runtime.Module:
+		seen := map[string]bool{}
 		for name := range value.Exports {
+			seen[name] = true
+		}
+		if native.IsNativeModule(value.Canonical) {
+			for _, name := range native.ModuleDirNames(value.Canonical, CachedNativeModuleSymbols()) {
+				seen[name] = true
+			}
+		}
+		for name := range seen {
 			names = append(names, name)
 		}
 	case *runtime.Class:
@@ -1695,16 +1705,15 @@ func (e *Evaluator) reflectDestructor(class *runtime.Class, instance *runtime.In
 	fn.Bound, fn.Async, fn.IsGenerator = nil, false, false
 	fn.Identity = runtime.NewFunctionIdentity()
 	if instance != nil {
-		fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		return e.withInvoker(fn, func(invoker *Evaluator, args []runtime.Value) (runtime.Value, error) {
 			if len(args) > 0 {
 				return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args))
 			}
-			return e.applyFunctionWithThis(dtor, nil, instance)
-		}
-		return fn
+			return invoker.applyFunctionWithThis(dtor, nil, instance)
+		})
 	}
 	fn.ReceiverFirst = true
-	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	return e.withInvoker(fn, func(invoker *Evaluator, args []runtime.Value) (runtime.Value, error) {
 		receiver, err := unboundMethodReceiver(class.DeclaringModule(), class.Name, dtor.Name, args)
 		if err != nil {
 			return nil, err
@@ -1712,7 +1721,20 @@ func (e *Evaluator) reflectDestructor(class *runtime.Class, instance *runtime.In
 		if len(args) > 1 {
 			return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args)-1)
 		}
-		return e.applyFunctionWithThis(dtor, nil, receiver)
+		return invoker.applyFunctionWithThis(dtor, nil, receiver)
+	})
+}
+
+// withInvoker gives fn a body that runs on the evaluator making the call; e may be running its own program on another goroutine.
+func (e *Evaluator) withInvoker(fn runtime.Function, call func(*Evaluator, []runtime.Value) (runtime.Value, error)) runtime.Function {
+	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		return call(e, args)
+	}
+	fn.NativeFrom = func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		if invoker, ok := caller.(*Evaluator); ok {
+			return call(invoker, args)
+		}
+		return call(e, args)
 	}
 	return fn
 }
@@ -1723,15 +1745,14 @@ func (e *Evaluator) unboundReflectMethodFunction(class *runtime.Class, name stri
 	fn.Bound, fn.Async, fn.IsGenerator, fn.ReceiverFirst = nil, false, false, true
 	fn.UnboundClass = class
 	fn.Identity = runtime.NewFunctionIdentity()
-	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	return e.withInvoker(fn, func(invoker *Evaluator, args []runtime.Value) (runtime.Value, error) {
 		receiver, err := unboundMethodReceiver(class.DeclaringModule(), class.Name, name, args)
 		if err != nil {
 			return nil, err
 		}
-		boundMethod := boundReflectMethodFunction(class.Name+"."+name, lookupMethodOverloads(receiver.Class, name), receiver, e)
-		return e.applyFunction(boundMethod, args[1:])
-	}
-	return fn
+		boundMethod := boundReflectMethodFunction(class.Name+"."+name, lookupMethodOverloads(receiver.Class, name), receiver, invoker)
+		return invoker.applyFunction(boundMethod, args[1:])
+	})
 }
 
 // unboundEnumMethodFunction is an enum method reflected from its enum: the variant is passed before the declared parameters.
@@ -1747,15 +1768,14 @@ func (e *Evaluator) unboundEnumMethodFunction(enum *runtime.EnumDef, name string
 	declared := declaredMemberName(overloads, name)
 	fn.Bound, fn.Async, fn.IsGenerator, fn.ReceiverFirst, fn.ForwardThis = nil, false, false, true, false
 	fn.Identity = runtime.NewFunctionIdentity()
-	fn.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	return e.withInvoker(fn, func(invoker *Evaluator, args []runtime.Value) (runtime.Value, error) {
 		if len(args) > 0 {
 			if variant, ok := args[0].(runtime.EnumVariant); ok && runtime.SameEnumDef(variant.Enum, enum) {
-				return e.evalMethodCall(variant, declared, args[1:])
+				return invoker.evalMethodCall(variant, declared, args[1:])
 			}
 		}
 		return nil, native.UnboundEnumReceiverError(enum.Name, declared, args)
-	}
-	return fn
+	})
 }
 
 func unboundMethodReceiver(module, className, method string, args []runtime.Value) (*runtime.Instance, error) {
@@ -2242,4 +2262,23 @@ func reflectIsBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.V
 		return runtime.Bool{Value: false}, nil
 	}
 	return nil, fmt.Errorf("%s expects class, got %s", call.Callee.String(), args[0].TypeName())
+}
+
+// withBuiltin adds fn after the argument wrappers, so its arguments arrive unchanged.
+func withBuiltin(fns map[string]builtinFunc, name string, fn builtinFunc) map[string]builtinFunc {
+	fns[name] = fn
+	return fns
+}
+
+func reflectReaches(_ *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 {
+		return nil, fmt.Errorf("reflect.reaches expects (root, target)")
+	}
+	return runtime.Bool{Value: runtime.Reaches(args[0], args[1], closureCaptures)}, nil
+}
+
+// closureCaptures lists the variables a closure reads from enclosing function scopes, the set the VM captures as upvalues.
+func closureCaptures(fn runtime.Function) []runtime.Value {
+	names, all := bytecode.FreeVariables(fn.Parameters, fn.Body)
+	return fn.Env.CapturedValues(names, all)
 }

@@ -1,0 +1,29 @@
+module type_param_before_declaration_donor;
+
+export func val<T>(): any {
+    return T;
+}
+
+func attempt(func(): any body): string {
+    try {
+        return "${body()}";
+    } catch (Error e) {
+        return e.message;
+    }
+}
+
+export func early(): list<string> {
+    return [attempt(func(): any { return val<Local>(); }), attempt(func(): any { return val<LocalC>(); })];
+}
+
+export list<string> seen = early();
+
+interface Local {
+    func f(): int;
+}
+
+class LocalC {}
+
+export interface Pub {
+    func g(): int;
+}

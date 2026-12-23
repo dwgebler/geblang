@@ -1,0 +1,5 @@
+module imported_type_selector_other_donor;
+
+export type Num = int;
+
+export type Lst = list<string>;

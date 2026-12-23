@@ -30,7 +30,7 @@ func sshAuthFromOpts(opts runtime.Dict) ([]ssh.AuthMethod, error) {
 	if v, ok := dictField(opts, "password"); ok {
 		s, ok := v.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.password must be string")
+			return nil, native.OptionValueError("ssh: options.password must be string")
 		}
 		methods = append(methods, ssh.Password(s.Value))
 	}
@@ -40,7 +40,7 @@ func sshAuthFromOpts(opts runtime.Dict) ([]ssh.AuthMethod, error) {
 		if v, ok := dictField(opts, "passphrase"); ok {
 			pass, ok := v.(runtime.String)
 			if !ok {
-				return fmt.Errorf("ssh: options.passphrase must be string")
+				return native.OptionValueError("ssh: options.passphrase must be string")
 			}
 			signer, err = ssh.ParsePrivateKeyWithPassphrase(pem, []byte(pass.Value))
 		} else {
@@ -55,7 +55,7 @@ func sshAuthFromOpts(opts runtime.Dict) ([]ssh.AuthMethod, error) {
 	if v, ok := dictField(opts, "privateKey"); ok {
 		s, ok := v.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.privateKey must be string")
+			return nil, native.OptionValueError("ssh: options.privateKey must be string")
 		}
 		if err := loadKey([]byte(s.Value)); err != nil {
 			return nil, err
@@ -64,7 +64,7 @@ func sshAuthFromOpts(opts runtime.Dict) ([]ssh.AuthMethod, error) {
 	if v, ok := dictField(opts, "privateKeyFile"); ok {
 		s, ok := v.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.privateKeyFile must be string")
+			return nil, native.OptionValueError("ssh: options.privateKeyFile must be string")
 		}
 		pem, err := os.ReadFile(s.Value)
 		if err != nil {
@@ -77,7 +77,7 @@ func sshAuthFromOpts(opts runtime.Dict) ([]ssh.AuthMethod, error) {
 	if v, ok := dictField(opts, "agent"); ok {
 		b, ok := v.(runtime.Bool)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.agent must be bool")
+			return nil, native.OptionValueError("ssh: options.agent must be bool")
 		}
 		if b.Value {
 			sock := os.Getenv("SSH_AUTH_SOCK")
@@ -101,7 +101,7 @@ func sshHostKeyCallbackFromOpts(opts runtime.Dict) (ssh.HostKeyCallback, error) 
 	if v, ok := dictField(opts, "insecureSkipHostKey"); ok {
 		b, ok := v.(runtime.Bool)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.insecureSkipHostKey must be bool")
+			return nil, native.OptionValueError("ssh: options.insecureSkipHostKey must be bool")
 		}
 		if b.Value {
 			return ssh.InsecureIgnoreHostKey(), nil
@@ -110,7 +110,7 @@ func sshHostKeyCallbackFromOpts(opts runtime.Dict) (ssh.HostKeyCallback, error) 
 	if v, ok := dictField(opts, "knownHostsFile"); ok {
 		s, ok := v.(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("ssh: options.knownHostsFile must be string")
+			return nil, native.OptionValueError("ssh: options.knownHostsFile must be string")
 		}
 		return knownhosts.New(s.Value)
 	}
@@ -120,25 +120,30 @@ func sshHostKeyCallbackFromOpts(opts runtime.Dict) (ssh.HostKeyCallback, error) 
 	return nil, fmt.Errorf("ssh: host key verification not configured (set options.knownHostsFile or options.insecureSkipHostKey: true)")
 }
 
+var sshConnectOptionKeys = []string{"port", "timeoutMs", "password", "privateKey", "privateKeyFile", "passphrase", "agent", "knownHostsFile", "insecureSkipHostKey"}
+
 // sshConnect dials an SSH server. target is "user@host" or just
 // "host" (login from current user). Returns a dict with handle and
 // remoteAddr.
 func (e *Evaluator) sshConnect(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("%s expects (target, options?)", call.Callee.String())
+		return nil, errors.New("ssh.connect expects (target, options?)")
 	}
 	target, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s target must be string", call.Callee.String())
+		return nil, native.OptionValueError("ssh.connect target must be string")
 	}
 	var opts runtime.Dict
 	if len(args) == 2 {
 		opts, ok = args[1].(runtime.Dict)
 		if !ok {
-			return nil, fmt.Errorf("%s options must be a dict", call.Callee.String())
+			return nil, native.OptionValueError("ssh.connect options must be a dict")
 		}
 	} else {
 		opts = runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
+	}
+	if err := native.CheckOptionKeys(opts, "ssh.connect", sshConnectOptionKeys); err != nil {
+		return nil, err
 	}
 	user := os.Getenv("USER")
 	host := target.Value
@@ -150,7 +155,10 @@ func (e *Evaluator) sshConnect(call *ast.CallExpression, args []runtime.Value) (
 	if v, ok := dictField(opts, "port"); ok {
 		n, ok := native.AsInt64(v)
 		if !ok {
-			return nil, fmt.Errorf("%s options.port must be int", call.Callee.String())
+			return nil, native.OptionValueError("ssh.connect options.port must be int")
+		}
+		if n < 1 || n > 65535 {
+			return nil, native.OptionValueError("ssh.connect options.port %d is out of range 1-65535", n)
 		}
 		port = n
 	}
@@ -165,8 +173,8 @@ func (e *Evaluator) sshConnect(call *ast.CallExpression, args []runtime.Value) (
 	timeout := time.Duration(0)
 	if v, ok := dictField(opts, "timeoutMs"); ok {
 		n, ok := native.AsInt64(v)
-		if !ok {
-			return nil, fmt.Errorf("%s options.timeoutMs must be int", call.Callee.String())
+		if !ok || n < 0 {
+			return nil, native.OptionValueError("ssh.connect options.timeoutMs must be a non-negative int")
 		}
 		timeout = time.Duration(n) * time.Millisecond
 	}
@@ -222,19 +230,19 @@ func (e *Evaluator) sshExec(call *ast.CallExpression, args []runtime.Value) (run
 	}
 	cmd, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s command must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s command must be string", call.Callee.String())
 	}
 	opts := runtime.Dict{}
 	if len(args) == 3 {
 		if opts, ok = args[2].(runtime.Dict); !ok {
-			return nil, fmt.Errorf("%s options must be dict", call.Callee.String())
+			return nil, native.OptionValueError("%s options must be dict", call.Callee.String())
 		}
 	}
-	maxOutput, err := streamLimitOption(opts, "maxOutputBytes", defaultSSHExecMaxOutputBytes, call.Callee.String())
+	maxOutput, err := streamLimitOption(opts, "maxOutputBytes", defaultSSHExecMaxOutputBytes, "SSHClient.exec")
 	if err != nil {
 		return nil, err
 	}
-	timeoutMs, err := streamLimitOption(opts, "timeoutMs", 0, call.Callee.String())
+	timeoutMs, err := streamLimitOption(opts, "timeoutMs", 0, "SSHClient.exec")
 	if err != nil {
 		return nil, err
 	}
@@ -321,7 +329,7 @@ func (e *Evaluator) sshSpawn(call *ast.CallExpression, args []runtime.Value) (ru
 	}
 	cmd, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s command must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s command must be string", call.Callee.String())
 	}
 	session, err := handle.client.NewSession()
 	if err != nil {
@@ -407,7 +415,7 @@ func (e *Evaluator) sshSessionKill(call *ast.CallExpression, args []runtime.Valu
 	if len(args) == 2 {
 		s, ok := args[1].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("%s signal must be string", call.Callee.String())
+			return nil, native.OptionValueError("%s signal must be string", call.Callee.String())
 		}
 		sig = ssh.Signal(strings.TrimPrefix(s.Value, "SIG"))
 	}
@@ -440,11 +448,11 @@ func (e *Evaluator) sshUpload(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	localPath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s localPath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s localPath must be string", call.Callee.String())
 	}
 	remotePath, ok := args[2].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -477,11 +485,11 @@ func (e *Evaluator) sshDownload(call *ast.CallExpression, args []runtime.Value) 
 	}
 	remotePath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
 	}
 	localPath, ok := args[2].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s localPath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s localPath must be string", call.Callee.String())
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -514,7 +522,7 @@ func (e *Evaluator) sshSftpList(call *ast.CallExpression, args []runtime.Value) 
 	}
 	remotePath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -547,7 +555,7 @@ func (e *Evaluator) sshSftpRemove(call *ast.CallExpression, args []runtime.Value
 	}
 	remotePath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -566,7 +574,13 @@ func (e *Evaluator) sshSftpMkdir(call *ast.CallExpression, args []runtime.Value)
 	}
 	remotePath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
+	}
+	var mode int64
+	if len(args) == 3 {
+		if mode, ok = native.AsInt64(args[2]); !ok {
+			return nil, native.OptionValueError("%s mode must be int", call.Callee.String())
+		}
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -576,10 +590,6 @@ func (e *Evaluator) sshSftpMkdir(call *ast.CallExpression, args []runtime.Value)
 		return nil, err
 	}
 	if len(args) == 3 {
-		mode, ok := native.AsInt64(args[2])
-		if !ok {
-			return nil, fmt.Errorf("%s mode must be int", call.Callee.String())
-		}
 		if err := cli.Chmod(remotePath.Value, os.FileMode(mode)); err != nil {
 			return nil, err
 		}
@@ -597,15 +607,18 @@ func (e *Evaluator) sshSftpOpen(call *ast.CallExpression, args []runtime.Value) 
 	}
 	remotePath, ok := args[1].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remotePath must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePath must be string", call.Callee.String())
 	}
 	mode := "r"
 	if len(args) == 3 {
 		s, ok := args[2].(runtime.String)
 		if !ok {
-			return nil, fmt.Errorf("%s mode must be string", call.Callee.String())
+			return nil, native.OptionValueError("%s mode must be string", call.Callee.String())
 		}
 		mode = s.Value
+	}
+	if mode != "r" && mode != "w" && mode != "a" {
+		return nil, native.OptionValueError("SSHClient.sftpOpen mode must be \"r\", \"w\", or \"a\"")
 	}
 	cli, err := sshSftp(handle)
 	if err != nil {
@@ -617,10 +630,8 @@ func (e *Evaluator) sshSftpOpen(call *ast.CallExpression, args []runtime.Value) 
 		f, err = cli.Open(remotePath.Value)
 	case "w":
 		f, err = cli.Create(remotePath.Value)
-	case "a":
-		f, err = cli.OpenFile(remotePath.Value, os.O_WRONLY|os.O_APPEND|os.O_CREATE)
 	default:
-		return nil, fmt.Errorf("%s mode must be \"r\", \"w\", or \"a\"", call.Callee.String())
+		f, err = cli.OpenFile(remotePath.Value, os.O_WRONLY|os.O_APPEND|os.O_CREATE)
 	}
 	if err != nil {
 		return nil, err
@@ -642,11 +653,11 @@ func (e *Evaluator) sshForwardLocal(call *ast.CallExpression, args []runtime.Val
 	}
 	localPort, ok := native.AsInt64(args[1])
 	if !ok {
-		return nil, fmt.Errorf("%s localPort must be int", call.Callee.String())
+		return nil, native.OptionValueError("%s localPort must be int", call.Callee.String())
 	}
 	remote, ok := args[2].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s remoteTarget must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s remoteTarget must be string", call.Callee.String())
 	}
 	listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.FormatInt(localPort, 10)))
 	if err != nil {
@@ -695,11 +706,11 @@ func (e *Evaluator) sshForwardRemote(call *ast.CallExpression, args []runtime.Va
 	}
 	remotePort, ok := native.AsInt64(args[1])
 	if !ok {
-		return nil, fmt.Errorf("%s remotePort must be int", call.Callee.String())
+		return nil, native.OptionValueError("%s remotePort must be int", call.Callee.String())
 	}
 	local, ok := args[2].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("%s localTarget must be string", call.Callee.String())
+		return nil, native.OptionValueError("%s localTarget must be string", call.Callee.String())
 	}
 	listener, err := handle.client.Listen("tcp", net.JoinHostPort("0.0.0.0", strconv.FormatInt(remotePort, 10)))
 	if err != nil {

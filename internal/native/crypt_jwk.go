@@ -26,7 +26,7 @@ func registerCryptJWK(r *Registry) {
 		if len(args) == 2 {
 			d, ok := args[1].(runtime.Dict)
 			if !ok {
-				return nil, fmt.Errorf("crypt.jwk opts must be a dict")
+				return nil, OptionValueError("crypt.jwk opts must be a dict")
 			}
 			opts = d
 		}

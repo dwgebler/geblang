@@ -1,0 +1,6 @@
+# An imported generic static method called with an argument its explicit type argument rejects.
+import donors.class_value_donor as lib;
+
+class Q {}
+
+lib.Holder.make<Q>(lib.Q());

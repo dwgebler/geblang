@@ -1,0 +1,142 @@
+/**
+ * @title Negative timeouts raise ValueError outside HTTP (1.53.3)
+ * @summary A negative timeout or duration in net.setDeadline, ssh.connect,
+ * process.run, ext.callWithOptions, pcre.compile, db timed queries, db pool
+ * options, trace.exportOtlp, http.shutdown, kafka.read and the kafka and sqs
+ * queue receive methods, and watch.wait raises ValueError, on direct
+ * calls, function values, methods and a cross-module subclass.
+ */
+import test;
+import net;
+import ssh;
+import process;
+import ext;
+import pcre;
+import db;
+import trace;
+import http;
+import kafka;
+import messaging;
+import watch;
+import negative_timeouts_callers as callers;
+
+class LocalRunner {
+    func deadline(any conn, int ms): any {
+        return net.setDeadline(conn, ms);
+    }
+}
+
+class NegativeTimeoutsTest extends test.Test {
+    @test
+    func netDeadlineAndShutdown(): void {
+        let listener = net.listenTcp("127.0.0.1:0");
+        let conn = net.connectTcp(net.localAddr(listener));
+        let setDeadline = net.setDeadline;
+        this.assertThrowsOf(func(): void {
+            net.setDeadline(conn, -1);
+        }, "ValueError", "net.setDeadline timeout milliseconds must be >= 0");
+        this.assertThrowsOf(func(): void {
+            setDeadline(conn, -5);
+        }, "ValueError", "timeout milliseconds must be >= 0");
+        this.assertThrowsOf(func(): void {
+            LocalRunner().deadline(conn, -1);
+        }, "ValueError", "timeout milliseconds must be >= 0");
+        net.close(conn);
+        net.close(listener);
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(http.Request r): http.Response { return http.response("ok"); }
+        );
+        this.assertThrowsOf(func(): void {
+            http.shutdown(server, -1);
+        }, "ValueError", "http.shutdown timeoutMs must be non-negative");
+        http.close(server);
+    }
+
+    @test
+    func sshProcessExtAndPcre(): void {
+        this.assertThrowsOf(func(): void {
+            ssh.connect("u@127.0.0.1", {
+                "port": 9,
+                "password": "x",
+                "insecureSkipHostKey": true,
+                "timeoutMs": -1,
+            });
+        }, "ValueError", "options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            process.run("true", [], {"timeoutMs": -1});
+        }, "ValueError", "process.run options.timeoutMs must be >= 0");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubRunner().run({"timeoutMs": -1});
+        }, "ValueError", "process.run options.timeoutMs must be >= 0");
+        this.assertThrowsOf(func(): void {
+            ext.callWithOptions(null, "f", {"timeoutMs": -1});
+        }, "ValueError", "ext.callWithOptions: timeoutMs must be non-negative");
+        this.assertThrowsOf(func(): void {
+            ext.callWithOptions(null, "f", {"maxResponseBytes": -1});
+        }, "ValueError", "ext.callWithOptions: maxResponseBytes must be non-negative");
+        this.assertThrowsOf(func(): void {
+            pcre.compile("a", "", {"timeoutMs": -1});
+        }, "ValueError", "pcre.compile: options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            callers.RemoteSubRunner().compile({"timeoutMs": -1});
+        }, "ValueError", "pcre.compile: options.timeoutMs must be a non-negative int");
+        this.assertThrowsOf(func(): void {
+            watch.wait(".", -1);
+        }, "ValueError", "watch.wait timeoutMs must be >= 0 and intervalMs must be > 0");
+        this.assertThrowsOf(func(): void {
+            watch.wait(".", 10, 0);
+        }, "ValueError", "watch.wait timeoutMs must be >= 0 and intervalMs must be > 0");
+        this.assertTrue(process.run("true", [], {"timeoutMs": 0}).code() == 0);
+    }
+
+    @test
+    func dbAndTrace(): void {
+        let conn = db.connect("sqlite::memory:");
+        this.assertThrowsOf(func(): void {
+            conn.queryWithTimeout(-1, "select 1");
+        }, "ValueError", "timeoutMs must be a positive integer within duration range");
+        this.assertThrowsOf(func(): void {
+            conn.execWithTimeout(0, "select 1");
+        }, "ValueError", "timeoutMs must be a positive integer within duration range");
+        this.assertThrowsOf(func(): void {
+            conn.configure({"connMaxLifetimeMs": -1});
+        }, "ValueError", "db.Connection.configure connMaxLifetimeMs out of range");
+        this.assertThrowsOf(func(): void {
+            db.connect("sqlite::memory:?connMaxIdleTimeMs=-5");
+        }, "ValueError", "connMaxIdleTimeMs out of range");
+        this.assertThrowsOf(func(): void {
+            trace.exportOtlp("http://127.0.0.1:9/", {"timeoutMs": -1});
+        }, "ValueError", "trace.exportOtlp opts.timeoutMs must be a non-negative int");
+        conn.close();
+    }
+
+    @test
+    func messagingReceive(): void {
+        let reader = kafka.reader({"brokers": ["127.0.0.1:1"], "topic": "t", "groupId": "g"});
+        this.assertThrowsOf(func(): void {
+            kafka.read(reader, -1);
+        }, "ValueError", "kafka.read: timeoutMs must be a non-negative int");
+        kafka.close(reader);
+        let k = messaging.connect({
+            "driver": "kafka",
+            "brokers": ["127.0.0.1:1"],
+            "topic": "t",
+            "groupId": "g",
+        });
+        this.assertThrowsOf(func(): void {
+            k.receive(-1);
+        }, "ValueError", "kafka.read: timeoutMs must be a non-negative int");
+        k.close();
+        let q = messaging.connect({
+            "driver": "sqs",
+            "region": "us-east-1",
+            "queueUrl": "http://127.0.0.1:1/123/q",
+            "accessKey": "AKIAEXAMPLE",
+            "secretKey": "secret-key",
+        });
+        this.assertThrowsOf(func(): void {
+            q.receive(-1);
+        }, "ValueError", "messaging.sqs: receive timeoutMs must be a non-negative int");
+    }
+}

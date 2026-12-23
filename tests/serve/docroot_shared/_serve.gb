@@ -1,0 +1,10 @@
+/** Root options for the shared fixture. */
+import io;
+
+export func serverOptions(): dict<string, any> {
+    return {"shareHandler": true};
+}
+
+export func shutdown(): void {
+    io.println("docroot shutdown");
+}

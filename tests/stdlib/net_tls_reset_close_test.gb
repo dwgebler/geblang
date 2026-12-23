@@ -10,9 +10,11 @@ import net;
 import sockets;
 
 func tlsServer(): any {
-    return http.listen("127.0.0.1:0", func(dict<string, any> req): dict<string, any> {
-        return {"status": 200, "body": "ok"};
-    }, {"tls": {"selfSigned": true}});
+    return http.listen(
+        "127.0.0.1:0",
+        func(dict<string, any> req): dict<string, any> { return {"status": 200, "body": "ok"}; },
+        {"tls": {"selfSigned": true}}
+    );
 }
 
 # The server rejects the oversized body and closes with it unread, which resets the connection; writing until a write fails proves the reset arrived.
@@ -36,7 +38,9 @@ class NetTlsResetCloseTest extends test.Test {
         let server = tlsServer();
         defer http.close(server);
         let conn = net.connectTcp(http.serverAddr(server), {"tls": {"verify": false}});
-        this.assertEquals("reset", writeUntilReset(func(string data): void { net.write(conn, data); }));
+        this.assertEquals("reset", writeUntilReset(func(string data): void {
+            net.write(conn, data);
+        }));
         net.close(conn);
     }
 
@@ -46,8 +50,12 @@ class NetTlsResetCloseTest extends test.Test {
         let server = tlsServer();
         defer http.close(server);
         let parts = net.splitHostPort(http.serverAddr(server));
-        let sock = sockets.dial(parts["host"], (parts["port"] as string).toInt(), {"tls": {"verify": false}});
-        this.assertEquals("reset", writeUntilReset(func(string data): void { sock.write(data); }));
+        let sock = sockets.dial(parts["host"], (parts["port"] as string).toInt(), {
+            "tls": {"verify": false},
+        });
+        this.assertEquals("reset", writeUntilReset(func(string data): void {
+            sock.write(data);
+        }));
         sock.close();
         this.assertTrue(sock.isClosed());
     }
@@ -59,6 +67,8 @@ class NetTlsResetCloseTest extends test.Test {
         defer http.close(server);
         let conn = net.connectTcp(http.serverAddr(server), {"tls": {"verify": false}});
         net.close(conn);
-        this.assertThrows(func(): void { net.close(conn); });
+        this.assertThrows(func(): void {
+            net.close(conn);
+        });
     }
 }

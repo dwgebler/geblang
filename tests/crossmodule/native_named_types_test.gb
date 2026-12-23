@@ -1,0 +1,51 @@
+/**
+ * @title User types named like native types
+ * @summary A type imported inside a body keeps its meaning there when a
+ *          native type has the same name.
+ */
+import http;
+import native_named_types_donor as donor;
+import re;
+import test;
+
+func isDonorClient(any v): bool {
+    from native_named_types_donor import Client;
+    return v instanceof Client;
+}
+
+func whoIs(any v): string {
+    from native_named_types_donor import Client;
+    Client c = v as Client;
+    list<Client> all = [c];
+    return all[0].who();
+}
+
+func isDonorPattern(any v): bool {
+    from native_named_types_donor import Pattern;
+    return v instanceof Pattern;
+}
+
+class NativeNamedTypesTest extends test.Test {
+    @test
+    func bodyImportNamesTheUsersType(): void {
+        this.assertTrue(isDonorClient(donor.Client()));
+        this.assertFalse(isDonorClient(http.newClient({})));
+        this.assertEquals("donor client", whoIs(donor.Client()));
+        this.assertThrows(func(): void {
+            whoIs(http.newClient({}));
+        });
+    }
+
+    @test
+    func nativeTypeKeepsItsNameElsewhere(): void {
+        from http import Client;
+        from re import Pattern;
+        any mine = donor.Client();
+        any native = http.newClient({});
+        this.assertFalse(mine instanceof Client);
+        this.assertTrue(native instanceof Client);
+        this.assertTrue(re.compile("a") instanceof Pattern);
+        this.assertTrue(isDonorPattern(donor.Pattern()));
+        this.assertFalse(isDonorPattern(re.compile("a")));
+    }
+}

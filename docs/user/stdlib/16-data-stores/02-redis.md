@@ -22,6 +22,8 @@ TCP `host:port` string. `opts.timeoutMs` bounds the connect (including any TLS
 handshake) and each command: the deadline is armed afresh before every command's
 write and covers reading its reply, so a connection can sit idle for any length
 of time between commands. The default is `5000`; `0` disables the deadline.
+`timeoutMs` and `tls` (below) are the only options; any other key raises
+`ValueError` naming the key.
 
 A command that exceeds the deadline raises `TimeoutError` and closes the
 connection, because the unread part of the reply would otherwise corrupt the

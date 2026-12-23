@@ -53,10 +53,20 @@ func (e *Evaluator) instanceofExact(value runtime.Value, typeName string, env *r
 		return false, false
 	}
 	resolved, ok, err := e.reflectLookupValue(typeName, env)
-	if err != nil || !ok {
+	if err != nil {
 		return false, false
 	}
 	var module, name string
+	if !ok {
+		if ambient := e.ambientTypes[e.currentModule]; ambient != nil {
+			if target, found := ambient(typeName); found {
+				module, name, _ = strings.Cut(target, ".")
+			}
+		}
+		if name == "" {
+			return false, false
+		}
+	}
 	switch decl := resolved.(type) {
 	case *runtime.Class:
 		module, name = decl.DeclaringModule(), decl.Name
@@ -65,7 +75,9 @@ func (e *Evaluator) instanceofExact(value runtime.Value, typeName string, env *r
 	case *runtime.EnumDef:
 		module, name = decl.Module, decl.Name
 	default:
-		return false, false
+		if name == "" {
+			return false, false
+		}
 	}
 	if isEnum {
 		return runtime.EnumMatchesExact(variant.Enum, module, name), true

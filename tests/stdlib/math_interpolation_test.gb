@@ -7,7 +7,6 @@ import test;
 import math;
 
 class MathInterpolationTest extends test.Test {
-
     @test
     func lerpBasics(): void {
         this.assertEquals(5.0, math.lerp(0, 10, 0.5));
@@ -43,12 +42,18 @@ class MathInterpolationTest extends test.Test {
 
     @test
     func mixingFloatAndDecimalThrows(): void {
-        this.assertThrows(func(): void { math.lerp(3, 2.5f, 0.5); });
-        this.assertThrows(func(): void { math.remap(5.0f, 0, 10, 0, 100); });
+        this.assertThrows(func(): void {
+            math.lerp(3, 2.5f, 0.5);
+        });
+        this.assertThrows(func(): void {
+            math.remap(5.0f, 0, 10, 0, 100);
+        });
     }
 
     @test
     func zeroWidthRangeThrows(): void {
-        this.assertThrows(func(): void { math.remap(5, 10, 10, 0, 100); });
+        this.assertThrows(func(): void {
+            math.remap(5, 10, 10, 0, 100);
+        });
     }
 }
