@@ -142,6 +142,12 @@
 
 ### Fixed
 
+- A constant stays frozen inside an isolated server request. A handler could
+  change its own copy of a `const` list, dict, set or object, where the program
+  gets an error, and the change was lost when the request ended. Use `let`, or
+  `.copy()`, for a value a request changes. As elsewhere, `const` protects the
+  value itself, not the lists or objects inside it. Values frozen with the
+  `freeze` module and `@immutable` objects stay frozen there too.
 - A destructuring pattern that holds anything but plain names is a syntax error.
   `let {name: n} = d;` used to declare both names and leave `n` null, and
   `let {int a} = d;` or `let [a, , b] = xs;` ignored what they did not know.

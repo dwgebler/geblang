@@ -1,0 +1,122 @@
+import http;
+import request_constants_donor as lib;
+import test;
+from request_constants_donor import SIZES;
+
+const list<int> OWN = [1];
+let list<int> loose = [1];
+
+func outcome(callable change): string {
+    try {
+        change();
+        return "changed";
+    } catch (Error error) {
+        return "refused";
+    }
+}
+
+func attempts(): list<string> {
+    return [
+        outcome(func(): void {
+            OWN.push(2);
+        }),
+        outcome(func(): void {
+            SIZES.push(2);
+        }),
+        outcome(func(): void {
+            lib.SIZES.push(2);
+        }),
+        outcome(func(): void {
+            lib.NESTED["new"] = 2;
+        }),
+        outcome(func(): void {
+            lib.CODES.add(500);
+        }),
+        outcome(func(): void {
+            lib.LIMITS.top = 6;
+        }),
+        outcome(func(): void {
+            OWN.copy().push(2);
+        }),
+        outcome(func(): void {
+            lib.NESTED["in"].push(2);
+        }),
+        outcome(func(): void {
+            loose.push(2);
+        }),
+        outcome(func(): void {
+            lib.open.push(2);
+        }),
+    ];
+}
+
+func answer(dict<string, any> request): dict<string, any> {
+    return {"status": 200, "body": "${attempts()} ${loose} ${lib.open}"};
+}
+
+/* Each pair is one dict or set, reached through a variable and a constant, in both orders. */
+func aliases(dict<string, any> request): dict<string, any> {
+    let outcomes = [
+        outcome(func(): void {
+            lib.live["b"] = 2;
+        }),
+        outcome(func(): void {
+            lib.VIEW["c"] = 3;
+        }),
+        outcome(func(): void {
+            lib.MARKS.add(3);
+        }),
+        outcome(func(): void {
+            lib.marks.add(2);
+        }),
+        outcome(func(): void {
+            lib.LAST["c"] = 3;
+        }),
+        outcome(func(): void {
+            lib.last["b"] = 2;
+        }),
+    ];
+    string seen = "${lib.VIEW} ${lib.MARKS.length()} ${lib.LAST}";
+    return {"status": 200, "body": "${outcomes} ${seen}"};
+}
+
+class RequestConstantsCrossmoduleTest extends test.Test {
+    @test
+    func aVariableSharingAConstantsValueStaysWritableInARequest(): void {
+        let server = http.listen("127.0.0.1:0", aliases);
+        defer http.close(server);
+        list<string> outcomes = ["changed", "refused", "refused", "changed", "refused", "changed"];
+        dict<string, int> both = {"a": 1, "b": 2};
+
+        string body = http.get("http://" + http.serverAddr(server)).text();
+
+        this.assertEquals("${outcomes} ${both} 2 ${both}", body);
+        this.assertEquals({"a": 1}, lib.live);
+    }
+
+    @test
+    func aConstantStaysFrozenInsideARequest(): void {
+        let server = http.listen("127.0.0.1:0", answer);
+        defer http.close(server);
+        string url = "http://" + http.serverAddr(server);
+        list<string> expected = [
+            "refused",
+            "refused",
+            "refused",
+            "refused",
+            "refused",
+            "refused",
+            "changed",
+            "changed",
+            "changed",
+            "changed",
+        ];
+
+        string first = http.get(url).text();
+        string second = http.get(url).text();
+
+        this.assertEquals("${expected} [1, 2] [1, 2]", first);
+        this.assertEquals(first, second);
+        this.assertEquals(expected, attempts());
+    }
+}

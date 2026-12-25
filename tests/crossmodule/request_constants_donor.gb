@@ -1,0 +1,21 @@
+module request_constants_donor;
+
+export class Limits {
+    int top;
+
+    func Limits(int top) {
+        this.top = top;
+    }
+}
+
+export const list<int> SIZES = [1, 2];
+export const dict<string, any> NESTED = {"in": [1]};
+export const set<int> CODES = {200};
+export const LIMITS = Limits(5);
+export let list<int> open = [1];
+export let dict<string, int> live = {"a": 1};
+export const dict<string, int> VIEW = live;
+export let set<int> marks = {1};
+export const set<int> MARKS = marks;
+export let dict<string, int> last = {"a": 1};
+export const dict<string, int> LAST = last;

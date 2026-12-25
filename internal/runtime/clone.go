@@ -29,8 +29,7 @@ type cloneState struct {
 	lastCopyClass *Class
 	lastCopyInfo  copyClassInfo
 	copied        []copiedInstance
-	// keepFrozen makes clones carry the source's Frozen flag. Used by the
-	// shared-store snapshot path, where frozenness is part of the value.
+	// keepFrozen makes clones carry the source's Frozen flag.
 	keepFrozen bool
 	// shareTypes marks a value-level copy: classes, interfaces and module scopes stay shared.
 	shareTypes bool
@@ -60,8 +59,19 @@ func dictIdentity(d Dict) uintptr {
 	return 0
 }
 
+// dictView returns a copied dict as source's view of it: frozen and writable aliases share one copy.
+func (s *cloneState) dictView(source, cloned Dict) Dict {
+	if !s.keepFrozen || !source.Frozen {
+		return cloned
+	}
+	view := cloned.copyHeader()
+	view.Frozen = true
+	return view
+}
+
 func CloneEnvironment(env *Environment) *Environment {
 	state := newCloneState()
+	state.keepFrozen = true
 	return state.cloneEnvironment(env)
 }
 
@@ -113,6 +123,7 @@ type IsolatedCloner struct {
 func NewIsolatedCloner() *IsolatedCloner {
 	state := newCloneState()
 	state.isolate = true
+	state.keepFrozen = true
 	return &IsolatedCloner{state: state}
 }
 
@@ -164,6 +175,7 @@ func (c *IsolatedCloner) CloneValue(value Value) Value {
 
 func CloneFunction(fn Function) Function {
 	state := newCloneState()
+	state.keepFrozen = true
 	return state.cloneFunction(fn)
 }
 
@@ -175,6 +187,7 @@ type RequestCloner struct {
 
 func NewRequestCloner() *RequestCloner {
 	c := &RequestCloner{state: newCloneState()}
+	c.state.keepFrozen = true
 	c.state.lazy, c.state.lazyExports = c, c
 	return c
 }
@@ -316,7 +329,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		id := dictIdentity(value)
 		if id != 0 {
 			if cloned, ok := s.dicts[id]; ok {
-				return cloned
+				return s.dictView(value, cloned)
 			}
 		}
 		cloned := NewDictHint(value.Len())
@@ -329,14 +342,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 			cloned.PutEntry(key, DictEntry{Key: s.cloneValue(entry.Key), Value: s.cloneValue(entry.Value)})
 			return true
 		})
-		if s.keepFrozen && value.Frozen {
-			cloned = cloned.copyHeader()
-			cloned.Frozen = true
-			if id != 0 {
-				s.dicts[id] = cloned
-			}
-		}
-		return cloned
+		return s.dictView(value, cloned)
 	case Set:
 		var id uintptr
 		if value.Elements != nil {
@@ -344,13 +350,13 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		}
 		if id != 0 {
 			if cloned, ok := s.sets[id]; ok {
+				cloned.Frozen = s.keepFrozen && value.Frozen
 				return cloned
 			}
 		}
 		elements := make(map[string]SetEntry, value.Len())
 		cloned := NewSet(elements)
 		cloned.ElementTypes = append([]string(nil), value.ElementTypes...)
-		cloned.Frozen = s.keepFrozen && value.Frozen
 		CopyCollectionType(value, cloned)
 		if id != 0 {
 			s.sets[id] = cloned
@@ -358,6 +364,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		for key, entry := range value.All() {
 			elements[key] = SetEntry{Value: s.cloneValue(entry.Value)}
 		}
+		cloned.Frozen = s.keepFrozen && value.Frozen
 		return cloned
 	case Range:
 		return Range{

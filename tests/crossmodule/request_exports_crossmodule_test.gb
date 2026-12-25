@@ -38,7 +38,7 @@ func direct(): string {
     lib.boxes["a"][0].bump();
     lib.deep.push(9);
     lib.Box.note();
-    lib.FIXED.bump();
+    lib.FIXED.kept.push(1);
     let calls = [lib.TOCK(), lib.tick(), lib.tick(step: 2), lib.grow(), lib.grow(step: 2), lib.live(), lib.add(3), lib.add("ab"), lib.dig(4), lib.dig("abc")];
     return "${calls} ${lib.wrapped()} ${lib.wrapped()} ${lib.hits} ${lib.Level.Low} ${lib.state()}";
 }
@@ -51,7 +51,7 @@ func named(): string {
     boxes["a"][0].bump();
     deep.push(9);
     Box.note();
-    FIXED.bump();
+    FIXED.kept.push(1);
     let calls = [TOCK(), tick(), tick(step: 2), grow(), grow(step: 2), live(), add(3), add("ab"), dig(4), dig("abc")];
     return "${calls} ${wrapped()} ${wrapped()} ${hits} ${Level.Low} ${state()}";
 }
@@ -59,7 +59,7 @@ func named(): string {
 func imported(): string {
     import request_exports_donor as here;
     from request_exports_donor import wrapped as wrappedHere, tick as tickHere, TOCK as tockHere, FIXED as fixedHere;
-    fixedHere.bump();
+    fixedHere.kept.push(1);
     let calls = [here.tick(), tickHere(), here.TOCK(), tockHere(), here.grow(), here.add(3)];
     return "${calls} ${here.wrapped()} ${wrappedHere()} ${here.state()}";
 }
@@ -116,7 +116,7 @@ func pages(string path): list<string> {
     return out;
 }
 
-const CHANGED = "7/1/1 8/2/2 8 Level.Low [1, 2, 3] {\"in\": [1, 2, \"ab\"]} 2 5[1, 2, 3, 5] 8 1[1] 1[1] 7[1, 9, 4]";
+const CHANGED = "7/1/1 8/2/2 8 Level.Low [1, 2, 3] {\"in\": [1, 2, \"ab\"]} 2 5[1, 2, 3, 5] 8 0[1] 1[1] 7[1, 9, 4]";
 
 class RequestExportsCrossModuleTest extends test.Test {
     func assertIsolated(string path, string expected): void {
@@ -140,7 +140,7 @@ class RequestExportsCrossModuleTest extends test.Test {
     @tag("integration")
     @test
     func anImportInsideTheHandlerGivesTheRequestsCopy(): void {
-        this.assertIsolated("/imported", "[1, 2, 1, 2, 1, 3] 4/1/1 5/2/2 [1, 3] {\"in\": [1]} 1 1[1] 5 1[1] 0[] 0[1]");
+        this.assertIsolated("/imported", "[1, 2, 1, 2, 1, 3] 4/1/1 5/2/2 [1, 3] {\"in\": [1]} 1 1[1] 5 0[1] 0[] 0[1]");
     }
 
     @tag("integration")

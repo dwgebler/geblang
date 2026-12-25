@@ -544,6 +544,7 @@ source `web.router`, runs **isolated per request** by default:
   cannot interfere. A counter kept in a module variable therefore starts again
   for every request. Simple scripts are safe by default; the trade-off is that
   such state does not persist from one request to the next.
+  A `const` list, dict, set or object stays frozen in that copy.
 - **Shared (`shareHandler: true`).** The handler and its state are shared by
   every request instead of copied per request. A change one request makes to
   a module variable is seen by the next, and also by requests running at the
