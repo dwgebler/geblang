@@ -1,0 +1,239 @@
+/**
+ * @title Async interface implementations
+ * @summary A class may implement a standard library contract with `async`
+ * methods: the library waits for each one and sees its failure.
+ */
+import test;
+import archive;
+import async;
+import async.rate as rate;
+import bytes;
+import io;
+import jsonl;
+import llm;
+import mcp.client as mcpclient;
+import messaging.managed as managed;
+import path;
+import rag;
+import streams;
+import vectorstore as vs;
+import web.auth as auth;
+import web.session as session;
+
+class AsyncVectors extends vs.MemoryVectorStore {
+    async func add(string id, list<any> vector, dict<string, any> metadata): void {
+        await async.sleep(2);
+        parent.add(id, vector, metadata);
+    }
+
+    async func search(list<any> query, int k): list<vs.SearchHit> {
+        await async.sleep(1);
+        return parent.search(query, k);
+    }
+}
+
+class AsyncEmbedder implements rag.Embedder {
+    async func embed(string text): list<any> {
+        await async.sleep(1);
+        return text.contains("cat") ? [1.0f, 0.0f] : [0.0f, 1.0f];
+    }
+}
+
+class AsyncClient implements llm.Client {
+    async func embed(string text, dict<string, any> opts): dict<string, any> {
+        await async.sleep(1);
+        return {"vector": [0.5f, 0.5f]};
+    }
+
+    async func chat(list<dict<string, any>> messages, dict<string, any> opts): dict<string, any> {
+        await async.sleep(1);
+        return {"content": "hello", "stopReason": "stop", "toolCalls": [], "usage": {}};
+    }
+
+    func analyzeImage(bytes image, string prompt, dict<string, any> opts): dict<string, any> { return {}; }
+    func generateImage(string prompt, dict<string, any> opts): dict<string, any> { return {}; }
+}
+
+class AsyncTransport implements mcpclient.Transport {
+    bool closed = false;
+
+    async func send(dict<string, any> message, ?func(dict<string, any>): void onNotification): ?dict<string, any> {
+        await async.sleep(1);
+        if (message["method"] == "ping") {
+            throw IOError("line down");
+        }
+        return {"jsonrpc": "2.0", "id": message["id"] ?? null, "result": {
+            "protocolVersion": "2025-06-18", "capabilities": {}, "serverInfo": {"name": "s", "version": "1"},
+        }};
+    }
+
+    async func close(): void {
+        await async.sleep(3);
+        this.closed = true;
+    }
+}
+
+class AsyncSessions implements session.SessionStore {
+    dict<string, any> data = {};
+
+    async func load(dict<string, any> request): dict<string, any> {
+        await async.sleep(1);
+        return this.data.copy();
+    }
+
+    async func save(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
+        await async.sleep(2);
+        this.data = data;
+        return response;
+    }
+
+    async func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
+        return await this.save(response, data, options, request);
+    }
+
+    async func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
+        await async.sleep(2);
+        this.data = {};
+        return response;
+    }
+}
+
+class AsyncQueue {
+    list<string> events = [];
+
+    async func ack(any handle): void {
+        await async.sleep(3);
+        this.events.push("ack ${handle}");
+    }
+
+    async func nack(any message, bool requeue = true): void {
+        await async.sleep(3);
+        this.events.push("nack ${message["handle"]}");
+    }
+}
+
+class AsyncPipe {
+    list<bytes> chunks;
+    int next = 0;
+    list<string> written = [];
+
+    func AsyncPipe(list<string> chunks = []) {
+        this.chunks = chunks.map(func(string s): bytes { return bytes.fromString(s); });
+    }
+
+    async func readBytes(int n): bytes {
+        await async.sleep(1);
+        this.next += 1;
+        return this.next > this.chunks.length() ? bytes.fromString("") : this.chunks[this.next - 1];
+    }
+
+    async func writeBytes(bytes data): int {
+        await async.sleep(1);
+        this.written.push(bytes.rawString(data));
+        return data.length();
+    }
+
+    async func __read(int n): string { return bytes.rawString(await this.readBytes(n)); }
+    async func __write(string data): int { return await this.writeBytes(bytes.fromString(data)); }
+
+    async func flush(): void {
+        await async.sleep(1);
+        this.written.push("<flush>");
+    }
+
+    async func close(): void {
+        await async.sleep(1);
+        this.written.push("<close>");
+    }
+}
+
+class AsyncInterfaceImplementationsTest extends test.Test {
+    @test
+    func ragWaitsForTheStoreAndTheEmbedder(): void {
+        let store = AsyncVectors();
+        rag.index(store, AsyncEmbedder(), "pets", "a cat", {}, {});
+        rag.index(store, AsyncEmbedder(), "cars", "a van", {}, {});
+        this.assertEquals(2, store.count());
+        this.assertEquals("cars#0", rag.retrieve(store, AsyncEmbedder(), "van", 1)[0].record.id);
+        this.assertEquals([0.5f, 0.5f], rag.LlmEmbedder(AsyncClient()).embed("x"));
+    }
+
+    @test
+    func mcpClientWaitsForItsTransport(): void {
+        let transport = AsyncTransport();
+        let client = mcpclient.Client(transport, {"protocolVersion": "2025-11-25"});
+        this.assertThrowsOf(func(): void { client.request("ping"); }, "IOError");
+        client.close();
+        this.assertTrue(transport.closed);
+    }
+
+    @test
+    func agentWaitsForItsClient(): void {
+        this.assertEquals("hello", llm.conversation(AsyncClient()).run("hi")["content"]);
+    }
+
+    @test
+    func sessionHelpersWaitForTheStore(): void {
+        let store = AsyncSessions();
+        this.assertFalse(auth.isAuthenticated(store, {}));
+        this.assertEquals(401, auth.requireAuth(store)({})["status"]);
+        auth.login(store, {"status": 200}, {"id": "ada"}, {});
+        this.assertEquals({"id": "ada"}, auth.currentUser(store, {}));
+        this.assertNull(auth.requireAuth(store)({}));
+        session.withFlash(store, {"status": 200}, {}, "ok", "saved", {});
+        this.assertEquals([{"category": "ok", "message": "saved"}], session.flashes(store, {}));
+        session.clearFlashes(store, {"status": 200}, {}, {});
+        this.assertEquals([], session.flashes(store, {}));
+        auth.logout(store, {"status": 200}, {});
+        this.assertFalse(auth.isAuthenticated(store, {}));
+    }
+
+    @test
+    func queueSettlesAMessageBeforeHandleReturns(): void {
+        let queue = AsyncQueue();
+        managed.handle(queue, func(any message): void {}, {"handle": 1});
+        this.assertThrows(func(): void {
+            managed.handle(queue, func(any message): void { throw ValueError("bad"); }, {"handle": 2});
+        });
+        this.assertEquals(["ack 1", "nack 2"], queue.events);
+    }
+
+    @test
+    func streamsAndJsonLinesWaitForTheirTarget(): void {
+        this.assertEquals("abcd", streams.readAll(AsyncPipe(["ab", "cd"])));
+        let sink = AsyncPipe();
+        this.assertEquals(4, streams.copy(AsyncPipe(["ab", "cd"]), sink));
+        this.assertEquals("abcd", sink.written.filter(func(string s): bool { return !s.startsWith("<"); }).join(""));
+        let lines = AsyncPipe();
+        let writer = jsonl.writer(lines);
+        writer.write({"a": 1});
+        writer.flush();
+        this.assertEquals(["{\"a\":1}\n", "<flush>"], lines.written);
+        this.assertEquals([{"a": 1}, {"a": 2}], jsonl.readAll(AsyncPipe(["{\"a\":1}\n{\"a\"", ":2}\n"])));
+    }
+
+    @test
+    func archiveReadsAnAsyncSource(): void {
+        string dir = io.tempDir("async-archive-*");
+        defer io.remove(dir);
+        let writer = archive.create(path.join(dir, "a.zip"), "zip");
+        writer.addFile("x.txt", AsyncPipe(["ab", "cd"]));
+        writer.close();
+        archive.extract(path.join(dir, "a.zip"), path.join(dir, "out"));
+        this.assertEquals("abcd", io.readText(path.join(dir, "out", "x.txt")));
+    }
+
+    @test
+    func throttleGivesTheFinalValue(): void {
+        let calls = [0];
+        let slow = rate.throttle(async func(int n): int {
+            await async.sleep(1);
+            calls[0] = calls[0] + 1;
+            return n * 2;
+        }, 600000);
+        this.assertEquals([8, 8], [slow(4), slow(5)]);
+        this.assertEquals(1, calls[0]);
+        let failing = rate.throttle(async func(): void { throw ValueError("no"); }, 0);
+        this.assertThrowsOf(func(): void { failing(); }, "ValueError");
+    }
+}

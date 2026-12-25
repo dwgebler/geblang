@@ -8,6 +8,7 @@ import proc;
 import re;
 import async.sync as sync;
 import mcp.protocol as p;
+import async.tasks as tasks;
 from mcp.client import Transport;
 
 const int MAX_BODY_BYTES = 67108864;
@@ -58,7 +59,7 @@ export class StdioTransport implements Transport {
                 this.process.stdin.flush();
             } else if (incoming.contains("method")) {
                 if (onNotification != null) {
-                    onNotification(incoming);
+                    tasks.resolve(onNotification(incoming));
                 }
             } else if (incoming["id"] == message["id"]) {
                 return incoming;
@@ -97,7 +98,7 @@ func drainStderr(any stderr, any onStderr): any {
                 if (onStderr == null) {
                     io.writeln(io.stderr(), line as string);
                 } else {
-                    (onStderr as func(string): void)(line as string);
+                    tasks.resolve((onStderr as callable)(line as string));
                 }
             } catch (Error e) {
                 continue;
@@ -148,7 +149,7 @@ export class HttpTransport implements Transport {
                     let payload = json.parse((event as dict<string, any>)["data"] as string) as dict<string, any>;
                     if (payload.contains("method")) {
                         if (onNotification != null) {
-                            onNotification(payload);
+                            tasks.resolve(onNotification(payload));
                         }
                     } else {
                         response = payload;

@@ -108,13 +108,7 @@ func encodeJSON(b *strings.Builder, v any, sortKeys bool) {
 	case int:
 		b.WriteString(strconv.Itoa(x))
 	case *big.Int:
-		if x.IsInt64() {
-			b.WriteString(x.String())
-		} else {
-			b.WriteByte('"')
-			b.WriteString(x.String())
-			b.WriteByte('"')
-		}
+		b.WriteString(x.String())
 	case Int:
 		if x.Big != nil {
 			encodeJSON(b, x.Big, sortKeys)

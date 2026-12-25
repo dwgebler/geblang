@@ -450,6 +450,8 @@ Type-level checks include:
 - A call to a method that a native result object does not have, such as
   `r.ok()` on the `process.Result` from `process.run`, is an error:
   `error[semantic]: process.Result has no method ok`
+- So is an unknown method on the result of a call whose type is certain, such as
+  `words.map((w) => w.trim()).size()`: `error[semantic]: list has no method size`
 
 Static-analysis errors are also enforced by `geblang run`: a script that fails
 `check` because of a no-matching-overload call, a type mismatch, or any other

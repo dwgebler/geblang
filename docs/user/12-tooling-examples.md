@@ -308,6 +308,29 @@ $ geblang check app.gb
 app.gb:2:10: error[semantic]: string.substring does not accept 0 argument(s); expected substring(start, [end])
 ```
 
+The result of a call is checked too, written as a chain or held in a `let` that
+is never reassigned, when its type is certain:
+
+- a built-in type returned by a built-in method, such as
+  `words.map((w) => w.length()).size()` or `prices.keys().size()`;
+- a built-in type or object returned by a built-in module, such as
+  `datetime.nowInstant().toIso()`;
+- a built-in type a function or static method declares to return, or a method
+  called on an object created in place, such as `Tag().text().toUpper()`;
+- a class instance from a function whose every `return` calls that class's
+  constructor directly, such as `pathlib.of("a.txt").nope()`.
+
+```sh
+$ geblang check app.gb
+app.gb:2:36: error[semantic]: list has no method size
+```
+
+A function that declares a class may return a subclass, so any other class
+result is not reported: after `func pick(): Shape { return Circle(); }`,
+`pick().radius()` is accepted and runs. Results of decorated, `async` and
+generic functions, unions, and calls with named or spread arguments are not
+checked either.
+
 A receiver typed `any` is checked only when the program runs. These checks
 apply wherever the call appears, including conditions, ternaries, string
 interpolation, comprehensions, match arms, and closures.

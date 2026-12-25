@@ -243,7 +243,7 @@ func (e *Evaluator) httpPostJSON(call *ast.CallExpression, args []runtime.Value)
 	if !ok {
 		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
-	body, err := e.jsonStringFromValue(args[1])
+	body, err := native.EncodeJSONValueCtx(e.callerOf(call).conversion(), args[1])
 	if err != nil {
 		return nil, err
 	}
@@ -1522,10 +1522,6 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 		}(i, specVal)
 	}
 	return runtime.NewInstance(e.httpFetchStreamClass, map[string]runtime.Value{"handle": native.HTTPFetchStreamHandle.Value(id)}), nil
-}
-
-func (e *Evaluator) jsonStringFromValue(value runtime.Value) (string, error) {
-	return native.EncodeJSONValueCtx(e.natives.ConversionContext(), value)
 }
 
 func buildResponseInstance(class *runtime.Class, label string, args []runtime.Value) (runtime.Value, error) {

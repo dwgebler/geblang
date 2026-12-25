@@ -9,7 +9,6 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
-	"strconv"
 	"strings"
 
 	yamllib "gopkg.in/yaml.v3"
@@ -48,7 +47,7 @@ func (e *Evaluator) jsonStream(call *ast.CallExpression, args []runtime.Value) (
 		event := stream.pending
 		stream.pending = nil
 		count++
-		stop, err := e.dispatchJSONStreamEvent(handler, event)
+		stop, err := dispatchJSONStreamEvent(e.callerOf(call), handler, event)
 		if err != nil {
 			return nil, err
 		}
@@ -92,7 +91,7 @@ func (e *Evaluator) csvStream(call *ast.CallExpression, args []runtime.Value) (r
 		event := stream.pending
 		stream.pending = nil
 		count++
-		stop, err := e.dispatchCSVStreamEvent(handler, event)
+		stop, err := dispatchCSVStreamEvent(e.callerOf(call), handler, event)
 		if err != nil {
 			return nil, err
 		}
@@ -140,7 +139,7 @@ func (e *Evaluator) yamlStream(call *ast.CallExpression, args []runtime.Value) (
 		event := stream.pending
 		stream.pending = nil
 		count++
-		stop, err := e.dispatchYAMLStreamEvent(handler, event)
+		stop, err := dispatchYAMLStreamEvent(e.callerOf(call), handler, event)
 		if err != nil {
 			return nil, err
 		}
@@ -267,7 +266,7 @@ func nextYAMLEvent(reader *yamlStreamReader) runtime.Value {
 }
 
 func enqueueYAMLEvents(reader *yamlStreamReader, node *yamllib.Node) {
-	enqueueYAMLEventsVisited(reader, node, map[*yamllib.Node]bool{}, &native.YAMLAliasBudget{Remaining: native.YAMLAliasValueLimit}, false)
+	enqueueYAMLEventsVisited(reader, node, map[*yamllib.Node]bool{}, &native.YAMLAliasBudget{}, false)
 }
 
 func failYAMLStream(reader *yamlStreamReader, message string) {
@@ -309,9 +308,15 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 		}
 		seen := make(map[string]bool, len(pairs))
 		for _, pair := range pairs {
-			key := yamlKeyText(pair.Key)
+			if inAlias {
+				if err := budget.SpendText(len(pair.Key)); err != nil {
+					failYAMLStream(reader, err.Error())
+					return
+				}
+			}
+			key := pair.Key
 			if seen[key] && !pair.Merged && !reader.allowDuplicateKeys {
-				failYAMLStream(reader, native.YAMLDuplicateKeyError(key, pair.Key.Line).Error())
+				failYAMLStream(reader, native.YAMLDuplicateKeyError(key, pair.Line).Error())
 				return
 			}
 			seen[key] = true
@@ -332,7 +337,12 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 		}
 		reader.queue = append(reader.queue, yamlEvent("endList", runtime.Null{}))
 	case yamllib.ScalarNode:
-		reader.queue = append(reader.queue, yamlEvent("value", yamlScalarValue(node)))
+		value, err := native.YAMLScalarValue(node, budget, inAlias)
+		if err != nil {
+			failYAMLStream(reader, err.Error())
+			return
+		}
+		reader.queue = append(reader.queue, yamlEvent("value", value))
 	case yamllib.AliasNode:
 		if visited[node.Alias] {
 			failYAMLStream(reader, "yaml: alias cycle detected")
@@ -344,39 +354,6 @@ func enqueueYAMLEventsVisited(reader *yamlStreamReader, node *yamllib.Node, visi
 	default:
 		reader.queue = append(reader.queue, yamlEvent("value", runtime.Null{}))
 	}
-}
-
-func yamlKeyText(node *yamllib.Node) string {
-	if node == nil {
-		return ""
-	}
-	if node.Kind == yamllib.ScalarNode {
-		return node.Value
-	}
-	value := yamlScalarValue(node)
-	return value.Inspect()
-}
-
-func yamlScalarValue(node *yamllib.Node) runtime.Value {
-	switch node.Tag {
-	case "!!null":
-		return runtime.Null{}
-	case "!!bool":
-		return runtime.Bool{Value: strings.EqualFold(node.Value, "true")}
-	case "!!int":
-		value, err := runtime.ParseIntText(strings.ReplaceAll(node.Value, "_", ""))
-		if err == nil {
-			return value
-		}
-		// Malformed !!int literal (e.g. non-numeric YAML tag): fall through to string.
-	case "!!float":
-		value, err := strconv.ParseFloat(strings.ReplaceAll(node.Value, "_", ""), 64)
-		if err == nil {
-			return runtime.Float{Value: value}
-		}
-		// Malformed !!float literal: fall through to string.
-	}
-	return runtime.String{Value: node.Value}
 }
 
 func yamlParseError(err error) native.ParseError {
@@ -394,7 +371,7 @@ func yamlEvent(kind string, value runtime.Value) runtime.Value {
 	}, nil)
 }
 
-func (e *Evaluator) dispatchYAMLStreamEvent(handler *runtime.Instance, event runtime.Value) (bool, error) {
+func dispatchYAMLStreamEvent(caller nativeCaller, handler *runtime.Instance, event runtime.Value) (bool, error) {
 	eventDict, ok := event.(runtime.Dict)
 	if !ok {
 		return false, fmt.Errorf("YAML stream event must be dict")
@@ -406,19 +383,19 @@ func (e *Evaluator) dispatchYAMLStreamEvent(handler *runtime.Instance, event run
 	value, _ := dictField(eventDict, "value")
 	switch eventType {
 	case "startMap":
-		return false, e.callStreamHandler(handler, "onStartMap", nil)
+		return false, callStreamHandler(caller, handler, "onStartMap", nil)
 	case "endMap":
-		return false, e.callStreamHandler(handler, "onEndMap", nil)
+		return false, callStreamHandler(caller, handler, "onEndMap", nil)
 	case "startList":
-		return false, e.callStreamHandler(handler, "onStartList", nil)
+		return false, callStreamHandler(caller, handler, "onStartList", nil)
 	case "endList":
-		return false, e.callStreamHandler(handler, "onEndList", nil)
+		return false, callStreamHandler(caller, handler, "onEndList", nil)
 	case "key":
-		return false, e.callStreamHandler(handler, "onKey", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onKey", []runtime.Value{value})
 	case "value":
-		return false, e.callStreamHandler(handler, "onValue", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onValue", []runtime.Value{value})
 	case "error":
-		return true, e.callStreamHandler(handler, "onError", []runtime.Value{value})
+		return true, callStreamHandler(caller, handler, "onError", []runtime.Value{value})
 	default:
 		return false, fmt.Errorf("unknown YAML stream event %q", eventType)
 	}
@@ -554,7 +531,7 @@ func stringListValue(values []string) runtime.Value {
 	return &runtime.List{Elements: elements}
 }
 
-func (e *Evaluator) dispatchCSVStreamEvent(handler *runtime.Instance, event runtime.Value) (bool, error) {
+func dispatchCSVStreamEvent(caller nativeCaller, handler *runtime.Instance, event runtime.Value) (bool, error) {
 	eventDict, ok := event.(runtime.Dict)
 	if !ok {
 		return false, fmt.Errorf("CSV stream event must be dict")
@@ -566,11 +543,11 @@ func (e *Evaluator) dispatchCSVStreamEvent(handler *runtime.Instance, event runt
 	value, _ := dictField(eventDict, "value")
 	switch eventType {
 	case "header":
-		return false, e.callStreamHandler(handler, "onHeader", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onHeader", []runtime.Value{value})
 	case "row":
-		return false, e.callStreamHandler(handler, "onRow", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onRow", []runtime.Value{value})
 	case "error":
-		return true, e.callStreamHandler(handler, "onError", []runtime.Value{value})
+		return true, callStreamHandler(caller, handler, "onError", []runtime.Value{value})
 	default:
 		return false, fmt.Errorf("unknown CSV stream event %q", eventType)
 	}
@@ -609,7 +586,7 @@ func (e *Evaluator) xmlStream(call *ast.CallExpression, args []runtime.Value) (r
 		event := stream.pending
 		stream.pending = nil
 		count++
-		stop, err := e.dispatchXMLStreamEvent(handler, event)
+		stop, err := dispatchXMLStreamEvent(e.callerOf(call), handler, event)
 		if err != nil {
 			return nil, err
 		}
@@ -684,7 +661,7 @@ func (e *Evaluator) xmlReaderMethod(reader runtime.NativeObject, name string, ar
 	}
 }
 
-func (e *Evaluator) dispatchXMLStreamEvent(handler *runtime.Instance, event runtime.Value) (bool, error) {
+func dispatchXMLStreamEvent(caller nativeCaller, handler *runtime.Instance, event runtime.Value) (bool, error) {
 	eventDict, ok := event.(runtime.Dict)
 	if !ok {
 		return false, fmt.Errorf("XML stream event must be dict")
@@ -708,15 +685,15 @@ func (e *Evaluator) dispatchXMLStreamEvent(handler *runtime.Instance, event runt
 		if !ok {
 			return false, fmt.Errorf("XML startElement value is missing attributes")
 		}
-		return false, e.callStreamHandler(handler, "onStartElement", []runtime.Value{name, attributes})
+		return false, callStreamHandler(caller, handler, "onStartElement", []runtime.Value{name, attributes})
 	case "endElement":
-		return false, e.callStreamHandler(handler, "onEndElement", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onEndElement", []runtime.Value{value})
 	case "text":
-		return false, e.callStreamHandler(handler, "onText", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onText", []runtime.Value{value})
 	case "comment":
-		return false, e.callStreamHandler(handler, "onComment", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onComment", []runtime.Value{value})
 	case "error":
-		return true, e.callStreamHandler(handler, "onError", []runtime.Value{value})
+		return true, callStreamHandler(caller, handler, "onError", []runtime.Value{value})
 	default:
 		return false, fmt.Errorf("unknown XML stream event %q", eventType)
 	}
@@ -891,7 +868,7 @@ func (e *Evaluator) jsonReaderMethod(reader runtime.NativeObject, name string, a
 	}
 }
 
-func (e *Evaluator) dispatchJSONStreamEvent(handler *runtime.Instance, event runtime.Value) (bool, error) {
+func dispatchJSONStreamEvent(caller nativeCaller, handler *runtime.Instance, event runtime.Value) (bool, error) {
 	eventDict, ok := event.(runtime.Dict)
 	if !ok {
 		return false, fmt.Errorf("JSON stream event must be dict")
@@ -903,34 +880,30 @@ func (e *Evaluator) dispatchJSONStreamEvent(handler *runtime.Instance, event run
 	value, _ := dictField(eventDict, "value")
 	switch eventType {
 	case "startObject":
-		return false, e.callStreamHandler(handler, "onStartObject", nil)
+		return false, callStreamHandler(caller, handler, "onStartObject", nil)
 	case "endObject":
-		return false, e.callStreamHandler(handler, "onEndObject", nil)
+		return false, callStreamHandler(caller, handler, "onEndObject", nil)
 	case "startArray":
-		return false, e.callStreamHandler(handler, "onStartArray", nil)
+		return false, callStreamHandler(caller, handler, "onStartArray", nil)
 	case "endArray":
-		return false, e.callStreamHandler(handler, "onEndArray", nil)
+		return false, callStreamHandler(caller, handler, "onEndArray", nil)
 	case "key":
-		return false, e.callStreamHandler(handler, "onKey", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onKey", []runtime.Value{value})
 	case "value":
-		return false, e.callStreamHandler(handler, "onValue", []runtime.Value{value})
+		return false, callStreamHandler(caller, handler, "onValue", []runtime.Value{value})
 	case "error":
-		return true, e.callStreamHandler(handler, "onError", []runtime.Value{value})
+		return true, callStreamHandler(caller, handler, "onError", []runtime.Value{value})
 	default:
 		return false, fmt.Errorf("unknown JSON stream event %q", eventType)
 	}
 }
 
-func (e *Evaluator) callStreamHandler(handler *runtime.Instance, name string, args []runtime.Value) error {
-	methods := lookupMethodOverloads(handler.Class, name)
-	if len(methods) == 0 {
+func callStreamHandler(caller nativeCaller, handler *runtime.Instance, name string, args []runtime.Value) error {
+	result, handled, err := caller.invoke(handler, name, args)
+	if err == nil && !handled {
 		return fmt.Errorf("%s does not implement %s", handler.Class.Name, name)
 	}
-	method, err := selectOverload(handler.Class.Name+"."+name, methods, args)
-	if err != nil {
-		return err
-	}
-	_, err = e.applyFunctionWithThis(method, args, handler)
+	_, err = runtime.SettleTasks(result, err)
 	return err
 }
 

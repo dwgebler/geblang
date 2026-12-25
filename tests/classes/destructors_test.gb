@@ -21,7 +21,75 @@ class Counter {
     }
 }
 
+list<string> ended = [];
+
+class Connection {
+    func ~Connection() {
+        ended.push("connection");
+    }
+}
+
+class PlainSession extends Connection {}
+
+class Session extends PlainSession {
+    func ~Session() {
+        ended.push("session");
+    }
+}
+
+class LoggedSession extends Session {
+    func ~LoggedSession() {
+        ended.push("log opened");
+        parent();
+        ended.push("log closed");
+    }
+}
+
+class BrokenSession extends Connection {
+    func ~BrokenSession() {
+        throw ValueError("broken");
+    }
+}
+
 class DestructorTest extends test.Test {
+    @test
+    func subclassWithoutADestructorRunsTheNearestAncestors(): void {
+        ended.clear();
+        let session = PlainSession();
+        del session;
+        this.assertEquals(["connection"], ended);
+    }
+
+    @test
+    func parentsDestructorRunsAfterTheSubclasss(): void {
+        ended.clear();
+        let session = Session();
+        del session;
+        this.assertEquals(["session", "connection"], ended);
+    }
+
+    @test
+    func explicitParentCallRunsTheParentsOnceAtThatPoint(): void {
+        ended.clear();
+        let session = LoggedSession();
+        del session;
+        this.assertEquals(["log opened", "session", "connection", "log closed"], ended);
+    }
+
+    @test
+    func parentsDestructorRunsWhenTheSubclasssThrows(): void {
+        ended.clear();
+        let session = BrokenSession();
+        string message = "";
+        try {
+            del session;
+        } catch (ValueError e) {
+            message = e.message;
+        }
+        this.assertEquals("broken", message);
+        this.assertEquals(["connection"], ended);
+    }
+
     @test
     func delFiresDestructorInline(): void {
         Counter.destroyed = 0;

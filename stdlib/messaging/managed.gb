@@ -2,13 +2,13 @@ module messaging.managed;
 import async;
 import async.sync as sync;
 import store;
+import async.tasks as tasks;
 
 /* A failed nack must not hide the handler's error; the broker redelivers on disconnect anyway. */
 export func requeue(any queue, dict<string, any> message): void {
     try {
-        queue.nack(message, true);
-    } catch (Error ignored) {
-    }
+        async.call(queue.nack, message, true);
+    } catch (Error ignored) {}
 }
 
 ## A queue that records the handle its last ack or nack settled, so consume loops can leave that message alone.
@@ -24,7 +24,7 @@ export func handle(any queue, callable handler, dict<string, any> message): void
         queue.clearSettled();
     }
     try {
-        handler(message);
+        tasks.resolve(handler(message));
     } catch (Error e) {
         if (!tracked || queue.settledHandle() != message["handle"]) {
             requeue(queue, message);
@@ -32,7 +32,7 @@ export func handle(any queue, callable handler, dict<string, any> message): void
         throw e;
     }
     if (!tracked || queue.settledHandle() != message["handle"]) {
-        queue.ack(message["handle"]);
+        async.call(queue.ack, message["handle"]);
     }
 }
 
@@ -41,18 +41,19 @@ export func consume(any queue, callable handler, callable shouldStop, ?callable 
     let gate = sync.Mutex();
     let reader = async.run(func(): void {
         try {
-            while (state.get("stop") != true && !(shouldStop() as bool)) {
-                let message = queue.receive(250);
+            while (state.get("stop") != true && !(tasks.resolve(shouldStop()) as bool)) {
+                let message = async.call(queue.receive, 250);
                 if (message == null) {
                     continue;
                 }
+                bool stopping = state.get("stop") == true || (tasks.resolve(shouldStop()) as bool);
                 gate.lock();
-                if (state.get("stop") == true || (shouldStop() as bool)) {
-                    gate.unlock();
+                stopping = stopping || state.get("stop") == true;
+                state.set("processing", !stopping);
+                gate.unlock();
+                if (stopping) {
                     break;
                 }
-                state.set("processing", true);
-                gate.unlock();
                 try {
                     handle(queue, handler, message);
                 } catch (Error e) {
@@ -70,38 +71,54 @@ export func consume(any queue, callable handler, callable shouldStop, ?callable 
             }
         }
     });
+    # Called with gate held; "blocked" stays set when the interrupt fails, as the reader may still be waiting.
+    let wakeReader = func(): void {
+        if (interrupt == null || async.done(reader) || state.get("processing") == true || state.get("interrupted") == true) {
+            return;
+        }
+        state.set("interrupted", true);
+        state.set("blocked", true);
+        tasks.resolve((interrupt as callable)());
+        state.set("blocked", false);
+    };
     try {
         while (!async.done(reader)) {
-            if (shouldStop() as bool) {
+            if (tasks.resolve(shouldStop()) as bool) {
                 gate.lock();
                 try {
                     state.set("stop", true);
-                    if (state.get("processing") != true && interrupt != null && state.get("interrupted") != true) {
-                        state.set("interrupted", true);
-                        (interrupt as callable)();
-                    }
+                    wakeReader();
                 } finally {
                     gate.unlock();
                 }
+                break;
             }
             async.await(async.sleep(5));
         }
         async.await(reader);
     } finally {
         state.set("stop", true);
-        gate.lock();
         try {
-            if (!async.done(reader) && state.get("processing") != true && interrupt != null && state.get("interrupted") != true) {
-                state.set("interrupted", true);
-                (interrupt as callable)();
+            gate.lock();
+            try {
+                wakeReader();
+            } finally {
+                gate.unlock();
             }
         } finally {
-            gate.unlock();
-        }
-        try {
-            async.await(reader);
-        } finally {
-            queue.close();
+            if (state.get("blocked") == true) {
+                /* The interrupt's error is on its way out; closing is the other way to wake the reader. */
+                try {
+                    async.call(queue.close);
+                    async.await(reader);
+                } catch (Error ignored) {}
+            } else {
+                try {
+                    async.await(reader);
+                } finally {
+                    async.call(queue.close);
+                }
+            }
         }
     }
 }

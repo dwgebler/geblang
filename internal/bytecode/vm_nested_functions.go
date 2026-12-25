@@ -2,8 +2,10 @@ package bytecode
 
 import (
 	"fmt"
+	"slices"
+	"strings"
+
 	argbinding "geblang/internal/binding"
-	"geblang/internal/overload"
 	"geblang/internal/runtime"
 )
 
@@ -71,6 +73,14 @@ func (vm *VM) boundFunctionValue(index int64, value runtime.Value) runtime.Overl
 		offset++
 	}
 	metadata := runtime.Function{Name: info.Name, Parameters: overloadParams(&info)[offset:], TypeParameters: info.TypeParameters, Async: info.Async}
+	if len(info.OuterTypeParameters) > 0 && len(vm.frames) > 0 {
+		metadata.TypeBindings = vm.frames[len(vm.frames)-1].typeBindings
+	}
+	for i := range metadata.Parameters {
+		if metadata.Parameters[i].Type != nil {
+			metadata.Parameters[i].Type = parsedBindingRef(vm.canonicalTypeName(info.ParamTypes[offset+i]))
+		}
+	}
 	defaults := make([]runtime.Value, len(metadata.Parameters))
 	for i := range defaults {
 		if constant := info.DefaultConstants[offset+i]; constant >= 0 {
@@ -118,32 +128,138 @@ func bindBoundArguments(set runtime.OverloadedFunction, pos int, args []runtime.
 	return ordered, nil
 }
 
+// overloadMatchInfo gives form pos of set the shape the ordinary argument matcher reads, with the offset of its first parameter; canonical is set when the types are spelled for another module.
+func (vm *VM) overloadMatchInfo(set runtime.OverloadedFunction, pos int) (info *FunctionInfo, offset int, canonical bool) {
+	form := set.Overloads[pos]
+	if functions := vm.curMod.Chunk.Functions; set.Module == vm.moduleName && pos < len(set.Indices) && int(set.Indices[pos]) < len(functions) {
+		info = &functions[set.Indices[pos]]
+		offset = int(info.UpvalueCount)
+		if len(info.ParamNames)-offset > len(form.Parameters) {
+			offset++
+		}
+		return info, offset, false
+	}
+	params := form.CallParameters()
+	info = &FunctionInfo{ParamTypes: make([]string, len(params)), Variadic: len(params) > 0 && params[len(params)-1].Variadic}
+	for i, param := range params {
+		if param.Type != nil {
+			info.ParamTypes[i] = param.Type.String()
+		}
+	}
+	if len(form.TypeParameters)+len(form.TypeBindings) > 0 {
+		info.matchTypeParams = map[string]bool{}
+		for _, name := range form.TypeParameters {
+			info.matchTypeParams[strings.ToLower(name)] = true
+		}
+		for name := range form.TypeBindings {
+			info.matchTypeParams[strings.ToLower(name)] = true
+		}
+	}
+	return info, 0, true
+}
+
+// selectOverloadForm picks the form of set whose arguments, bound[i] in form i's parameter order or nil when they do not bind, fit it; a form taking an int as-is wins over one that widens it.
+func (vm *VM) selectOverloadForm(set runtime.OverloadedFunction, bound [][]runtime.Value) (int, error) {
+	fit := func(widen, enclosing bool) (int, int) {
+		chosen, count := -1, 0
+		for pos, args := range bound {
+			if args == nil {
+				continue
+			}
+			if slices.Contains(args, nil) {
+				// A default that is not a constant is worked out by the call itself.
+				args = slices.Clone(args)
+				for i, arg := range args {
+					if arg == nil {
+						args[i] = runtime.PendingDefault{}
+					}
+				}
+			}
+			info, offset, canonical := vm.overloadMatchInfo(set, pos)
+			var bindings map[string]string
+			if enclosing {
+				bindings = set.Overloads[pos].TypeBindings
+			}
+			fits := func() bool { return vm.runtimeArgumentsFit(info, args, offset, bindings, widen) }
+			if (canonical && vm.matchCanonical(fits)) || (!canonical && fits()) {
+				chosen = pos
+				count++
+			}
+		}
+		return chosen, count
+	}
+	for _, widen := range []bool{false, true} {
+		chosen, count := fit(widen, false)
+		// The enclosing function's type arguments only settle a tie, so a lone form still reports its own mismatch.
+		if count > 1 {
+			if settled, n := fit(widen, true); n > 0 {
+				chosen, count = settled, n
+			}
+		}
+		if count == 1 {
+			return chosen, nil
+		}
+		if count > 1 {
+			return -1, fmt.Errorf("ambiguous overload for %s", argbinding.DisplayName(set.Name))
+		}
+	}
+	return -1, fmt.Errorf("no matching overload for %s", argbinding.DisplayName(set.Name))
+}
+
+func bindEveryForm(set runtime.OverloadedFunction, args []runtime.Value, names []string) [][]runtime.Value {
+	bound := make([][]runtime.Value, len(set.Overloads))
+	for pos := range set.Overloads {
+		if candidate, err := bindBoundArguments(set, pos, args, names); err == nil {
+			if candidate == nil {
+				candidate = []runtime.Value{}
+			}
+			bound[pos] = candidate
+		}
+	}
+	return bound
+}
+
 func (vm *VM) selectBoundNamed(instruction Instruction, set runtime.OverloadedFunction, args []runtime.Value, names []string) (runtime.Value, []runtime.Value, error) {
 	if len(set.Callables) == 1 {
 		ordered, err := bindBoundArguments(set, 0, args, names)
 		return set, ordered, err
 	}
-	var selected runtime.Value
-	var ordered []runtime.Value
-	for pos := range set.Callables {
-		candidate, err := bindBoundArguments(set, pos, args, names)
-		if err != nil {
-			continue
-		}
-		if _, err := overload.Select(set.Name, []runtime.Function{set.Overloads[pos]}, candidate); err != nil {
-			continue
-		}
-		if selected != nil {
-			return nil, nil, fmt.Errorf("ambiguous overload for %s", set.Name)
-		}
-		var signatures []runtime.Value
-		if pos < len(set.Signatures) {
-			signatures = []runtime.Value{set.Signatures[pos]}
-		}
-		selected, ordered = runtime.OverloadedFunction{Signatures: signatures, Name: set.Name, Module: set.Module, Indices: []int64{set.Indices[pos]}, Overloads: []runtime.Function{set.Overloads[pos]}, Callables: []runtime.Value{set.Callables[pos]}, Defaults: [][]runtime.Value{set.Defaults[pos]}, TypeArguments: set.TypeArguments}, candidate
+	bound := bindEveryForm(set, args, names)
+	pos, err := vm.selectOverloadForm(set, bound)
+	if err != nil {
+		return nil, nil, err
 	}
-	if selected == nil {
-		return nil, nil, fmt.Errorf("no matching overload for %s", set.Name)
+	var signatures []runtime.Value
+	if pos < len(set.Signatures) {
+		signatures = []runtime.Value{set.Signatures[pos]}
 	}
-	return selected, ordered, nil
+	return runtime.OverloadedFunction{Signatures: signatures, Name: set.Name, Module: set.Module, Indices: []int64{set.Indices[pos]}, Overloads: []runtime.Function{set.Overloads[pos]}, Callables: []runtime.Value{set.Callables[pos]}, Defaults: [][]runtime.Value{set.Defaults[pos]}, TypeArguments: set.TypeArguments}, bound[pos], nil
+}
+
+// startsTaskAtHome reports whether calling form pos of set starts its task in the module that declares it, so this VM must not start one around it.
+func (vm *VM) startsTaskAtHome(set runtime.OverloadedFunction, pos int) bool {
+	closure, ok := set.Callables[pos].(runtime.BytecodeClosure)
+	decorated := pos < len(set.Signatures) && set.Signatures[pos] != nil
+	return ok && !decorated && closure.Module != vm.moduleName && vm.asyncIn(closure.Module, closure.FunctionIndex)
+}
+
+// boundMismatchMessage is argumentMismatchMessage for form pos of set, whose types another module reads by their full names.
+func (vm *VM) boundMismatchMessage(set runtime.OverloadedFunction, pos int, info *FunctionInfo, args []runtime.Value, offset int) string {
+	bindings := set.Overloads[pos].TypeBindings
+	if set.Module == vm.moduleName {
+		return vm.argumentMismatchMessage(info, args, offset, bindings)
+	}
+	params := set.Overloads[pos].Parameters
+	info.ParamTypes, info.paramTypeSpecs = slices.Clone(info.ParamTypes), nil
+	for i := range params {
+		if params[i].Type != nil {
+			info.ParamTypes[offset+i] = params[i].Type.String()
+		}
+	}
+	message := ""
+	vm.matchCanonical(func() bool {
+		message = vm.argumentMismatchMessage(info, args, offset, bindings)
+		return message == ""
+	})
+	return message
 }

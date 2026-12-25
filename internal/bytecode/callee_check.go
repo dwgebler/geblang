@@ -9,7 +9,7 @@ import (
 
 // emitCalleeCheck rejects a non-callable value callee before its arguments run, as the evaluator does.
 func (c *Compiler) emitCalleeCheck(expr *ast.CallExpression) {
-	if !argumentsMayHaveEffects(c, expr.Arguments) || c.knownCallableCallee(expr.Callee) {
+	if c.deferredCall == expr || !argumentsMayHaveEffects(c, expr.Arguments) || c.knownCallableCallee(expr.Callee) {
 		return
 	}
 	c.recordCallee(expr.Token.Line, expr.Token.Column, expr.Callee)
@@ -18,7 +18,7 @@ func (c *Compiler) emitCalleeCheck(expr *ast.CallExpression) {
 
 // emitImportedMemberCheck is emitCalleeCheck for `alias.member(args)` on a source-module import alias.
 func (c *Compiler) emitImportedMemberCheck(expr *ast.CallExpression, member string) {
-	if !argumentsMayHaveEffects(c, expr.Arguments) {
+	if c.deferredCall == expr || !argumentsMayHaveEffects(c, expr.Arguments) {
 		return
 	}
 	c.emitAt(OpCheckInvokable, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: member}))

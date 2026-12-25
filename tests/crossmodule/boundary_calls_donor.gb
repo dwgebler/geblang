@@ -1,0 +1,39 @@
+module boundary_calls_donor;
+import reflect;
+
+export func fail(): void {
+    throw IOError("log unavailable");
+}
+
+export func guarded(any cleanup, any work): any {
+    defer cleanup();
+    return work();
+}
+
+export func each(any f, any n): any {
+    return [n].map(f)[0];
+}
+
+export func two(any f, any n): any {
+    return f(n, n);
+}
+
+export class Res {
+    static list<string> traces = [];
+
+    func ~Res() {
+        try {
+            fail();
+        } catch (Error e) {
+            Res.traces.push(e.stackTrace().toString());
+        }
+    }
+
+    static func pick(int a, int b = 5, int c = 9): string {
+        return "${a} ${b} ${c}";
+    }
+}
+
+export func own(): any {
+    return reflect.staticMethod(Res, "pick");
+}

@@ -188,8 +188,9 @@ Prefer the `assert*` forms in new tests for consistency.
 raises. Any callable works: a function or closure, a bound method, an
 object with `__invoke`, or a class, in which case constructing it with no
 arguments must raise. A first argument that is not callable is an error,
-not a pass. Pass a second string argument to also require the error
-message contain a substring. `assertThrowsOf` additionally checks the
+not a pass. An `async` callable, or one that returns a task, is waited for,
+and a task that fails counts as raising. Pass a second string argument to
+also require the error message contain a substring. `assertThrowsOf` additionally checks the
 error class, walking the parent chain like a `catch` clause. The class
 is given as a class value or a name string, so built-in error classes
 work without reifying them:
@@ -307,6 +308,9 @@ before its `setup`, so fields set by one test are never seen by the next.
 Lifecycle hook names are matched case-insensitively: `setUp` also runs as
 `setup`. Use the canonical spellings `setup`, `teardown`, `setupClass` and
 `teardownClass` consistently.
+A `@test` method and any of the four hooks may be `async`. The runner waits
+for each one before it moves on, and an assertion or error inside it fails
+the test like one in a plain method.
 Tests therefore do not depend on the order they run in. `setupClass` and
 `teardownClass` run on an instance of their own; to share something they
 prepare, such as a connection opened once for the whole class, keep it in a

@@ -9,9 +9,18 @@ import (
 // decoratorScope lists the top-level names a decorator can resolve to; a decorator naming anything else is metadata the runtime never calls.
 func decoratorScope(stmts []ast.Statement) map[string]bool {
 	names := map[string]bool{}
+	for name := range topLevelNames(stmts) {
+		names[strings.ToLower(name)] = true
+	}
+	return names
+}
+
+// topLevelNames lists the values the top-level statements bind, as written.
+func topLevelNames(stmts []ast.Statement) map[string]bool {
+	names := map[string]bool{}
 	add := func(ident *ast.Identifier) {
 		if ident != nil {
-			names[strings.ToLower(ident.Value)] = true
+			names[ident.Value] = true
 		}
 	}
 	for _, stmt := range stmts {
@@ -27,10 +36,10 @@ func decoratorScope(stmts []ast.Statement) map[string]bool {
 				add(name)
 			}
 		case *ast.ImportStatement:
-			names[strings.ToLower(s.ModuleName())] = true
+			names[s.ModuleName()] = true
 		case *ast.FromImportStatement:
 			for _, name := range s.Names {
-				names[strings.ToLower(name.Local())] = true
+				names[name.Local()] = true
 			}
 		}
 	}

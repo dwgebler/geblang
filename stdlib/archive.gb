@@ -1,6 +1,7 @@
 module archive;
 
 import archive_native;
+import async;
 import bytes;
 import file;
 import io;
@@ -106,7 +107,7 @@ export class ArchiveWriter {
         let spool = file.open(temporary, "w");
         defer spool.close();
         while (true) {
-            bytes chunk = read(32768) as bytes;
+            bytes chunk = async.call(read, 32768) as bytes;
             if (chunk.length() == 0) {
                 break;
             }
@@ -171,7 +172,7 @@ export func extract(string path, string destination, dict<string, any> opts = {}
         dict<string, any> metadata = {
             "name": name, "size": entry.size, "isDir": entry.isDir
         };
-        if (filter != null && !(filter(metadata) as bool)) {
+        if (filter != null && !(async.call(filter, metadata) as bool)) {
             entry.close();
             continue;
         }

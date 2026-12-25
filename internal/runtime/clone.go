@@ -39,9 +39,11 @@ type cloneState struct {
 	// isolate marks a per-request VM copy, where function values follow their copied receiver or closure.
 	isolate bool
 	// lazy, when set, defers module-scope bindings until the request first uses them.
-	lazy    LazyCopier
-	depth   int
-	tooDeep bool
+	lazy LazyCopier
+	// lazyExports, when set, defers each module export until the request first reads it.
+	lazyExports LazyCopier
+	depth       int
+	tooDeep     bool
 }
 
 // dictIdentity returns a stable pointer key for a dict's shared backing (the data store, or the literal Entries map), so aliases clone once and self-referential dicts terminate.
@@ -114,6 +116,9 @@ func NewIsolatedCloner() *IsolatedCloner {
 	return &IsolatedCloner{state: state}
 }
 
+// DeferExports makes copied modules copy each export through via on first read.
+func (c *IsolatedCloner) DeferExports(via LazyCopier) { c.state.lazyExports = via }
+
 // CloneVMValues returns a copy of values; boxed references are deep-copied, inline kinds copied as is.
 func (c *IsolatedCloner) CloneVMValues(values []VMValue) []VMValue {
 	defer lockRequestCopy()()
@@ -170,7 +175,7 @@ type RequestCloner struct {
 
 func NewRequestCloner() *RequestCloner {
 	c := &RequestCloner{state: newCloneState()}
-	c.state.lazy = c
+	c.state.lazy, c.state.lazyExports = c, c
 	return c
 }
 
@@ -186,6 +191,13 @@ func (c *RequestCloner) CloneFunction(fn Function) Function {
 	defer c.mu.Unlock()
 	defer lockRequestCopy()()
 	return c.state.cloneFunction(fn)
+}
+
+func (c *RequestCloner) CloneValue(value Value) Value {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	defer lockRequestCopy()()
+	return c.state.cloneValue(value)
 }
 
 func (c *RequestCloner) CloneModule(module *Module) *Module {
@@ -466,6 +478,7 @@ func (s *cloneState) cloneFunction(fn Function) Function {
 	fn.Env = s.cloneEnvironment(fn.Env)
 	// parent() resolves through the owner class, which must be the copy whose constructors run in the cloned scope.
 	fn.OwnerClass = s.cloneClass(fn.OwnerClass)
+	fn.LexicalClass = s.cloneClass(fn.LexicalClass)
 	fn.TypeParameters = append([]string(nil), fn.TypeParameters...)
 	fn.TypeParamConstraints = cloneTypeParamConstraints(fn.TypeParamConstraints)
 	return fn
@@ -498,11 +511,17 @@ func (s *cloneState) cloneModule(module *Module) *Module {
 	if cloned, ok := s.modules[module]; ok {
 		return cloned
 	}
-	cloned := &Module{Name: module.Name, Canonical: module.Canonical, Exports: map[string]Value{}, Vars: module.Vars}
+	cloned := &Module{Name: module.Name, Canonical: module.Canonical, TypeAliases: module.TypeAliases, Vars: module.Vars}
 	s.modules[module] = cloned
 	cloned.Env = s.cloneEnvironment(module.Env)
-	for name, value := range module.Exports {
-		cloned.Exports[name] = s.cloneValue(value)
+	if s.lazyExports != nil {
+		cloned.request = &requestExports{source: module, via: s.lazyExports}
+		return cloned
+	}
+	names := module.ExportNames()
+	cloned.Exports = make(map[string]Value, len(names))
+	for _, name := range names {
+		cloned.Exports[name] = s.cloneValue(module.heldExport(name))
 	}
 	return cloned
 }
@@ -548,7 +567,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 	}
 	if class.Destructor != nil {
 		destructor := s.cloneFunction(*class.Destructor)
-		cloned.Destructor = &destructor
+		cloned.Destructor, cloned.DestructorCallsParent = &destructor, class.DestructorCallsParent
 	}
 	for name, decorators := range class.StaticFieldDecorators {
 		cloned.StaticFieldDecorators[name] = append([]ast.Decorator(nil), decorators...)
@@ -581,7 +600,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 }
 
 func (s *cloneState) cloneInterface(iface *Interface) *Interface {
-	if iface == nil || s.shareTypes {
+	if iface == nil || s.shareTypes || (s.isolate || s.lazyExports != nil) && !iface.hasScope() {
 		return iface
 	}
 	if cloned, ok := s.ifaces[iface]; ok {

@@ -270,8 +270,8 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 		"servenative": {
 			"config":        serveConfig,
 			"awaitStop":     serveAwaitStop,
-			"wantsRequest":  serveWantsRequest,
-			"routes":        serveSetRoutes,
+			"wantsRequest":  e.serveWantsRequest,
+			"routes":        e.serveSetRoutes,
 			"route":         serveRoute,
 			"stopServers":   e.serveStopServers,
 			"awaitHandlers": e.serveAwaitHandlers,
@@ -295,6 +295,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 		},
 		"async": {
 			"run":     e.asyncRun,
+			"call":    e.asyncCall,
 			"sleep":   asyncSleep,
 			"await":   asyncAwait,
 			"done":    asyncDone,
@@ -1313,7 +1314,11 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 				if !ok {
 					return nil, fmt.Errorf("errors.is: second argument must be a string class name")
 				}
-				return runtime.Bool{Value: e.errorValueMatches(err, simpleTypeName(target.Value))}, nil
+				matched := runtime.ErrorIsNamed(err, target.Value)
+				if !matched && runtime.ErrorClassOf(err) == nil {
+					matched = e.errorTypeMatches(err.Class, simpleTypeName(target.Value))
+				}
+				return runtime.Bool{Value: matched}, nil
 			},
 			"wrap": e.registryBuiltin("errors", "wrap"),
 		},

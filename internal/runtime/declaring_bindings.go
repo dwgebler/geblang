@@ -186,12 +186,9 @@ func InterfaceTypeArguments(instance Value, module, name string) ([]string, bool
 	return args, true
 }
 
-// InstanceMatchesParameterizedInterface reports whether an instance or enum variant implements name with args, each mapped through canonicalArg before comparison; an unbound argument matches any.
-func InstanceMatchesParameterizedInterface(instance Value, name string, args []string, canonicalArg func(string) string) bool {
-	if dot := strings.LastIndexByte(name, '.'); dot >= 0 {
-		name = name[dot+1:]
-	}
-	bound, ok := InterfaceTypeArguments(instance, "", name)
+// InstanceMatchesParameterizedInterface reports whether an instance or enum variant implements module's name with args, each mapped through canonicalArg before comparison; an unbound argument matches any.
+func InstanceMatchesParameterizedInterface(instance Value, module, name string, args []string, canonicalArg func(string) string) bool {
+	bound, ok := InterfaceTypeArguments(instance, module, name)
 	if !ok || len(args) > len(bound) {
 		return false
 	}
@@ -295,10 +292,46 @@ func interfaceChainBindings(iface *Interface, bindings map[string]string, module
 	return nil, nil, false
 }
 
+// AnyModule matches an interface by name alone, for a name whose module is unknown.
+const AnyModule = "*"
+
+// InstanceMatchesParameterizedClass reports whether instance's class chain holds module's class name with type arguments matching args invariantly, or implements that interface with them.
+func InstanceMatchesParameterizedClass(instance *Instance, module, name string, args []string, canonicalArg func(string) string) bool {
+	declaring := DeclaringAncestor(instance.Class, module, name)
+	if declaring == nil {
+		return InstanceMatchesParameterizedInterface(instance, module, name, args, canonicalArg)
+	}
+	if len(declaring.TypeParameters) == 0 || len(args) > len(declaring.TypeParameters) {
+		return false
+	}
+	bindings := DeclaringClassBindings(instance, declaring)
+	for i, arg := range args {
+		arg = strings.TrimSpace(arg)
+		if canonicalArg != nil {
+			arg = canonicalArg(arg)
+		}
+		bound, ok := bindings[declaring.TypeParameters[i]]
+		if !ok || !typealias.EquivalentNames(bound, arg) {
+			return false
+		}
+	}
+	return true
+}
+
+// DeclaringAncestor finds the class module declares as name in class's own chain.
+func DeclaringAncestor(class *Class, module, name string) *Class {
+	for c := class; c != nil; c = c.Parent {
+		if strings.EqualFold(c.Name, name) && (module == AnyModule || moduleIdentityEqual(c.IdentityModule(), module)) {
+			return c
+		}
+	}
+	return nil
+}
+
 func interfaceIs(iface *Interface, module, name string) bool {
 	bare := iface.Name
 	if dot := strings.LastIndex(bare, "."); dot >= 0 {
 		bare = bare[dot+1:]
 	}
-	return strings.EqualFold(bare, name) && (module == "" || strings.EqualFold(iface.Module, module))
+	return strings.EqualFold(bare, name) && (module == AnyModule || strings.EqualFold(iface.Module, module))
 }

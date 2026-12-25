@@ -345,7 +345,8 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
-const serveDriverTemplate = `import http;
+const serveDriverTemplate = `import async as __geb_async;
+import http;
 import io;
 import json;
 import servenative;
@@ -438,7 +439,7 @@ func serveDriverSource(moduleName string, exports serveExports) []byte {
 func serveDriver(imports, body, handler string, exports serveExports) []byte {
 	options := ""
 	if exports.serverOptions {
-		options = `dict<string, any> declared = __geb_app.serverOptions() as dict<string, any>;
+		options = `dict<string, any> declared = __geb_async.call(__geb_app.serverOptions) as dict<string, any>;
     for (key in declared.keys()) {
         opts[key as string] = declared[key as string];
     }`
@@ -446,7 +447,7 @@ func serveDriver(imports, body, handler string, exports serveExports) []byte {
 	shutdown := ""
 	if exports.shutdown {
 		shutdown = `try {
-    __geb_app.shutdown();
+    __geb_async.call(__geb_app.shutdown);
 } catch (Error e) {
     io.stderrPrintln("geblang serve: shutdown() failed: " + e.message);
     sys.exit(1);

@@ -745,13 +745,13 @@ func (e *Evaluator) handleFetchPaused(sessionID string, params json.RawMessage) 
 
 	go func() {
 		reqDict := fetchRequestDict(ev.Request.URL, ev.Request.Method, ev.Request.Headers, ev.ResourceType)
-		callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, true)
+		callbackEval, callbackHandler := e.programCallbackEvaluator(handler)
 		if callbackEval != e {
 			defer callbackEval.Cleanup()
 			defer callbackEval.startDebugThread("browser fetch")()
 		}
 		result, err := runtime.CallRecovering(func() (runtime.Value, error) {
-			return callbackEval.applyFunction(callbackHandler, []runtime.Value{reqDict})
+			return callbackEval.applyCallback(callbackHandler, []runtime.Value{reqDict})
 		})
 		if err != nil {
 			_, _ = page.Send("Fetch.failRequest", map[string]any{"requestId": ev.RequestID, "errorReason": "Failed"})

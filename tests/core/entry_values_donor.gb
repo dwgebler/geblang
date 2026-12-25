@@ -1,0 +1,17 @@
+module entry_values_donor;
+import reflect;
+
+export class Shape {
+    func handle(any a): string {
+        return "the module's";
+    }
+}
+
+export func callHandle(any x): any {
+    let handle = x.handle;
+    return handle(1, 2);
+}
+
+export func methodNames(any c): any {
+    return reflect.methods(c);
+}

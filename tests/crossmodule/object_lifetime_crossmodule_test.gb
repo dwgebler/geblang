@@ -1,0 +1,139 @@
+/**
+ * @title Object lifetimes across modules, server requests and failed imports
+ * @summary A request's objects outlive the stream or WebSocket callback its
+ * handler returned; a module that failed to load still runs its destructors;
+ * parent in a closure belongs to the class the closure was written in.
+ */
+import http;
+import io;
+import object_lifetime_donor as donor;
+import sys;
+import test;
+import websocket;
+
+const BINARY = "./geblang";
+
+class Local extends donor.Resource {
+    func Local(string name) {
+        parent(name);
+    }
+
+    func hello(): string {
+        return "local ${this.name}";
+    }
+}
+
+class Quits {
+    func ~Quits() {
+        donor.events.send("quits");
+        sys.exit(3);
+    }
+}
+
+func handle(http.Request request): any {
+    let own = Local(request.path);
+    if (request.path == "/method") {
+        return http.stream(own.write);
+    }
+    if (request.path == "/socket") {
+        return websocket.upgrade((any socket) => {
+            websocket.sendText(socket, "open=${own.open}");
+        });
+    }
+    if (request.path == "/task") {
+        return http.stream(async (any stream) => {
+            http.streamWrite(stream, "open=${own.open}");
+        });
+    }
+    if (request.path == "/quits") {
+        let quits = Quits();
+        return http.response("done");
+    }
+    return http.stream((any stream) => {
+        http.streamWrite(stream, "open=${own.open}");
+    });
+}
+
+class ObjectLifetimeTest extends test.Test {
+    func received(int count): list<any> {
+        list<any> seen = [];
+        for (i in 0..<count) {
+            seen.push(donor.events.recv());
+        }
+        return seen;
+    }
+
+    @test
+    func handlersObjectsOutliveTheStreamCallback(): void {
+        let server = http.listen("127.0.0.1:0", handle);
+        try {
+            let base = "http://${http.serverAddr(server)}";
+            for (path in ["/arrow", "/task", "/arrow"]) {
+                this.assertEquals("open=true", http.get(base + path).text());
+                this.assertEquals(["closing ${path}", "root ${path}"], this.received(2));
+            }
+            this.assertEquals("/method open=true", http.get(base + "/method").text());
+            this.assertEquals(["closing /method", "root /method"], this.received(2));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func handlersObjectsOutliveTheWebSocketCallback(): void {
+        let server = http.listen("127.0.0.1:0", handle);
+        try {
+            let socket = websocket.connect("ws://${http.serverAddr(server)}/socket");
+            this.assertEquals("open=true", websocket.readText(socket));
+            websocket.close(socket);
+            this.assertEquals(["closing /socket", "root /socket"], this.received(2));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func exitInARequestsDestructorKeepsTheResponse(): void {
+        let server = http.listen("127.0.0.1:0", handle);
+        try {
+            let response = http.get("http://${http.serverAddr(server)}/quits");
+            this.assertEquals(200, response.status());
+            this.assertEquals("done", response.text());
+            this.assertEquals(["quits", "closing /quits", "root /quits"], this.received(3));
+        } finally {
+            http.close(server);
+        }
+    }
+
+    @test
+    func parentInAClosureIsLexical(): void {
+        let local = Local("x");
+        let hello = local.parentHello();
+        this.assertEquals("root x", hello());
+        this.assertEquals("root x", donor.Helper().run(hello));
+    }
+
+    @test
+    func failedImportRunsDestructorsAtExit(): void {
+        this.assertTrue(io.exists(BINARY));
+        let dir = io.tempDir("failedimport-*");
+        io.writeText(
+            dir + "/bad.gb",
+            "module bad;\nimport io;\nclass Own { func ~Own() { io.println(\"~Own\"); } }\nfunc make(): void { let o = Own(); }\ninit { make(); let o = Own(); throw ValueError(\"bad init\"); }\n"
+        );
+        io.writeText(
+            dir + "/main.gb",
+            "import io;\ntry { import bad; } catch (Error e) { io.println(e.message); }\nio.println(\"end\");\n"
+        );
+        try {
+            for (args in [["run", "--disable-vm"], ["run"], ["run"]]) {
+                let result = sys.run(BINARY, args.copy().push(dir + "/main.gb"));
+                this.assertEquals("bad init\nend\n~Own\n~Own\n", result["stdout"] as string);
+                this.assertEquals("", result["stderr"] as string);
+                this.assertEquals(0, result["code"] as int);
+            }
+        } finally {
+            io.remove(dir);
+        }
+    }
+}

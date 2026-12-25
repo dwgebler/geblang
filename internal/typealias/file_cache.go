@@ -72,6 +72,33 @@ func declaresExportedAlias(data []byte) bool {
 // SourceRecorder is told about each module a lookup consults: its resolved path ("" when it did not resolve) and content hash.
 type SourceRecorder func(canonical, path string, sum [32]byte)
 
+// NamesOtherModule reports whether an import alias is itself the path of a different source file than the imported module's. An alias that does not resolve is recorded, since its later appearance changes the answer.
+func NamesOtherModule(resolve func(canonical string) (string, bool), record SourceRecorder) func(alias, module string) bool {
+	return func(alias, module string) bool {
+		path, ok := resolve(alias)
+		if !ok {
+			if record != nil {
+				record(alias, "", [32]byte{})
+			}
+			return false
+		}
+		imported, _ := resolve(module)
+		return !sameFile(path, imported)
+	}
+}
+
+func sameFile(a, b string) bool {
+	if a == b {
+		return true
+	}
+	first, err := os.Stat(a)
+	if err != nil {
+		return false
+	}
+	second, err := os.Stat(b)
+	return err == nil && os.SameFile(first, second)
+}
+
 // NewFileLookup builds a lookup that reads exported aliases through resolve's file paths and the shared per-file cache; record may be nil.
 func NewFileLookup(resolve func(canonical string) (string, bool), requireClean bool, record SourceRecorder) *SourceLookup {
 	return &SourceLookup{cache: map[string]map[string]string{}, aliases: func(canonical string) (map[string]string, bool) {

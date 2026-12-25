@@ -3,6 +3,7 @@ import errors;
 import io;
 import net;
 import streams;
+import async.tasks as tasks;
 
 ## Socket is a TCP (or TLS) connection wrapped in the F3 stream
 ## protocol. Methods: `read` / `readAll` / `readLine` / `lines` /
@@ -149,7 +150,7 @@ func socketFromDict(dict<string, any> raw): Socket {
 export func serve(string host, int port, any handler, dict<string, any> opts = {}): Listener {
     let wrapped = func(dict<string, any> raw): any {
         try {
-            return handler(socketFromDict(raw));
+            return tasks.resolve(handler(socketFromDict(raw)));
         } catch (Error e) {
             io.stderrWrite("sockets.serve: handler error: ${e}\n");
         }

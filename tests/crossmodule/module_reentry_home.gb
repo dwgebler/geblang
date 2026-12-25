@@ -1,0 +1,184 @@
+module module_reentry_home;
+import async;
+import module_reentry_lib as lib;
+from async.channel import Channel;
+from module_reentry_lib import awrap;
+
+int seen = 0;
+
+func hit(): int {
+    seen = seen * 2 + 1;
+    return seen;
+}
+
+export class Node {
+    func bump(): int {
+        return hit();
+    }
+
+    func __string(): string {
+        return "n${hit()}";
+    }
+
+    func __serialize(): dict<string, any> {
+        return {"s": hit()};
+    }
+
+    func __get(string name): any {
+        return hit();
+    }
+}
+
+export class Kind {
+    int made = 0;
+
+    func Kind() {
+        this.made = hit();
+    }
+
+    static func bumpStatic(): int {
+        return hit();
+    }
+
+    static func __callStatic(string name, list<any> args): any {
+        return hit();
+    }
+}
+
+export class Gone {
+    func Gone() {}
+
+    func ~Gone() {
+        hit();
+    }
+}
+
+/* Each call starts from an unsaved change to seen, which it must see and build on. */
+func from(callable run, any target): int {
+    seen = 10;
+    run(target);
+    return seen;
+}
+
+export func objects(any node): list<int> {
+    return [
+        from(lib.method, node),
+        from(lib.text, node),
+        from(lib.encode, node),
+        from(lib.missing, node),
+        from(lib.decorated, node),
+    ];
+}
+
+export func classes(any kind): list<int> {
+    return [from(lib.fixed, kind), from(lib.hook, kind), from(lib.parse, kind)];
+}
+
+export func dropped(any gone): int {
+    return from(lib.drop, gone);
+}
+
+export async func insideTask(any node): list<int> {
+    seen = 10;
+    await lib.later(node);
+    int afterTask = seen;
+    seen = 10;
+    for (x in lib.steps(node)) {}
+    return [afterTask, seen, from(lib.method, node)];
+}
+
+export func nested(): list<int> {
+    seen = 0;
+    any inner = lib.through(func(): any {
+        seen = seen + 10;
+        lib.through(func(): any { return addOne(); });
+        return seen;
+    });
+    return [inner as int, seen];
+}
+
+func addOne(): int {
+    seen = seen + 1;
+    return seen;
+}
+
+/* The task's calls and this function's own writes interleave. */
+export func whileTaskRuns(any node): list<int> {
+    seen = 10;
+    let ready = Channel(0);
+    let resume = Channel(0);
+    let task = lib.twice(node, ready, resume);
+    ready.recv();
+    int during = seen;
+    seen = 100;
+    resume.send(1);
+    await task;
+    return [during, seen];
+}
+
+async func resumeOwn(list<any> box): void {
+    await async.sleep(1);
+    box[1].next();
+    seen = seen + 1;
+}
+
+func selfResuming(list<any> box): generator<int> {
+    box[0] = resumeOwn(box);
+    yield 1;
+    yield 2;
+}
+
+export func resumedByItsOwnTask(): int {
+    seen = 0;
+    list<any> box = [null, null];
+    box[1] = selfResuming(box);
+    box[1].next();
+    await box[0];
+    return seen;
+}
+
+async func add(int n): void {
+    seen = seen + n;
+}
+
+func gen(): generator<int> {
+    await add(1);
+    yield seen;
+    await add(1);
+    yield seen;
+}
+
+export func consumed(): list<int> {
+    seen = 0;
+    list<int> out = [];
+    for (x in gen()) {
+        out.push(x);
+        await add(100);
+    }
+    out.push(seen);
+    return out;
+}
+
+export func consumedElsewhere(): list<int> {
+    seen = 0;
+    list<int> out = [];
+    await lib.each(gen(), func(any x): void {
+        out.push(x as int);
+        seen = seen + 100;
+    });
+    out.push(seen);
+    return out;
+}
+
+/* Filled while this module loads. */
+export let loaded = objects(Node()).concat(classes(Kind)).concat([dropped(Gone())]);
+
+export list<string> ran = [];
+
+@awrap
+export async func slow(callable started): string {
+    started();
+    await async.sleep(20);
+    ran.push("slow");
+    return "done";
+}

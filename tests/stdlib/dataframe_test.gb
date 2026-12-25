@@ -10,6 +10,8 @@ import io;
 import db;
 import dataframe as df;
 
+int rowsSeen = 0;
+
 class DataFrameTest extends test.Test {
     func sample(): any {
         return df.fromDict({
@@ -171,6 +173,16 @@ class DataFrameTest extends test.Test {
             func(any row): bool { return row["age"] != null && (row["age"] as int) > cutoff; }
         );
         this.assertEquals(["Grace", "Ken"], older.col("name").toList());
+    }
+
+    @test
+    func filterFnCallbackChangesModuleVariables(): void {
+        rowsSeen = 0;
+        df.fromDict({"a": [1, 2, 3]}).filterFn(func(any row): bool {
+            rowsSeen = rowsSeen + 1;
+            return true;
+        });
+        this.assertEquals(3, rowsSeen);
     }
 
     @test

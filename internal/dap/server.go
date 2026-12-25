@@ -15,13 +15,13 @@ import (
 	gevruntime "geblang/internal/runtime"
 
 	"geblang/internal/bytecode"
-	"geblang/internal/desugar"
+	"geblang/internal/check"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/idehost"
 	"geblang/internal/lexer"
+	"geblang/internal/modules"
 	"geblang/internal/parser"
-	"geblang/internal/semantic"
 	"geblang/internal/wslpath"
 )
 
@@ -814,10 +814,14 @@ func (s *Server) runScript() {
 
 	// Pre-flight static checks so a real error aborts before executing partway.
 	hasSemanticError := false
-	_ = desugar.Arrows(program)
-	for _, diag := range semantic.New().Analyze(program) {
+	modulePaths := []string{}
+	if s.cwd != "" {
+		modulePaths = append(modulePaths, s.cwd)
+	}
+	opts := check.Options{Resolver: modules.NewResolver(modulePaths), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: check.NewModuleCache()}
+	for _, diag := range check.CrossModuleAnalysis(s.scriptPath, program, opts) {
 		prefix := "error: "
-		if diag.Severity == semantic.SeverityWarning {
+		if diag.Severity == check.SeverityWarning {
 			prefix = "warning: "
 		} else {
 			hasSemanticError = true
@@ -834,16 +838,13 @@ func (s *Server) runScript() {
 		return
 	}
 	// Secondary static-check pass; parity gaps are not real errors and proceed.
-	if _, compileErr := bytecode.Compile(program, src, s.scriptPath); compileErr != nil && !bytecode.IsParityError(compileErr) {
+	compileOpts := bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: check.TypeAliasLookup(program, opts.Resolver, opts.ModuleCache)}
+	if _, compileErr := bytecode.CompileWithOptions(program, src, s.scriptPath, compileOpts); compileErr != nil && !bytecode.IsParityError(compileErr) {
 		s.sendEvent("output", OutputEventBody{Category: "stderr", Output: compileErr.Error() + "\n"})
 		s.terminatedCh <- compileErr
 		return
 	}
 
-	modulePaths := []string{}
-	if s.cwd != "" {
-		modulePaths = append(modulePaths, s.cwd)
-	}
 	ev := evaluator.NewWithArgsAndModulePaths(s.outputWriter(), s.scriptArgs, modulePaths)
 	ev.SetDebugSourcePath(s.scriptPath)
 

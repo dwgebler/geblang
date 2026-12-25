@@ -85,6 +85,36 @@ func (e *Environment) MarkShared() *Environment {
 	return e
 }
 
+// ScopeContents are the bindings of one scope a waiting generator body put aside.
+type ScopeContents struct {
+	scope       *Environment
+	inline      [4]envEntry
+	inlineCount uint8
+	store       map[string]Binding
+	outer       *Environment
+}
+
+// PutAside empties the scopes from e outwards that no closure has captured and appends their contents to kept; the owner must not use them until TakeBackScopes.
+func (e *Environment) PutAside(kept []ScopeContents) []ScopeContents {
+	for env := e; env != nil && env.local.Load(); {
+		kept = append(kept, ScopeContents{scope: env, inline: env.inline, inlineCount: env.inlineCount, store: env.store, outer: env.outer})
+		outer := env.outer
+		env.inline, env.inlineCount, env.store, env.outer = [4]envEntry{}, 0, nil, nil
+		env = outer
+	}
+	return kept
+}
+
+// TakeBackScopes refills the scopes in kept and returns it emptied for reuse.
+func TakeBackScopes(kept []ScopeContents) []ScopeContents {
+	for i := range kept {
+		c := &kept[i]
+		c.scope.inline, c.scope.inlineCount, c.scope.store, c.scope.outer = c.inline, c.inlineCount, c.store, c.outer
+	}
+	clear(kept)
+	return kept[:0]
+}
+
 func (e *Environment) readLock() bool {
 	if e.local.Load() {
 		return false
@@ -345,6 +375,22 @@ func (e *Environment) Get(name string) (Value, bool) {
 	e.readUnlock(locked)
 	if outer != nil {
 		return outer.Get(name)
+	}
+	return nil, false
+}
+
+// GetModule finds the nearest module that name binds, past any other kind of value of that name.
+func (e *Environment) GetModule(name string) (*Module, bool) {
+	for scope := e; scope != nil; scope = scope.outer {
+		locked := scope.readLock()
+		binding, exists := scope.lookupLocked(name)
+		scope.readUnlock(locked)
+		if binding.Lazy {
+			binding = binding.settled()
+		}
+		if module, ok := binding.Value.(*Module); exists && ok {
+			return module, true
+		}
 	}
 	return nil, false
 }

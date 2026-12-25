@@ -18,7 +18,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(161)
+	Version = uint16(163)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -78,12 +78,10 @@ const (
 	OpCast
 	OpMethodCall
 	OpRuntimeError
-	OpDeferPrint
-	OpDeferPrintln
-	OpDeferNativeCall
-	OpDeferFuncCall
-	OpDeferMethodCall
-	OpDeferCallableCall
+	// OpDeferCall {operandCount, next} freezes the operands of the call instruction that follows it and skips to next; the call runs from there when the frame exits.
+	OpDeferCall
+	// OpDeferEnd ends a deferred call's run.
+	OpDeferEnd
 	OpNativeCall
 	OpDefineClass
 	OpConstructClass
@@ -199,13 +197,12 @@ const (
 	// class defines one, else the class destructor if one exists,
 	// else does nothing. Pops nothing, pushes nothing.
 	OpWithExit
-	// OpDel implements `del x`. Operands are [slot, kind] where
+	// OpDel implements `del x`. Operands are [slot, kind, nameIndex] where
 	// kind==0 means local and kind==1 means global. If the value
 	// at the slot is a class instance whose class declares
 	// `~ClassName()` and hasn't already been destroyed, the VM
 	// fires the destructor, unregisters the instance from the
-	// destructible-instance list, and writes Null{} back to the
-	// slot. Use-after-del is rejected by the semantic analyzer;
+	// destructible-instance list, and leaves the slot undeclared. Use-after-del is rejected by the semantic analyzer;
 	// the runtime check exists only as a defensive backstop.
 	OpDel
 	// OpPlantCallTypeBindings is emitted immediately before OpCall
@@ -267,21 +264,6 @@ const (
 	// Skipped by the compiler if defers / exception handlers / iterator
 	// finalizers are in scope or the call cannot be statically resolved.
 	OpTailCall
-	// OpDeferNativeCallNamed {nameIndex, argc, argName0Index, ...}:
-	// like OpDeferNativeCall but carries per-arg name indices so
-	// `defer module.fn(b=2, a=1)` captures the named-arg shape and
-	// the deferred dispatch can reorder against the native registry's
-	// signature when the queue runs. argNameIndex < 0 marks a
-	// positional arg.
-	OpDeferNativeCallNamed
-	// OpDeferMethodCallNamed {nameIndex, argc, argName0Index, ...}:
-	// named-arg counterpart to OpDeferMethodCall.
-	OpDeferMethodCallNamed
-	// OpDeferCallableCallNamed {argc, argName0Index, ...}: named-arg
-	// counterpart to OpDeferCallableCall. The closure's signature is
-	// resolved at deferred-dispatch time so the names can be reordered
-	// against the underlying function's ParamNames.
-	OpDeferCallableCallNamed
 	OpImportFrom
 	// OpFormatSpec applies a Python-style format spec to the value at
 	// the top of the stack. Pops (value, spec-string), pushes the
@@ -328,14 +310,6 @@ const (
 	OpZRange
 	// OpMakeOverloaded builds a runtime.OverloadedFunction value from its operand function indices, so an overloaded function used as a value keeps every overload for call-time selection.
 	OpMakeOverloaded
-	// OpDeferFuncCallSpread {funcIdx, argc, meta...}: spread-aware OpDeferFuncCall; stack [args...], spread lists read at fire time.
-	OpDeferFuncCallSpread
-	// OpDeferMethodCallSpread {nameIndex, argc, meta...}: spread-aware OpDeferMethodCall; stack [receiver, args...].
-	OpDeferMethodCallSpread
-	// OpDeferNativeCallSpread {nameIndex, argc, meta...}: spread-aware OpDeferNativeCall; list spread only, matching OpNativeCallSpread.
-	OpDeferNativeCallSpread
-	// OpDeferCallableCallSpread {argc, meta...}: spread-aware OpDeferCallableCall; stack [callable, args...].
-	OpDeferCallableCallSpread
 	// OpDisplayString pops a value and pushes its interpolation rendering (displayString: __string dunder or Inspect), not the `as string` cast.
 	OpDisplayString
 	// OpPlantIntLiteralArgs {count, argIndex...} stages the integer-literal argument positions of the next OpMethodCall.
@@ -420,6 +394,8 @@ const (
 	OpDeclareInterface
 	// OpCheckInterfaceDeclared {interfaceIndex} raises "X is not declared" until the interface declaration has run.
 	OpCheckInterfaceDeclared
+	// OpCallBody {functionIndex, argc} is OpCall entering the undecorated body; it is never compiled, only used by wrapper sequences.
+	OpCallBody
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -504,6 +480,10 @@ type Chunk struct {
 	Embeds []EmbedRecord
 	// ModuleAliases and FromImports let the runtime resolve imported type aliases written in this chunk.
 	ModuleAliases map[string]string
+	// HiddenAliases holds the import aliases that never qualify a type name; see desugar.HideModuleAliases.
+	HiddenAliases map[string]string
+	// ConstraintAliases maps a type alias written in a type parameter constraint to its target.
+	ConstraintAliases map[string]string
 	// BodyAliases maps an alias that a body imports to the module the same alias names at the top level, or "".
 	BodyAliases map[string]string
 	FromImports map[string]string
@@ -615,7 +595,7 @@ type FunctionInfo struct {
 	Decorators []runtime.DecoratorMetadata
 	// SourceOrderDecorated marks a function decorated at its OpDecorateFunction site.
 	SourceOrderDecorated bool
-	// ImplicitParentCall marks a constructor compiled with the automatic parent() prologue.
+	// ImplicitParentCall marks a constructor or destructor that does not call parent() itself, so the parent's runs automatically.
 	ImplicitParentCall bool
 	paramTypeSpecs     []vmTypeSpec
 	frameMeta          *frameMeta
@@ -1197,6 +1177,8 @@ func Encode(chunk Chunk) ([]byte, error) {
 		out = append(out, rec.Hash[:]...)
 	}
 	out = appendStringMap(out, chunk.ModuleAliases)
+	out = appendStringMap(out, chunk.HiddenAliases)
+	out = appendStringMap(out, chunk.ConstraintAliases)
 	out = appendStringMap(out, chunk.BodyAliases)
 	out = appendStringMap(out, chunk.FromImports)
 	out = appendStringMap(out, chunk.TypeAliasDeps)
@@ -1646,6 +1628,8 @@ func Decode(data []byte) (Chunk, error) {
 		chunk.Embeds = append(chunk.Embeds, rec)
 	}
 	chunk.ModuleAliases = reader.stringMap()
+	chunk.HiddenAliases = reader.stringMap()
+	chunk.ConstraintAliases = reader.stringMap()
 	chunk.BodyAliases = reader.stringMap()
 	chunk.FromImports = reader.stringMap()
 	chunk.TypeAliasDeps = reader.stringMap()
@@ -2461,6 +2445,9 @@ func (c *Chunk) ConstructorParamNames(className string) ([]string, error) {
 	for i := range c.Classes {
 		if strings.ToLower(c.Classes[i].Name) != lowerClass {
 			continue
+		}
+		if len(c.Classes[i].ConstructorIndices) == 0 {
+			return nil, fmt.Errorf("%s has no constructor", className)
 		}
 		seen := map[string]bool{}
 		names := []string{}

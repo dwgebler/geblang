@@ -32,25 +32,6 @@ func (vm *VM) importScopeChunk() *Chunk {
 	return &vm.chunk
 }
 
-// shadowsModule reports whether this chunk's imports give module's own name to another module.
-func (c *Chunk) shadowsModule(module string) bool {
-	canonical, ok := c.ModuleAliases[module]
-	return ok && canonical != module
-}
-
-// misreadsCanonical reports whether a full type name in typ means another type when read in this chunk.
-func (c *Chunk) misreadsCanonical(typ string) bool {
-	if len(c.ModuleAliases) == 0 || strings.IndexByte(typ, '.') < 0 {
-		return false
-	}
-	for _, match := range qualifiedTypeName.FindAllString(typ, -1) {
-		if c.shadowsModule(strings.TrimSuffix(match, ".")) {
-			return true
-		}
-	}
-	return false
-}
-
 // typeAliasTarget resolves one alias reference as written in the current module.
 func (vm *VM) typeAliasTarget(name string) (string, bool) {
 	lookup, ok := vm.moduleLoader.(moduleTypeAliasLookup)
@@ -66,12 +47,12 @@ func (vm *VM) typeAliasTarget(name string) (string, bool) {
 		if target, ok := lookup.ModuleTypeAlias(prefix, name[dot+1:]); ok {
 			return target, true
 		}
-		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:]) && !chunk.shadowsModule(prefix)
+		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:])
 	}
 	if target, imported := chunk.FromImports[name]; imported {
 		if dot := strings.LastIndexByte(target, '.'); dot > 0 {
 			if native.IsNativeType(target[:dot], target[dot+1:]) {
-				return target, !chunk.shadowsModule(target[:dot])
+				return target, true
 			}
 			return lookup.ModuleTypeAlias(target[:dot], target[dot+1:])
 		}
@@ -274,6 +255,19 @@ func (c *Compiler) expandStaticAliases(typ string) string {
 	return typ
 }
 
+// HiddenAliasesFresh reports whether program, whose aliases are decided, hides the import aliases that chunk was compiled with.
+func HiddenAliasesFresh(chunk Chunk, program *ast.Program) bool {
+	if len(chunk.HiddenAliases) != len(program.HiddenAliases) {
+		return false
+	}
+	for alias := range chunk.HiddenAliases {
+		if !program.HiddenAliases[alias] {
+			return false
+		}
+	}
+	return true
+}
+
 // TypeAliasDepsFresh reports whether every alias expanded when chunk was compiled still expands the same way.
 func TypeAliasDepsFresh(chunk Chunk, lookup typealias.Lookup) bool {
 	for name, expanded := range chunk.TypeAliasDeps {
@@ -349,7 +343,7 @@ func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
 					case runtime.BytecodeClass:
 						return runtime.QualifiedTypeName(v.Module, v.Name)
 					case *runtime.Class:
-						return runtime.QualifiedTypeName(v.DeclaringModule(), v.Name)
+						return runtime.QualifiedTypeName(v.IdentityModule(), v.Name)
 					case *runtime.Interface:
 						return runtime.QualifiedTypeName(v.Module, v.Name)
 					case *runtime.EnumDef:

@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"fmt"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
@@ -31,7 +32,7 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 	if local && len(names) == 0 {
 		plain := []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}
 		if functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__callStatic"), fallbackIndices, plain, 0); err == nil {
-			return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], plain, nil)
+			return vm.startResolved(instruction, ip, functionIndex, nil, plain, nil)
 		}
 	}
 	hookArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, classInfo.Name, name, "__callStatic", true, args, names)
@@ -41,13 +42,13 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 	if local {
 		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__callStatic"), fallbackIndices, hookArgs, 0)
 		if err == nil {
-			return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], hookArgs, nil)
+			return vm.startResolved(instruction, ip, functionIndex, nil, hookArgs, nil)
 		}
 		if !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, hookArgs, true) {
 			return 0, err
 		}
 	}
-	result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", hookArgs)
+	result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", hookArgs, vm)
 	if !found {
 		return 0, vm.runtimeError(instruction, "unknown static method %s.%s", classInfo.Name, name)
 	}
@@ -66,7 +67,7 @@ func (vm *VM) callLocalMagic(instruction Instruction, ip int, classInfo *ClassIn
 	}
 	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__call"), hookIndices, hookArgs, 1)
 	if err == nil {
-		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], append([]runtime.Value{instance}, hookArgs...), nil)
+		return vm.startResolved(instruction, ip, functionIndex, instance, append([]runtime.Value{instance}, hookArgs...), nil)
 	}
 	if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__call", false, hookArgs, true) {
 		result, perr := vm.moduleLoader.CallParentInModule(module, parentClass, "__call", instance, hookArgs, vm)
@@ -77,4 +78,31 @@ func (vm *VM) callLocalMagic(instruction Instruction, ip int, classInfo *ClassIn
 		return ip, nil
 	}
 	return 0, err
+}
+
+// callStaticHook sends a static call classInfo's chain does not declare to its __callStatic hook, local or inherited from another module.
+func (vm *VM) callStaticHook(classInfo *ClassInfo, label, name string, args []runtime.Value, names []string) (runtime.Value, error) {
+	if fallback, ok := vm.lookupStaticMethod(classInfo, "__callStatic"); ok {
+		callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
+		if err != nil {
+			return nil, err
+		}
+		functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
+		if err == nil {
+			return vm.callStaticFunction(functionIndex, callArgs)
+		}
+		if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, callArgs, true) {
+			return nil, err
+		}
+	}
+	if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && len(vm.OverloadSignatures(classInfo.Name, "__callStatic", true)) > 0 {
+		callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
+		if err != nil {
+			return nil, err
+		}
+		if result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", callArgs, vm); found {
+			return result, err
+		}
+	}
+	return nil, fmt.Errorf("unknown static method %s.%s", label, name)
 }

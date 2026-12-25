@@ -1,0 +1,64 @@
+/**
+ * @title Large integers in JSON
+ * @summary An int of any size is written as a JSON number and read back
+ * exactly, in documents, instances, streams and signed tokens.
+ */
+import crypt;
+import io;
+import json;
+import test;
+
+class Account {
+    int id;
+    func Account(int id) {
+        this.id = id;
+    }
+}
+
+class JsonBigIntegersTest extends test.Test {
+    @test
+    func writesIntegersBeyond64BitsAsNumbers(): void {
+        let text = json.stringify({"n": 9223372036854775808, "m": -9223372036854775809});
+
+        this.assertEquals("{\"n\":9223372036854775808,\"m\":-9223372036854775809}", text);
+    }
+
+    @test
+    func keepsTextThatLooksLikeANumberQuoted(): void {
+        this.assertEquals("\"9223372036854775808\"", json.stringify("9223372036854775808"));
+    }
+
+    @test
+    func roundTripsAnIntegerOfTenThousandDigits(): void {
+        int wide = "7".repeat(10000) as int;
+
+        this.assertEquals(wide, json.parse(json.stringify(wide)));
+    }
+
+    @test
+    func roundTripsAnInstanceField(): void {
+        let text = json.stringify(Account(12345678901234567890123));
+
+        this.assertEquals("{\"id\":12345678901234567890123}", text);
+        this.assertEquals(12345678901234567890123, json.parseAs(text, Account).id);
+    }
+
+    @test
+    func writesTheSameTextToAStream(): void {
+        let sink = io.memory("");
+
+        json.write([9223372036854775808], sink);
+
+        this.assertEquals("[9223372036854775808]", io.toString(sink));
+    }
+
+    @test
+    func signsAndVerifiesALargeClaim(): void {
+        string secret = "0123456789abcdef0123456789abcdef";
+        let token = crypt.jwtSign({"id": 12345678901234567890123}, secret);
+
+        let claims = crypt.jwtVerify(token, secret);
+
+        this.assertEquals(12345678901234567890123, claims["id"]);
+    }
+}

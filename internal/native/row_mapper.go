@@ -26,11 +26,10 @@ type RowMapField struct {
 
 // RowMapper maps result rows (column-keyed dicts) onto instances of one class.
 type RowMapper struct {
-	class       runtime.Value
-	className   string
-	fields      []RowMapField
-	columns     []string
-	deserialize ClassDeserializerFunc
+	class     runtime.Value
+	className string
+	fields    []RowMapField
+	columns   []string
 }
 
 // RowMapFieldsFromReflect reads the reflect.fields(class, inherited: true) list; resolveEnum maps a field type to its enum, given the declaring class.
@@ -141,7 +140,7 @@ func SnakeCase(name string) string {
 }
 
 // NewRowMapper binds a class's fields to a result's columns, failing when a required field has no column.
-func NewRowMapper(class runtime.Value, className string, fields []RowMapField, columns []string, deserialize ClassDeserializerFunc) (*RowMapper, error) {
+func NewRowMapper(class runtime.Value, className string, fields []RowMapField, columns []string) (*RowMapper, error) {
 	present := make(map[string]bool, len(columns))
 	for _, column := range columns {
 		present[column] = true
@@ -165,7 +164,7 @@ func NewRowMapper(class runtime.Value, className string, fields []RowMapField, c
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("db: cannot map rows to %s: field %s has no column (expected %s)", className, field.Name, strings.Join(quoted, " or "))}
 		}
 	}
-	return &RowMapper{class: class, className: className, fields: bound, columns: resolved, deserialize: deserialize}, nil
+	return &RowMapper{class: class, className: className, fields: bound, columns: resolved}, nil
 }
 
 func (f RowMapField) candidateColumns() []string {
@@ -178,8 +177,8 @@ func (f RowMapField) candidateColumns() []string {
 	return []string{f.Name}
 }
 
-// Map converts one row to an instance of the mapper's class.
-func (m *RowMapper) Map(row runtime.Value) (runtime.Value, error) {
+// Map converts one row to an instance of the mapper's class, built by deserialize.
+func (m *RowMapper) Map(row runtime.Value, deserialize ClassDeserializerFunc) (runtime.Value, error) {
 	dict, ok := row.(runtime.Dict)
 	if !ok {
 		return nil, fmt.Errorf("db: cannot map %s to %s", row.TypeName(), m.className)
@@ -204,10 +203,10 @@ func (m *RowMapper) Map(row runtime.Value) (runtime.Value, error) {
 		}
 		out.PutEntry(DictKey(key), runtime.DictEntry{Key: key, Value: value})
 	}
-	if m.deserialize == nil {
+	if deserialize == nil {
 		return nil, fmt.Errorf("db: class mapping is unavailable: no active interpreter")
 	}
-	return m.deserialize(m.class, out, nil)
+	return deserialize(m.class, out, nil)
 }
 
 func (m *RowMapper) convert(field RowMapField, column string, value runtime.Value) (runtime.Value, error) {
@@ -286,7 +285,7 @@ func convertRowValue(field RowMapField, base string, value runtime.Value) (runti
 func rowJSONShape(field RowMapField, base string) string {
 	lower := strings.ToLower(base)
 	switch {
-	case strings.HasSuffix(base, "[]"), lower == "list", strings.HasPrefix(lower, "list<"):
+	case strings.HasSuffix(base, "[]"), lower == "list", strings.HasPrefix(lower, "list<"), lower == "set", strings.HasPrefix(lower, "set<"):
 		return "list"
 	case lower == "dict", strings.HasPrefix(lower, "dict<"):
 		return "dict"

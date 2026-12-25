@@ -1,5 +1,6 @@
 module jsonl;
 
+import async.tasks as tasks;
 import bytes;
 import io;
 import json;
@@ -9,7 +10,9 @@ import strings;
 export class Reader {
     any _source;
     bytes _buffer;
-    bytes _partial;
+    list<bytes> _chunks;
+    list<bytes> _slices;
+    int _partialLength;
     int _offset;
     int _lineNumber;
     int _maxLineBytes;
@@ -29,7 +32,9 @@ export class Reader {
             this._owned = false;
         }
         this._buffer = bytes.fromString("");
-        this._partial = bytes.fromString("");
+        this._chunks = [];
+        this._slices = [];
+        this._partialLength = 0;
         this._offset = 0;
         this._lineNumber = 0;
         this._maxLineBytes = 1048576;
@@ -57,22 +62,39 @@ export class Reader {
         }
     }
 
+    func _keepSlice(bytes slice): void {
+        this._partialLength = this._partialLength + slice.length();
+        this._slices.push(slice);
+        if (this._slices.length() == 256) {
+            /* Joining in groups keeps a line fed a byte at a time linear and small. */
+            this._chunks.push(bytes.concat(...this._slices));
+            this._slices = [];
+        }
+    }
+
+    func _joinLine(bytes last): bytes {
+        bytes line = bytes.concat(...this._chunks, ...this._slices, last);
+        this._chunks = [];
+        this._slices = [];
+        this._partialLength = 0;
+        return line;
+    }
+
     func _readLine(): ?bytes {
         while (true) {
             if (this._offset >= this._buffer.length()) {
                 if (this._eof) {
-                    if (this._partial.length() == 0) {
+                    if (this._partialLength == 0) {
                         return null;
                     }
                     this._lineNumber = this._lineNumber + 1;
-                    bytes finalLine = this._partial;
-                    this._partial = bytes.fromString("");
+                    bytes finalLine = this._joinLine(this._buffer);
                     if (finalLine.length() > this._maxLineBytes) {
                         throw ParseError("jsonl line " + (this._lineNumber as string) + ": exceeds maxLineBytes");
                     }
                     return finalLine;
                 }
-                this._buffer = this._source.readBytes(4096) as bytes;
+                this._buffer = tasks.resolve(this._source.readBytes(4096)) as bytes;
                 this._offset = 0;
                 if (this._buffer.length() == 0) {
                     this._eof = true;
@@ -84,16 +106,17 @@ export class Reader {
                 end = end + 1;
             }
             int partLength = end - this._offset;
-            if (this._partial.length() + partLength > this._maxLineBytes + 1) {
+            if (this._partialLength + partLength > this._maxLineBytes + 1) {
                 throw ParseError("jsonl line " + ((this._lineNumber + 1) as string) + ": exceeds maxLineBytes");
             }
-            this._partial = bytes.concat(this._partial, this._buffer.slice(this._offset, end));
+            bytes slice = this._buffer.slice(this._offset, end);
             this._offset = end;
-            if (end < this._buffer.length()) {
+            if (end == this._buffer.length()) {
+                this._keepSlice(slice);
+            } else {
                 this._offset = end + 1;
                 this._lineNumber = this._lineNumber + 1;
-                bytes line = this._partial;
-                this._partial = bytes.fromString("");
+                bytes line = this._partialLength == 0 ? slice : this._joinLine(slice);
                 if (line.length() > 0 && line.get(line.length() - 1) == 13) {
                     line = line.slice(0, line.length() - 1);
                 }
@@ -101,9 +124,6 @@ export class Reader {
                     throw ParseError("jsonl line " + (this._lineNumber as string) + ": exceeds maxLineBytes");
                 }
                 return line;
-            }
-            if (this._partial.length() > this._maxLineBytes + 1) {
-                throw ParseError("jsonl line " + ((this._lineNumber + 1) as string) + ": exceeds maxLineBytes");
             }
         }
     }
@@ -149,10 +169,12 @@ export class Reader {
         }
         this._closed = true;
         if (this._owned) {
-            this._source.close();
+            tasks.resolve(this._source.close());
         }
         this._buffer = bytes.fromString("");
-        this._partial = bytes.fromString("");
+        this._chunks = [];
+        this._slices = [];
+        this._partialLength = 0;
         this._value = null;
         this._ready = false;
     }
@@ -174,7 +196,7 @@ export class Writer {
         bytes data = bytes.fromString(json.stringify(value) + "\n");
         int offset = 0;
         while (offset < data.length()) {
-            int n = this._sink.writeBytes(data.slice(offset)) as int;
+            int n = tasks.resolve(this._sink.writeBytes(data.slice(offset))) as int;
             if (n <= 0 || n > data.length() - offset) {
                 throw RuntimeError("jsonl.Writer.write: sink made no valid progress");
             }
@@ -184,7 +206,7 @@ export class Writer {
 
     func flush(): void {
         if (!this._closed) {
-            this._sink.flush();
+            tasks.resolve(this._sink.flush());
         }
     }
 

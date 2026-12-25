@@ -64,8 +64,10 @@ io.println(lb.hitCount());
 lb.Res c = lb.make("C");
 io.println("end");
 `
-	runCrossModuleDestructorParity(t, map[string]string{"lb.gb": leaseBookkeepingDonor}, main,
-		"construct A\nconstruct B\n7\n1\n11\n12\n112\n1\n112\nconstruct C\nend\ndestruct C\ndestruct B\ndestruct A\n")
+	want := "construct A\nconstruct B\n7\n1\n11\n12\n112\n1\n112\nconstruct C\nend\ndestruct C\ndestruct B\ndestruct A\n"
+	if ev, vm := crossModuleDestructorOutputs(t, map[string]string{"lb.gb": leaseBookkeepingDonor}, main); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nvm: %q\nwant: %q", ev, vm, want)
+	}
 	if bytecode.LeasesTaken() <= taken {
 		t.Fatalf("expected the module calls to take a lease")
 	}

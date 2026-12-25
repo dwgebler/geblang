@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on an object a built-in module
+ *          function returns.
+ */
+import datetime;
+
+datetime.nowInstant().toIso();

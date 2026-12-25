@@ -1,0 +1,39 @@
+module type_identity_donor;
+import http;
+import type_identity_one;
+import type_identity_two;
+import web.http as wh;
+
+export type Native = http.Request;
+
+export type User = type_identity_one.Item;
+
+export func native(): any {
+    return http.Request({"path": "/"});
+}
+
+export func web(): any {
+    return wh.Request({"path": "/"});
+}
+
+export func one(): any {
+    return type_identity_one.Item();
+}
+
+export func two(): any {
+    return type_identity_two.Item();
+}
+
+export class Base {
+    ?User held = null;
+    static ?User shared = null;
+    list<User> many = [];
+
+    func take(User value): string {
+        return "one";
+    }
+
+    func take(type_identity_two.Item value): string {
+        return "two";
+    }
+}

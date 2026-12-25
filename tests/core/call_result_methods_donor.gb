@@ -1,0 +1,31 @@
+/**
+ * @category Tests
+ * @summary Functions of another module whose results are more specific than declared.
+ */
+module call_result_methods_donor;
+
+export class Shape {
+    func name(): string {
+        return "shape";
+    }
+}
+
+export class Circle extends Shape {
+    func radius(): int {
+        return 3;
+    }
+}
+
+export class Recorder {
+    func __call(string name, list<any> args): any {
+        return name;
+    }
+}
+
+export func pick(): Shape {
+    return Circle();
+}
+
+export func recorder(): Recorder {
+    return Recorder();
+}

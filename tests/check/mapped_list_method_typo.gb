@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on the list that `map` returns.
+ */
+func sizes(list<string> words): int {
+    return words.map((string w) => w.length()).size();
+}

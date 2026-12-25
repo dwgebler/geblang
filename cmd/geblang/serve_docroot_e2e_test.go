@@ -328,7 +328,13 @@ func TestServeDocRoot_HandlerShapesFollowTheListenRule_OnBothRuntimesAndBuilt(t 
 	writeFile(t, filepath.Join(site, "letdict.gb"), "func page(dict<string, any> req): dict<string, any> {\n    return {\"status\": 200, \"headers\": {}, \"body\": \"dict ${req[\"path\"]}\"};\n}\nexport let handle = page;\n")
 	writeFile(t, filepath.Join(site, "letreq.gb"), "import http;\nfunc page(Request req): Response {\n    return http.response(\"Request ${req.pathInfo}\");\n}\nexport let handle = page;\n")
 	writeFile(t, filepath.Join(site, "_404.gb"), "func missing(dict<string, any> req): dict<string, any> {\n    return {\"status\": 404, \"headers\": {}, \"body\": \"gone ${req[\"path\"]}\"};\n}\nexport let handle = missing;\n")
-	want := map[string]string{"/anyarg": "dict", "/letdict": "dict /letdict", "/letreq/x": "Request /x", "/nope": "gone /nope"}
+	writeFile(t, filepath.Join(site, "later.gb"), "import http;\nexport async func handle(http.Request req): any {\n    return http.response(\"later ${req.pathInfo}\");\n}\n")
+	writeFile(t, filepath.Join(site, "forms.gb"), "import http;\nexport func handle(http.Request req): any {\n    return http.response(\"object\");\n}\nexport func handle(dict<string, any> req, int n): any {\n    return n;\n}\nexport func handle(): any {\n    return 0;\n}\n")
+	writeFile(t, filepath.Join(site, "fails.gb"), "import http;\nexport async func handle(http.Request req): any {\n    throw ValueError(\"late\");\n}\n")
+	writeFile(t, filepath.Join(site, "nested.gb"), "import async;\nimport http;\nasync func load(): any {\n    await async.sleep(1);\n    throw ValueError(\"inner\");\n}\nexport async func handle(http.Request req): any {\n    return load();\n}\n")
+	writeFile(t, filepath.Join(site, "task.gb"), "import async;\nimport http;\nexport func handle(http.Request req): any {\n    return async.run(func(): any {\n        throw ValueError(\"task\");\n    });\n}\n")
+	writeFile(t, filepath.Join(site, "_error.gb"), "import http;\nexport async func handle(http.Request req, Error err): any {\n    return http.response(\"caught ${err.message}\", 500);\n}\nexport func handle(dict<string, any> req): any {\n    return req;\n}\nexport func handle(dict<string, any> req, int code): any {\n    return code;\n}\n")
+	want := map[string]string{"/anyarg": "dict", "/letdict": "dict /letdict", "/letreq/x": "Request /x", "/nope": "gone /nope", "/later/y": "later /y", "/forms": "object", "/fails": "caught late", "/nested": "caught inner", "/task": "caught task"}
 	shapes := func(base string) []string {
 		var bad []string
 		for path, body := range want {

@@ -15,8 +15,8 @@ type rowMapMeta struct {
 	fields []native.RowMapField
 }
 
-// RowMapperFor returns the row-mapping metadata of a VM class, computed once per class and shared immutably.
-func (vm *VM) RowMapperFor(classValue runtime.Value) (runtime.Value, string, []native.RowMapField, native.ClassDeserializerFunc, error) {
+// RowMapFieldsFor returns the row-mapping metadata of a VM class, computed once per class and shared immutably.
+func (vm *VM) RowMapFieldsFor(classValue runtime.Value) (runtime.Value, string, []native.RowMapField, error) {
 	target := classValue
 	if bound, ok := classValue.(runtime.BoundClass); ok {
 		target = bound.Class
@@ -24,19 +24,19 @@ func (vm *VM) RowMapperFor(classValue runtime.Value) (runtime.Value, string, []n
 	if class, ok := target.(runtime.BytecodeClass); ok {
 		if cached, hit := vm.rowMapCache.Load(rowMapKey{class.Module, class.Name}); hit {
 			meta := cached.(*rowMapMeta)
-			return classValue, meta.name, meta.fields, vm.classDeserializerFn, nil
+			return classValue, meta.name, meta.fields, nil
 		}
 	}
 	vm.rowMapMu.Lock()
 	defer vm.rowMapMu.Unlock()
 	class, ok := vm.rowMapClass(target)
 	if !ok {
-		return nil, "", nil, nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("db row mapping expects a class, got %s", classValue.TypeName())}
+		return nil, "", nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("db row mapping expects a class, got %s", classValue.TypeName())}
 	}
 	key := rowMapKey{class.Module, class.Name}
 	if cached, hit := vm.rowMapCache.Load(key); hit {
 		meta := cached.(*rowMapMeta)
-		return classValue, meta.name, meta.fields, vm.classDeserializerFn, nil
+		return classValue, meta.name, meta.fields, nil
 	}
 	var fields []native.RowMapField
 	var err error
@@ -46,10 +46,10 @@ func (vm *VM) RowMapperFor(classValue runtime.Value) (runtime.Value, string, []n
 		fields, err = vm.RowMapFieldsForChunkClass(class)
 	}
 	if err != nil {
-		return nil, "", nil, nil, err
+		return nil, "", nil, err
 	}
 	vm.rowMapCache.Store(key, &rowMapMeta{name: class.Name, fields: fields})
-	return classValue, class.Name, fields, vm.classDeserializerFn, nil
+	return classValue, class.Name, fields, nil
 }
 
 // rowMapClass resolves a class value without running reflection on this VM when a loader can answer instead.

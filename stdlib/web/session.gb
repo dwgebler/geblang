@@ -1,4 +1,5 @@
 module web.session;
+import async;
 import bytes;
 import crypt;
 import datetime;
@@ -904,22 +905,21 @@ export func storeFromConfig(dict<string, any> config): SessionStore {
 
 ## Saves data under a new session id and deletes the previous record; use it whenever the signed-in identity changes.
 export func regenerate(any sessionStore, dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
-    let methods = reflect.methods(sessionStore);
-    if (methods.contains("regenerate")) {
-        return sessionStore.regenerate(response, data, options, request) as dict<string, any>;
+    if (reflect.method(sessionStore, "regenerate") != null) {
+        return async.call(sessionStore.regenerate, response, data, options, request) as dict<string, any>;
     }
-    if (methods.contains("clear") && !request.isEmpty()) {
-        response = sessionStore.clear(response, request) as dict<string, any>;
+    if (reflect.method(sessionStore, "clear") != null && !request.isEmpty()) {
+        response = async.call(sessionStore.clear, response, request) as dict<string, any>;
     }
     if (reflect.parameters(reflect.method(sessionStore, "save")).length() >= 4) {
-        return sessionStore.save(response, data, options, request) as dict<string, any>;
+        return async.call(sessionStore.save, response, data, options, request) as dict<string, any>;
     }
-    return sessionStore.save(response, data, options) as dict<string, any>;
+    return async.call(sessionStore.save, response, data, options) as dict<string, any>;
 }
 
 ## Returns queued flash messages from a session store.
 export func flashes(any sessionStore, dict<string, any> request): list<any> {
-    let data = sessionStore.load(request);
+    let data = async.call(sessionStore.load, request);
     if (!data.hasKey("flashes") || !(data["flashes"] instanceof list)) {
         return [];
     }
@@ -928,21 +928,21 @@ export func flashes(any sessionStore, dict<string, any> request): list<any> {
 
 ## Appends a flash message to the current session and saves it.
 export func withFlash(any sessionStore, dict<string, any> response, dict<string, any> request, string category, string message, dict<string, any> options): dict<string, any> {
-    let data = sessionStore.load(request);
+    let data = async.call(sessionStore.load, request);
     list<any> messages = [];
     if (data.hasKey("flashes") && data["flashes"] instanceof list) {
         messages = data["flashes"] as list<any>;
     }
     messages = messages.push({"category": category, "message": message});
     data["flashes"] = messages;
-    return sessionStore.save(response, data, options, request);
+    return async.call(sessionStore.save, response, data, options, request);
 }
 
 ## Removes flash messages from the current session and saves it.
 export func clearFlashes(any sessionStore, dict<string, any> response, dict<string, any> request, dict<string, any> options): dict<string, any> {
-    let data = sessionStore.load(request);
+    let data = async.call(sessionStore.load, request);
     if (data.hasKey("flashes")) {
         data.delete("flashes");
     }
-    return sessionStore.save(response, data, options, request);
+    return async.call(sessionStore.save, response, data, options, request);
 }

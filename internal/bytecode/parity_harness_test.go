@@ -22,12 +22,13 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/bcloader"
 	"geblang/internal/bytecode"
+	"geblang/internal/check"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/lexer"
+	"geblang/internal/modules"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
-	"geblang/internal/semantic"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -40,9 +41,9 @@ func newHarnessLoader(stdout io.Writer, stateful bytecode.StatefulNativeCaller) 
 				d := diags[0]
 				return bytecode.Chunk{}, fmt.Errorf("fold module %s: %s:%d:%d: %s", canonical, sourcePath, d.Line, d.Column, d.Message)
 			}
-			aliases := bcloader.SourceTypeAliasLookup(program, canonical, append([]string{filepath.Dir(sourcePath)}, modulePaths...))
-			analyzer := semantic.New()
-			analyzer.SetTypeAliasLookup(aliases)
+			searchPaths := append([]string{filepath.Dir(sourcePath)}, modulePaths...)
+			aliases := bcloader.SourceTypeAliasLookup(program, canonical, searchPaths)
+			analyzer := check.NewAnalyzer(program, check.Options{Resolver: modules.NewResolver(searchPaths), CrossModule: true})
 			if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 				messages := make([]string, 0, len(diagnostics))
 				for _, d := range diagnostics {

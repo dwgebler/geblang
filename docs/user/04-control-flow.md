@@ -254,6 +254,9 @@ for (key, value in data.items()) {
 }
 ```
 
+A pattern holds plain names separated by commas. `{name}` reads the key `name`;
+there is no renaming, nesting, default or type, so `{name: n}` is a syntax error.
+
 `const [a, b] = pair;`, `const {name} = person;` and `const a, b = 1, 2;`
 bind every name as a constant: reassigning one is a compile error, as for a
 plain `const`, and a list, dict, set or object value is frozen the same way.
@@ -777,8 +780,13 @@ func run(): void {
 }
 ```
 
-Arguments to deferred calls are evaluated when the `defer` statement is
-executed. A spread argument (`defer f(...xs)`) freezes which list `xs`
+Any call can be deferred: a function, a method, a static method, a
+construction, a function held in a field (`defer (lock.release)(id)`) or a
+function literal called on the spot. What the call needs, its receiver and its
+arguments, is evaluated once when the `defer` statement is executed, and an
+error there is raised there, before the call is registered. Only the call
+itself waits. With a null-safe call (`defer lock?.close()`), a null receiver
+defers nothing and the arguments are not evaluated. A spread argument (`defer f(...xs)`) freezes which list `xs`
 refers to at that point; a later reassignment of `xs` does not change what
 runs, but an in-place mutation of the same list does, since the deferred
 call reads the list's elements when it fires. A dict spread

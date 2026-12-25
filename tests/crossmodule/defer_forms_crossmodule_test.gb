@@ -1,0 +1,120 @@
+/**
+ * @title Deferred calls evaluate like direct ones (1.54.0)
+ * @summary Whatever the callee's form, its receiver and arguments are read
+ * once at the defer statement and only the call waits for the function to end.
+ */
+import test;
+import defer_forms_donor as donor;
+from defer_forms_donor import note, plain, Lock;
+
+class Named extends Lock {
+    func Named() {
+        parent("sub");
+    }
+}
+
+func order(string a, string b): string {
+    return a + b;
+}
+
+func drain(callable body): list<string> {
+    donor.events.clear();
+    try {
+        body();
+    } catch (ValueError e) {
+        donor.events.push("caught " + e.message);
+    }
+    return donor.events.copy();
+}
+
+func fail(string s): string {
+    throw ValueError(s);
+}
+
+let atImport = donor.events.copy();
+
+class DeferFormsTest extends test.Test {
+    @test
+    func anInitBlockRunsItsDefers(): void {
+        this.assertEquals(["init", "init defer"], atImport);
+    }
+
+    @test
+    func everyCalleeFormWaits(): void {
+        let got = drain(func(): void {
+            let lock = Named();
+            defer plain(note("1"));
+            defer donor.plain(b: note("2b"), a: note("2a"));
+            defer lock.close(note("3"));
+            defer (lock.release)(note("4"));
+            defer Lock.sweep(...{"a": note("5")});
+            lock = Named();
+            donor.events.push("body");
+        });
+        this.assertEquals(
+            [
+                "arg 1",
+                "arg 2b",
+                "arg 2a",
+                "arg 3",
+                "arg 4",
+                "arg 5",
+                "body",
+                "sweep 5 -",
+                "release sub 4 -",
+                "close sub 3 -",
+                "plain 2a 2b",
+                "plain 1 -",
+            ],
+            got
+        );
+    }
+
+    @test
+    func aNullReceiverDefersNothing(): void {
+        let got = drain(func(): void {
+            defer donor.missing()?.close(note("1"));
+            donor.events.push("body");
+        });
+        this.assertEquals(["body"], got);
+    }
+
+    @test
+    func anArgumentErrorSurfacesAtTheStatement(): void {
+        let got = drain(func(): void {
+            defer plain("first");
+            defer Lock.sweep(fail("early"));
+            donor.events.push("body");
+        });
+        this.assertEquals(["plain first -", "caught early"], got);
+    }
+
+    @test
+    func delInAClosureRemovesTheVariable(): void {
+        let held = Lock("x");
+        let read = func(): string { return held.name; };
+        let drop = func(): void {
+            del held;
+        };
+        this.assertEquals("x", read());
+        drop();
+        this.assertThrows(read);
+        this.assertThrows(drop);
+    }
+
+    @test
+    func aDeletedExportIsGone(): void {
+        this.assertEquals("shared", donor.shared);
+        donor.dropShared();
+        this.assertThrows(func(): void {
+            donor.events.push(donor.shared as string);
+        });
+    }
+
+    @test
+    func namedArgumentsRunInSourceOrder(): void {
+        donor.events.clear();
+        this.assertEquals("ab", order(b: note("b"), a: note("a")));
+        this.assertEquals(["arg b", "arg a"], donor.events.copy());
+    }
+}

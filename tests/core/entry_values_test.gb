@@ -1,0 +1,37 @@
+/**
+ * @title Objects used in another module
+ * @summary A module that receives an object from the entry script sees every
+ * overload of its methods, and its own class even when the module declares one
+ * with the same name.
+ */
+import test;
+import entry_values_donor as donor;
+
+class Shape {
+    func handle(any a): string {
+        return "one";
+    }
+
+    func handle(any a, any b): string {
+        return "two ${a} ${b}";
+    }
+
+    func mine(): int {
+        return 1;
+    }
+}
+
+class Square extends Shape {}
+
+class EntryValuesTest extends test.Test {
+    @test
+    func aMethodValueKeepsEveryOverload(): void {
+        this.assertEquals("two 1 2", donor.callHandle(Shape()));
+        this.assertEquals("two 1 2", donor.callHandle(Square()));
+    }
+
+    @test
+    func reflectionDescribesTheClassItWasGiven(): void {
+        this.assertEquals(["handle", "mine"], donor.methodNames(Shape));
+    }
+}

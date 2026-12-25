@@ -268,6 +268,7 @@ func init() {
 		"fn:async.done": {setup: `    let t = async.run(func(): int { return 1; });
     async.await(t);`, probes: []string{`async.done(t)`, `async.done(async.token())`}},
 		"fn:async.race":    {probes: []string{`async.race([async.run(func(): int { return 1; })])`}},
+		"fn:async.call":    {probes: []string{`async.call(func(): int { return 1; })`, `async.call(func(): string { return "x"; })`}, dynamic: "returns the called function's own result (internal/runtime SettleCall)"},
 		"fn:async.run":     {probes: []string{`async.run(func(): int { return 1; })`}},
 		"fn:async.sleep":   {probes: []string{`async.sleep(0)`}},
 		"fn:async.timeout": {probes: []string{`async.timeout(async.run(func(): int { return 1; }), 1000)`}},

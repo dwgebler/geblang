@@ -1,0 +1,113 @@
+/**
+ * @title Async tests and hooks
+ * @summary The runner waits for an `async` test, hook or asserted callable,
+ * so a failure inside one is reported.
+ */
+import test;
+import async;
+import test_async_runner_donor as donor;
+
+class Thrower {
+    async func go(): void {
+        await async.sleep(1);
+        throw TypeError("method");
+    }
+
+    static async func make(): void {
+        await async.sleep(1);
+        throw TypeError("static");
+    }
+}
+
+class AsyncRunnerTest extends test.Test {
+    bool ready = false;
+    static int tornDown = 0;
+
+    async func setup(): void {
+        await async.sleep(2);
+        this.ready = true;
+    }
+
+    async func teardown(): void {
+        await async.sleep(1);
+        AsyncRunnerTest.tornDown += 1;
+    }
+
+    func outcomes(any cls): dict<string, string> {
+        dict<string, string> out = {};
+        for (entry in test.run(cls)["tests"]) {
+            out[entry["name"] as string] = (entry["passed"] as bool) ? "pass" : (entry["message"] as string);
+        }
+        return out;
+    }
+
+    @test
+    async func asyncSetupFinishedBeforeAnAsyncTest(): void {
+        await async.sleep(1);
+        this.assertTrue(this.ready);
+    }
+
+    @test
+    func asyncTeardownFinishedBeforeTheNextTest(): void {
+        this.assertTrue(AsyncRunnerTest.tornDown >= 1);
+    }
+
+    @test
+    func failingAsyncTestsAreReported(): void {
+        let result = test.run(donor.AsyncBodies);
+        this.assertEquals(6, result["total"]);
+        this.assertEquals(1, result["passed"]);
+        this.assertEquals(4, result["failed"]);
+        this.assertEquals(1, result["skipped"]);
+        this.assertEquals(
+            {
+                "passes": "pass",
+                "failsAnAssertion": "AssertionError: expected 1, got 2",
+                "throws": "ValueError: boom",
+                "returnsAFailingTask": "ValueError: boom",
+                "skips": "not today",
+                "inheritedFails": "AssertionError: expected true",
+            },
+            this.outcomes(donor.AsyncBodies)
+        );
+    }
+
+    @test
+    func failingAsyncHooksAreReported(): void {
+        this.assertEquals(
+            {"a": "setupClass: ValueError: boom"},
+            this.outcomes(donor.AsyncSetupClassThrows)
+        );
+        this.assertEquals(
+            {"b": "teardown: ValueError: boom"},
+            this.outcomes(donor.AsyncTeardownThrows)
+        );
+        this.assertEquals(
+            {"c": "teardownClass: ValueError: boom"},
+            this.outcomes(donor.AsyncTeardownClassThrows)
+        );
+    }
+
+    @test
+    func assertThrowsSeesAnAsyncFailure(): void {
+        this.assertThrows(donor.boom, "boom");
+        this.assertThrowsOf(donor.boom, ValueError);
+        this.assertThrows(async func(): void {
+            await async.sleep(1);
+            throw ValueError("lambda");
+        }, "lambda");
+        this.assertThrowsOf(Thrower().go, TypeError, "method");
+        this.assertThrowsOf(Thrower.make, "TypeError", "static");
+        this.assertThrows(func(): any { return donor.boom(); }, "boom");
+    }
+
+    @test
+    func anAsyncCallableThatReturnsDoesNotCountAsThrowing(): void {
+        this.assertThrows(func(): void {
+            this.assertThrows(async func(): int {
+                await async.sleep(1);
+                return 1;
+            });
+        }, "returned normally");
+    }
+}

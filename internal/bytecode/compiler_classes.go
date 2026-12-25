@@ -212,7 +212,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	class.DefLine = int64(stmt.Token.Line)
 	class.DefColumn = int64(stmt.Token.Column)
 	class.TypeParameters = typeParameterNames(stmt.Generics)
-	class.TypeParamConstraintExprs = typeParamConstraintExprs(stmt.Generics)
+	class.TypeParamConstraintExprs = c.typeParamConstraintExprs(stmt.Generics)
 	class.Methods = map[string][]int64{}
 	class.StaticValues = map[string]int64{}
 	class.StaticMethods = map[string][]int64{}
@@ -244,12 +244,12 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 		if ok {
 			class.ParentIndex = parentIndex
 			class.ParentName = c.chunk.Classes[parentIndex].Name
+		} else if qual, ok := c.fromImports[extends.Name]; ok {
+			class.ParentName = qual
+			class.WrittenParent = stmt.Extends.Name
 		} else if isBuiltinErrorClass(extends.Name) || strings.Contains(extends.Name, ".") {
 			// Canonical module prefix lets the VM find a cross-module parent through the loader.
 			class.ParentName = c.resolveQualifiedClassName(extends.Name)
-			class.WrittenParent = stmt.Extends.Name
-		} else if qual, ok := c.fromImports[extends.Name]; ok {
-			class.ParentName = qual
 			class.WrittenParent = stmt.Extends.Name
 		} else {
 			return fmt.Errorf("bytecode compiler parent class %s is not declared", stmt.Extends.Name)
@@ -409,7 +409,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 				receiverName = "this"
 			}
 			crossModuleParent := class.ParentIndex < 0 && strings.Contains(class.ParentName, ".")
-			if !member.Static && member.Name.Value == stmt.Name.Value && (class.ParentIndex >= 0 || crossModuleParent) && !containsParentConstructorCall(member.Body) {
+			if !member.Static && member.Name.Value == stmt.Name.Value && (class.ParentIndex >= 0 || crossModuleParent) && !member.Body.CallsParent() {
 				prologue = func() error {
 					if class.ParentIndex >= 0 {
 						parent := c.chunk.Classes[class.ParentIndex]
@@ -477,6 +477,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 			return err
 		}
 		class.DestructorIndex = functionIndex
+		c.chunk.Functions[functionIndex].ImplicitParentCall = !dtor.Body.CallsParent()
 		if len(c.chunk.Functions[functionIndex].Decorators) > 0 {
 			if dtorEffectAt < 0 {
 				dtorEffectAt = len(effects)
@@ -757,159 +758,6 @@ func (c *Compiler) compileInterfaceDefault(iface *ast.InterfaceStatement, def *a
 		return -1, err
 	}
 	return c.lastFunctionIndex(functionName)
-}
-
-func containsParentConstructorCall(block *ast.BlockStatement) bool {
-	if block == nil {
-		return false
-	}
-	for _, stmt := range block.Statements {
-		if statementContainsParentConstructorCall(stmt) {
-			return true
-		}
-	}
-	return false
-}
-
-func statementContainsParentConstructorCall(stmt ast.Statement) bool {
-	switch stmt := stmt.(type) {
-	case *ast.BlockStatement:
-		return containsParentConstructorCall(stmt)
-	case *ast.ExportStatement:
-		return statementContainsParentConstructorCall(stmt.Statement)
-	case *ast.DeclarationStatement:
-		return expressionContainsParentConstructorCall(stmt.Value)
-	case *ast.ExpressionStatement:
-		return expressionContainsParentConstructorCall(stmt.Expression)
-	case *ast.ReturnStatement:
-		return expressionContainsParentConstructorCall(stmt.Value)
-	case *ast.YieldStatement:
-		return expressionContainsParentConstructorCall(stmt.Value)
-	case *ast.SimpleStatement:
-		return expressionContainsParentConstructorCall(stmt.Value)
-	case *ast.IfStatement:
-		if expressionContainsParentConstructorCall(stmt.Condition) || containsParentConstructorCall(stmt.Consequence) || containsParentConstructorCall(stmt.Alternative) {
-			return true
-		}
-		for _, elseif := range stmt.ElseIfs {
-			if expressionContainsParentConstructorCall(elseif.Condition) || containsParentConstructorCall(elseif.Body) {
-				return true
-			}
-		}
-	case *ast.WhileStatement:
-		return expressionContainsParentConstructorCall(stmt.Condition) || containsParentConstructorCall(stmt.Body)
-	case *ast.ForStatement:
-		return statementContainsParentConstructorCall(stmt.Init) ||
-			expressionContainsParentConstructorCall(stmt.Condition) ||
-			statementContainsParentConstructorCall(stmt.Update) ||
-			expressionContainsParentConstructorCall(stmt.Iterable) ||
-			expressionContainsParentConstructorCall(stmt.Step) ||
-			containsParentConstructorCall(stmt.Body)
-	case *ast.MatchStatement:
-		if expressionContainsParentConstructorCall(stmt.Expr) {
-			return true
-		}
-		for _, matchCase := range stmt.Cases {
-			if expressionContainsParentConstructorCall(matchCase.Pattern) ||
-				expressionContainsParentConstructorCall(matchCase.Guard) ||
-				expressionContainsParentConstructorCall(matchCase.Value) ||
-				containsParentConstructorCall(matchCase.Body) {
-				return true
-			}
-		}
-	case *ast.TryStatement:
-		if containsParentConstructorCall(stmt.Body) || containsParentConstructorCall(stmt.Finally) {
-			return true
-		}
-		for _, catch := range stmt.Catches {
-			if containsParentConstructorCall(catch.Body) {
-				return true
-			}
-		}
-	case *ast.WithStatement:
-		if expressionContainsParentConstructorCall(stmt.Value) || containsParentConstructorCall(stmt.Body) {
-			return true
-		}
-	}
-	return false
-}
-
-func expressionContainsParentConstructorCall(expr ast.Expression) bool {
-	switch expr := expr.(type) {
-	case nil:
-		return false
-	case *ast.CallExpression:
-		if ident, ok := expr.Callee.(*ast.Identifier); ok && ident.Value == "parent" {
-			return true
-		}
-		if expressionContainsParentConstructorCall(expr.Callee) {
-			return true
-		}
-		for _, arg := range expr.Arguments {
-			if expressionContainsParentConstructorCall(arg.Value) {
-				return true
-			}
-		}
-	case *ast.PrefixExpression:
-		return expressionContainsParentConstructorCall(expr.Right)
-	case *ast.PostfixExpression:
-		return expressionContainsParentConstructorCall(expr.Left)
-	case *ast.InfixExpression:
-		return expressionContainsParentConstructorCall(expr.Left) || expressionContainsParentConstructorCall(expr.Right)
-	case *ast.AssignmentExpression:
-		return expressionContainsParentConstructorCall(expr.Left) || expressionContainsParentConstructorCall(expr.Value)
-	case *ast.SelectorExpression:
-		return expressionContainsParentConstructorCall(expr.Object)
-	case *ast.IndexExpression:
-		return expressionContainsParentConstructorCall(expr.Left) || expressionContainsParentConstructorCall(expr.Index)
-	case *ast.ListLiteral:
-		for _, element := range expr.Elements {
-			if expressionContainsParentConstructorCall(element) {
-				return true
-			}
-		}
-	case *ast.DictLiteral:
-		for _, entry := range expr.Entries {
-			if expressionContainsParentConstructorCall(entry.Key) || expressionContainsParentConstructorCall(entry.Value) {
-				return true
-			}
-		}
-	case *ast.SetLiteral:
-		for _, element := range expr.Elements {
-			if expressionContainsParentConstructorCall(element) {
-				return true
-			}
-		}
-	case *ast.RangeExpression:
-		return expressionContainsParentConstructorCall(expr.Start) ||
-			expressionContainsParentConstructorCall(expr.End) ||
-			expressionContainsParentConstructorCall(expr.Step)
-	case *ast.FunctionLiteral:
-		return false
-	case *ast.MatchExpression:
-		if expressionContainsParentConstructorCall(expr.Expr) {
-			return true
-		}
-		for _, matchCase := range expr.Cases {
-			if expressionContainsParentConstructorCall(matchCase.Pattern) ||
-				expressionContainsParentConstructorCall(matchCase.Guard) ||
-				expressionContainsParentConstructorCall(matchCase.Value) ||
-				containsParentConstructorCall(matchCase.Body) {
-				return true
-			}
-		}
-	case *ast.SpreadExpression:
-		return expressionContainsParentConstructorCall(expr.Value)
-	case *ast.AwaitExpression:
-		return expressionContainsParentConstructorCall(expr.Value)
-	case *ast.CastExpression:
-		return expressionContainsParentConstructorCall(expr.Value)
-	case *ast.TernaryExpression:
-		return expressionContainsParentConstructorCall(expr.Condition) ||
-			expressionContainsParentConstructorCall(expr.ThenExpr) ||
-			expressionContainsParentConstructorCall(expr.ElseExpr)
-	}
-	return false
 }
 
 func (c *Compiler) classHasSubclassOverriding(classIndex int64, methodName string) bool {
@@ -1413,11 +1261,8 @@ func (c *Compiler) foreignRootedChain(classInfo ClassInfo) bool {
 
 func (c *Compiler) classExtendsBuiltinError(classInfo ClassInfo) bool {
 	for {
-		if isBuiltinErrorClass(classInfo.ParentName) {
-			return true
-		}
 		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(c.chunk.Classes) {
-			return false
+			return isBuiltinErrorClass(classInfo.ParentName)
 		}
 		classInfo = c.chunk.Classes[classInfo.ParentIndex]
 	}

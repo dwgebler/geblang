@@ -76,7 +76,7 @@ func (e *Evaluator) cliWithContext(call *ast.CallExpression, args []runtime.Valu
 		e.input.consoleInputState = previous
 		e.input.mu.Unlock()
 	}()
-	return e.callValue(args[1], nil)
+	return e.callerOf(call).call(args[1], nil)
 }
 
 func (e *Evaluator) cliIsTerminal(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

@@ -133,6 +133,9 @@ connect(host: "example.com", port: 443, tls: false);
 connect(host: "example.com", tls: false);     # default port kept
 ```
 
+Arguments are evaluated in the order they are written, whatever order the
+parameters are declared in.
+
 Positional and named arguments can be mixed in either order. A
 positional argument fills the next parameter slot that nothing has
 claimed yet, so naming an earlier parameter does not block later

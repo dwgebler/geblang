@@ -1,0 +1,56 @@
+/**
+ * @title db rows mapped onto set fields
+ * @summary A JSON array column fills a `set<T>` field, own or inherited, and
+ * a column that is not an array is refused by name.
+ */
+import test;
+import db;
+import db_row_mapper_sets_donor as donor;
+
+class DbRowMapperSetsTest extends test.Test {
+    db.Connection conn;
+
+    func setUp(): void {
+        this.conn = db.connect("sqlite", ":memory:");
+    }
+
+    func tearDown(): void {
+        this.conn.close();
+    }
+
+    func member(string roles, any tags = null, string scores = "[]"): donor.Member {
+        return this.conn.queryOne(donor.Member, "SELECT 1 AS id, ? AS roles, ? AS tags, ? AS scores", roles, tags, scores) as donor.Member;
+    }
+
+    @test
+    func anArrayColumnFillsASet(): void {
+        let found = this.member("[\"admin\", \"admin\"]", "[\"a\", \"b\", \"a\"]", "[1, 2.0]");
+
+        this.assertEquals({donor.Role.Admin}, found.roles);
+        this.assertEquals({"a", "b"}, found.tags);
+        this.assertEquals({1, 2}, found.scores);
+    }
+
+    @test
+    func aNullOrEmptyColumnFillsTheField(): void {
+        let found = this.member("[\"guest\"]", null, "[]");
+
+        this.assertEquals(1, found.roles.length());
+        this.assertEquals(null, found.tags);
+        this.assertEquals(0, found.scores.length());
+    }
+
+    @test
+    func aColumnThatIsNotAnArrayIsRefused(): void {
+        for (text in ["{\"a\": 1}", "admin", "null"]) {
+            string message = "";
+            try {
+                this.member(text);
+            } catch (TypeError error) {
+                message = error.message;
+            }
+
+            this.assertContains(message, "cannot map column \"roles\" to Member.roles");
+        }
+    }
+}

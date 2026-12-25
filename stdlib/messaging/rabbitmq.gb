@@ -6,6 +6,7 @@ import async;
 import bytes;
 import json;
 import secrets;
+import async.tasks as tasks;
 
 func deliveryTag(string label, any message): int {
     if (message instanceof int) {
@@ -235,11 +236,11 @@ export class RabbitTopic implements contract.MessageTopic, contract.ManagedMessa
                 async.await(async.sleep(50));
                 continue;
             }
-            handler({
+            tasks.resolve(handler({
                 "body":   msg["body"],
                 "id":     (msg["deliveryTag"] as string),
                 "handle": msg["deliveryTag"],
-            });
+            }));
             amqp.ack(this.ch, msg["deliveryTag"] as int);
         }
     }

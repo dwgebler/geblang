@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"sort"
 	"strconv"
 	"strings"
@@ -470,6 +471,8 @@ func NativeToValue(value any) (runtime.Value, error) {
 		return runtime.NewInt64(int64(value)), nil
 	case int64:
 		return runtime.NewInt64(value), nil
+	case uint64:
+		return runtime.Int{Value: new(big.Int).SetUint64(value)}, nil
 	case float64:
 		return runtime.Float{Value: value}, nil
 	case string:
@@ -636,11 +639,7 @@ func encodeJSONValueInto(ctx ConversionContext, buf *bytes.Buffer, value runtime
 			buf.Write(strconv.AppendInt(scratch[:0], v.Value.Int64(), 10))
 			return nil
 		}
-		// Bigints larger than int64 are encoded as strings to round-trip
-		// through downstream decoders that can't represent them as Number.
-		buf.WriteByte('"')
 		buf.WriteString(v.Value.String())
-		buf.WriteByte('"')
 		return nil
 	case runtime.Decimal:
 		buf.WriteString(runtime.FormatDecimal(v.Value))
@@ -945,7 +944,7 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		if value.Value.IsInt64() {
 			return value.Value.Int64(), nil
 		}
-		return value.Value.String(), nil
+		return json.Number(value.Value.String()), nil
 	case runtime.Decimal:
 		return json.Number(runtime.FormatDecimal(value.Value)), nil
 	case runtime.Float:
@@ -1155,12 +1154,16 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		if value.Value.IsInt64() {
 			return value.Value.Int64(), nil
 		}
-		return value.Value.String(), nil
+		return &yamllib.Node{Kind: yamllib.ScalarNode, Value: value.Value.String()}, nil
 	case runtime.Decimal:
 		return runtime.FormatDecimal(value.Value), nil
 	case runtime.Float:
 		return value.Value, nil
 	case runtime.String:
+		if yamlIntegerDigits(value.Value) > smallIntDigits {
+			// The encoder leaves integers beyond the float range unquoted; they would read back as ints.
+			return &yamllib.Node{Kind: yamllib.ScalarNode, Tag: "!!str", Style: yamllib.DoubleQuotedStyle, Value: value.Value}, nil
+		}
 		return value.Value, nil
 	case runtime.Bytes:
 		return base64.StdEncoding.EncodeToString(value.Value), nil
@@ -1218,8 +1221,8 @@ func ParseJSONTextLimited(text string, maxValues int64) (runtime.Value, *ParseEr
 
 // ParseTOMLText parses a TOML string into a runtime.Value.
 func ParseTOMLText(text string) (runtime.Value, *ParseError) {
-	if !tomlDepthWithinLimit(text) {
-		parseErr := NewParseError("toml: maximum nesting depth exceeded", text, -1)
+	if err := checkTOMLDepth(text); err != nil {
+		parseErr := NewParseError(err.Error(), text, -1)
 		return nil, &parseErr
 	}
 	var decoded map[string]any
@@ -1343,30 +1346,13 @@ func ParseYAMLTextOpts(text string, allowDuplicateKeys bool) (runtime.Value, *Pa
 		parseErr := yamlTextParseError(err, text)
 		return nil, &parseErr
 	}
-	value, err := yamlNodeToValueBudget(&root, &YAMLAliasBudget{Remaining: YAMLAliasValueLimit}, false, allowDuplicateKeys)
+	value, err := yamlNodeToValueBudget(&root, &YAMLAliasBudget{}, false, allowDuplicateKeys)
 	if err != nil {
 		parseErr := NewParseError(err.Error(), text, -1)
 		parseErr.Line = ParseLineNumberFromMessage(parseErr.Message)
 		return nil, &parseErr
 	}
 	return value, nil
-}
-
-// YAMLAliasValueLimit caps the values aliases may expand to, so a small document cannot exhaust memory.
-const YAMLAliasValueLimit = 100000
-
-// YAMLAliasBudget counts the values still allowed from alias expansion in one document.
-type YAMLAliasBudget struct {
-	Remaining int
-}
-
-// Spend charges one alias-expanded value and fails once the document exceeds YAMLAliasValueLimit.
-func (b *YAMLAliasBudget) Spend() error {
-	b.Remaining--
-	if b.Remaining < 0 {
-		return fmt.Errorf("yaml: aliases expand to more than %d values", YAMLAliasValueLimit)
-	}
-	return nil
 }
 
 // yamlNodeToValueBudget walks a yaml.v3 Node tree preserving mapping order.
@@ -1392,15 +1378,21 @@ func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias,
 		}
 		d := runtime.NewDict()
 		for _, pair := range pairs {
-			keyValue := runtime.String{Value: pair.Key.Value}
-			if _, seen := d.GetEntry(DictKey(keyValue)); seen && !pair.Merged && !allowDuplicateKeys {
-				return nil, YAMLDuplicateKeyError(pair.Key.Value, pair.Key.Line)
+			if inAlias {
+				if err := budget.SpendText(len(pair.Key)); err != nil {
+					return nil, err
+				}
+			}
+			keyValue := runtime.String{Value: pair.Key}
+			mapKey := DictKey(keyValue)
+			if _, seen := d.GetEntry(mapKey); seen && !pair.Merged && !allowDuplicateKeys {
+				return nil, YAMLDuplicateKeyError(pair.Key, pair.Line)
 			}
 			child, err := yamlNodeToValueBudget(pair.Value, budget, inAlias || pair.Aliased, allowDuplicateKeys)
 			if err != nil {
 				return nil, err
 			}
-			d.PutEntry(DictKey(keyValue), runtime.DictEntry{Key: keyValue, Value: child})
+			d.PutEntry(mapKey, runtime.DictEntry{Key: keyValue, Value: child})
 		}
 		return d, nil
 	case yamllib.SequenceNode:
@@ -1416,11 +1408,7 @@ func yamlNodeToValueBudget(node *yamllib.Node, budget *YAMLAliasBudget, inAlias,
 	case yamllib.AliasNode:
 		return yamlNodeToValueBudget(node.Alias, budget, true, allowDuplicateKeys)
 	case yamllib.ScalarNode:
-		var decoded any
-		if err := node.Decode(&decoded); err != nil {
-			return nil, err
-		}
-		return NativeToValue(decoded)
+		return YAMLScalarValue(node, budget, inAlias)
 	}
 	return runtime.Null{}, nil
 }

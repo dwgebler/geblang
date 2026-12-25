@@ -14,6 +14,7 @@ type constructPlan struct {
 	abstract       bool
 	abstractReason string
 	extendsError   bool
+	destructible   bool
 	fieldHint      int
 	shape          *runtime.FieldShape
 	segments       []fieldSegment
@@ -66,8 +67,8 @@ func (vm *VM) constructPlanFor(classIndex int64) *constructPlan {
 func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 	classes := vm.curMod.Chunk.Classes
 	classInfo := &classes[classIndex]
-	_, extendsError, settled := vm.errorAncestry(classInfo)
-	plan := &constructPlan{ctor: -1, extendsError: extendsError}
+	extendsError, settled := vm.errorAncestry(classInfo)
+	plan := &constructPlan{ctor: -1, extendsError: extendsError, destructible: vm.destructible(classInfo, &vm.curMod.Chunk)}
 	if vm.moduleLoader != nil && vm.chunk.sharedMeta != nil {
 		// Only the shared class value is reused; otherwise RuntimeClassValue builds one per construction.
 		plan.class = vm.RuntimeClassValue(classIndex)

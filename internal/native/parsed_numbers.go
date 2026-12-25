@@ -22,9 +22,7 @@ func ConvertParsedNumbers(value runtime.Value, declared string, budget *runtime.
 	// The declared name may carry an import alias (dt.Instant), which cannot be resolved here.
 	if declared == "Instant" || strings.HasSuffix(declared, ".Instant") {
 		if text, ok := value.(runtime.String); ok {
-			if parsed, err := time.Parse(time.RFC3339Nano, text.Value); err == nil {
-				return instantFromTime(parsed), nil
-			}
+			return convertParsedInstant(text, budget)
 		}
 		return value, nil
 	}
@@ -58,6 +56,23 @@ func ConvertParsedNumbers(value runtime.Value, declared string, budget *runtime.
 	return value, nil
 }
 
+func convertParsedInstant(text runtime.String, budget *runtime.ExponentBudget) (runtime.Value, error) {
+	if err := budget.ChargeText(text.Value); err != nil {
+		return nil, err
+	}
+	if parsed, err := time.Parse(time.RFC3339Nano, text.Value); err == nil {
+		return instantFromTime(parsed), nil
+	}
+	if budget != nil {
+		for _, layout := range budget.DateLayouts {
+			if parsed, err := time.Parse(layout, text.Value); err == nil {
+				return instantFromTime(parsed), nil
+			}
+		}
+	}
+	return text, nil
+}
+
 func convertParsedList(value runtime.Value, element string, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	list, ok := value.(*runtime.List)
 	if !ok {
@@ -80,7 +95,13 @@ var decimalText = sync.OnceValue(func() *regexp.Regexp {
 })
 
 func convertParsedNumber(value runtime.Value, target string, budget *runtime.ExponentBudget) (runtime.Value, error) {
-	if text, isString := value.(runtime.String); isString && target == "decimal" && decimalText().MatchString(text.Value) {
+	if text, isString := value.(runtime.String); isString && target == "decimal" {
+		if err := budget.ChargeText(text.Value); err != nil {
+			return nil, err
+		}
+		if !decimalText().MatchString(text.Value) {
+			return value, nil
+		}
 		parse := runtime.ParseDecimalText
 		if budget != nil {
 			parse = budget.ParseDecimal

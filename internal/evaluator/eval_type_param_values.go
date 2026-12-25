@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -65,6 +66,28 @@ func (e *Evaluator) lexicalClassTypeParams() []string {
 		return fn.ClassTypeParameters
 	}
 	return nil
+}
+
+// lexicalClass is the class the running function was written in.
+func (e *Evaluator) lexicalClass() *runtime.Class {
+	if fn := e.currentFunction(); fn != nil {
+		return cmp.Or(fn.OwnerClass, fn.LexicalClass)
+	}
+	return nil
+}
+
+// bindCastTarget substitutes type arguments into a resolved cast target; their names belong to the caller's file, so they are pinned rather than read in env.
+func (e *Evaluator) bindCastTarget(target *ast.TypeRef, env *runtime.Environment) *ast.TypeRef {
+	lookup, pin := e.castTypeParamLookup(env), false
+	target = typealias.ExpandOnce(target, func(name string) (string, bool) {
+		bound, ok := lookup(name)
+		pin = pin || ok && !runtime.IsBuiltinTypeName(bound)
+		return bound, ok
+	})
+	if pin {
+		return runtime.CanonicalBindingRef(target)
+	}
+	return target
 }
 
 // castTypeParamLookup substitutes bindings into a cast target; an unbound class type parameter (a raw instance) casts as any.
@@ -137,17 +160,8 @@ func (e *Evaluator) typeParamOwner(name string) (string, bool) {
 // classByBoundName resolves a binding's class name, which is spelled as at the binding call site and may belong to another module.
 func (e *Evaluator) classByBoundName(name string, env *runtime.Environment) (*runtime.Class, bool) {
 	if prefix, member, qualified := cutLastDot(name); qualified {
-		if value, ok := env.Get(prefix); ok {
-			if module, ok := value.(*runtime.Module); ok {
-				if class, ok := module.Exports[member].(*runtime.Class); ok {
-					return class, true
-				}
-			}
-		}
-		if module := e.moduleForPrefix(prefix, env); module != nil {
-			if class, ok := module.Exports[member].(*runtime.Class); ok {
-				return class, true
-			}
+		if class, ok := e.typeInModule(e.typeModule(prefix, env), member).(*runtime.Class); ok {
+			return class, true
 		}
 		return e.bareClass(member)
 	}
@@ -162,16 +176,8 @@ func (e *Evaluator) classByBoundName(name string, env *runtime.Environment) (*ru
 // nominalByBoundName resolves a binding naming an interface or enum, spelled as classByBoundName expects.
 func (e *Evaluator) nominalByBoundName(name string, env *runtime.Environment) (runtime.Value, bool) {
 	if prefix, member, qualified := cutLastDot(name); qualified {
-		if module := e.moduleForPrefix(prefix, env); module != nil && runtime.IsNominalTypeValue(module.Exports[member]) {
-			return module.Exports[member], true
-		}
-		if iface, ok := e.interfaceInModule(prefix, member); ok {
-			return iface, true
-		}
-		if enum, ok := e.enumInModule(prefix, member); ok {
-			return enum, true
-		}
-		return nil, false
+		value := e.typeInModule(e.typeModule(prefix, env), member)
+		return value, runtime.IsNominalTypeValue(value)
 	}
 	if value, ok := env.Get(name); ok && runtime.IsNominalTypeValue(value) {
 		return value, true

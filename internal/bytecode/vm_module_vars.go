@@ -29,12 +29,14 @@ func (vm *VM) moduleExport(module *runtime.Module, name string) (runtime.Value, 
 	if len(module.Vars) > 0 {
 		if slot, ok := module.Vars[name]; ok {
 			if value, live := vm.liveModuleVar(module, name, slot); live {
+				if _, deleted := value.(runtime.DeletedVariable); deleted {
+					return nil, false
+				}
 				return value, true
 			}
 		}
 	}
-	value, ok := module.Exports[name]
-	return value, ok
+	return module.ExportedValue(name)
 }
 
 // nativeFallbackMember resolves a member that a source module leaves to its same-named native module.
@@ -67,6 +69,8 @@ type exportReadSite struct {
 	ip        int
 	nameIndex int64
 	value     runtime.VMValue
+	// asIs lets a request's copy of module use the site too.
+	asIs bool
 }
 
 // exportReadCache is per VM, so VMs running in parallel never share it.
@@ -79,7 +83,8 @@ func (vm *VM) readModuleExport(module *runtime.Module, name string, nameIndex in
 		vm.exportSites = new(exportReadCache)
 	}
 	site := &vm.exportSites[ip&(exportReadCacheSize-1)]
-	if site.module == module && site.ip == ip && site.nameIndex == nameIndex {
+	program := module.Program()
+	if site.module == program && site.ip == ip && site.nameIndex == nameIndex && (program == module || site.asIs) {
 		vm.stack[top] = site.value
 		return true
 	}
@@ -90,7 +95,9 @@ func (vm *VM) readModuleExport(module *runtime.Module, name string, nameIndex in
 	vm.stack[top] = runtime.VMValueFromValue(value)
 	if module.Env == nil {
 		if _, isVar := module.Vars[name]; !isVar {
-			*site = exportReadSite{module: module, ip: ip, nameIndex: nameIndex, value: vm.stack[top]}
+			if asIs := runtime.CopiesAsIs(value); asIs || program == module {
+				*site = exportReadSite{module: program, ip: ip, nameIndex: nameIndex, value: vm.stack[top], asIs: asIs}
+			}
 		}
 	}
 	return true
@@ -109,7 +116,9 @@ func (vm *VM) liveModuleVar(module *runtime.Module, name string, slot int64) (ru
 func (vm *VM) importedVarValue(ref *runtime.ImportedVar) runtime.Value {
 	if reader, ok := vm.moduleLoader.(moduleVariableReader); ok && ref.Slot >= 0 {
 		if value, live := reader.ModuleVariable(ref.Module, ref.Slot, vm); live {
-			return value
+			if _, deleted := value.(runtime.DeletedVariable); !deleted {
+				return value
+			}
 		}
 	}
 	return ref.Initial
@@ -134,6 +143,11 @@ func settledGlobal(value runtime.VMValue) runtime.VMValue {
 		return runtime.VMValueFromValue(lazy.Settle())
 	}
 	return value
+}
+
+func isDeletedGlobal(value runtime.VMValue) bool {
+	_, deleted := value.Boxed.(runtime.DeletedVariable)
+	return deleted && value.Kind == runtime.VMKindBoxed
 }
 
 // GlobalValue reads one global under the globals lock, for a module read from another VM.

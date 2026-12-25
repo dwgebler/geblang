@@ -1,0 +1,20 @@
+module task_chain_depth_donor;
+import async;
+
+export class Repeating {
+    func step;
+
+    func Repeating(func step) {
+        this.step = step;
+    }
+
+    async func again(): void {
+        if ((this.step)() as bool) {
+            this.again();
+        }
+    }
+}
+
+export func later(func f): void {
+    async.run(func(): any { return f(); });
+}

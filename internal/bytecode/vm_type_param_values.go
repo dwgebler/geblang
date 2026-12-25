@@ -25,6 +25,19 @@ func parsedBindingRef(bound string) *ast.TypeRef {
 	return ref
 }
 
+// execRare runs an opcode the dispatch loop has no case for and returns where to go on.
+//
+//go:noinline
+func (vm *VM) execRare(instruction *Instruction, ip int) (int, error) {
+	if instruction.Op != OpCallBody {
+		return ip, vm.execRareOp(*instruction)
+	}
+	vm.callSiteLine = int(instruction.Line)
+	next, err := vm.call(*instruction, ip)
+	vm.callSiteLine = 0
+	return next, err
+}
+
 // execRareOp runs opcodes kept out of the dispatch loop so they do not grow its hot path.
 func (vm *VM) execRareOp(instruction Instruction) error {
 	switch instruction.Op {

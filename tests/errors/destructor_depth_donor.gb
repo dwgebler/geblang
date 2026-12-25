@@ -1,0 +1,20 @@
+module destructor_depth_donor;
+import store;
+
+export let log = store.Store();
+
+export func room(int n): int {
+    return n == 0 ? 0 : 1 + room(n - 1);
+}
+
+export class Logged {
+    string name;
+
+    func Logged(string name) {
+        this.name = name;
+    }
+
+    func ~Logged() {
+        log.set("lines", ((log.get("lines") ?? "") as string) + "${this.name} ${room(50)};");
+    }
+}

@@ -58,6 +58,12 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 	default:
 		return value
 	}
+	metadata := runtime.FunctionMetadata{Name: name, Target: "method"}
+	if fn.Metadata != nil {
+		metadata = *fn.Metadata
+	}
+	metadata.Overloads = vm.methodOverloadForms(vm.moduleName, classInfo.Name, name, true)
+	fn.Metadata = &metadata
 	// Keyed by the overload set, not the receiver, so an inherited set is the parent's value, as on the evaluator.
 	if indices, ok := vm.lookupStaticMethod(classInfo, name); ok {
 		fn.Identity = runtime.StableFunctionIdentity(fmt.Sprintf("static-overloads:%s:%v", vm.moduleName, indices))

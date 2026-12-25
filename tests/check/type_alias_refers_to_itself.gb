@@ -1,0 +1,6 @@
+/* Expected: error[semantic], an alias whose target names the alias has no finite expansion. */
+type Tree = int | list<Tree>;
+type Left = dict<string, Right>;
+type Right = list<Left>;
+
+Tree t = 1;

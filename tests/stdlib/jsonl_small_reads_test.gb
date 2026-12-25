@@ -1,0 +1,51 @@
+/**
+ * @title JSON Lines from slow sources
+ * @summary Records are the same however few bytes each read returns.
+ */
+import bytes;
+import jsonl;
+import test;
+
+class Drip {
+    bytes data;
+    int pos;
+    int size;
+    func Drip(string text, int size) {
+        this.data = bytes.fromString(text);
+        this.pos = 0;
+        this.size = size;
+    }
+    func readBytes(int n): bytes {
+        int end = this.pos + this.size;
+        if (end > this.data.length()) {
+            end = this.data.length();
+        }
+        bytes out = this.data.slice(this.pos, end);
+        this.pos = end;
+        return out;
+    }
+}
+
+class JsonLinesSmallReadsTest extends test.Test {
+    @test
+    func readsTheSameRecordsAtEveryReadSize(): void {
+        string text = "{\"a\": 1}\r\n[1, 2]\n\"" + "z".repeat(1000) + "\"\n5";
+        let whole = jsonl.readAll(text);
+
+        for (size in [1, 2, 7, 255, 256, 257, 5000]) {
+            this.assertEquals(whole, jsonl.readAll(Drip(text, size)));
+        }
+    }
+
+    @test
+    func limitsALineReadOneByteAtATime(): void {
+        string message = "";
+        try {
+            jsonl.readAll(Drip("1\n\"" + "z".repeat(1000) + "\"\n", 1), {"maxLineBytes": 500});
+        } catch (ParseError e) {
+            message = e.message;
+        }
+
+        this.assertEquals("jsonl line 2: exceeds maxLineBytes", message);
+    }
+}

@@ -367,18 +367,42 @@ func (s ScopedSignatureTypes) Nominal(target, actual *ast.TypeRef) (bool, bool) 
 }
 
 func (s ScopedSignatureTypes) identity(ref *ast.TypeRef) (string, []*ast.TypeRef, bool) {
+	name, supertypes := "", []*ast.TypeRef(nil)
 	switch nominal := scopedNominal(s.Scope, ref.Name).(type) {
 	case *Class:
-		return QualifiedTypeName(nominal.DeclaringModule(), nominal.Name), NominalSupertypes(nominal, ref.Arguments), true
+		name, supertypes = QualifiedTypeName(nominal.IdentityModule(), nominal.Name), NominalSupertypes(nominal, ref.Arguments)
 	case *Interface:
-		return QualifiedTypeName(nominal.Module, nominal.Name), NominalSupertypes(nominal, ref.Arguments), true
+		name, supertypes = QualifiedTypeName(nominal.Module, nominal.Name), NominalSupertypes(nominal, ref.Arguments)
 	case *EnumDef:
-		return QualifiedTypeName(nominal.Module, nominal.Name), nil, true
+		name = QualifiedTypeName(nominal.Module, nominal.Name)
 	}
-	if ref.CanonicalName != "" {
+	// A type resolved where it was declared keeps that identity; this scope may use its name for another type.
+	if ref.CanonicalName != "" && !strings.EqualFold(name, ref.CanonicalName) {
 		return ref.CanonicalName, ref.Supertypes, true
 	}
-	return "", nil, false
+	return name, supertypes, name != ""
+}
+
+// NominalSatisfies reports whether a class or enum is, inherits or implements the type name declared in module.
+func NominalSatisfies(value Value, module, name string) bool {
+	switch nominal := value.(type) {
+	case *Class:
+		return InstanceClassMatchesExact(nominal, module, name)
+	case *EnumDef:
+		return EnumMatchesExact(nominal, module, name)
+	}
+	return false
+}
+
+// IsNominal reports whether value is itself the class or enum that module declares as name.
+func IsNominal(value Value, module, name string) bool {
+	switch nominal := value.(type) {
+	case *Class:
+		return strings.EqualFold(nominal.Name, name) && moduleIdentityEqual(nominal.IdentityModule(), module)
+	case *EnumDef:
+		return strings.EqualFold(nominal.Name, name) && moduleIdentityEqual(nominal.Module, module)
+	}
+	return false
 }
 
 func scopedNominal(scope *Environment, name string) Value {
@@ -393,7 +417,8 @@ func scopedNominal(scope *Environment, name string) Value {
 	prefix, member := name[:dot], name[dot+1:]
 	if value, ok := scope.Get(prefix); ok {
 		if module, ok := value.(*Module); ok {
-			return module.Exports[member]
+			value, _ := module.ExportedValue(member)
+			return value
 		}
 	}
 	return nil

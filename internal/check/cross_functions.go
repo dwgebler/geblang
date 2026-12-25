@@ -27,13 +27,13 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 		}
 	}
 	return func(qualifier, name string) ([]semantic.MethodSignature, bool) {
-		canonical, member := "", name
+		canonical, member, types := "", name, ""
 		if qualifier != "" {
 			alias, ok := aliases[qualifier]
 			if !ok {
 				return nil, false
 			}
-			canonical = alias.canonical
+			canonical, types = alias.canonical, alias.types
 		} else {
 			f, ok := froms[name]
 			if !ok {
@@ -60,7 +60,7 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 		scope := graph.module(canonical)
 		for i := range sigs {
 			sigs[i].Params = portableParams(graph, scope, sigs[i], canonicalize)
-			sigs[i].Return = portableModuleReturn(prog, qualifier, sigs[i].Return, func(class string) bool {
+			sigs[i].Return = portableModuleReturn(prog, types, sigs[i].Return, func(class string) bool {
 				return froms[class] == fromName{canonical: canonical, member: class}
 			})
 		}
@@ -96,7 +96,7 @@ func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef,
 	if len(ref.Arguments) > 0 {
 		return nil
 	}
-	if alias, class, dotted := strings.Cut(ref.Name, "."); dotted {
+	if alias, class, dotted := cutLastDot(ref.Name); dotted {
 		return nativeClassReturn(prog, ref, alias, class)
 	}
 	if _, isClass := semantic.ExtractModel(prog).Classes[ref.Name]; !isClass {
@@ -123,7 +123,12 @@ func namesSameTypeEverywhere(name string) bool {
 
 // nativeClassReturn respells a native class from the other module's import alias to its canonical module.
 func nativeClassReturn(prog *ast.Program, ref *ast.TypeRef, alias, class string) *ast.TypeRef {
-	imp, ok := collectImportAliases(prog)[alias]
+	imp, ok := importAlias{}, false
+	for _, candidate := range collectImportAliases(prog) {
+		if candidate.types == alias {
+			imp, ok = candidate, true
+		}
+	}
 	if !ok || !imp.native {
 		return nil
 	}

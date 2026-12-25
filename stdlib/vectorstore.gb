@@ -1,4 +1,5 @@
 module vectorstore;
+import async;
 import async.sync as sync;
 import binary;
 import json;
@@ -428,7 +429,7 @@ export class PgVectorStore implements VectorStore {
             if (out.length() >= k) {
                 break;
             }
-            if (filter((h as SearchHit).record)) {
+            if (async.call(filter, (h as SearchHit).record)) {
                 out = out.push(h);
             }
         }
@@ -578,7 +579,7 @@ export class HnswVectorStore implements VectorStore {
 
     func searchWhere(list<any> query, int k, callable filter): list<SearchHit> {
         return this.filteredSearch(query, k, func(any id, any vec, any meta): bool {
-            return filter(VectorRecord(id as string, vec as list<any>, meta as dict<string, any>));
+            return async.call(filter, VectorRecord(id as string, vec as list<any>, meta as dict<string, any>)) as bool;
         });
     }
 
@@ -605,7 +606,7 @@ export class HnswVectorStore implements VectorStore {
                 }
                 let hh = h as dict<string, any>;
                 let meta = (this._meta[hh["id"] as string] ?? {}) as dict<string, any>;
-                if (keep(hh["id"], hh["vector"], meta)) {
+                if (async.call(keep, hh["id"], hh["vector"], meta)) {
                     out = out.push(this.toHit(hh));
                 }
             }
@@ -653,7 +654,7 @@ func rankFiltered(list<string> ids, list<any> blobs, list<any> metas, list<any> 
             decodeVector(blobs[i] as bytes),
             metas[i] as dict<string, any>
         );
-        if (filter(rec)) {
+        if (async.call(filter, rec)) {
             fids = fids.push(ids[i]);
             fblobs = fblobs.push(blobs[i]);
             fmetas = fmetas.push(metas[i]);

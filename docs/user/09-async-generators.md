@@ -166,25 +166,45 @@ finishes; await something (`await async.sleep(0)`) between steps to give
 cancellation a place to stop it. Tasks that the cancelled task started keep
 running unless they belong to the same scope (see below).
 
+An `await` in a generator body counts as one in the task that is stepping or
+closing the generator at that moment, whichever task started it. When that task
+is cancelled, the `CancelledError` unwinds the generator first and then reaches
+the code that asked for the value.
+
 Channel `send` and `recv`, a `for` loop over a channel, and `select` are
 cancellation points as well; see [Channels](#channels).
 
+`cancel()` does not wait for the task's cleanup, and a program that ends stops
+tasks that are still unwinding. When the cleanup matters, have the task report
+when it is done:
+
+<!-- doctest:run -->
 ```gb
 import async;
+import async.channel as ch;
 import io;
 
+let report = ch.Channel<string>(1);
 let job = async.run(func(): int {
     try {
         await async.sleep(1000);
         return 1;
     } catch (CancelledError e) {
-        io.println("stopped: ${e.message}");   # stopped: task cancelled
+        report.trySend("stopped: ${e.message}");
         return 0;
     }
 });
 
 job.cancel();
-io.println(job.cancelled);   # true
+io.println(job.cancelled);
+io.println(report.recv());
+```
+
+Output:
+
+```text
+true
+stopped: task cancelled
 ```
 
 `async.all`, `async.race`, `async.timeout` and scopes cancel the tasks they
@@ -738,7 +758,9 @@ closed. A `for-in` loop closes its generator when it is left early by
 `break`, `return`, a thrown error or `sys.exit`, and `close()` does the same.
 A `catch` in the generator does not see the close. A generator that is
 neither finished nor closed never runs its cleanup; once nothing refers to it,
-its memory is reclaimed without running any more of its body:
+its memory is reclaimed without running any more of its body. A generator that
+its own body can reach, such as one kept in a field of the object whose method
+it is, holds on to itself: call `close()` when you stop before its end:
 
 ```gb
 import io;
@@ -762,6 +784,10 @@ generator is closed. If it throws, the error is raised by the `close()` call,
 or where the `for-in` loop is left; it replaces a pending error, `return` or
 `sys.exit` and a surrounding `try` can catch it. If it calls `sys.exit`, the
 program exits with that code. A `FatalError` leaving the loop closes nothing.
+
+A generator closed while it is running a step, by a function it calls or by
+another task, ends at its next `yield`. Its cleanup finishes before that step
+returns, and an error from the cleanup is raised where the step was made.
 
 ```gb
 import io;

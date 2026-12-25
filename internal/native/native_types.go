@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"geblang/internal/ast"
+	"geblang/internal/typealias"
 )
 
 // ambientTypes is the frozen list of native types accepted without an import; http.Headers and http.Cookie values are not instances.
@@ -59,6 +60,10 @@ func AmbientTypeTarget(name string) (string, bool) {
 		return owners[0] + "." + name, true
 	}
 	return "", false
+}
+
+func init() {
+	typealias.Ambient = func(program *ast.Program) typealias.Lookup { return AmbientTypesInScope(program) }
 }
 
 // AmbientTypesInScope returns the lookup for ambient names program uses without giving them another meaning.

@@ -62,6 +62,7 @@ type handleStore struct {
 	sshTunnels           map[int64]*sshTunnelHandle
 	httpServerMu         sync.Mutex
 	httpServers          map[int64]*httpServerHandle
+	httpStopping         map[int64]*httpServerHandle
 	httpStreamMu         sync.Mutex
 	httpStreams          map[int64]*httpStreamHandle
 	httpClientMu         sync.Mutex
@@ -190,9 +191,16 @@ type scopedNativeCaller struct {
 	root     *Evaluator
 	scope    *Evaluator
 	detached bool
+	// entry names a program callback running on a goroutine of its own, which has no scope of its own.
+	entry *callbackEntry
 }
 
+type callbackEntry struct{ _ byte }
+
 func (c scopedNativeCaller) DetachedCallback() bool { return c.detached }
+
+// AtEntryEnd lets a VM handler leave the end of its objects to the server entry this caller is the scope of.
+func (c scopedNativeCaller) AtEntryEnd(end func()) bool { return c.scope.atEntryEnd(end) }
 
 func (c scopedNativeCaller) CallBuiltin(module, name string, args []runtime.Value, argNames []string) (runtime.Value, error) {
 	return c.root.callBuiltinScoped(c.scope, module, name, args, argNames)
@@ -204,6 +212,22 @@ func (c scopedNativeCaller) CallBuiltinHosted(host any, module, name string, arg
 
 func (c scopedNativeCaller) NativeObjectMethod(obj runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
 	return c.root.NativeObjectMethod(obj, name, args)
+}
+
+func (c scopedNativeCaller) NativeObjectMethodHosted(host any, obj runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
+	return c.root.NativeObjectMethodHosted(host, obj, name, args)
+}
+
+func (c scopedNativeCaller) NativeMemberValue(canonical, name string) (runtime.Value, bool) {
+	return c.root.NativeMemberValue(canonical, name)
+}
+
+func (c scopedNativeCaller) NativeModuleDirNames(canonical string) []string {
+	return c.root.NativeModuleDirNames(canonical)
+}
+
+func (c scopedNativeCaller) ConstructNativeClass(class *runtime.Class, args []runtime.Value) (runtime.Value, error) {
+	return c.root.ConstructNativeClass(class, args)
 }
 
 func (c scopedNativeCaller) HandleDirectPrint() bool {

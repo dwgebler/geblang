@@ -1,0 +1,16 @@
+module db_row_mapper_sets_donor;
+
+export enum Role: string {
+    Admin = "admin",
+    Guest = "guest"
+}
+
+export class Account {
+    set<Role> roles;
+    ?set<string> tags = null;
+}
+
+export class Member extends Account {
+    int id;
+    set<int> scores = {};
+}

@@ -1,12 +1,32 @@
 package native
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
-const maxTOMLDepth = 128
+const (
+	maxTOMLDepth = 128
+	// Keys and headers deeper than freeTOMLDepth are charged the square of the excess, as the decoder's cost grows.
+	freeTOMLDepth    = 8
+	maxTOMLDeepTotal = 4_000_000
+)
 
-// tomlDepthWithinLimit bounds the key-path depth before the decoder runs; its
+var (
+	errTOMLDepth     = errors.New("toml: maximum nesting depth exceeded")
+	errTOMLDeepTotal = errors.New("toml: document nests too many deep tables")
+)
+
+// checkTOMLDepth bounds the key-path depth before the decoder runs; its
 // per-level key copies make deep documents quadratic.
-func tomlDepthWithinLimit(text string) bool {
+func checkTOMLDepth(text string) error {
+	total := 0
+	charge := func(level int) bool {
+		if level > freeTOMLDepth {
+			total += (level - freeTOMLDepth) * (level - freeTOMLDepth)
+		}
+		return total <= maxTOMLDeepTotal
+	}
 	var kinds []byte
 	var saved []int
 	base, depth, segments := 0, 0, 1
@@ -29,8 +49,14 @@ func tomlDepthWithinLimit(text string) bool {
 			segments++
 		case keyContext && c == '=':
 			keyContext = false
+			if !charge(base + depth + segments) {
+				return errTOMLDeepTotal
+			}
 		case header && c == ']':
 			base = segments
+			if !charge(base) {
+				return errTOMLDeepTotal
+			}
 			if i+1 < len(text) && text[i+1] == ']' {
 				i++
 			}
@@ -57,10 +83,10 @@ func tomlDepthWithinLimit(text string) bool {
 			keyContext, segments = true, 1
 		}
 		if base+depth+segments > maxTOMLDepth {
-			return false
+			return errTOMLDepth
 		}
 	}
-	return true
+	return nil
 }
 
 func tomlSkipString(text string, i int) int {

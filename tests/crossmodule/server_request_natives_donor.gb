@@ -1,0 +1,103 @@
+module server_request_natives_donor;
+import async;
+import db;
+import http;
+import store;
+
+export string user = "nobody";
+export int hooks = 0;
+export let signals = store.Store();
+export let conn = db.Connection("sqlite", ":memory:");
+
+init {
+    conn.configure({"maxOpenConns": 1});
+    conn.exec("create table t (id integer)");
+}
+
+export class Doc {
+    func __serialize(): any {
+        hooks = hooks + 1;
+        return {"user": user};
+    }
+}
+
+export class Row {
+    int id;
+    func Row(int id) {
+        hooks = hooks + 1;
+        this.id = id;
+    }
+    func label(): string {
+        return "${this.id} ${user}";
+    }
+}
+
+export class Held {
+    bool open = true;
+    func ~Held() {
+        this.open = false;
+    }
+}
+
+export class Greeter {
+    func __invoke(http.Request req): http.Response {
+        return http.response("object " + req.path);
+    }
+}
+
+export class Tagger {
+    func __invoke(http.Request req, http.Response res): http.Response {
+        return http.response(res.text() + " tagged " + req.path);
+    }
+}
+
+export class Plain {
+    func __invoke(dict<string, any> req): dict<string, any> {
+        return {"status": 200, "body": "dict " + (req["path"] as string)};
+    }
+}
+
+export func failure(): string {
+    try {
+        conn.queryOne("select 1 as n");
+        return "";
+    } catch (RuntimeError e) {
+        return e.message;
+    }
+}
+
+func write(): string {
+    let tx = conn.begin();
+    tx.exec("insert into t values (1)");
+    async.await(async.sleep(2));
+    tx.commit();
+    return "written";
+}
+
+export func handle(http.Request req): any {
+    user = "alice";
+    if (req.path == "/json") {
+        return http.jsonResponse(Doc());
+    }
+    if (req.path == "/row") {
+        return http.response((conn.queryOne(Row, "select 7 as id") as Row).label());
+    }
+    if (req.path == "/write") {
+        return http.response(write());
+    }
+    if (req.path == "/own") {
+        let tx = conn.begin();
+        defer tx.rollback();
+        return http.response(failure());
+    }
+    if (req.path == "/stream") {
+        let held = Held();
+        return http.stream(func(any s): void {
+            http.streamWrite(s, "${held.open} ${write()}");
+        });
+    }
+    signals.set("arrived", true);
+    async.await(async.sleep(60));
+    signals.set("answered", true);
+    return http.response("finished");
+}

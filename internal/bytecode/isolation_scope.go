@@ -15,12 +15,18 @@ type IsolationScope struct {
 	rootShared bool
 	owners     map[string]*VM
 	statics    map[*chunkSharedMeta]map[int64]runtime.Value
+	decorated  map[decorationKey]runtime.Value
 	loaded     map[string]*runtime.Module
+	lifetime   *runtime.Lifetime
 }
 
-func newIsolationScope() *IsolationScope {
-	return &IsolationScope{cloner: runtime.NewIsolatedCloner()}
+func newIsolationScope(program *runtime.Lifetime) *IsolationScope {
+	scope := &IsolationScope{cloner: runtime.NewIsolatedCloner(), lifetime: program.ForEntry()}
+	scope.cloner.DeferExports(scope)
+	return scope
 }
+
+func (s *IsolationScope) Lifetime() *runtime.Lifetime { return s.lifetime }
 
 // CopyLazy copies one program value into the request.
 func (s *IsolationScope) CopyLazy(value runtime.Value) runtime.Value {
@@ -83,8 +89,18 @@ func (s *IsolationScope) Loaded(canonical string) (*runtime.Module, bool) {
 	return module, ok
 }
 
+// ownModule is the request's copy of an imported module; one this request loaded is already its own.
+func (s *IsolationScope) ownModule(canonical string, module *runtime.Module) *runtime.Module {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loaded[canonical] == module {
+		return module
+	}
+	return s.cloner.CloneValue(module).(*runtime.Module)
+}
+
 func (s *IsolationScope) addOwnerLocked(module string, globals []runtime.VMValue) *VM {
-	owner := &VM{moduleName: module, globals: globals, isolatedGlobals: true, requestCopy: true}
+	owner := &VM{moduleName: module, moduleID: ModuleNumber(module), globals: globals, isolatedGlobals: true, requestCopy: true}
 	owner.curGlobals = owner.globals
 	owner.signatureFits = owner.signatureCheck
 	owner.bridgeActive.Store(true)

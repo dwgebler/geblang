@@ -19,6 +19,27 @@ func (a *Analyzer) nativeModuleOf(alias string) (string, bool) {
 	return module, native.IsNativeModule(module)
 }
 
+// memberTypeName spells member of the module alias imports as a type is written, so a member read as a value compares equal to an annotation.
+func (a *Analyzer) memberTypeName(alias, member string) string {
+	if qualifier, ok := a.typeQualifiers[alias]; ok {
+		return qualifier + "." + member
+	}
+	return alias + "." + member
+}
+
+// nativeTypeModule returns the native module a type's qualifier names.
+func (a *Analyzer) nativeTypeModule(qualifier string) (string, bool) {
+	if a.typeQualifiers[qualifier] == qualifier {
+		return a.nativeModuleOf(qualifier)
+	}
+	for alias, written := range a.typeQualifiers {
+		if written == qualifier && a.aliasModules[alias] == qualifier {
+			return qualifier, native.IsNativeModule(qualifier)
+		}
+	}
+	return "", false
+}
+
 // nativeClassResult types `mod.fn(...)` as `mod.Class` when fn returns a native class whose methods are exactly catalogued.
 func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.SelectorExpression) typeInfo {
 	ident, ok := selector.Object.(*ast.Identifier)
@@ -43,21 +64,21 @@ func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.Sel
 	}
 	class := strings.TrimPrefix(result, module+".")
 	if _, isHandle := native.HandleKindNamed(class); isHandle && doc.Classes[class] != "" {
-		return typeInfo{name: ident.Value + "." + class, known: true}
+		return typeInfo{name: a.memberTypeName(ident.Value, class), known: true}
 	}
 	if _, exact := native.ExactClassMethods(module, class); !exact {
 		return typeInfo{}
 	}
-	return typeInfo{name: ident.Value + "." + class, known: true}
+	return typeInfo{name: a.memberTypeName(ident.Value, class), known: true}
 }
 
 // nativeClassMembers returns the method surface of an exactly catalogued native class named through its module alias.
 func (a *Analyzer) nativeClassMembers(name string) (map[string]bool, bool) {
-	alias, class, ok := strings.Cut(name, ".")
+	qualifier, class, ok := cutQualifier(name)
 	if !ok {
 		return nil, false
 	}
-	module, ok := a.nativeModuleOf(alias)
+	module, ok := a.nativeTypeModule(qualifier)
 	if !ok {
 		return nil, false
 	}
@@ -79,11 +100,11 @@ func (a *Analyzer) canonicalNativeType(name string) string {
 			return target
 		}
 	}
-	alias, class, ok := strings.Cut(name, ".")
+	qualifier, class, ok := cutQualifier(name)
 	if !ok {
 		return name
 	}
-	module, isNative := a.nativeModuleOf(alias)
+	module, isNative := a.nativeTypeModule(qualifier)
 	if !isNative {
 		return name
 	}
@@ -94,6 +115,14 @@ func (a *Analyzer) canonicalNativeType(name string) string {
 		return name
 	}
 	return module + "." + class
+}
+
+func cutQualifier(name string) (qualifier, member string, ok bool) {
+	dot := strings.LastIndexByte(name, '.')
+	if dot <= 0 {
+		return "", "", false
+	}
+	return name[:dot], name[dot+1:], true
 }
 
 func (a *Analyzer) sameTypeName(left, right string) bool {

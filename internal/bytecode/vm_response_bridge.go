@@ -24,23 +24,28 @@ func (vm *VM) responseBridgingHandler(handler runtime.Value) runtime.Value {
 	}
 	if call := fn.Native; call != nil {
 		fn.Native = func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			result, err := call(this, args)
+			result, err := runtime.SettleTasks(call(this, args))
 			return vm.bridgeResponse(result), err
 		}
 	}
 	if call := fn.NativeFrom; call != nil {
 		fn.NativeFrom = func(caller any, this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-			result, err := call(caller, this, args)
+			result, err := runtime.SettleTasks(call(caller, this, args))
 			return vm.bridgeResponse(result), err
 		}
 	}
 	if call := fn.ScopedInvoke; call != nil {
 		fn.ScopedInvoke = func(caller any, args []runtime.Value) (runtime.Value, error) {
-			result, err := call(caller, args)
+			result, err := runtime.SettleTasks(call(caller, args))
 			return vm.bridgeResponse(result), err
 		}
 	}
 	return fn
+}
+
+var responseCallbackKeys = [...]string{
+	native.DictKey(runtime.String{Value: "stream"}),
+	native.DictKey(runtime.String{Value: "websocket"}),
 }
 
 // bridgeResponse bridges into a copy, as a shared handler may return one dict to several requests at once.
@@ -53,20 +58,18 @@ func (vm *VM) bridgeResponse(result runtime.Value) runtime.Value {
 		return result
 	}
 	bridged, copied := response, false
-	for _, name := range [...]string{"stream", "websocket"} {
-		key := native.DictKey(runtime.String{Value: name})
+	for _, key := range responseCallbackKeys {
 		entry, ok := response.GetEntry(key)
 		if !ok {
 			continue
 		}
 		switch fn := entry.Value.(type) {
 		case runtime.Function:
-			if vm.isolationScope == nil || (fn.NativeTyped == nil && fn.BridgeOrigin == nil) {
-				continue
-			}
-			// Bridged again here, as a response built before the request is tied to the program's variables.
-			if fn.BridgeOrigin != nil {
+			if vm.isolationScope != nil && fn.BridgeOrigin != nil {
+				// Bridged again here, as a response built before the request is tied to the program's variables.
 				entry.Value = fn.BridgeOrigin
+			} else if _, needed := vm.builtinCallable(fn); !needed {
+				continue
 			}
 		case runtime.OverloadedFunction:
 			if vm.isolationScope == nil && len(fn.Overloads) > 0 && fn.Overloads[0].ScopedInvoke != nil {

@@ -1,0 +1,102 @@
+/**
+ * @title Modules calling back into each other
+ * @summary An object, class or generator used by another module sees and
+ * changes its own module's variables, whichever way the call arrives.
+ */
+import async;
+import module_reentry_home as home;
+import module_reentry_lib as lib;
+import test;
+
+int count = 0;
+
+func bump(): void {
+    count = count + 1;
+}
+
+class Node extends home.Node {}
+
+class Kind extends home.Kind {}
+
+class Gone extends home.Gone {}
+
+class ModuleReentryTest extends test.Test {
+    @test
+    func objectsSeeTheirModulesVariables(): void {
+        this.assertEquals([21, 21, 21, 21, 21], home.objects(home.Node()));
+        this.assertEquals([21, 21, 21, 21, 21], home.objects(Node()));
+    }
+
+    @test
+    func classesSeeTheirModulesVariables(): void {
+        this.assertEquals([21, 21, 21], home.classes(home.Kind));
+        this.assertEquals([21, 21, 21], home.classes(Kind));
+    }
+
+    @test
+    func destructorsSeeTheirModulesVariables(): void {
+        this.assertEquals(21, home.dropped(home.Gone()));
+        this.assertEquals(21, home.dropped(Gone()));
+    }
+
+    @test
+    func callsWhileTheModuleLoadsWork(): void {
+        this.assertEquals([21, 21, 21, 21, 21, 21, 21, 21, 21], home.loaded);
+    }
+
+    @test
+    func callsFromATaskReachTheTasksVariables(): void {
+        this.assertEquals([21, 21, 21], await home.insideTask(home.Node()));
+        this.assertEquals([21, 21, 21], await home.insideTask(Node()));
+    }
+
+    @test
+    func aModuleEnteredAgainFromItsOwnCallbackKeepsEveryWrite(): void {
+        count = 0;
+        any inner = lib.through(func(): any {
+            count = count + 10;
+            lib.through(bump);
+            return count;
+        });
+        this.assertEquals([11, 11], [inner, count]);
+        this.assertEquals([11, 11], home.nested());
+    }
+
+    @test
+    func aRunningImportedTaskSharesItsCallersVariables(): void {
+        this.assertEquals([21, 201], home.whileTaskRuns(home.Node()));
+        this.assertEquals([21, 201], home.whileTaskRuns(Node()));
+    }
+
+    @test
+    func aTaskThatResumedItsOwnGeneratorKeepsItsWrites(): void {
+        this.assertEquals(1, home.resumedByItsOwnTask());
+    }
+
+    @test
+    func taskWritesReachAWaitingGenerator(): void {
+        this.assertEquals([1, 102, 202], home.consumed());
+        this.assertEquals([1, 102, 202], home.consumedElsewhere());
+    }
+
+    @test
+    func cancellingADecoratedAsyncFunctionStopsItsBody(): void {
+        for (run in [home.slow, func(callable f): any {
+            return lib.start(func(): any { return async.call(home.slow, f); });
+        }]) {
+            let token = async.token();
+            let task = run(func(): void {
+                token.cancel();
+            });
+            while (!token.done()) {
+                await async.sleep(1);
+            }
+            task.cancel();
+            this.assertThrows(func(): void {
+                await task;
+            }, "CancelledError");
+        }
+        await async.sleep(40);
+        this.assertEquals([], home.ran);
+    }
+}

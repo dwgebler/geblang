@@ -107,7 +107,7 @@ func (e *Evaluator) reflectLookup(args []runtime.Value, env *runtime.Environment
 			}
 			return runtime.Null{}, nil
 		case runtime.Error:
-			if class, ok := e.errorValueClass(v); ok {
+			if class := runtime.ErrorClassOf(v); class != nil {
 				return class, nil
 			}
 		}
@@ -315,7 +315,7 @@ func (e *Evaluator) dirImportedModule(alias string) ([]string, bool) {
 	}
 	if path, perr := e.resolveModulePath(canonical); perr == nil && !e.loading[path] {
 		if module, err := e.loadUserModule(canonical, alias); err == nil {
-			for name := range module.Exports {
+			for _, name := range module.ExportNames() {
 				members[name] = struct{}{}
 			}
 		}
@@ -357,7 +357,7 @@ func dirValue(value runtime.Value) []string {
 	switch value := value.(type) {
 	case *runtime.Module:
 		seen := map[string]bool{}
-		for name := range value.Exports {
+		for _, name := range value.ExportNames() {
 			seen[name] = true
 		}
 		if native.IsNativeModule(value.Canonical) {
@@ -623,17 +623,23 @@ func reflectDeclaringEnv(value runtime.Value) *runtime.Environment {
 	return fn.Env
 }
 
+// writtenTypeName spells a name as scope's source writes it, where an import wins over a module path of the same name.
+func writtenTypeName(name string, scope *runtime.Environment) string {
+	if prefix, member, qualified := cutLastDot(name); qualified && scope != nil {
+		if module, ok := scope.GetModule(prefix); ok && module.Canonical != "" {
+			return module.Canonical + "." + member
+		}
+	}
+	return name
+}
+
 func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) runtime.Value {
 	if name == "" || scope == nil {
 		return runtime.Null{}
 	}
 	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 		canonical, member := name[:dot], name[dot+1:]
-		if moduleValue, ok := scope.Get(canonical); ok {
-			if module, ok := moduleValue.(*runtime.Module); ok {
-				canonical = module.Canonical
-			}
-		}
+		canonical = e.typeModule(canonical, scope)
 		if class, ok := e.classInModule(canonical, member); ok {
 			return class
 		}
@@ -652,14 +658,6 @@ func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) 
 	return runtime.Null{}
 }
 
-// errorValueClass is the class an error value was constructed from.
-func (e *Evaluator) errorValueClass(value runtime.Error) (*runtime.Class, bool) {
-	if !value.Declared {
-		return runtime.BuiltinErrorClass(value.Class)
-	}
-	return e.classInModule(value.Module, value.Class)
-}
-
 // reflectInstancesAsClasses makes the functions that accept an instance answer for its class, error values included.
 func (e *Evaluator) reflectInstancesAsClasses(fns map[string]builtinFunc) map[string]builtinFunc {
 	for name, fn := range fns {
@@ -671,7 +669,7 @@ func (e *Evaluator) reflectInstancesAsClasses(fns map[string]builtinFunc) map[st
 		fns[name] = func(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 			if len(args) > 0 {
 				if errValue, ok := runtime.ReflectedErrorClass(name, args[0]); ok {
-					if class, ok := e.errorValueClass(errValue); ok {
+					if class := runtime.ErrorClassOf(errValue); class != nil {
 						args = append([]runtime.Value{class}, args[1:]...)
 					}
 				} else if value, ok := args[0].(*runtime.Instance); ok && instanceAsClass && value != nil && value.Class != nil {
@@ -732,7 +730,7 @@ func (e *Evaluator) reflectResolveClass(call *ast.CallExpression, args []runtime
 	if !runtime.IsPlainClassName(name.Value) {
 		return runtime.Null{}, nil
 	}
-	return e.resolveScopedClass(name.Value, scope), nil
+	return e.resolveScopedClass(writtenTypeName(name.Value, scope), scope), nil
 }
 
 func (e *Evaluator) reflectReturnType(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1280,13 +1278,8 @@ func (e *Evaluator) reflectResolveEnum(call *ast.CallExpression, args []runtime.
 	if !runtime.IsPlainClassName(name.Value) || scope == nil {
 		return runtime.Null{}, nil
 	}
-	if dot := strings.LastIndexByte(name.Value, '.'); dot > 0 {
-		canonical, member := name.Value[:dot], name.Value[dot+1:]
-		if moduleValue, ok := scope.Get(canonical); ok {
-			if module, ok := moduleValue.(*runtime.Module); ok {
-				canonical = module.Canonical
-			}
-		}
+	if canonical, member, qualified := cutLastDot(writtenTypeName(name.Value, scope)); qualified {
+		canonical = e.typeModule(canonical, scope)
 		if enum, ok := e.enumInModule(canonical, member); ok {
 			return enum, nil
 		}
@@ -1329,20 +1322,20 @@ func reflectTypeBindings(call *ast.CallExpression, args []runtime.Value) (runtim
 	switch v := args[0].(type) {
 	case *runtime.Instance:
 		for name, typeName := range v.TypeBindings {
-			putDict(entries, name, runtime.String{Value: typeName})
+			putDict(entries, name, runtime.String{Value: runtime.DisplayTypeText(typeName)})
 		}
 	case *runtime.List:
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
-			putDict(entries, "T", runtime.String{Value: elementTagBase(runtime.CollectionElementTypes(v)[0])})
+			putDict(entries, "T", runtime.String{Value: runtime.DisplayTypeText(elementTagBase(runtime.CollectionElementTypes(v)[0]))})
 		}
 	case runtime.Set:
 		if len(runtime.CollectionElementTypes(v)) >= 1 {
-			putDict(entries, "T", runtime.String{Value: elementTagBase(runtime.CollectionElementTypes(v)[0])})
+			putDict(entries, "T", runtime.String{Value: runtime.DisplayTypeText(elementTagBase(runtime.CollectionElementTypes(v)[0]))})
 		}
 	case runtime.Dict:
 		if len(runtime.CollectionElementTypes(v)) >= 2 {
-			putDict(entries, "K", runtime.String{Value: elementTagBase(runtime.CollectionElementTypes(v)[0])})
-			putDict(entries, "V", runtime.String{Value: elementTagBase(runtime.CollectionElementTypes(v)[1])})
+			putDict(entries, "K", runtime.String{Value: runtime.DisplayTypeText(elementTagBase(runtime.CollectionElementTypes(v)[0]))})
+			putDict(entries, "V", runtime.String{Value: runtime.DisplayTypeText(elementTagBase(runtime.CollectionElementTypes(v)[1]))})
 		}
 	default:
 		return nil, fmt.Errorf("%s expects instance or generic collection, got %s", call.Callee.String(), args[0].TypeName())
@@ -1709,7 +1702,7 @@ func (e *Evaluator) reflectDestructor(class *runtime.Class, instance *runtime.In
 			if len(args) > 0 {
 				return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args))
 			}
-			return invoker.applyFunctionWithThis(dtor, nil, instance)
+			return runtime.Null{}, invoker.destroy(class, instance)
 		})
 	}
 	fn.ReceiverFirst = true
@@ -1721,7 +1714,7 @@ func (e *Evaluator) reflectDestructor(class *runtime.Class, instance *runtime.In
 		if len(args) > 1 {
 			return nil, fmt.Errorf("%s.%s expects at most 0 arguments, got %d", class.Name, dtor.Name, len(args)-1)
 		}
-		return invoker.applyFunctionWithThis(dtor, nil, receiver)
+		return runtime.Null{}, invoker.destroy(class, receiver)
 	})
 }
 

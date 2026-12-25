@@ -1,0 +1,302 @@
+import async;
+import errors;
+import html;
+import json;
+import reflect;
+import test;
+import error_identity_orders_donor as orders;
+import error_identity_users_donor as users;
+from error_identity_orders_donor import NotFound;
+
+type UserMissing = users.NotFound;
+
+class ParseError extends Error {
+    string origin = "entry";
+}
+
+class EntryDeep extends users.Deep {}
+
+class Holder<T> {
+    T value;
+
+    func Holder(T value) {
+        this.value = value;
+    }
+
+    func fits(any other): bool {
+        return other instanceof T;
+    }
+}
+
+class Node {}
+
+enum Color {
+    Red,
+    Paid(int)
+}
+
+func over(NotFound e): string {
+    return "orders";
+}
+
+func over(users.NotFound e): string {
+    return "users";
+}
+
+func over(ParseError e): string {
+    return "entry";
+}
+
+func render(Node n): string {
+    return "mine";
+}
+
+func render(html.Node n): string {
+    return "html";
+}
+
+func caught(func(): any body): any {
+    try {
+        body();
+    } catch (Error e) {
+        return e;
+    }
+    return null;
+}
+
+func clause(func(): any body): string {
+    try {
+        body();
+        return "ok";
+    } catch (NotFound e) {
+        return "orders";
+    } catch (orders.Child e) {
+        return "child";
+    } catch (EntryDeep e) {
+        return "entry deep";
+    } catch (UserMissing e) {
+        return "users";
+    } catch (ParseError e) {
+        return e.origin;
+    } catch (users.ParseError | orders.ParseError e) {
+        return "module parse";
+    } catch (RuntimeError e) {
+        return "runtime";
+    } catch (Error e) {
+        return "error";
+    }
+}
+
+class ErrorIdentityTest extends test.Test {
+    @test
+    func aClauseMatchesTheClassItsModuleDeclares(): void {
+        for (int round in 1..2) {
+            this.assertEquals("users", clause(func(): any { return users.find("a"); }));
+            this.assertEquals("orders", clause(func(): any { return orders.find("a"); }));
+            this.assertEquals("child", clause(func(): any {
+                throw orders.Child("a");
+            }));
+            this.assertEquals("entry deep", clause(func(): any {
+                throw EntryDeep("a");
+            }));
+            this.assertEquals("users", clause(func(): any {
+                throw users.Deep("a");
+            }));
+            this.assertEquals("entry", clause(func(): any {
+                throw ParseError("a");
+            }));
+            this.assertEquals("module parse", clause(func(): any {
+                throw orders.ParseError("a");
+            }));
+            this.assertEquals("runtime", clause(func(): any { return json.parse("{"); }));
+        }
+    }
+
+    @test
+    func anErrorKeepsItsClassAcrossTasksGeneratorsCallbacksAndRethrow(): void {
+        this.assertEquals("users", clause(func(): any { return async.await(users.later()); }));
+        this.assertEquals("users", clause(func(): any {
+            for (int x in users.gen()) {}
+            return null;
+        }));
+        this.assertEquals(
+            "users",
+            clause(func(): any { return [1].map(func(int x): string { return users.find("m"); }); })
+        );
+        this.assertEquals("users", clause(func(): any {
+            try {
+                return users.find("r");
+            } catch (UserMissing e) {
+                throw e;
+            }
+        }));
+        this.assertEquals("users", clause(func(): any {
+            try {
+                return users.find("w");
+            } catch (Error e) {
+                throw errors.wrap(e, "wrapped");
+            }
+        }));
+    }
+
+    @test
+    func aModulesOwnClauseIgnoresTheCallersSameNamedClass(): void {
+        this.assertEquals("own", users.handles(func(): any { return users.find("a"); }));
+        this.assertEquals("own", users.handles(func(): any {
+            throw EntryDeep("a");
+        }));
+        this.assertEquals("other", users.handles(func(): any { return orders.find("a"); }));
+        this.assertEquals("other", users.handles(func(): any {
+            throw ParseError("a");
+        }));
+        this.assertEquals("other", users.handles(func(): any { return json.parse("{"); }));
+    }
+
+    @test
+    func everyTypeTestAgreesWithCatch(): void {
+        any mine = caught(func(): any { return users.find("a"); });
+        any builtin = caught(func(): any { return json.parse("{"); });
+        this.assertEquals([false, true, true, true], [
+            mine instanceof NotFound,
+            mine instanceof users.NotFound,
+            mine instanceof orders.Missing,
+            mine instanceof Error,
+        ]);
+        this.assertEquals([false, false, true], [
+            builtin instanceof ParseError,
+            builtin instanceof users.ParseError,
+            builtin instanceof orders.BuiltinRuntime,
+        ]);
+        this.assertEquals("missing", match (mine) {
+            case NotFound e => "orders";
+            case orders.Missing e => "missing";
+            default => "none";
+        });
+        this.assertEquals("users", over(mine));
+        this.assertEquals("users", over(orders.Child("a")));
+        this.assertEquals("orders", over(NotFound("a")));
+        this.assertThrows(func(): void {
+            over(builtin);
+        });
+        this.assertThrowsOf(func(): void {
+            any x = builtin as ParseError;
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            ParseError x = builtin;
+        }, TypeError);
+        any typed = [users.NotFound("a")] as list<users.NotFound>;
+        this.assertThrowsOf(func(): void {
+            typed.push(NotFound("a"));
+        }, TypeError);
+        this.assertTrue(errors.is(mine, "NotFound"));
+        this.assertTrue(errors.is(mine, "error_identity_users_donor.NotFound"));
+        this.assertFalse(errors.is(mine, "error_identity_orders_donor.NotFound"));
+    }
+
+    @test
+    func anEntryClassNamedLikeABuiltInErrorIsItsOwnClass(): void {
+        Holder<ParseError> held = Holder<ParseError>(ParseError("a"));
+        any builtin = caught(func(): any { return json.parse("{"); });
+        this.assertEquals([true, false], [held.fits(ParseError("b")), held.fits(builtin)]);
+        this.assertThrowsOf(func(): void {
+            Holder<ParseError>(builtin);
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            users.find("a");
+        }, users.NotFound);
+        this.assertThrows(func(): void {
+            this.assertThrowsOf(func(): void {
+                users.find("a");
+            }, orders.NotFound);
+        });
+    }
+
+    @test
+    func aFailedInterfaceClauseOfAnotherModuleIsSkipped(): void {
+        string seen = "";
+        try {
+            throw users.Deep("a");
+        } catch (orders.Retryable e) {
+            seen = "orders";
+        } catch (users.Retryable e) {
+            seen = "users ${e.again()}";
+        }
+        this.assertEquals("users true", seen);
+    }
+
+    @test
+    func anEnumPatternMatchesOnlyItsOwnEnum(): void {
+        any paid = users.Color.Paid(4);
+        this.assertEquals("users 4", match (paid) {
+            case Color.Paid(int n) => "entry ${n}";
+            case orders.Color.Paid(int n) => "orders ${n}";
+            case users.Color.Paid(int n) => "users ${n}";
+            default => "none";
+        });
+        any red = users.Color.Red;
+        this.assertEquals("users", match (red) {
+            case Color.Red | orders.Color.Red => "other";
+            case users.Color.Red => "users";
+            default => "none";
+        });
+    }
+
+    @test
+    func aParameterizedTargetIsMatchedByModule(): void {
+        any pair = users.Pair<int>(1);
+        this.assertEquals([false, true, false], [
+            pair instanceof orders.Pair<int>,
+            pair instanceof users.Pair<int>,
+            pair instanceof users.Pair<string>,
+        ]);
+    }
+
+    @test
+    func aConstraintNamesTheEnumOfItsModule(): void {
+        this.assertEquals("tone", users.tone(users.Color.Red));
+        any mine = Color.Red;
+        this.assertThrowsOf(func(): void {
+            users.tone(mine);
+        }, TypeError);
+    }
+
+    @test
+    func aBuiltInObjectIsNotAUserClassOfTheSameName(): void {
+        any doc = html.parse("<p>x</p>");
+        this.assertFalse(doc instanceof Node);
+        this.assertTrue(doc instanceof html.Node);
+        this.assertEquals("mine", render(Node()));
+        this.assertEquals("html", render(doc));
+        this.assertThrowsOf(func(): void {
+            Node n = doc;
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            any n = doc as Node;
+        }, TypeError);
+        this.assertFalse(Node() instanceof html.Node);
+    }
+
+    @test
+    func aClassNamedLikeABuiltInErrorKeepsItsIdentityInAnotherModule(): void {
+        any builtin = caught(func(): any { return json.parse("{"); });
+        this.assertEquals([true, false, false], [
+            users.fits<ParseError>(ParseError("a")),
+            users.fits<ParseError>(builtin),
+            users.fits<ParseError>(users.ParseError("a")),
+        ]);
+        this.assertEquals("T", users.catches<ParseError>(func(): any {
+            throw ParseError("a");
+        }));
+        this.assertEquals(
+            "other",
+            users.catches<ParseError>(func(): any { return json.parse("{"); })
+        );
+        this.assertEquals(
+            {"T": "ParseError"},
+            reflect.typeBindings(Holder<ParseError>(ParseError("a")))
+        );
+        this.assertThrows(func(): void {
+            any x = builtin as ParseError;
+        }, "cannot cast built-in ParseError to ParseError");
+    }
+}

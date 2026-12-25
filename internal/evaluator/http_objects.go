@@ -952,11 +952,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		next.DeleteField("_body")
 		return next, nil
 	}}}
-	builderClass.Methods["withjson"] = []runtime.Function{{Name: "withJson", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	builderClass.Methods["withjson"] = []runtime.Function{callerMethod("withJson", func(caller any, this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("Builder.withJson expects one argument")
 		}
-		encoded, err := native.EncodeJSONValue(args[0])
+		encoded, err := native.EncodeJSONValueCtx(e.callerFrom(caller).conversion(), args[0])
 		if err != nil {
 			return nil, err
 		}
@@ -965,7 +965,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		next.DeleteField("_bodyFile")
 		setBuilderHeader(next, "Content-Type", "application/json")
 		return next, nil
-	}}}
+	})}
 	builderClass.Methods["withbearer"] = []runtime.Function{{Name: "withBearer", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("Builder.withBearer expects a token argument")

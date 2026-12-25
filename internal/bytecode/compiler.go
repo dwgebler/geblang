@@ -73,6 +73,7 @@ type Compiler struct {
 	// literalDepth counts function literals open inside the current function body; their returns never tail-call it.
 	literalDepth   int
 	funcDefers     bool
+	deferredCall   *ast.CallExpression
 	classStack     []int64
 	finalizers     []finalizerContext
 	expectedTypes  []string
@@ -216,6 +217,7 @@ func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk
 
 func CompileWithOptions(program *ast.Program, source []byte, compilerVersion string, opts CompileOptions) (Chunk, error) {
 	ast.NormalizeBuiltinTypeCase(program)
+	desugar.ModuleTypeNames(program, nil)
 	bareTypes := desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Chunk{}, err
@@ -228,6 +230,10 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 	}
 	if cycles := inheritance.Find(program.Statements, true); len(cycles) > 0 {
 		return Chunk{}, locatedError{line: cycles[0].Token.Line, column: cycles[0].Token.Column, err: cycles[0]}
+	}
+	if cycles := typealias.Cycles(program.Statements); len(cycles) > 0 {
+		token := cycles[0].Alias.Name.Token
+		return Chunk{}, locatedError{line: token.Line, column: token.Column, err: cycles[0]}
 	}
 	if err := checkDecoratorArguments(program); err != nil {
 		return Chunk{}, err
@@ -294,6 +300,9 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			c.scopedImportTypes[name] = name
 		}
 	}
+	for _, alias := range typealias.InOrder(program.Statements) {
+		c.declareTypeAlias(alias)
+	}
 	for _, stmt := range program.Statements {
 		exported := false
 		if export, ok := stmt.(*ast.ExportStatement); ok {
@@ -304,9 +313,6 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 			if class, ok := stmt.(*ast.ClassStatement); ok && class.Name != nil {
 				c.exportedClasses[strings.ToLower(class.Name.Value)] = true
 			}
-		}
-		if alias, ok := stmt.(*ast.TypeAliasStatement); ok {
-			c.declareTypeAlias(alias)
 		}
 		if from, ok := stmt.(*ast.FromImportStatement); ok {
 			canonical := strings.Join(from.Path, ".")
@@ -745,7 +751,7 @@ func (c *Compiler) emit(op Op, operands ...int64) {
 }
 
 func (c *Compiler) emitAt(op Op, line int, column int, operands ...int64) {
-	if len(operands) > 0 && writesGlobalSlot(op) && (!c.initCode || c.inFunc > 0) {
+	if len(operands) > 0 && (writesGlobalSlot(op) || op == OpDel && operands[1] == 1) && (!c.initCode || c.inFunc > 0) {
 		if c.laterGlobalWrites == nil {
 			c.laterGlobalWrites = map[int64]bool{}
 		}
@@ -763,7 +769,9 @@ func (c *Compiler) recordCallee(line, column int, callee ast.Expression) {
 
 // invokeNameConstant adds the "__invoke" name for a value call and records its callee text for not-callable errors.
 func (c *Compiler) invokeNameConstant(call *ast.CallExpression) int64 {
-	c.recordCallee(call.Token.Line, call.Token.Column, call.Callee)
+	if call != c.deferredCall {
+		c.recordCallee(call.Token.Line, call.Token.Column, call.Callee)
+	}
 	index := int64(len(c.chunk.Constants))
 	c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "__invoke"})
 	return index
@@ -825,8 +833,12 @@ func (c *Compiler) setModuleAlias(name, canonical string, source bool) {
 }
 
 func (c *Compiler) recordChunkAlias(name, canonical string) {
-	if c.chunk.ModuleAliases == nil {
-		c.chunk.ModuleAliases = map[string]string{}
+	aliases := &c.chunk.ModuleAliases
+	if c.program.HiddenAliases[name] {
+		aliases = &c.chunk.HiddenAliases
+	}
+	if *aliases == nil {
+		*aliases = map[string]string{}
 	}
 	_, inBody := c.chunk.BodyAliases[name]
 	if c.inGlobalScope() {
@@ -837,9 +849,9 @@ func (c *Compiler) recordChunkAlias(name, canonical string) {
 		if c.chunk.BodyAliases == nil {
 			c.chunk.BodyAliases = map[string]string{}
 		}
-		c.chunk.BodyAliases[name] = c.chunk.ModuleAliases[name]
+		c.chunk.BodyAliases[name] = (*aliases)[name]
 	}
-	c.chunk.ModuleAliases[name] = canonical
+	(*aliases)[name] = canonical
 }
 
 // bodyNativeAliases lists the native modules imported by the enclosing bodies, which have no slot of their own.
@@ -1089,13 +1101,26 @@ func typeParameterNames(params []*ast.TypeParam) []string {
 	return names
 }
 
-func typeParamConstraintExprs(params []*ast.TypeParam) []string {
+// typeParamConstraintExprs keeps constraints as written for messages and records what the aliases among them mean.
+func (c *Compiler) typeParamConstraintExprs(params []*ast.TypeParam) []string {
 	exprs := make([]string, 0, len(params))
 	for _, param := range params {
 		if param == nil || param.Constraint == nil {
 			exprs = append(exprs, "")
 		} else {
 			exprs = append(exprs, typeRefConstraintString(param.Constraint))
+			ast.Inspect(param.Constraint, func(node any) {
+				leaf, ok := node.(*ast.TypeRef)
+				if !ok || leaf.Operator != "" {
+					return
+				}
+				if target := c.bytecodeTypeNameForParam(&ast.TypeRef{Name: leaf.Name}, nil); target != leaf.Name {
+					if c.chunk.ConstraintAliases == nil {
+						c.chunk.ConstraintAliases = map[string]string{}
+					}
+					c.chunk.ConstraintAliases[leaf.Name] = target
+				}
+			})
 		}
 	}
 	return exprs
@@ -1293,7 +1318,7 @@ func (c *Compiler) resolveQualifiedClassName(name string) string {
 	}
 	prefix := name[:dot]
 	className := name[dot+1:]
-	if canonical, ok := c.moduleAliases[prefix]; ok {
+	if canonical, ok := c.moduleAliases[prefix]; ok && !c.program.HiddenAliases[prefix] {
 		return canonical + "." + className
 	}
 	return name
@@ -1388,6 +1413,10 @@ var loopCaptureCache sync.Map
 
 // LoopBodyCapturesVariables reports whether a closure in a for-in body refers to a loop variable, which then needs a fresh binding per pass.
 func LoopBodyCapturesVariables(stmt *ast.ForStatement) bool {
+	// A comprehension loops over hidden names, and the evaluator builds its loop anew each time, which the cache would keep.
+	if stmt.Comprehension {
+		return false
+	}
 	if cached, ok := loopCaptureCache.Load(stmt); ok {
 		return cached.(bool)
 	}
@@ -1603,6 +1632,19 @@ func isEvaluatorOnlyBuiltinModule(name string) bool {
 	default:
 		return false
 	}
+}
+
+// namesBuiltinError reports whether name means the built-in error class here rather than a type declared or imported under that name; a value binding does not hide it.
+func (c *Compiler) namesBuiltinError(name string) bool {
+	if !runtime.IsBuiltinErrorClass(name) {
+		return false
+	}
+	if index, ok := c.classes[strings.ToLower(name)]; ok && c.chunk.Classes[index].Name == name {
+		return false
+	}
+	_, imported := c.fromImports[name]
+	_, aliased := c.typeAliases[strings.ToLower(name)]
+	return !imported && !aliased
 }
 
 func isBuiltinErrorClass(name string) bool {

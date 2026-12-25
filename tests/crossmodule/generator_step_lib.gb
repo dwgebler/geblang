@@ -1,0 +1,64 @@
+module generator_step_lib;
+import collections;
+
+export int count = 0;
+
+export func reset(): void {
+    count = 0;
+}
+
+export func bump(): int {
+    count = count * 2 + 1;
+    return count;
+}
+
+func bumpItem(any item): int {
+    return bump();
+}
+
+export func stepInside(any items): string {
+    count = count + 100;
+    any item = items.next();
+    return "${item} ${count}";
+}
+
+export func closeInside(any items): string {
+    count = count + 100;
+    items.close();
+    return "${count}";
+}
+
+export func breakInside(any items): string {
+    count = count + 100;
+    for (item in items) {
+        break;
+    }
+    return "${count}";
+}
+
+export func cleaning(): generator<int> {
+    try {
+        yield 1;
+        yield 2;
+    } finally {
+        bump();
+    }
+}
+
+export class Items {
+    func each(): generator<int> {
+        defer bump();
+        yield 1;
+        yield 2;
+    }
+}
+
+export func lazyBumps(): any {
+    count = count + 100;
+    return collections.lazyMap([1, 2], bumpItem);
+}
+
+export func lazyKept(): any {
+    count = count + 100;
+    return collections.lazyFilter([1, 2], func(any item): bool { return bumpItem(item) > 0; });
+}

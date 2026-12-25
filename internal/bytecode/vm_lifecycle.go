@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"weak"
 )
 
 type vmCapacities struct {
@@ -22,7 +23,12 @@ var mainVMCapacities = vmCapacities{stack: 1024, frames: 256, locals: 256, defer
 var workerVMCapacities = vmCapacities{stack: 16, frames: 4, locals: 8, defers: 2}
 
 func NewVM(chunk Chunk, stdout io.Writer) *VM {
-	return newVMWithCapacities(chunk, stdout, mainVMCapacities)
+	return newVMWithCapacities(chunk, stdout, mainVMCapacities).ownProgram()
+}
+
+func (vm *VM) ownProgram() *VM {
+	vm.lifetime, vm.ownsLifetime = runtime.NewProgramLifetime(), true
+	return vm
 }
 
 func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
@@ -41,7 +47,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 		// Shared-meta path: reuse the memoised functions, class index, and type-assert specs.
 		meta.prepare(chunk)
 		chunk.Functions = meta.preparedFunctions
-		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
 		vm.maxCallDepth.Store(DefaultMaxCallDepth)
 		vm.typeAssertSpecs = meta.typeAssertSpecs
 		vm.requiresCallSitePolymorphism = meta.requiresCallSitePolymorphism
@@ -55,7 +61,7 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 	}
 	// Detach Functions so per-VM metadata mutations don't race concurrent VMs sharing the chunk.
 	chunk.Functions = append([]FunctionInfo(nil), chunk.Functions...)
-	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, rawFunctionCalls: map[int64]bool{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
+	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
 	vm.maxCallDepth.Store(DefaultMaxCallDepth)
 	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex, overloads: buildOverloadTable(chunk.Classes, chunk.Functions)}
 	vm.curGlobals = vm.globals
@@ -109,7 +115,7 @@ func (vm *VM) deserializeIntoClass(classValue runtime.Value, value runtime.Value
 	// (class.Module=="" while vm.moduleName!=""), and the main VM
 	// holding an imported-module class.
 	if vm.moduleLoader != nil && class.Module != vm.moduleName {
-		return vm.moduleLoader.DeserializeModuleClass(class, value, typeArgs, budget)
+		return vm.moduleLoader.DeserializeModuleClass(class, value, typeArgs, budget, vm)
 	}
 	return vm.DeserializeIntoChunkClass(class, value, typeArgs, budget)
 }
@@ -120,7 +126,7 @@ func (vm *VM) deserializeViaInheritedFactory(class runtime.BytecodeClass, value 
 		return nil, false, nil
 	}
 	for _, dunder := range [2]string{"__deserialize", "__deserialize__"} {
-		result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(class.Module, class.Name, dunder, []runtime.Value{value})
+		result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(class.Module, class.Name, dunder, []runtime.Value{value}, vm)
 		if err != nil {
 			return nil, true, err // unwrapped, matching the own-factory path and the evaluator so a fault renders identically
 		}
@@ -148,7 +154,7 @@ func (vm *VM) resolveDeserializeClass(name string) (runtime.Value, bool) {
 }
 
 func NewVMWithModuleLoader(chunk Chunk, stdout io.Writer, loader ModuleLoader) *VM {
-	return newLoaderVM(newVMWithCapacities(chunk, stdout, mainVMCapacities), loader)
+	return newLoaderVM(newVMWithCapacities(chunk, stdout, mainVMCapacities).ownProgram(), loader)
 }
 
 func NewWorkerVMWithModuleLoader(chunk Chunk, stdout io.Writer, loader ModuleLoader) *VM {
@@ -158,14 +164,14 @@ func NewWorkerVMWithModuleLoader(chunk Chunk, stdout io.Writer, loader ModuleLoa
 func newLoaderVM(vm *VM, loader ModuleLoader) *VM {
 	vm.moduleLoader = loader
 	// Conversion context set on this VM's own registry after moduleLoader is assigned; serialize/deserialize routes through the loader (a fresh exclusive worker per call) with no process-global, so no partially built VM is ever published.
-	vm.instanceInvokerFn = loaderInstanceInvoker(loader)
-	vm.classDeserializerFn = loaderClassDeserializer(loader)
+	vm.instanceInvokerFn = vm.loaderInstanceInvoker(loader)
+	vm.classDeserializerFn = vm.loaderClassDeserializer(loader)
 	vm.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: vm.instanceInvokerFn, ClassDeserializer: vm.classDeserializerFn, ClassFields: vm.classFieldsForConversion, ResolveType: vm.resolveConversionType, StreamWriter: vm.writeJSONBytes, CopyHooks: vm.copyHooks()})
 	return vm
 }
 
 // loaderInstanceInvoker dispatches an instance method (e.g. __serialize) through the loader; the existence check reads only immutable class and chunk metadata so a value without the method never acquires a worker.
-func loaderInstanceInvoker(loader ModuleLoader) native.InstanceInvokerFunc {
+func (vm *VM) loaderInstanceInvoker(loader ModuleLoader) native.InstanceInvokerFunc {
 	return func(instance *runtime.Instance, method string, args []runtime.Value) (runtime.Value, bool, error) {
 		if instance == nil || instance.Class == nil {
 			return nil, false, nil
@@ -173,7 +179,7 @@ func loaderInstanceInvoker(loader ModuleLoader) native.InstanceInvokerFunc {
 		if !classOrDefaultHasMethod(loader, nil, "", instance.Class, method) {
 			return nil, false, nil
 		}
-		result, err := loader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, args, nil)
+		result, err := loader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, args, vm)
 		if err != nil {
 			return nil, false, bridgedError(err)
 		}
@@ -193,7 +199,7 @@ func classHasMethod(class *runtime.Class, method string) bool {
 }
 
 // loaderClassDeserializer deserializes into a class on a loader worker; a reflect-style class target resolves through FindClassByName.
-func loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
+func (vm *VM) loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
 	return func(classValue runtime.Value, value runtime.Value, budget *runtime.ExponentBudget) (runtime.Value, error) {
 		var typeArgs []string
 		if bound, isBound := classValue.(runtime.BoundClass); isBound {
@@ -214,7 +220,7 @@ func loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
 				return nil, fmt.Errorf("deserialize: expected class, got %s", classValue.TypeName())
 			}
 		}
-		result, err := loader.DeserializeModuleClass(class, value, typeArgs, budget)
+		result, err := loader.DeserializeModuleClass(class, value, typeArgs, budget, vm)
 		return result, bridgedError(err)
 	}
 }
@@ -227,48 +233,62 @@ func loaderClassDeserializer(loader ModuleLoader) native.ClassDeserializerFunc {
 // re-draining the registry, bounded by maxDepth to guard against
 // pathological recursion.
 func (vm *VM) Cleanup() error {
+	if !vm.ownsLifetime {
+		return nil
+	}
 	vm.sweepDestructors(false)
 	return nil
 }
 
 // sweepDestructors runs the destructor sweep; with captureExit a destructor's sys.exit is returned (the last one wins) instead of reported.
 func (vm *VM) sweepDestructors(captureExit bool) (exit ExitError, exited bool) {
-	report := func(inst *runtime.Instance, err error) {
-		if code, ok := runtime.SysExitCode(err); ok && captureExit {
-			exit, exited = ExitError{Code: code, Destructor: inst.Class.Name}, true
-			return
-		}
-		fmt.Fprintln(vm.destructorStderr(), runtime.RenderDestructorFailure(inst.Class.Name, destructorFailure(err)))
-	}
 	const maxDepth = 4
+	defer vm.lifetime.Close()
+	batch := vm.lifetime.End()
+	if len(batch) == 0 {
+		return exit, exited
+	}
+	defer vm.leaveCalls()()
 	for depth := 0; depth < maxDepth; depth++ {
-		batch := vm.TakeDestructibles()
-		if len(batch) == 0 {
-			return exit, exited
+		if depth > 0 {
+			if batch = vm.lifetime.End(); len(batch) == 0 {
+				return exit, exited
+			}
 		}
 		for i := len(batch) - 1; i >= 0; i-- {
 			inst := batch[i]
 			if inst == nil || inst.Destroyed || inst.Class == nil {
 				continue
 			}
-			if inst.Class.Module != vm.moduleName && vm.moduleLoader != nil {
-				inst.Destroyed = true
-				if err := vm.moduleLoader.CallModuleDestructor(inst.Class.Module, inst.Class.Name, inst, vm); err != nil {
-					report(inst, err)
-				}
-				continue
-			}
-			classInfo, ok := vm.classInfo(inst.Class.Name)
-			if !ok || classInfo.DestructorIndex < 0 {
-				continue
-			}
 			inst.Destroyed = true
-			if _, err := vm.CallDestructor(classInfo.DestructorIndex, inst, false); err != nil {
-				report(inst, err)
+			for _, failure := range vm.destroy(inst.Class.Module, inst.Class.Name, inst, 0) {
+				if code, ok := runtime.SysExitCode(failure.Err); ok && captureExit {
+					exit, exited = ExitError{Code: code, Destructor: failure.Class}, true
+					continue
+				}
+				vm.reportDestructorFailure(failure)
 			}
 		}
 	}
 	return exit, exited
+}
+
+// leaveCalls hides the calls the finished run was in, which a fatal error leaves behind, and returns what brings them back.
+func (vm *VM) leaveCalls() func() {
+	frames, depth, trace := vm.frames, vm.savedCallDepth(), vm.pendingTraceHost
+	baseline, line, native := vm.traceFrameBaseline, vm.callSiteLine, vm.hofCallLine
+	body := depth.body.Sweep()
+	vm.pendingTraceHost = nil
+	if len(vm.frames) > 0 {
+		vm.frames = make([]callFrame, 0, 8)
+	}
+	vm.traceFrameBaseline, vm.callSiteLine, vm.hofCallLine = 0, 0, 0
+	vm.setCallDepth(callDepthState{base: int64(body.Base()), body: body})
+	return func() {
+		vm.frames, vm.pendingTraceHost = frames, trace
+		vm.traceFrameBaseline, vm.callSiteLine, vm.hofCallLine = baseline, line, native
+		vm.setCallDepth(depth)
+	}
 }
 
 // CallDestructor runs a class destructor on instance, through its decorators when it has any.
@@ -277,74 +297,29 @@ func (vm *VM) CallDestructor(index int64, instance *runtime.Instance, inline boo
 		if err := vm.ensureCallableDecorators(); err != nil {
 			return nil, err
 		}
-		if decorated, ok := vm.decoratedFuncs[index]; ok {
+		if decorated, ok := vm.decoratedFunc(index); ok {
 			return vm.callDecoratedMethod(index, decorated, nil, instance)
 		}
 	}
 	if inline {
 		return vm.callBytecodeInline(index, []runtime.Value{instance})
 	}
-	return vm.CallFunctionRaw(index, []runtime.Value{instance})
+	return vm.callFunctionRawHosted(index, []runtime.Value{instance}, nil, vm.wrapperLink())
 }
 
-// EnableDestructibleLocking guards this VM's destructible list so a caller==nil cross-module adoption from another goroutine is race-free; used on the entry VM.
-func (vm *VM) EnableDestructibleLocking() { vm.destructMu = &sync.Mutex{} }
+// Lifetime returns the owner of the destructor-bearing instances this VM makes.
+func (vm *VM) Lifetime() *runtime.Lifetime { return vm.lifetime }
 
-func (vm *VM) lockDestruct() {
-	if vm.destructMu != nil {
-		vm.destructMu.Lock()
-	}
+// ShareLifetime makes this VM's instances outlive it, owned by lifetime.
+func (vm *VM) ShareLifetime(lifetime *runtime.Lifetime) {
+	vm.lifetime, vm.ownsLifetime = lifetime, false
 }
 
-func (vm *VM) unlockDestruct() {
-	if vm.destructMu != nil {
-		vm.destructMu.Unlock()
-	}
-}
-
-// TakeDestructibles returns and clears the tracked destructibles so a transient worker hands its destructor lifetimes up to a non-transient owner.
-func (vm *VM) TakeDestructibles() []*runtime.Instance {
-	vm.lockDestruct()
-	defer vm.unlockDestruct()
-	list := vm.destructibleInstances
-	vm.destructibleInstances = nil
-	return list
-}
-
-func (vm *VM) hasDestructibles() bool {
-	vm.lockDestruct()
-	n := len(vm.destructibleInstances)
-	vm.unlockDestruct()
-	return n > 0
-}
-
-// AdoptDestructibles appends destructibles handed up from a transient worker so they fire at this VM's program-exit sweep.
-func (vm *VM) AdoptDestructibles(list []*runtime.Instance) {
-	if len(list) == 0 {
-		return
-	}
-	vm.lockDestruct()
-	defer vm.unlockDestruct()
-	vm.destructibleInstances = append(vm.destructibleInstances, list...)
-}
-
-// trackDestructible registers a freshly constructed destructor-bearing instance under the destructible-list guard.
-func (vm *VM) trackDestructible(inst *runtime.Instance) {
-	vm.lockDestruct()
-	vm.destructibleInstances = append(vm.destructibleInstances, inst)
-	vm.unlockDestruct()
-}
-
-// removeDestructible unregisters an instance from the exit sweep so `del` does not double-fire it.
-func (vm *VM) removeDestructible(instance *runtime.Instance) {
-	vm.lockDestruct()
-	defer vm.unlockDestruct()
-	for i, tracked := range vm.destructibleInstances {
-		if tracked == instance {
-			vm.destructibleInstances = append(vm.destructibleInstances[:i], vm.destructibleInstances[i+1:]...)
-			return
-		}
-	}
+// endLifetime ends a task's lifetime.
+func (vm *VM) endLifetime() {
+	vm.ownsLifetime = true
+	_ = vm.Cleanup()
+	vm.ownsLifetime = false
 }
 
 func (vm *VM) destructorStderr() io.Writer {
@@ -454,12 +429,12 @@ func detachedGlobal(value runtime.VMValue) runtime.VMValue {
 	return value
 }
 
-type globalsTarget struct {
-	vm         *VM
+type consumerCall struct {
+	call       *targetCall
 	activation uint64
 }
 
-// EndActivation marks this VM's current call as over, so writes still in flight for it go further up the chain.
+// EndActivation marks this VM's current call as over, so writes still in flight for it go further up the chain; call it before saving the VM's own writes, or one landing meanwhile is lost.
 func (vm *VM) EndActivation() {
 	// Targets are captured only after MarkBridgeActive, so without it no write-back can be merging into this activation.
 	if !vm.bridgeActive.Load() {
@@ -468,55 +443,391 @@ func (vm *VM) EndActivation() {
 	}
 	vm.globalsMu.Lock()
 	vm.activation.Add(1)
+	vm.ownTargetsCache = nil
+	if call := vm.targetCall; call != nil {
+		if call.home {
+			call.last = slices.Clone(vm.globals)
+		}
+		call.vm.Store(nil)
+		vm.targetCall = nil
+	}
 	vm.globalsMu.Unlock()
 }
 
-type writeBackTargets struct {
-	chain    []globalsTarget
+// targetCall is one activation of a VM as a write-back target; its end clears vm, so no list keeps a finished VM reachable.
+type targetCall struct {
+	vm atomic.Pointer[VM]
+	// home is set once a waiting generator relies on this call for its module variables, which then stay in last; guarded by the VM's globalsMu until the call ends.
+	home bool
+	last []runtime.VMValue
+}
+
+// targetChain lists the calls a worker's module writes may land in, nearest first; it is never changed once built, so every worker started under one call shares it.
+type targetChain struct {
+	call *targetCall
+	next *targetChain
+	// then comes after all of next: the owner of a worker that also joined its callers.
+	then *targetChain
+	// isolated marks a list that ends inside an isolated request.
 	isolated bool
 }
 
-// writeBackTargets lists where a task or generator started from vm should merge its global writes; it runs on vm's goroutine while vm's call is live.
-func (vm *VM) writeBackTargets() writeBackTargets {
-	var out writeBackTargets
-	for h, steps := vm, 0; h != nil && steps < 64; h, steps = h.globalsOwner, steps+1 {
+func (c *targetChain) over() bool { return c.call.vm.Load() == nil }
+
+// live drops the leading targets whose call is over.
+func (c *targetChain) live() *targetChain {
+	for c != nil && c.over() {
+		switch {
+		case c.then == nil:
+			c = c.next
+		case c.next.live() == nil:
+			c = c.then
+		default:
+			return c
+		}
+	}
+	return c
+}
+
+// trimmed is live without the finished targets right after its first, so a chain of tasks that each start the next stays short.
+func (c *targetChain) trimmed() *targetChain {
+	c = c.live()
+	if c == nil {
+		return nil
+	}
+	next, then := c.next.live(), c.then.live()
+	if next == c.next && then == c.then {
+		return c
+	}
+	return &targetChain{call: c.call, next: next, then: then, isolated: c.isolated}
+}
+
+// endsWith reports whether owner is a single target that c already ends in.
+func (c *targetChain) endsWith(owner *targetChain) bool {
+	if owner.next != nil || owner.then != nil {
+		return false
+	}
+	for c.next != nil && c.then == nil {
+		c = c.next
+	}
+	return c.then == nil && c.call == owner.call
+}
+
+// targetWalk yields a list's targets in order.
+type targetWalk struct {
+	at      *targetChain
+	pending []*targetChain
+}
+
+func (w *targetWalk) next() *targetChain {
+	for w.at == nil {
+		n := len(w.pending)
+		if n == 0 {
+			return nil
+		}
+		w.at, w.pending = w.pending[n-1], w.pending[:n-1]
+	}
+	c := w.at
+	if c.then != nil {
+		w.pending = append(w.pending, c.then)
+	}
+	w.at = c.next
+	return c
+}
+
+// retirement is where late callbacks of a finished worker keep module state.
+type retirement struct{ chain *targetChain }
+
+// ownTargets lists where a task or generator started from vm should merge its global writes: vm, then where vm's own writes go. It runs on vm's goroutine while vm's call is live.
+func (vm *VM) ownTargets() *targetChain {
+	type owned struct {
+		vm   *VM
+		call *targetCall
+	}
+	var pending []owned
+	var chain *targetChain
+	for h := vm; h != nil; h = h.globalsOwner {
 		h.MarkBridgeActive()
 		h.globalsMu.Lock()
-		if h.retired != nil {
-			out.chain = append(out.chain, h.retired.chain...)
-			h.globalsMu.Unlock()
-			break
+		if h.targetCall == nil {
+			h.targetCall = &targetCall{}
+			h.targetCall.vm.Store(h)
 		}
-		out.chain = append(out.chain, globalsTarget{vm: h, activation: h.activation.Load()})
+		retired, cached, call := h.retired, h.ownTargetsCache, h.targetCall
 		h.globalsMu.Unlock()
-		if h.isolatedGlobals {
-			out.isolated = true
+		if retired != nil {
+			chain = retired.chain
 			break
 		}
-		if h.globalsOwner == nil {
-			// A task's worker has no owner; its writes go up its own chain.
-			out.chain = append(out.chain, h.writeBackChain...)
+		if cached != nil && cached.call == call {
+			chain = cached
+			break
+		}
+		pending = append(pending, owned{vm: h, call: call})
+		if h.isolatedGlobals || h.globalsOwner == h {
+			break
+		}
+	}
+	for i := len(pending) - 1; i >= 0; i-- {
+		h := pending[i].vm
+		node := &targetChain{call: pending[i].call, isolated: h.isolatedGlobals}
+		joined, owner := h.writeBackChain.trimmed(), chain.trimmed()
+		switch {
+		case joined == nil:
+			node.next = owner
+		case owner == nil || joined.endsWith(owner):
+			node.next = joined
+		default:
+			node.next, node.then = joined, owner
+		}
+		node.isolated = node.isolated || joined != nil && joined.isolated || owner != nil && owner.isolated
+		h.globalsMu.Lock()
+		if h.targetCall == node.call {
+			h.ownTargetsCache = node
+		}
+		h.globalsMu.Unlock()
+		chain = node
+	}
+	return chain
+}
+
+// suspendedVisits serialises visits that pass through a suspended generator, the only ones to hold several VMs' locks at once.
+var suspendedVisits sync.Mutex
+
+// visitLiveTarget calls visit on the first VM of chain still running the same activation, holding its lock; false when none is.
+func visitLiveTarget(chain *targetChain, visit func(*VM)) bool {
+	walk := targetWalk{at: chain}
+	for target := walk.next(); target != nil; target = walk.next() {
+		vm := target.call.vm.Load()
+		if vm == nil {
+			continue
+		}
+		vm.globalsMu.Lock()
+		if target.over() {
+			vm.globalsMu.Unlock()
+			continue
+		}
+		if !vm.suspended {
+			defer vm.globalsMu.Unlock()
+			visit(vm)
+			return true
+		}
+		vm.globalsMu.Unlock()
+		suspendedVisits.Lock()
+		defer suspendedVisits.Unlock()
+		return visitThroughSuspended(chain, nil, visit)
+	}
+	return false
+}
+
+// visitThroughSuspended is visitLiveTarget for a caller that holds suspendedVisits and the locks of held.
+func visitThroughSuspended(chain *targetChain, held []*VM, visit func(*VM)) bool {
+	walk := targetWalk{at: chain}
+	for target := walk.next(); target != nil; target = walk.next() {
+		vm := target.call.vm.Load()
+		// A generator's own task may have taken its last step, which leads back here.
+		if vm == nil || slices.Contains(held, vm) {
+			continue
+		}
+		vm.globalsMu.Lock()
+		done := false
+		if !target.over() {
+			if !vm.suspended {
+				visit(vm)
+				done = true
+			} else {
+				// It stays locked while its consumer is visited, so it cannot resume and miss the write.
+				done = visitThroughSuspended(vm.suspension, append(held, vm), visit)
+			}
+		}
+		vm.globalsMu.Unlock()
+		if done {
+			return true
+		}
+	}
+	return false
+}
+
+// consumerTargets lists where writes go while generator root is not running: the calls its last step ran for.
+func (root *VM) consumerTargets() *targetChain {
+	if !root.bridgeActive.Load() {
+		return nil
+	}
+	owner := root.generatorOwner
+	if owner == nil {
+		return root.stepCallers
+	}
+	if last := root.consumerCall; last.call == nil || last.call.vm.Load() != owner || last.activation != owner.activation.Load() {
+		root.consumer = owner.ownTargets()
+		root.consumerCall = consumerCall{call: root.consumer.call, activation: owner.activation.Load()}
+	}
+	return root.consumer
+}
+
+// suspend sends task writes meant for this generator worker to targets instead; call it before handing its own writes on.
+func (vm *VM) suspend(targets *targetChain) {
+	if !vm.bridgeActive.Load() {
+		return
+	}
+	vm.globalsMu.Lock()
+	vm.suspended, vm.suspension = true, targets
+	vm.globalsMu.Unlock()
+}
+
+// resume brings vm's globals up to date and takes task writes again; root is the generator vm runs for.
+func (vm *VM) resume(root *VM) {
+	shared := vm.bridgeActive.Load()
+	if vm == root {
+		root.beginStep()
+	}
+	if shared {
+		if vm == root && root.generatorOwner == nil {
+			suspendedVisits.Lock()
+			defer suspendedVisits.Unlock()
+		}
+		vm.globalsMu.Lock()
+		defer vm.globalsMu.Unlock()
+	}
+	vm.reclaimGlobals()
+	if vm == root {
+		root.loadGeneratorGlobals(shared)
+	} else {
+		vm.RefreshGlobalsFrom(root)
+	}
+	if shared {
+		vm.suspended, vm.suspension = false, nil
+	}
+}
+
+// steppedHere reports whether this generator is taking a step on its stepper's call chain, which then answers for other modules before the generator's creator does.
+func (vm *VM) steppedHere() bool { return vm.generatorRoot && vm.wrapperHost != nil }
+
+// outerCallerTargets lists, by module, where a call back into each other module on vm's call chain keeps that module's variables.
+func (vm *VM) outerCallerTargets() map[string]*targetChain {
+	c := callChainFrom(vm)
+	return chainTargets(&c, vm.moduleName)
+}
+
+// chainTargets is outerCallerTargets for the rest of c, leaving out module skip. A generator keeps the part past itself for the step, so nested generators do not each walk the whole chain.
+func chainTargets(c *callChain, skip string) map[string]*targetChain {
+	var out map[string]*targetChain
+	add := func(module string, chain *targetChain) {
+		if _, nearer := out[module]; nearer || chain == nil || module == skip {
+			return
+		}
+		if out == nil {
+			out = map[string]*targetChain{}
+		}
+		out[module] = chain
+	}
+	for ; c.at != nil; c.next() {
+		h := c.at
+		if h.moduleName != skip {
+			if _, nearer := out[h.moduleName]; !nearer {
+				if h.hostsForeignBody {
+					add(h.moduleName, h.writeBackChain.live())
+				} else {
+					add(h.moduleName, h.ownTargets())
+				}
+			}
+		}
+		stepped := h.steppedHere()
+		if stepped {
+			if !h.stepOuterKnown {
+				c.next()
+				h.stepOuter, h.stepOuterKnown = chainTargets(c, h.moduleName), true
+			}
+			for module, chain := range h.stepOuter {
+				add(module, chain)
+			}
+		}
+		for module, chain := range h.callerTargets {
+			add(module, chain.live())
+		}
+		if stepped {
+			break
 		}
 	}
 	return out
 }
 
-func (worker *VM) applyWriteBack(targets writeBackTargets) {
+// ModuleHolder returns the nearest VM on vm's call chain running module, and the write-back targets for module of the calls that led to vm's task when those come first. It walks the chain, so ask MayReach first.
+func (vm *VM) ModuleHolder(module string) (*VM, *targetChain) {
+	if vm == nil {
+		return nil, nil
+	}
+	holder, callers, _ := vm.moduleHolder(module)
+	if callers != nil {
+		holder = vm.GlobalsOwnerFor(module)
+	}
+	return holder, callers
+}
+
+// moduleHolder finds who holds module's variables for a call from vm: the nearest VM on its call chain running module, else the calls that led to vm's task, else those a generator on the chain was created in; false when none does. It walks the chain, so ask MayReach first.
+func (vm *VM) moduleHolder(module string) (*VM, *targetChain, bool) {
+	var origin *targetChain
+	for c := callChainFrom(vm); c.at != nil; c.next() {
+		h := c.at
+		if h.moduleName == module {
+			if h.hostsForeignBody {
+				return nil, h.writeBackChain, true
+			}
+			return h, nil, true
+		}
+		if chain := h.callerTargets[module]; chain != nil {
+			if !h.steppedHere() {
+				return nil, chain, true
+			}
+			if chain = chain.live(); chain != nil {
+				origin = chain
+			}
+		}
+	}
+	return nil, origin, origin != nil
+}
+
+// JoinCallers makes this worker share its module's variables with the first of chain still running, if any.
+func (vm *VM) JoinCallers(chain *targetChain) {
+	vm.writeBackChain = chain
+	visitLiveTarget(chain, func(target *VM) { vm.RefreshGlobalsVM(target.globals, target.stampGlobalsLocked()) })
+}
+
+// CallerVariable reads a module's global from the first of chain still running; false when none is.
+func CallerVariable(chain *targetChain, slot int64) (runtime.Value, bool) {
+	var value runtime.Value
+	found := false
+	visitLiveTarget(chain, func(target *VM) {
+		if slot >= 0 && int(slot) < len(target.globals) {
+			value, found = GlobalSlotValue(target.globals[slot])
+		}
+	})
+	return value, found
+}
+
+// MergeIntoCallers merges this worker's writes into the first of its joined callers still running; false when there is none.
+func (vm *VM) MergeIntoCallers() bool {
+	return visitLiveTarget(vm.writeBackChain, func(target *VM) { target.mergeDirtyGlobalsLocked(vm) })
+}
+
+func (worker *VM) applyWriteBack(chain *targetChain) {
 	worker.SetPersistGlobals(true)
-	worker.writeBackChain = targets.chain
-	worker.isolatedGlobals = targets.isolated
+	worker.writeBackChain = chain
+	worker.isolatedGlobals = chain != nil && chain.isolated
+}
+
+// dropTargets forgets a finished task worker's lists, which would otherwise keep every ancestor reachable through it.
+func (worker *VM) dropTargets() {
+	worker.writeBackChain = nil
+	worker.dropCallerTargets()
 }
 
 // refreshGlobalsFromChain reloads globals from the first write-back target still running its call, else the module's live state.
-func (worker *VM) refreshGlobalsFromChain() {
-	for _, t := range worker.writeBackChain {
-		t.vm.globalsMu.Lock()
-		if t.vm.activation.Load() == t.activation {
-			worker.RefreshGlobalsVM(t.vm.globals, t.vm.stampGlobalsLocked())
-			t.vm.globalsMu.Unlock()
-			return
-		}
-		t.vm.globalsMu.Unlock()
+func (worker *VM) refreshGlobalsFromChain() { worker.refreshGlobalsThrough(visitLiveTarget) }
+
+func (worker *VM) refreshGlobalsThrough(visit func(*targetChain, func(*VM)) bool) {
+	refresh := func(target *VM) { worker.RefreshGlobalsVM(target.globals, target.stampGlobalsLocked()) }
+	if visit(worker.stepCallers, refresh) || visit(worker.writeBackChain, refresh) {
+		return
 	}
 	if !worker.isolatedGlobals && worker.moduleLoader != nil && worker.ModuleName() != "" {
 		worker.moduleLoader.RefreshModuleGlobals(worker)
@@ -539,17 +850,42 @@ func (vm *VM) generatorGlobalsRoot(pipe *runtime.GeneratorPipe) *VM {
 	return nil
 }
 
-// loadGeneratorGlobals reloads a generator's module globals as its consumer sees them, else as its creator's chain does.
-func (root *VM) loadGeneratorGlobals(fromConsumer bool) {
-	root.generatorOwner = nil
-	if consumer, ok := root.generatorPipe.Consumer().(*VM); fromConsumer && ok && consumer != root && consumer.isolationScope == root.isolationScope {
-		root.generatorOwner = consumer.GlobalsOwnerFor(root.moduleName)
+// beginStep puts generator root on the call chain of the VM that asked for this step or close, and finds who holds root's module variables for that VM.
+func (root *VM) beginStep() {
+	root.endStep()
+	stepper, ok := root.generatorPipe.Stepper().(*VM)
+	if !ok || stepper == root || stepper.isolationScope != root.isolationScope {
+		return
 	}
+	root.linkStep(stepper)
+	if stepper.MayReach(root.moduleID) {
+		root.generatorOwner, root.stepCallers, _ = stepper.moduleHolder(root.moduleName)
+	}
+}
+
+// endStep takes root off its stepper's call chain; nothing may run on root until its next step.
+func (root *VM) endStep() {
+	root.linkStep(nil)
+	root.generatorOwner, root.stepCallers = nil, nil
+	root.stepOuter, root.stepOuterKnown = nil, false
+}
+
+// loadGeneratorGlobals reloads a generator's module globals as its stepper sees them, else as its creator's chain does; shared means it holds its own lock and suspendedVisits.
+func (root *VM) loadGeneratorGlobals(shared bool) {
 	if owner := root.generatorOwner; owner != nil {
 		root.RefreshGlobalsFrom(owner)
 		return
 	}
-	root.refreshGlobalsFromChain()
+	visit := visitLiveTarget
+	if shared {
+		visit = func(chain *targetChain, refresh func(*VM)) bool {
+			return visitThroughSuspended(chain, []*VM{root}, refresh)
+		}
+	}
+	root.refreshGlobalsThrough(visit)
+	if home := root.globalsHome; len(root.globals) == 0 && home != nil && home.vm.Load() == nil {
+		root.restoreGlobalsVM(home.last)
+	}
 }
 
 // storeGeneratorGlobals writes a generator's global writes to where its last step read them.
@@ -565,21 +901,151 @@ func (root *VM) storeGeneratorGlobals() {
 	root.clearDirtyGlobals()
 }
 
-// syncGeneratorGlobalsOut hands vm's global writes to its generator root and on to the consumer before a yield.
+// syncGeneratorGlobalsOut hands vm's global writes to its generator root and on to the stepper before a yield.
 func (vm *VM) syncGeneratorGlobalsOut(root *VM) {
+	targets := root.consumerTargets()
+	root.suspend(targets)
+	if vm != root {
+		vm.suspend(targets)
+	}
 	if vm != root && vm.HasDirtyGlobals() {
 		root.MergeDirtyGlobalsFrom(vm)
 		vm.clearDirtyGlobals()
 	}
 	root.storeGeneratorGlobals()
+	if runtime.GeneratorsCrowded() && root.canReloadGlobals() {
+		root.releaseGlobals()
+		if vm != root {
+			vm.releaseGlobals()
+		}
+	}
+	root.endStep()
 }
 
-// syncGeneratorGlobalsIn reloads live module globals when a generator resumes.
-func (vm *VM) syncGeneratorGlobalsIn(root *VM, resumed bool) {
-	root.loadGeneratorGlobals(resumed)
-	if vm != root {
-		vm.RefreshGlobalsFrom(root)
+// canReloadGlobals reports whether generator root finds its module variables again without its own copy, whoever takes the next step.
+func (root *VM) canReloadGlobals() bool {
+	if root.moduleName != "" && !root.isolatedGlobals && root.moduleLoader != nil {
+		return true
 	}
+	if root.globalsHome == nil || root.globalsHome.vm.Load() == nil {
+		root.globalsHome = root.writeBackChain.home()
+	}
+	return root.globalsHome != nil
+}
+
+// home marks and returns the last call of c still running, whose variables outlast the others'.
+func (c *targetChain) home() *targetCall {
+	var last *targetCall
+	walk := targetWalk{at: c}
+	for target := walk.next(); target != nil; target = walk.next() {
+		if vm := target.call.vm.Load(); vm != nil && !vm.generatorRoot {
+			last = target.call
+		}
+	}
+	if last == nil {
+		return nil
+	}
+	vm := last.vm.Load()
+	if vm == nil {
+		return nil
+	}
+	vm.globalsMu.Lock()
+	defer vm.globalsMu.Unlock()
+	if last.vm.Load() == nil {
+		return nil
+	}
+	last.home = true
+	return last
+}
+
+type droppedGlobals struct {
+	slots          []runtime.VMValue
+	stamp, adopted uint64
+}
+
+// releaseGlobals lets a collection take a waiting generator's copy of the module variables, which may hold the generator itself.
+func (vm *VM) releaseGlobals() {
+	vm.globalsMu.Lock()
+	defer vm.globalsMu.Unlock()
+	spare := vm.spareGlobals.Value()
+	if spare == nil {
+		spare = &droppedGlobals{}
+		vm.spareGlobals = weak.Make(spare)
+	}
+	spare.slots, spare.stamp, spare.adopted = vm.globals, vm.globalsStamp, vm.adoptedStamp
+	vm.globals, vm.curGlobals = nil, nil
+	vm.globalsStamp, vm.adoptedStamp = 0, 0
+}
+
+// reclaimGlobals takes back what releaseGlobals dropped, if it is still there.
+func (vm *VM) reclaimGlobals() {
+	if vm.globals != nil {
+		return
+	}
+	if spare := vm.spareGlobals.Value(); spare != nil {
+		vm.globals, vm.curGlobals = spare.slots, spare.slots
+		vm.globalsStamp, vm.adoptedStamp = spare.stamp, spare.adopted
+	}
+}
+
+// syncGeneratorGlobalsIn reloads live module globals when a generator resumes or is closed.
+func (vm *VM) syncGeneratorGlobalsIn(root *VM) {
+	root.resume(root)
+	if vm != root {
+		vm.resume(root)
+	}
+}
+
+// yieldTo delivers value and waits at the yield; when the generator is dropped there, nothing its calls hold may keep the generators they were walking alive.
+func (vm *VM) yieldTo(pipe *runtime.GeneratorPipe, root *VM, value runtime.Value) bool {
+	dropped := true
+	defer func() {
+		if !dropped {
+			return
+		}
+		vm.EndActivation()
+		vm.openGenerators = nil
+		if root != nil {
+			root.EndActivation()
+			root.openGenerators = nil
+		}
+	}()
+	resumed, kept := pipe.YieldKeeping(value, vm.putAside())
+	dropped = false
+	vm.takeBack(kept)
+	return resumed
+}
+
+// waitingValues are the values the calls of a waiting generator hold.
+type waitingValues struct {
+	stack, localsStack []runtime.VMValue
+	constantsExtra     []runtime.Value
+	openGenerators     []openGenerator
+	defers             [][]deferredAction
+}
+
+// putAside empties vm of the values its calls hold, so a dropped generator goes in the same collection as the ones only it holds; nil when too few generators wait for that to matter.
+func (vm *VM) putAside() any {
+	if !runtime.GeneratorsCrowded() {
+		return nil
+	}
+	kept := vm.spareWaiting
+	if kept == nil {
+		kept = &waitingValues{}
+	}
+	*kept = waitingValues{stack: vm.stack, localsStack: vm.localsStack, constantsExtra: vm.constantsExtra, openGenerators: vm.openGenerators, defers: vm.defers}
+	vm.spareWaiting, vm.stack, vm.localsStack, vm.constantsExtra, vm.openGenerators, vm.defers = nil, nil, nil, nil, nil, nil
+	return kept
+}
+
+func (vm *VM) takeBack(aside any) {
+	kept, ok := aside.(*waitingValues)
+	if !ok {
+		return
+	}
+	vm.stack, vm.localsStack, vm.constantsExtra, vm.openGenerators, vm.defers = kept.stack, kept.localsStack, kept.constantsExtra, kept.openGenerators, kept.defers
+	*kept = waitingValues{}
+	vm.spareWaiting = kept
 }
 
 func (vm *VM) clearDirtyGlobals() {
@@ -596,14 +1062,9 @@ func (worker *VM) writeBackGlobals() {
 	if !worker.HasDirtyGlobals() {
 		return
 	}
-	for _, t := range worker.writeBackChain {
-		t.vm.globalsMu.Lock()
-		if t.vm.activation.Load() == t.activation {
-			t.vm.mergeDirtyGlobalsLocked(worker)
-			t.vm.globalsMu.Unlock()
-			return
-		}
-		t.vm.globalsMu.Unlock()
+	merge := func(target *VM) { target.mergeDirtyGlobalsLocked(worker) }
+	if visitLiveTarget(worker.stepCallers, merge) || visitLiveTarget(worker.writeBackChain, merge) {
+		return
 	}
 	if !worker.isolatedGlobals && worker.moduleLoader != nil && worker.ModuleName() != "" {
 		worker.moduleLoader.PersistModuleGlobals(worker)
@@ -620,6 +1081,9 @@ func (vm *VM) AdoptGlobalsFrom(owner *VM) {
 
 // MergeGlobalsToOwner writes this worker's reassigned globals back to the VM it adopted them from.
 func (vm *VM) MergeGlobalsToOwner() {
+	if vm.HasDirtyGlobals() && vm.MergeIntoCallers() {
+		return
+	}
 	owner := vm.globalsOwner
 	if owner == nil || owner == vm {
 		if vm.writeBackChain != nil {
@@ -634,41 +1098,37 @@ func (vm *VM) MergeGlobalsToOwner() {
 	}
 	owner.globalsMu.Unlock()
 	if retired != nil {
-		vm.applyWriteBack(*retired)
+		vm.applyWriteBack(retired.chain)
 		vm.writeBackGlobals()
 	}
 }
 
-// Retire marks a finishing worker whose callbacks may still run, so they use live module state instead of the worker's.
+// Retire marks a finishing worker whose callbacks may still run, so they use live module state instead of the worker's; call it before EndActivation.
 func (vm *VM) Retire() {
 	if vm.escapedRefs.Load() == 0 || vm.isolatedGlobals {
 		return
 	}
-	targets := writeBackTargets{chain: append([]globalsTarget{}, vm.writeBackChain...)}
-	if vm.globalsOwner != nil && vm.globalsOwner != vm {
-		targets = vm.globalsOwner.writeBackTargets()
-		if targets.chain == nil {
-			targets.chain = []globalsTarget{}
-		}
-	} else if vm.isolationScope != nil {
+	if (vm.globalsOwner == nil || vm.globalsOwner == vm) && vm.isolationScope != nil {
 		return
 	}
-	if targets.isolated {
+	chain := vm.ownTargets()
+	if chain.isolated {
 		return
 	}
 	vm.globalsMu.Lock()
-	vm.retired = &targets
+	vm.retired = &retirement{chain: chain}
 	vm.globalsMu.Unlock()
 }
 
 // GlobalsOwnerFor returns the nearest VM on vm's call chain running module, or nil.
 func (vm *VM) GlobalsOwnerFor(module string) *VM {
-	steps := 0
-	for h := vm; h != nil && steps < 4096; h = h.reentryHost {
-		if h.moduleName == module {
+	if !vm.MayReachModule(module) {
+		return nil
+	}
+	for c := callChainFrom(vm); c.at != nil; c.next() {
+		if h := c.at; h.moduleName == module && !h.hostsForeignBody {
 			return h
 		}
-		steps++
 	}
 	return nil
 }
@@ -679,8 +1139,11 @@ func (vm *VM) HasGlobalsOwner() bool { return vm.globalsOwner != nil }
 // MarkBridgeActive makes this VM's global writes take the locked path, since a worker may merge into its globals.
 func (vm *VM) MarkBridgeActive() { vm.bridgeActive.Store(true) }
 
-// GlobalsSnapshotVM returns a copy of the raw VM globals, avoiding the VMValue<->Value round-trip a loader pays restoring an immutable module snapshot every cross-module call.
+// GlobalsSnapshotVM returns a copy of the raw VM globals, counting later writes from there and avoiding the VMValue<->Value round-trip a loader pays restoring an immutable module snapshot every cross-module call.
 func (vm *VM) GlobalsSnapshotVM() []runtime.VMValue {
+	vm.globalsMu.Lock()
+	defer vm.globalsMu.Unlock()
+	vm.clearDirtyGlobals()
 	out := make([]runtime.VMValue, len(vm.globals))
 	copy(out, vm.globals)
 	return out
@@ -915,6 +1378,11 @@ func (vm *VM) resetForReuse() {
 	vm.clearDirtyGlobals()
 	vm.globalsOwner = nil
 	vm.writeBackChain = nil
+	vm.hostsForeignBody = false
+	vm.suspended, vm.suspension, vm.consumer, vm.consumerCall = false, nil, nil, consumerCall{}
+	vm.globalsHome, vm.spareGlobals = nil, weak.Pointer[droppedGlobals]{}
+	vm.stepCallers, vm.ownTargetsCache = nil, nil
+	vm.stepOuter, vm.stepOuterKnown = nil, false
 	vm.isolatedGlobals = false
 	vm.retired = nil
 	vm.EndActivation()
@@ -929,7 +1397,7 @@ func (vm *VM) resetForReuse() {
 	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = nil, nil, 0, false, 0
 	vm.traceHostDecorated, vm.decoratedCall = "", ""
 	vm.inDispatchLoop = false
-	vm.destructibleInstances = nil
+	vm.ShareLifetime(nil)
 	vm.typeArgHandoff = nil
 	vm.pendingTypeBindings = nil
 	vm.pendingCallTypeArgs = nil
@@ -939,7 +1407,7 @@ func (vm *VM) resetForReuse() {
 	vm.generatorPipe = nil
 	vm.generatorRoot = false
 	vm.generatorOwner = nil
-	vm.depthBase.Store(0)
+	vm.setCallDepth(callDepthState{})
 	vm.openGenerators = nil
 	// nil, not a fresh map: the loader path overwrites these via RestoreInterfaceFallbackState and the wrapper-callVM path only reads them; only class-definition (load) writes them, never a pooled worker.
 	vm.interfaceFallbacks = nil
@@ -951,11 +1419,11 @@ func (vm *VM) resetForReuse() {
 	if vm.escapedRefs.Load() != 0 {
 		vm.escapedRefs.Store(0)
 	}
-	vm.reentryHost = nil
+	vm.unlink()
+	vm.expected = nil
 	vm.profileParent = nil
 	vm.reentryActive = false
 	vm.reentryDepth = 0
-	vm.reentrySaved = vm.reentrySaved[:0]
 	vm.curMod.Chunk = vm.chunk
 }
 
@@ -1088,7 +1556,9 @@ func (vm *VM) popLocalsStackFrame(frame *callFrame) {
 func (vm *VM) SetHoldsLoadLock(held bool) { vm.holdsLoadLock = held }
 
 func (vm *VM) SetModuleName(name string) {
-	vm.moduleName = name
+	if vm.moduleName != name {
+		vm.moduleName, vm.moduleID = name, ModuleNumber(name)
+	}
 	vm.guardSites = nil
 }
 
@@ -1096,31 +1566,30 @@ func (vm *VM) ModuleName() string {
 	return vm.moduleName
 }
 
-func (vm *VM) ReentryHost() *VM        { return vm.reentryHost }
-func (vm *VM) SetReentryHost(h *VM)    { vm.reentryHost = h }
-func (vm *VM) ReentryActive() bool     { return vm.reentryActive }
+func (vm *VM) SetReentryHost(h *VM)    { vm.linkBorrowed(h) }
 func (vm *VM) SetReentryActive(b bool) { vm.reentryActive = b }
 
 // IncReentryDepth re-enters a borrowed worker for caller, which carries the innermost decorated-call receiver.
 func (vm *VM) IncReentryDepth(caller *VM) {
 	vm.reentryDepth++
-	vm.reentrySaved = append(vm.reentrySaved, forwardState{this: vm.forwardThis, owner: vm.forwardOwner, depthBase: int(vm.depthBase.Load())})
+	entry := vm.pushEntry(caller)
+	entry.this, entry.owner, entry.depth = vm.forwardThis, vm.forwardOwner, vm.savedCallDepth()
+	vm.beginEntryTrace(caller, &entry.trace)
 	if caller != nil && caller != vm && caller.forwardThis != nil {
 		vm.forwardThis, vm.forwardOwner = caller.forwardThis, caller.forwardOwner
 	}
 	if caller != nil && caller != vm {
-		vm.depthBase.Store(int64(caller.callDepth() - len(vm.frames)))
-		vm.maxCallDepth.Store(caller.maxCallDepth.Load())
+		vm.continueCallDepth(caller)
 	}
 }
 
 func (vm *VM) DecReentryDepth() int {
 	vm.reentryDepth--
-	if n := len(vm.reentrySaved); n > 0 {
-		saved := vm.reentrySaved[n-1]
-		vm.reentrySaved = vm.reentrySaved[:n-1]
+	if saved := vm.topEntry(); saved != nil {
 		vm.forwardThis, vm.forwardOwner = saved.this, saved.owner
-		vm.depthBase.Store(int64(saved.depthBase))
+		vm.restoreCallDepth(saved.depth)
+		vm.endEntryTrace(&saved.trace)
+		vm.popEntry()
 	}
 	return vm.reentryDepth
 }

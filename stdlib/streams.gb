@@ -1,5 +1,7 @@
 module streams;
 
+import async.tasks as tasks;
+import async;
 import collections;
 import bytes;
 import io;
@@ -331,7 +333,7 @@ export func readAll(any src, int chunk = 4096, int maxBytes = 67108864): string 
     let sb = strings.StringBuilder();
     int total = 0;
     while (true) {
-        string part = src.__read(chunk);
+        string part = tasks.resolve(src.__read(chunk));
         if (part == "") {
             break;
         }
@@ -354,9 +356,9 @@ func readChunk(any src, int n): bytes {
     let binary = reflect.method(src, "__readBytes");
     bytes data;
     if (binary != null) {
-        data = binary(n) as bytes;
+        data = async.call(binary, n) as bytes;
     } else {
-        data = bytes.fromString(src.__read(n) as string);
+        data = bytes.fromString(tasks.resolve(src.__read(n)) as string);
     }
     if (data.length() > n) {
         throw ValueError("streams: source returned more bytes than requested");
@@ -368,9 +370,9 @@ func writeChunk(any dst, bytes data): int {
     let binary = reflect.method(dst, "__writeBytes");
     int written;
     if (binary != null) {
-        written = binary(data) as int;
+        written = async.call(binary, data) as int;
     } else {
-        written = dst.__write(bytes.rawString(data)) as int;
+        written = tasks.resolve(dst.__write(bytes.rawString(data))) as int;
     }
     if (written < 0 || written > data.length()) {
         throw ValueError("streams: invalid write count");
@@ -390,12 +392,12 @@ func writeFully(any dst, bytes data): int {
 
 func flushStream(any target): void {
     let method = reflect.method(target, "flush");
-    if (method != null) { method(); }
+    if (method != null) { async.call(method); }
 }
 
 func closeStream(any target): void {
     let method = reflect.method(target, "__close");
-    if (method != null) { method(); }
+    if (method != null) { async.call(method); }
 }
 
 export class LimitedStream {

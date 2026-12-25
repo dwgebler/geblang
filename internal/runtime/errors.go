@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 )
@@ -74,12 +75,7 @@ func BuiltinErrorClassNames() []string {
 
 // IsBuiltinErrorClass reports whether name is a built-in error class.
 func IsBuiltinErrorClass(name string) bool {
-	for _, builtin := range builtinErrorClassNames {
-		if builtin == name {
-			return true
-		}
-	}
-	return false
+	return name == "Error" || name == "FatalError" || BuiltinErrorParent(name) != ""
 }
 
 var builtinErrorClassValues = sync.OnceValue(func() map[string]*Class {
@@ -106,6 +102,21 @@ var builtinErrorClassValues = sync.OnceValue(func() map[string]*Class {
 func BuiltinErrorClass(name string) (*Class, bool) {
 	class, ok := builtinErrorClassValues()[name]
 	return class, ok
+}
+
+// IsErrorClass reports whether class is or descends from a built-in error class.
+func IsErrorClass(class *Class) bool {
+	for c := class; c != nil; c = c.Parent {
+		if c.isBuiltinError() {
+			return true
+		}
+	}
+	return false
+}
+
+// isBuiltinError reports the built-in error class of its name, copies included, rather than a declared class sharing the name.
+func (v *Class) isBuiltinError() bool {
+	return !v.Declared && v.DeclaringModule() == "" && IsBuiltinErrorClass(v.Name)
 }
 
 // AsError returns the error a value carries: an error value, or the error state of a user error-class instance.
@@ -140,7 +151,7 @@ func ErrorObject(err Error) Value {
 
 // WrapError is err under a new message, keeping its class, ancestry and fields but not its trace.
 func WrapError(err Error, message string) Value {
-	state := Error{Class: err.Class, Message: message, Parents: err.Parents, Declared: err.Declared, Module: err.Module}
+	state := Error{Class: err.Class, Message: message, Parents: err.Parents, Type: err.Type}
 	if err.Object == nil {
 		state.Fields = err.Fields
 		return state
@@ -171,7 +182,7 @@ func ErrorMember(err *Error, name string) (Value, bool) {
 // SetErrorMessage records the message parent(msg) gives an error-class instance under construction.
 func (v *Instance) SetErrorMessage(message string) {
 	if v.Err == nil {
-		v.Err = &Error{Class: v.Class.Name}
+		v.Err = &Error{Class: v.Class.Name, Type: v.Class}
 	}
 	v.Err.Message = message
 }
@@ -203,11 +214,7 @@ func ReflectsInstanceAsClass(fn string) bool {
 
 // IsBuiltinErrorClassValue reports whether class is a built-in error class value rather than a user class of the same name.
 func IsBuiltinErrorClassValue(class *Class) bool {
-	if class == nil {
-		return false
-	}
-	builtin, ok := BuiltinErrorClass(class.Name)
-	return ok && builtin == class
+	return class != nil && class.isBuiltinError()
 }
 
 // BuiltinErrorParent is the one source of the built-in error hierarchy: the parent class of a built-in error class, or "" for Error, FatalError, and non-built-ins.
@@ -228,25 +235,67 @@ func BuiltinErrorParent(class string) string {
 	}
 }
 
-// ErrorValueIsA reports whether an error value's class, recorded ancestors or built-in ancestors include target.
-func ErrorValueIsA(err Error, target string, equal func(a, b string) bool) bool {
-	if equal(err.Class, target) {
-		return true
+// ErrorClassOf is the class value err was constructed from, or nil when errors.new only named one.
+func ErrorClassOf(err Error) *Class {
+	if err.Type != nil {
+		return err.Type
 	}
-	if len(err.Parents) > 0 {
-		for _, parent := range err.Parents {
-			if equal(parent, target) {
-				return true
-			}
-		}
-		return false
+	class, _ := BuiltinErrorClass(err.Class)
+	return class
+}
+
+// ErrorMatchesExact reports whether err's class is or descends from the one module declares as name.
+func ErrorMatchesExact(err Error, module, name string) bool {
+	if class := ErrorClassOf(err); class != nil {
+		return InstanceClassMatchesExact(class, module, name)
 	}
-	for current := BuiltinErrorParent(err.Class); current != ""; current = BuiltinErrorParent(current) {
-		if equal(current, target) {
+	if module == BuiltinModule && name == "Error" {
+		return !err.IsFatal()
+	}
+	return err.Class == name || slices.Contains(err.Parents, name)
+}
+
+// ErrorIsNamed matches err's class and ancestors by name, for callers that hold only a string; a qualified name also has to match the module.
+func ErrorIsNamed(err Error, target string) bool {
+	module, name := "", target
+	if dot := strings.LastIndexByte(target, '.'); dot >= 0 {
+		module, name = target[:dot], target[dot+1:]
+	}
+	if module == "" && name == "Error" {
+		return !err.IsFatal()
+	}
+	class := ErrorClassOf(err)
+	if class == nil {
+		return err.Class == target || err.Class == name || slices.Contains(err.Parents, name)
+	}
+	for c := class; c != nil; c = c.Parent {
+		if c.Name == name && (module == "" || moduleIdentityEqual(c.IdentityModule(), module)) {
 			return true
 		}
 	}
 	return false
+}
+
+// ErrorIsClassValue decides assertThrowsOf: a class value is matched by identity, a string by name.
+func ErrorIsClassValue(err Error, class Value) bool {
+	switch v := class.(type) {
+	case *Class:
+		return ErrorMatchesExact(err, v.IdentityModule(), v.Name)
+	case BytecodeClass:
+		return ErrorMatchesExact(err, v.Module, v.Name)
+	case String:
+		return ErrorIsNamed(err, v.Value)
+	}
+	return false
+}
+
+// ThrownErrorValue is the Geblang error a failed call raised.
+func ThrownErrorValue(err error) Error {
+	var thrown ThrownError
+	if errors.As(err, &thrown) {
+		return thrown.Thrown()
+	}
+	return NewRecoverableError(err)
 }
 
 func NewRecoverableError(err error) Error {

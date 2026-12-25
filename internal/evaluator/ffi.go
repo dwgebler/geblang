@@ -53,7 +53,7 @@ func invokeFFICallback(token any, args []any) (any, error) {
 		}
 		runtimeArgs[i] = v
 	}
-	result, err := cb.evaluator.applyFunctionWithThis(cb.fn, runtimeArgs, nil)
+	result, err := cb.evaluator.applyCallback(cb.fn, runtimeArgs)
 	if err != nil {
 		return nil, err
 	}

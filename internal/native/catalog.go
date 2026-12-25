@@ -74,7 +74,7 @@ var GlobalBuiltins = map[string]FunctionDoc{
 	"zrange": Fn([]string{"int start", "int end", "int step = 1"}, "list<int>", "Builds an integer range with an exclusive end (Python-style): zrange(n) ranges 0..n-1; zrange(start, end) and zrange(start, end, step) exclude end.").Or("int n"),
 	"dump":   Fn([]string{"any value"}, "string", "Returns a debug-friendly string representation of value (recursive, ordered)."),
 	"dir":    Fn([]string{"any value = null"}, "list<string>", "Returns the visible names: with no argument, names in the current scope (evaluator and REPL only); with an imported-module identifier, the module's exports; with any other value, its accessible members."),
-	"parent": Fn([]string{"...any args"}, "void", "Calls the parent class constructor via parent(args) or parent's method via parent.method(args); only valid inside class methods (1.34.0 catalog entry; the builtin itself predates it)."),
+	"parent": Fn([]string{"...any args"}, "void", "Calls the parent class constructor via parent(args) or parent's method via parent.method(args); only valid inside class methods. In a destructor, parent() runs the parent's destructor and takes no arguments."),
 	"embed":  Fn([]string{"string path", "dict<string, any> opts = {}"}, "string|bytes", "Embeds the file at path (relative to this source file; no \"..\") as a compile-time constant. Returns string; pass {binary: true} for bytes (1.34.0)."),
 }
 
@@ -672,6 +672,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"waitAny": Fn([]string{"list<Task> tasks", "int timeoutMs"}, "int", "Waits for a completed task index or -1 on timeout without cancellation or consuming results; callers retain task ownership."),
 			"run":     Fn([]string{"func task"}, "Task", "Starts asynchronous work."),
+			"call":    Fn([]string{"func function", "...any args"}, "any", "Calls a function and returns its final value; an async function's body runs in the calling task, and a task it returns is waited for."),
 			"sleep":   Fn([]string{"int milliseconds"}, "Task", "Completes after the requested delay."),
 			"await":   Fn([]string{"Task task"}, "any", "Waits for an async task result."),
 			"done":    Fn([]string{"Task task"}, "bool", "Reports whether a task has completed."),
@@ -890,7 +891,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"close":              Fn([]string{"ServerHandle server"}, "void", "Closes a server."),
 			"shutdown":           Fn([]string{"ServerHandle server", "int timeoutMs = 5000"}, "void", "Gracefully shuts down a server. A negative timeoutMs raises ValueError."),
 			"serverStats":        Fn([]string{"ServerHandle server"}, "dict<string, int>", "Pool stats: active, queued, rejected, maxConcurrent."),
-			"wait":               Fn([]string{"ServerHandle server"}, "void", "Blocks until the server handle stops serving (close or shutdown from anywhere)."),
+			"wait":               Fn([]string{"ServerHandle server"}, "void", "Blocks until the server has stopped, including the requests a running shutdown is finishing."),
 			"stream":             Fn([]string{"func handler"}, "dict<string, func>", "Creates a streaming response descriptor {stream: handler}; return it from a server handler and the handler writes the body."),
 			"streamWrite":        Fn([]string{"StreamHandle stream", "string chunk"}, "void", "Writes a streaming response chunk; raises TimeoutError when the client makes no progress for the server writeTimeoutMs."),
 			"streamFlush":        Fn([]string{"StreamHandle stream"}, "void", "Flushes a streaming response; raises TimeoutError when the client makes no progress for the server writeTimeoutMs."),
@@ -3518,6 +3519,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"map":      Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts = null"}, "list<any>", "Runs fn over each item concurrently, results in input order; opts.concurrency caps parallelism (default unbounded); fail-fast."),
 			"forEach":  Fn([]string{"list<any> items", "callable fn", "?dict<string, any> opts = null"}, "void", "Like map, but for side effects; returns null."),
 			"retry":    Fn([]string{"callable fn", "?dict<string, any> opts = null"}, "any", "Calls fn with exponential-backoff retry (opts: attempts, delayMs, factor, maxDelayMs, jitter, retryIf)."),
+			"resolve":  Fn([]string{"any value"}, "any", "Waits for a task, and for a task it returns, giving the final value; any other value comes back unchanged."),
 			"settle":   Fn([]string{"list<any> tasks"}, "list<any>", "Awaits every task without fail-fast; per task {ok, value} or {ok, error}."),
 			"any":      Fn([]string{"list<any> tasks"}, "any", "Returns the first task, in list order, that succeeds; throws if all fail."),
 			"parallel": Fn([]string{"any fns"}, "any", "Runs a list or dict of zero-arg callables concurrently; list gives ordered results, dict gives a same-keyed result dict."),
@@ -4562,7 +4564,7 @@ func NativeParamNames(module, function string) ([]string, bool) {
 
 // ForwardsNamedArgs reports whether a native passes its named arguments through to the callee instead of binding them to its own parameters.
 func ForwardsNamedArgs(module, function string) bool {
-	return module == "ext" && (function == "call" || function == "callWithOptions")
+	return module == "ext" && (function == "call" || function == "callWithOptions") || module == "async" && function == "call"
 }
 
 // ForwardedArgOrder orders a forwarding native's arguments: its fixed parameters first (taken by name, else from the leading positional arguments), then the remaining arguments in source order. outNames is empty for the fixed parameters and keeps the forwarded names.

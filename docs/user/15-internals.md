@@ -1103,7 +1103,8 @@ line arguments and delegates to one of several execution modes:
   collection opens there (`f(a, {` ... `});`). A field decorator written
   on the field's line stays there. Parentheses the author wrote around any
   expression are kept, as in `(2.5).round()`. `--clean` produces the minimal canonical
-  form instead (drops redundant parentheses, flattens multi-line chains,
+  form instead (drops redundant parentheses but keeps those that change what a
+  call means, as in `(this.test)(value)`; flattens multi-line chains,
   concatenations, and collections onto one line); `--strip-comments` removes all
   comments. The two flags are independent and may be combined. Every mode
   re-parses its own output and refuses to write anything that is not identical

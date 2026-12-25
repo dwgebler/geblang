@@ -1866,7 +1866,11 @@ func (vm *VM) errorsIs(args []runtime.Value) (runtime.Value, error) {
 	if !ok {
 		return nil, fmt.Errorf("errors.is: second argument must be a string class name")
 	}
-	return runtime.Bool{Value: vm.errorValueMatches(err, target.Value)}, nil
+	matched := runtime.ErrorIsNamed(err, target.Value)
+	if !matched && runtime.ErrorClassOf(err) == nil {
+		matched = vm.errorTypeMatches(err.Class, target.Value)
+	}
+	return runtime.Bool{Value: matched}, nil
 }
 
 func (vm *VM) errorTypeMatches(class string, target string) bool {
@@ -1892,31 +1896,39 @@ func (vm *VM) errorTypeMatches(class string, target string) bool {
 	return false
 }
 
-// errorValueMatches is the value-aware variant: when the runtime.Error
-// carries a Parents chain (populated at construction for error-derived
-// classes) the chain takes precedence over vm.errorParent's chunk-local
-// walk, so cross-module catch and `instanceof Parent` resolve correctly.
-func (vm *VM) errorValueMatches(err runtime.Error, target string) bool {
-	target = stripModulePrefix(target)
-	if target == "" || target == "Error" {
-		// FatalError is its own tier, not an Error.
-		return !err.IsFatal()
+// nominalTarget is the identity a type name written in the running module, or an exact target, gives a class.
+func (vm *VM) nominalTarget(target string) (module, name string, ok bool) {
+	if id, cached := vm.nominalIDs[target]; cached && id.ok && !vm.canonicalNames {
+		return id.module, id.name, true
 	}
-	if strings.EqualFold(stripModulePrefix(err.Class), target) {
+	if module, name, exact := parseExactInstanceofTarget(target); exact {
+		if module == "" || module == vm.moduleName {
+			return vm.moduleName, name, true
+		}
+		id := vm.exportedNominal(module, name)
+		if !id.ok {
+			return module, name, true
+		}
+		if vm.nominalIDs == nil {
+			vm.nominalIDs = map[string]nominalID{}
+		}
+		vm.nominalIDs[target] = id
+		return id.module, id.name, true
+	}
+	return vm.nominalIdentity(target)
+}
+
+// errorMatches decides a type test against an error by class identity.
+func (vm *VM) errorMatches(err runtime.Error, target string) bool {
+	module, name, ok := vm.nominalTarget(target)
+	return ok && vm.errorHasIdentity(err, module, name)
+}
+
+func (vm *VM) errorHasIdentity(err runtime.Error, module, name string) bool {
+	if runtime.ErrorMatchesExact(err, module, name) {
 		return true
 	}
-	for _, ancestor := range err.Parents {
-		if strings.EqualFold(stripModulePrefix(ancestor), target) {
-			return true
-		}
-	}
-	if len(err.Parents) > 0 {
-		return false
-	}
-	if runtime.BuiltinErrorParent(err.Class) != "" {
-		return runtime.ErrorValueIsA(err, target, strings.EqualFold)
-	}
-	return vm.errorTypeMatches(err.Class, target)
+	return runtime.ErrorClassOf(err) == nil && vm.errorTypeMatches(err.Class, name)
 }
 
 func (vm *VM) errorParent(class string) string {
@@ -1933,6 +1945,6 @@ func (vm *VM) errorParent(class string) string {
 }
 
 func (vm *VM) classExtendsBuiltinError(classInfo *ClassInfo) bool {
-	_, isError, _ := vm.errorAncestry(classInfo)
+	isError, _ := vm.errorAncestry(classInfo)
 	return isError
 }

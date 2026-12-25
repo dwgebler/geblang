@@ -2441,7 +2441,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	if useCache {
 		if data, ok := readCacheEntry(cachePath, canonical); ok {
 			chunk, err := bytecode.Decode(data)
-			if err == nil && chunk.Compiler == version && chunk.SourceHash == sum && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) {
+			if err == nil && chunk.Compiler == version && chunk.SourceHash == sum && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && bytecode.HiddenAliasesFresh(chunk, astProgram) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) {
 				return chunk, nil
 			}
 		}

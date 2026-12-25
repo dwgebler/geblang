@@ -1,0 +1,114 @@
+/**
+ * @title Generators stepped and closed by other calls
+ * @summary A generator or lazy stage works with the module variables of the
+ * call that steps or closes it, wherever it was created.
+ */
+import generator_step_lib as lib;
+import test;
+
+int total = 0;
+
+func calling(any f): generator<int> {
+    yield 1;
+    f();
+    yield 2;
+}
+
+func cleaning(): generator<int> {
+    try {
+        yield 1;
+    } finally {
+        total = total * 2 + 1;
+    }
+}
+
+func started(any items): any {
+    items.next();
+    return items;
+}
+
+func closeHere(any items): string {
+    total = total + 100;
+    items.close();
+    return "${total}";
+}
+
+func drain(any items): list<any> {
+    list<any> seen = [];
+    for (item in items) {
+        seen.push(item);
+        seen.push(lib.count);
+    }
+    return seen;
+}
+
+class Items extends lib.Items {}
+
+class GeneratorStepTest extends test.Test {
+    func setUp(): void {
+        lib.reset();
+        total = 0;
+    }
+
+    @test
+    func aStepUsesTheVariablesOfTheCallMakingIt(): void {
+        this.assertEquals("2 201", lib.stepInside(started(calling(lib.bump))));
+        this.assertEquals(201, lib.count);
+        async func stepLater(any items): any {
+            return lib.stepInside(items);
+        }
+        lib.reset();
+        this.assertEquals("2 201", await stepLater(started(calling(lib.bump))));
+        this.assertEquals(201, lib.count);
+    }
+
+    @test
+    func cleanupUsesTheVariablesOfTheCallClosingIt(): void {
+        this.assertEquals("201", lib.closeInside(started(lib.cleaning())));
+        lib.reset();
+        this.assertEquals("201", lib.breakInside(lib.cleaning()));
+        lib.reset();
+        this.assertEquals("201", lib.breakInside(lib.Items().each()));
+        lib.reset();
+        this.assertEquals("201", lib.breakInside(Items().each()));
+        this.assertEquals(201, lib.count);
+        any items = started(cleaning());
+        this.assertEquals(["201"], [1].map(func(int ignored): string { return closeHere(items); }));
+        this.assertEquals(201, total);
+    }
+
+    @test
+    func aLazyStageRunsItsFunctionForTheCallSteppingIt(): void {
+        this.assertEquals([201, 201, 403, 403], drain(lib.lazyBumps()));
+        this.assertEquals(403, lib.count);
+        lib.reset();
+        this.assertEquals([1, 201, 2, 403], drain(lib.lazyKept()));
+        lib.reset();
+        any items = lib.lazyBumps();
+        this.assertEquals("401 401", lib.stepInside(items));
+    }
+
+    @test
+    func closingDuringAStepEndsThatStep(): void {
+        dict<string, any> held = {};
+        func failing(): generator<int> {
+            try {
+                yield 1;
+                held["items"].close();
+                yield 2;
+            } finally {
+                throw ValueError("cleanup");
+            }
+        }
+        for (i in 0..<20) {
+            held["items"] = started(failing());
+            string outcome = "";
+            try {
+                outcome = "${held["items"].next()}";
+            } catch (ValueError e) {
+                outcome = e.message;
+            }
+            this.assertEquals("cleanup", outcome);
+        }
+    }
+}

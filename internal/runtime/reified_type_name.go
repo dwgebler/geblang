@@ -2,9 +2,27 @@ package runtime
 
 import "strings"
 
+// BuiltinModule is the module identity of the built-in error classes; no source module can have this name.
+const BuiltinModule = "<builtin>"
+
+// entryQualifier spells an entry-script type named like a built-in one, whose bare name is the built-in type.
+const entryQualifier = "__entry__"
+
+// DisplayTypeText drops the entry-script qualifier from canonical type text shown to a user.
+func DisplayTypeText(text string) string {
+	return strings.ReplaceAll(text, entryQualifier+".", "")
+}
+
+// QualifiedTypeName is the canonical spelling of a type's identity.
 func QualifiedTypeName(module, name string) string {
-	if module == "" {
+	if module == BuiltinModule {
 		return name
+	}
+	if module == "" {
+		if !IsBuiltinErrorClass(name) && !languageTypeNames[name] {
+			return name
+		}
+		module = entryQualifier
 	}
 	return module + "." + name
 }
@@ -16,7 +34,7 @@ func ReifiedTypeName(value Value) string {
 		if v.Class == nil {
 			return value.TypeName()
 		}
-		name := QualifiedTypeName(v.Class.DeclaringModule(), v.Class.Name)
+		name := QualifiedTypeName(v.Class.IdentityModule(), v.Class.Name)
 		if len(v.Class.TypeParameters) > 0 {
 			args := make([]string, 0, len(v.Class.TypeParameters))
 			for _, param := range v.Class.TypeParameters {

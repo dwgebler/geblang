@@ -183,6 +183,10 @@ log.error(logger, "validation failed", {"field": "email"});
 io.println(sink.entries[0]["message"]);
 ```
 
+`handle` may be `async`. The log call waits for it, so the record has been
+handled when the call returns and an error thrown by the handler reaches the
+caller.
+
 Custom handlers are useful for:
 
 - writing to external services;

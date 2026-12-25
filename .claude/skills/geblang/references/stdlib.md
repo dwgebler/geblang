@@ -356,6 +356,7 @@ true
 
 | Call | Use |
 |---|---|
+| `async.call(fn, ...args)` | call and get the final value; an `async func` runs in the calling task |
 | `async.run(callable)`; calling an `async func` | start a task (a `Task<T>`) |
 | `await t`, `async.all(tasks)`, `async.race(tasks)`, `async.timeout(t, ms)`, `async.cancel(t)` | combine tasks |
 | `await async.sleep(ms)` | pause (un-awaited it does nothing) |

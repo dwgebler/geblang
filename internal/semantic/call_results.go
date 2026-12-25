@@ -2,6 +2,7 @@ package semantic
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -32,7 +33,7 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			if _, shadowed := a.lookup(ident.Value); shadowed || a.moduleFuncSigs == nil {
 				return typeInfo{}, false
 			}
-			if a.sourceTypes != nil && a.sourceTypes.isClass(ident.Value+"."+callee.Name.Value) {
+			if a.sourceTypes != nil && a.sourceTypes.isClass(a.memberTypeName(ident.Value, callee.Name.Value)) {
 				return typeInfo{}, false
 			}
 			sigs, ok := a.moduleFuncSigs(ident.Value, callee.Name.Value)
@@ -83,7 +84,7 @@ func (a *Analyzer) callResultType(expr ast.Expression, local bool) (typeInfo, bo
 			if overload.decorated || overload.async || overload.generator || len(overload.typeParams) > 0 || !overload.returnType.known {
 				return typeInfo{}, false
 			}
-			if found && !sameTypeInfo(result, overload.returnType) {
+			if found && !sameResult(result, overload.returnType) {
 				return typeInfo{}, false
 			}
 			result, found = overload.returnType, true
@@ -231,8 +232,9 @@ func (a *Analyzer) staticClassReceiver(obj ast.Expression) (string, bool) {
 		}
 	case *ast.SelectorExpression:
 		if ident, ok := o.Object.(*ast.Identifier); ok && o.Name != nil && !o.Optional && a.moduleAliases[ident.Value] {
-			if _, shadowed := a.lookup(ident.Value); !shadowed && a.isClassName(ident.Value+"."+o.Name.Value) {
-				return ident.Value + "." + o.Name.Value, true
+			class := a.memberTypeName(ident.Value, o.Name.Value)
+			if _, shadowed := a.lookup(ident.Value); !shadowed && a.isClassName(class) {
+				return class, true
 			}
 		}
 	}
@@ -258,12 +260,37 @@ func (a *Analyzer) agreedReturn(sigs []MethodSignature, argCount int) (typeInfo,
 			return typeInfo{}, false
 		}
 		info := a.typeInfoFromRef(sig.Return)
-		if !info.known || (found && !sameTypeInfo(result, info)) {
+		if !info.known && !(a.unionReturns && len(info.union) > 0) || (found && !sameResult(result, info)) {
 			return typeInfo{}, false
 		}
 		result, found = info, true
 	}
 	return result, found
+}
+
+// sameResult is sameTypeInfo that also compares union members, in any order and at any depth.
+func sameResult(left, right typeInfo) bool {
+	if !sameTypeInfo(left, right) || left.nullable != right.nullable {
+		return false
+	}
+	if !coversResults(left.union, right.union) || !coversResults(right.union, left.union) {
+		return false
+	}
+	for i := range left.args {
+		if len(right.args) != len(left.args) || !sameResult(left.args[i], right.args[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func coversResults(members, others []typeInfo) bool {
+	for _, member := range members {
+		if !slices.ContainsFunc(others, func(other typeInfo) bool { return sameResult(member, other) }) {
+			return false
+		}
+	}
+	return true
 }
 
 func refNamesAny(ref *ast.TypeRef, names []string) bool {
@@ -356,7 +383,19 @@ func (a *Analyzer) checkCallResultInto(target typeInfo, value ast.Expression, lo
 		return
 	}
 	actual, ok := a.callResultType(value, local)
-	if !ok || !a.resultMisfits(target, actual) {
+	if !ok {
+		var results []typeInfo
+		if results, ok = a.nativeResultsByArgument(value); !ok {
+			return
+		}
+		actual = results[0]
+		if len(results) > 1 {
+			actual = typeInfo{union: results}
+		}
+		if !slices.ContainsFunc(results, func(result typeInfo) bool { return a.misfitsEveryBranch(target, result) }) {
+			return
+		}
+	} else if !a.resultMisfits(target, actual) {
 		return
 	}
 	tok := tokenOfExpression(value)
@@ -364,6 +403,13 @@ func (a *Analyzer) checkCallResultInto(target typeInfo, value ast.Expression, lo
 		tok = selector.Name.Token
 	}
 	a.errorAt(tok, "%s", fmt.Sprintf(format, actual.display()))
+}
+
+func (a *Analyzer) misfitsEveryBranch(target, actual typeInfo) bool {
+	if len(target.union) == 0 {
+		return a.resultMisfits(target, actual)
+	}
+	return !slices.ContainsFunc(target.union, func(branch typeInfo) bool { return !a.resultMisfits(branch, actual) })
 }
 
 // checkLocalCallPartialFit reports a same-file function call whose nullable or union result only partly fits target, as a typed declaration does.
@@ -376,6 +422,16 @@ func (a *Analyzer) checkLocalCallPartialFit(target typeInfo, value ast.Expressio
 		return
 	}
 	a.errorAt(tokenOfExpression(value), "%s", fmt.Sprintf(format, actual.display()))
+}
+
+// declaredUnionResult is the union or nullable type a call's callee declares to return.
+func (a *Analyzer) declaredUnionResult(value ast.Expression) (typeInfo, bool) {
+	if result, ok := a.localCallResult(value); ok {
+		return result, true
+	}
+	a.unionReturns = true
+	defer func() { a.unionReturns = false }()
+	return a.callResultType(value, false)
 }
 
 // localCallResult is the declared result, union included, of the one same-file function overload a positional call can select.

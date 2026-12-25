@@ -58,6 +58,23 @@ var ErrExponentBudget = fmt.Errorf("numbers in this document have exponents tota
 // ExponentBudget charges each decimal in one parsed document whose exponent exceeds 50.
 type ExponentBudget struct {
 	used int
+	// TextLimit caps the bytes ChargeText accepts; 0 is unlimited.
+	TextLimit int
+	textUsed  int
+	// DateLayouts are the time layouts an Instant field accepts besides RFC 3339.
+	DateLayouts []string
+}
+
+// ChargeText counts text converted into a typed field, which aliases can repeat without repeating it in the document.
+func (b *ExponentBudget) ChargeText(text string) error {
+	if b == nil || b.TextLimit == 0 {
+		return nil
+	}
+	b.textUsed += len(text)
+	if b.textUsed > b.TextLimit {
+		return fmt.Errorf("aliases expand to more than %d bytes of decimal and date text", b.TextLimit)
+	}
+	return nil
 }
 
 // Charge counts text's exponent against the document's budget without parsing it.

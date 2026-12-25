@@ -102,43 +102,47 @@ func (vm *VM) resolveCollectionNominals(ref *ast.TypeRef) {
 		name = runtime.QualifiedTypeName(module, bare)
 	}
 	ref.CanonicalName = name
-	module, bare, qualified := splitQualifiedClassName(name)
-	if !qualified {
-		bare = name
-		if vm.canonicalNames && vm.moduleName != "" {
-			return
-		}
+	if value := vm.canonicalNominalValue(name); value != nil {
+		ref.Supertypes = runtime.NominalSupertypes(value, ref.Arguments)
+	}
+}
+
+// canonicalNominalValue finds the class, interface or enum with a canonical name; a bare one belongs to this module, or to the entry script while canonical names are read.
+func (vm *VM) canonicalNominalValue(name string) runtime.Value {
+	if class, ok := runtime.BuiltinErrorClass(name); ok {
+		return class
+	}
+	module, bare := runtime.SplitCanonicalTypeName(name)
+	qualified := module != ""
+	if !qualified && vm.canonicalNames && vm.moduleName != "" {
+		return nil
 	}
 	if !qualified || module == vm.moduleName {
 		if index, ok := vm.curMod.classIndex[strings.ToLower(bare)]; ok {
-			ref.Supertypes = runtime.NominalSupertypes(vm.RuntimeClassValue(int64(index)), ref.Arguments)
-			return
+			return vm.RuntimeClassValue(int64(index))
 		}
 		if _, ok := vm.lookupInterfaceInfo(bare); ok {
-			ref.Supertypes = runtime.NominalSupertypes(vm.buildRuntimeInterface(bare, map[string]bool{}), ref.Arguments)
-			return
+			return vm.buildRuntimeInterface(bare, map[string]bool{})
 		}
 		for _, value := range vm.importScopeChunk().Constants {
 			if enum, ok := value.(*runtime.EnumDef); ok && strings.EqualFold(enum.Name, bare) {
-				ref.Supertypes = runtime.NominalSupertypes(enum, ref.Arguments)
-				return
+				return enum
 			}
 		}
-		return
+		return nil
 	}
-	if vm.moduleLoader != nil {
-		if class, ok := vm.moduleLoader.RuntimeClassFor(module, bare); ok {
-			ref.Supertypes = runtime.NominalSupertypes(class, ref.Arguments)
-		} else {
-			if module, err := vm.moduleLoader.LoadModule(module, module); err == nil {
-				if enum, ok := module.Exports[bare].(*runtime.EnumDef); ok {
-					ref.Supertypes = runtime.NominalSupertypes(enum, ref.Arguments)
-					return
-				}
-			}
-			ref.Supertypes = runtime.NominalSupertypes(vm.buildRuntimeInterface(name, map[string]bool{}), ref.Arguments)
+	if vm.moduleLoader == nil {
+		return nil
+	}
+	if class, ok := vm.moduleLoader.RuntimeClassFor(module, bare); ok {
+		return class
+	}
+	if module, err := vm.moduleLoader.LoadModule(module, module); err == nil {
+		if enum, ok := module.Exports[bare].(*runtime.EnumDef); ok {
+			return enum
 		}
 	}
+	return vm.buildRuntimeInterface(name, map[string]bool{})
 }
 
 func (vm *VM) bindCollection(value runtime.Value, spec vmTypeSpec, params map[string]bool, bindings map[string]string) bool {
@@ -422,6 +426,7 @@ func (vm *VM) prepareDecoratedCollectionArguments(signature runtime.Value, args 
 
 // PrepareCollectionParameters runs the original parameter prologue before a decorator wrapper.
 func (vm *VM) PrepareCollectionParameters(function runtime.BytecodeFunction, args []runtime.Value) (runtime.Value, error) {
+	defer vm.resumeExpectation(vm.holdExpectation())
 	if function.Index < 0 || int(function.Index) >= len(vm.curMod.Chunk.Functions) {
 		return nil, fmt.Errorf("function index out of range")
 	}

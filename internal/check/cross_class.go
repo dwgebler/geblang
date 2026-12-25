@@ -29,6 +29,8 @@ type moduleScope struct {
 	model   semantic.ModuleModel
 	imports map[string]string
 	from    map[string][2]string
+	// qualifiers holds the prefix each import's types carry, by module.
+	qualifiers map[string][]string
 	// opaque holds the names native imports bind; the graph cannot see their classes.
 	opaque       map[string]bool
 	canonicalize func(*ast.TypeRef) *ast.TypeRef
@@ -39,6 +41,18 @@ type moduleScope struct {
 // nativeSpelling names the native types in ref by their module, so another file reads them alike.
 func (s *moduleScope) nativeSpelling(ref *ast.TypeRef) *ast.TypeRef {
 	return typealias.Expand(ref, s.nativeTypes)
+}
+
+// qualifiersOf lists, in order, the prefixes that name a type of target in s.
+func (s *moduleScope) qualifiersOf(g *classGraph, target *moduleScope) []string {
+	var out []string
+	for canonical, qualifiers := range s.qualifiers {
+		if g.modules[canonical] == target {
+			out = append(out, qualifiers...)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 type scopedClass struct {
@@ -58,7 +72,7 @@ type classKey struct {
 
 // newModuleScope records a module's declarations plus its import bindings and from-import local names.
 func newModuleScope(program *ast.Program, opts Options) *moduleScope {
-	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, from: map[string][2]string{}, opaque: map[string]bool{}, aliases: map[string]*ast.TypeRef{}, nativeTypes: noAliases}
+	scope := &moduleScope{model: semantic.ExtractModel(program), imports: map[string]string{}, qualifiers: map[string][]string{}, from: map[string][2]string{}, opaque: map[string]bool{}, aliases: map[string]*ast.TypeRef{}, nativeTypes: noAliases}
 	if program == nil {
 		return scope
 	}
@@ -84,8 +98,10 @@ func newModuleScope(program *ast.Program, opts Options) *moduleScope {
 				continue
 			}
 			if opaqueImport(canonical) {
-				if st.Alias != nil {
+				if st.Alias != nil && !st.TypesSpelled {
 					scope.opaque[st.Alias.Value] = true
+				} else if st.TypesSpelled {
+					scope.opaque[canonical] = true
 				} else {
 					scope.opaque[canonical] = true
 					scope.opaque[st.Path[len(st.Path)-1]] = true
@@ -93,11 +109,8 @@ func newModuleScope(program *ast.Program, opts Options) *moduleScope {
 				continue
 			}
 			scope.imports[canonical] = canonical
-			if st.Alias != nil {
-				scope.imports[st.Alias.Value] = canonical
-			} else {
-				scope.imports[st.Path[len(st.Path)-1]] = canonical
-			}
+			scope.imports[st.TypeQualifier()] = canonical
+			scope.qualifiers[canonical] = append(scope.qualifiers[canonical], st.TypeQualifier())
 		case *ast.FromImportStatement:
 			canonical := joinPath(st.Path)
 			if canonical == "" {
@@ -134,6 +147,7 @@ func buildClassGraph(program *ast.Program, opts Options, cache *ModuleCache) *cl
 		cache:      cache,
 	}
 	g.file = newModuleScope(program, opts)
+	g.file.bindScopedImports(program)
 	g.merge(g.file)
 	for _, canonical := range importedModulePaths(program) {
 		if scope := g.module(canonical); scope != nil {
@@ -141,6 +155,32 @@ func buildClassGraph(program *ast.Program, opts Options, cache *ModuleCache) *cl
 		}
 	}
 	return g
+}
+
+// bindScopedImports adds the imports made inside bodies; a prefix that names different modules in different places names none here.
+func (s *moduleScope) bindScopedImports(program *ast.Program) {
+	scoped := map[string]string{}
+	ast.Walk(program, func(node any) bool {
+		imp, ok := node.(*ast.ImportStatement)
+		if !ok {
+			return true
+		}
+		qualifier, canonical := imp.TypeQualifier(), joinPath(imp.Path)
+		if _, bound := s.imports[qualifier]; !bound && !s.opaque[qualifier] {
+			if other, seen := scoped[qualifier]; seen && other != canonical {
+				canonical = ""
+			}
+			scoped[qualifier] = canonical
+		}
+		return true
+	})
+	for qualifier, canonical := range scoped {
+		if canonical == "" || IsNativeImport(canonical) {
+			s.opaque[qualifier] = true
+		} else {
+			s.imports[qualifier] = canonical
+		}
+	}
 }
 
 func (g *classGraph) module(canonical string) *moduleScope {
@@ -182,7 +222,7 @@ func testBaseSpellings(program *ast.Program) map[string]bool {
 		switch s := stmt.(type) {
 		case *ast.ImportStatement:
 			isNative := joinPath(s.Path) == "test" && IsNativeImport("test")
-			if s.Alias != nil {
+			if s.Alias != nil && !s.TypesSpelled {
 				if isNative {
 					spellings[s.Alias.Value+".Test"] = true
 				} else if s.Alias.Value == "test" {
@@ -676,14 +716,7 @@ func (g *classGraph) portableReturn(scope *moduleScope, ref *ast.TypeRef) *ast.T
 	if c, ok := g.lookupClass(g.file, ref.Name); ok && c.scope == scope && g.file.from[ref.Name] != [2]string{} {
 		return ref
 	}
-	var aliases []string
-	for alias, canonical := range g.file.imports {
-		if !strings.Contains(alias, ".") && g.modules[canonical] == scope {
-			aliases = append(aliases, alias)
-		}
-	}
-	sort.Strings(aliases)
-	for _, alias := range aliases {
+	for _, alias := range g.file.qualifiersOf(g, scope) {
 		name := alias + "." + ref.Name
 		if c, ok := g.lookupClass(g.file, name); ok && c.scope == scope {
 			return &ast.TypeRef{Token: ref.Token, Name: name, Nullable: ref.Nullable}

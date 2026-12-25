@@ -2,7 +2,6 @@ package evaluator
 
 import (
 	"os"
-	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -29,22 +28,79 @@ func cutLastDot(name string) (string, string, bool) {
 	return name[:dot], name[dot+1:], true
 }
 
-// Child evaluators start with an empty module table, so lookups fall back to the parent chain.
-func (e *Evaluator) moduleForPrefix(prefix string, env *runtime.Environment) *runtime.Module {
-	// The scope's own import wins over the last-write-wins importNames map.
+// importedModule resolves a module as env's own imports name it.
+func (e *Evaluator) importedModule(prefix string, env *runtime.Environment) *runtime.Module {
 	if value, ok := env.Get(prefix); ok {
 		if module, ok := value.(*runtime.Module); ok {
 			return module
 		}
 	}
-	canonical := prefix
-	if target, ok := e.importNames[prefix]; ok {
-		canonical = target
-	}
+	return nil
+}
+
+// loadedModule finds a module by its path; child evaluators start with an empty table, so it searches the parent chain.
+func (e *Evaluator) loadedModule(path string) *runtime.Module {
 	for ev := e; ev != nil; ev = ev.parent {
-		if module, ok := ev.modules[canonical]; ok {
+		if module, ok := ev.modules[path]; ok {
 			return module
 		}
+	}
+	module, _ := e.isolation.programModule(path)
+	return module
+}
+
+// typeModule is the path of the module that prefix names in a type. A module path always names its own module, since desugar.ModuleTypeNames spells out any import alias that is one.
+func (e *Evaluator) typeModule(prefix string, env *runtime.Environment) string {
+	if native.IsNativeModule(prefix) || e.loadedModule(prefix) != nil {
+		return prefix
+	}
+	if env != nil {
+		if module, ok := env.GetModule(prefix); ok && module.Canonical != "" {
+			return module.Canonical
+		}
+	}
+	return prefix
+}
+
+// typeInModule finds the type that a module declares or exports as name.
+func (e *Evaluator) typeInModule(path, name string) runtime.Value {
+	if value := e.exportInModule(path, name); value != nil {
+		return value
+	}
+	if class, ok := e.classInModule(path, name); ok {
+		return class
+	}
+	if iface, ok := e.interfaceInModule(path, name); ok {
+		return iface
+	}
+	if enum, ok := e.enumInModule(path, name); ok {
+		return enum
+	}
+	return nil
+}
+
+func (e *Evaluator) exportInModule(path, name string) runtime.Value {
+	if module := e.loadedModule(path); module != nil {
+		if value, _ := module.ExportedValue(name); value != nil {
+			return value
+		}
+	}
+	return e.nativeTypeInModule(path, name)
+}
+
+func (e *Evaluator) nativeTypeInModule(path, name string) runtime.Value {
+	if !native.IsNativeModule(path) {
+		return nil
+	}
+	cached, ok := e.nativeTypeModules.Load(path)
+	if !ok {
+		if e.ensureBuiltinTypes() != nil {
+			return nil
+		}
+		cached, _ = e.nativeTypeModules.LoadOrStore(path, e.builtinModuleValue(path, ""))
+	}
+	if value := cached.(*runtime.Module).Exports[name]; isTypeValue(value) {
+		return value
 	}
 	return nil
 }
@@ -54,7 +110,7 @@ func (e *Evaluator) exportedTypeAliasTarget(name string, env *runtime.Environmen
 	if !ok {
 		return "", false
 	}
-	module := e.moduleForPrefix(prefix, env)
+	module := e.loadedModule(e.typeModule(prefix, env))
 	if module == nil {
 		return "", false
 	}
@@ -75,18 +131,18 @@ func (e *Evaluator) exportedTypeAlias(name string, env *runtime.Environment) (*a
 }
 
 // An alias naming a class, interface or enum is exported as that type so it can be constructed and imported.
-func (e *Evaluator) exportAliasedTypes(canonical string, exports map[string]runtime.Value, aliases map[string]string, env *runtime.Environment) {
+func (e *Evaluator) exportAliasedTypes(canonical string, exports map[string]runtime.Value, aliases map[string]string) {
 	for name, target := range aliases {
 		if _, taken := exports[name]; taken || strings.ContainsAny(target, "<>|&?") {
 			continue
 		}
-		if value, ok := e.aliasTargetValue(canonical, target, exports, env); ok {
+		if value, ok := e.aliasTargetValue(canonical, target, exports); ok {
 			exports[name] = value
 		}
 	}
 }
 
-func (e *Evaluator) aliasTargetValue(canonical, target string, exports map[string]runtime.Value, env *runtime.Environment) (runtime.Value, bool) {
+func (e *Evaluator) aliasTargetValue(canonical, target string, exports map[string]runtime.Value) (runtime.Value, bool) {
 	prefix, member, qualified := cutLastDot(target)
 	if !qualified {
 		return nil, false
@@ -95,8 +151,9 @@ func (e *Evaluator) aliasTargetValue(canonical, target string, exports map[strin
 	var found bool
 	if prefix == canonical {
 		value, found = exports[member]
-	} else if module := e.moduleForPrefix(prefix, env); module != nil {
-		value, found = module.Exports[member]
+	} else {
+		value = e.exportInModule(prefix, member)
+		found = value != nil
 	}
 	return value, found && isTypeValue(value)
 }
@@ -111,19 +168,8 @@ func (e *Evaluator) resolveAliasedTypeValue(ref *ast.TypeRef, env *runtime.Envir
 		value, exists := env.Get(target.Name)
 		return value, exists && isTypeValue(value)
 	}
-	module := e.moduleForPrefix(prefix, env)
-	if module == nil {
-		return nil, false
-	}
-	value, exists := module.Exports[member]
-	if !exists || !isTypeValue(value) {
-		return nil, false
-	}
-	return value, true
-}
-
-func (e *Evaluator) sourceTypeAliasTargets() *typealias.SourceLookup {
-	return typealias.NewSourceLookup(e.sourceTypeProgram)
+	value := e.exportInModule(e.typeModule(prefix, env), member)
+	return value, isTypeValue(value)
 }
 
 func (e *Evaluator) sourceTypeProgram(canonical string) (*ast.Program, bool) {
@@ -131,44 +177,28 @@ func (e *Evaluator) sourceTypeProgram(canonical string) (*ast.Program, bool) {
 	if err != nil {
 		return nil, false
 	}
+	if program, ok := e.modulePrograms[path]; ok {
+		return program, true
+	}
+	if program, ok := e.typeSources[path]; ok {
+		return program, true
+	}
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, false
 	}
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
-	return program, len(p.Errors()) == 0
-}
-
-// noteImportName records an import that calls a module by a different name.
-func (e *Evaluator) noteImportName(alias, canonical string) {
-	if alias == canonical || e.renamedModules[alias] {
-		return
+	if len(p.Errors()) > 0 {
+		return nil, false
 	}
-	if e.renamedModules == nil {
-		e.renamedModules = map[string]bool{}
-	}
-	e.renamedModules[alias] = true
-	e.moduleNameReused = e.moduleNameReused || native.IsNativeModule(alias)
-	for ev := e; ev != nil && !e.moduleNameReused; ev = ev.parent {
-		_, e.moduleNameReused = ev.modules[alias]
-	}
-}
-
-// misreadsCanonical reports whether a full type name in ref means another type when read in env.
-func (e *Evaluator) misreadsCanonical(ref *ast.TypeRef, env *runtime.Environment) bool {
-	if ref == nil {
-		return false
-	}
-	if prefix, _, qualified := cutLastDot(ref.Name); qualified {
-		if module := e.moduleForPrefix(prefix, env); module != nil && module.Canonical != "" && module.Canonical != prefix {
-			return true
+	if len(e.loading) > 0 {
+		if e.typeSources == nil {
+			e.typeSources = map[string]*ast.Program{}
 		}
+		e.typeSources[path] = program
 	}
-	if e.misreadsCanonical(ref.Left, env) || e.misreadsCanonical(ref.Right, env) {
-		return true
-	}
-	return slices.ContainsFunc(ref.Arguments, func(arg *ast.TypeRef) bool { return e.misreadsCanonical(arg, env) })
+	return program, true
 }
 
 func (e *Evaluator) typeAliasLookup(env *runtime.Environment) typealias.Lookup {

@@ -87,6 +87,8 @@ type MethodSignature struct {
 	Declared *ast.TypeRef
 	// Wraps marks a decorator that resolves to a callable and so may replace the method.
 	Wraps bool
+	// constructs reports, for a module function, that every result is a new instance of exactly the class it declares to return.
+	constructs func() bool
 }
 
 // InterfaceDecl is the resolved shape of an interface. Methods include
@@ -131,7 +133,9 @@ func ModuleCallSignatures(program *ast.Program, name string) ([]MethodSignature,
 			if len(s.Decorators) > 0 {
 				return nil, false
 			}
-			sigs = append(sigs, methodSignatureFromFunc(s))
+			sig := methodSignatureFromFunc(s)
+			sig.constructs = func() bool { return alwaysConstructs(program, s) }
+			sigs = append(sigs, sig)
 		case *ast.ClassStatement:
 			if s.Name == nil || s.Name.Value != name {
 				continue

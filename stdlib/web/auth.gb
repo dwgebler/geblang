@@ -3,6 +3,7 @@ module web.auth;
 import crypt;
 import datetime;
 import secrets;
+import async;
 import web.http as http;
 import web.session as wsession;
 
@@ -13,12 +14,12 @@ export func login(any sessionStore, dict<string, any> response, dict<string, any
 
 ## Deletes the current session record and clears its cookie, so the next save starts a new session id.
 export func logout(any sessionStore, dict<string, any> response, dict<string, any> request): dict<string, any> {
-    return sessionStore.clear(response, request);
+    return async.call(sessionStore.clear, response, request);
 }
 
 ## Loads the current user dictionary from the supplied session store.
 export func currentUser(any sessionStore, dict<string, any> request): dict<string, any> {
-    let data = sessionStore.load(request);
+    let data = async.call(sessionStore.load, request);
     if (!data.hasKey("user") || !(data["user"] instanceof dict)) {
         return {};
     }
@@ -27,7 +28,7 @@ export func currentUser(any sessionStore, dict<string, any> request): dict<strin
 
 ## Returns true when the request has an authenticated user in the supplied session store.
 export func isAuthenticated(any sessionStore, dict<string, any> request): bool {
-    let data = sessionStore.load(request);
+    let data = async.call(sessionStore.load, request);
     return data.hasKey("user") && data["user"] instanceof dict;
 }
 

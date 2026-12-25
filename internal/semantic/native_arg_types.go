@@ -185,6 +185,9 @@ func nativeTypeAccepts(a *Analyzer, target, got string, actual typeInfo, takesHa
 
 // fitsNativeClass reports whether actual can go where target, a catalogued class, is wanted; certain is false when that depends on the value.
 func (a *Analyzer) fitsNativeClass(target string, actual typeInfo) (fits, certain bool) {
+	if actual.known && actual.name == "null" {
+		return strings.Contains(target, "?"), true
+	}
 	if !namesNativeClass(target) || !actual.known || actual.nullable || isAnyType(actual) || len(actual.union) > 0 || len(actual.intersection) > 0 || a.typeParamScope[actual.name] > 0 {
 		return true, false
 	}
@@ -192,11 +195,20 @@ func (a *Analyzer) fitsNativeClass(target string, actual typeInfo) (fits, certai
 		return false, true
 	}
 	name := nativeBranchName(target)
+	if a.sourceTypes != nil {
+		spelling := actual.name
+		if actual.written != "" {
+			spelling = actual.written
+		}
+		if root, ok := a.sourceTypes.nativeRoot(spelling); ok {
+			return root == name, true
+		}
+		if a.sourceTypes.sourceRootedClass(spelling) {
+			return false, true
+		}
+	}
 	if a.canonicalNativeType(actual.name) == name {
 		return true, true
-	}
-	if a.sourceTypes != nil && a.sourceTypes.sourceRootedClass(actual.name) {
-		return false, true
 	}
 	want := a.catalogTypeInfo("", &ast.TypeRef{Name: name})
 	if !want.known {

@@ -32,12 +32,14 @@ func (c *Compiler) instanceofExactTarget(rt *ast.TypeRef) (string, bool) {
 	if ast.IsBuiltinTypeName(name) && name == strings.ToLower(name) {
 		return "", false
 	}
-	if alias, member, ok := strings.Cut(name, "."); ok {
-		if strings.Contains(member, ".") {
-			return "", false
-		}
-		if canonical, isModule := c.moduleAliases[alias]; isModule {
+	if prefix, member, ok := splitQualifiedClassName(name); ok {
+		if canonical, isAlias := c.moduleAliases[prefix]; isAlias && !c.program.HiddenAliases[prefix] {
 			return encodeExactInstanceofTarget(canonical, member), true
+		}
+		for _, canonical := range c.moduleAliases {
+			if canonical == prefix {
+				return encodeExactInstanceofTarget(canonical, member), true
+			}
 		}
 		return "", false
 	}

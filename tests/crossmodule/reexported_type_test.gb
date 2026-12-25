@@ -1,0 +1,52 @@
+import test;
+import reexported_type_facade as facade;
+import reexported_type_source as source;
+from reexported_type_facade import Mail;
+
+class Welcome implements facade.Mail {
+    func subject(): string {
+        return "welcome";
+    }
+}
+
+class Direct implements source.Mail {
+    func subject(): string {
+        return "direct";
+    }
+}
+
+class Named implements Mail {
+    func subject(): string {
+        return "named";
+    }
+}
+
+class Child extends facade.Base {}
+
+class ReexportedTypeTest extends test.Test {
+    @test
+    func everySpellingOfAnInterfaceIsAccepted(): void {
+        this.assertEquals(
+            ["welcome", "direct", "named"],
+            [facade.send(Welcome()), facade.send(Direct()), facade.send(Named())]
+        );
+        this.assertEquals("welcome", source.send(Welcome()));
+    }
+
+    @test
+    func aSubclassOfAReexportedClassIsAccepted(): void {
+        this.assertEquals("hi", facade.greet(Child()));
+    }
+
+    @test
+    func declarationsAcceptEverySpelling(): void {
+        facade.Mail first = Welcome();
+        source.Mail second = Welcome();
+        Mail third = Direct();
+        facade.Base base = Child();
+        this.assertEquals(
+            "welcome welcome direct hi",
+            "${first.subject()} ${second.subject()} ${third.subject()} ${base.hi()}"
+        );
+    }
+}

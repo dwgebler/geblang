@@ -1,8 +1,7 @@
 module async.tasks;
-
 import async;
-import async.sync as sync;
 import async.atomic as atomic;
+import profiler;
 import random;
 
 /* High-level task combinators over the async core, for callers who do not want to wire up channels or manual task plumbing. */
@@ -10,35 +9,60 @@ import random;
 /* Run fn over each item concurrently, results in input order; opts.concurrency caps parallelism (default unbounded); fail-fast. */
 export func map(list<any> items, callable fn, ?dict<string, any> opts = null): list<any> {
     int limit = intOpt(opts, "concurrency", 0);
-    ?sync.Semaphore bound = null;
     if (limit > 0) {
-        bound = sync.Semaphore(limit);
+        return mapWithWorkers(items.copy(), fn, limit < items.length() ? limit : items.length());
     }
-    let gate = bound;
-    /* Set before a failing item frees its slot, so later slot holders skip their work. */
-    let failed = atomic.AtomicBool(false);
     list<any> tasks = [];
     for (item in items) {
         let captured = item;
-        tasks.push(async.run(func(): any {
-            if (gate != null) {
-                gate.acquire();
-                try {
-                    if (failed.load()) {
-                        return null;
-                    }
-                    return fn(captured);
-                } catch (Error e) {
-                    failed.store(true);
-                    throw e;
-                } finally {
-                    gate.release();
-                }
-            }
-            return fn(captured);
-        }));
+        tasks.push(async.run(func(): any { return resolve(fn(captured)); }));
     }
     return async.await(async.all(tasks)) as list<any>;
+}
+
+/* An item waiting for a worker costs no task, so memory follows the limit and not the number of items. */
+func mapWithWorkers(list<any> items, callable fn, int count): list<any> {
+    let next = atomic.AtomicInt(0);
+    let stopped = atomic.AtomicBool(false);
+    list<any> workers = [];
+    for (n in 0..<count) {
+        workers.push(async.run(func(): any {
+            list<any> done = [];
+            int index = next.add(1) - 1;
+            while (index < items.length() && !stopped.load()) {
+                try {
+                    done.push([index, resolve(fn(items[index]))]);
+                } catch (Error e) {
+                    stopped.store(true);
+                    throw e;
+                }
+                /* A capture the callback left open must not record the next item. */
+                while (profiler.captureDepth() > 0) {
+                    profiler.endCapture();
+                }
+                index = next.add(1) - 1;
+            }
+            return done;
+        }));
+    }
+    list<any> results = [];
+    for (item in items) {
+        results.push(null);
+    }
+    try {
+        for (done in async.await(async.all(workers)) as list<any>) {
+            for (entry in done as list<any>) {
+                results[entry[0] as int] = entry[1];
+            }
+        }
+    } catch (Error e) {
+        stopped.store(true);
+        for (worker in workers) {
+            async.cancel(worker);
+        }
+        throw e;
+    }
+    return results;
 }
 
 /* Like map, but for side effects; returns null. */
@@ -61,10 +85,10 @@ export func retry(callable fn, ?dict<string, any> opts = null): any {
     ?Error lastErr = null;
     while (attempt < attempts) {
         try {
-            return fn();
+            return resolve(fn());
         } catch (Error e) {
             lastErr = e;
-            if (retryIf != null && !(retryIf(e) as bool)) {
+            if (retryIf != null && !(resolve(retryIf(e)) as bool)) {
                 throw e;
             }
             attempt += 1;
@@ -87,6 +111,15 @@ export func retry(callable fn, ?dict<string, any> opts = null): any {
         throw lastErr;
     }
     throw RuntimeError("async.tasks.retry: no attempts made");
+}
+
+/* The final value of a callback's result: waits for a task, and for a task that one returns; any other value comes back unchanged. */
+export func resolve(any value): any {
+    any result = value;
+    while (result instanceof Task) {
+        result = await result;
+    }
+    return result;
 }
 
 /* Await every task without fail-fast; per task {"ok": true, "value": ...} or {"ok": false, "error": ...}. */
@@ -121,12 +154,16 @@ export func any(list<any> tasks): any {
     throw RuntimeError("async.tasks.any: no tasks given");
 }
 
+func settled(callable fn): any {
+    return async.run(func(): any { return async.call(fn); });
+}
+
 /* Run a list or dict of zero-arg callables concurrently; list -> ordered results, dict -> same-keyed result dict. */
 export func parallel(any fns): any {
     if (fns instanceof list) {
         list<any> tasks = [];
         for (f in fns as list<callable>) {
-            tasks.push(async.run(f));
+            tasks.push(settled(f));
         }
         return async.await(async.all(tasks));
     }
@@ -135,7 +172,7 @@ export func parallel(any fns): any {
         list<any> tasks = [];
         for (k, v in fns as dict<string, callable>) {
             keys.push(k);
-            tasks.push(async.run(v));
+            tasks.push(settled(v));
         }
         let results = async.await(async.all(tasks)) as list<any>;
         dict<string, any> out = {};

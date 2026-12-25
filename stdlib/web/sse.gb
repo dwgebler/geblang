@@ -2,6 +2,7 @@ module web.sse;
 
 import http;
 import web.http as wh;
+import async.tasks as tasks;
 
 # SSE ends a field at CRLF, CR or LF, so every form must become a new field line.
 func splitLines(string text): list<string> {
@@ -113,7 +114,7 @@ export class EventStream {
 ## Creates a streaming SSE response. The handler receives an SSE EventStream.
 export func streaming(any handler): dict<string, any> {
     return withHeaders(http.stream(func(any handle): void {
-        handler(EventStream(handle));
+        tasks.resolve(handler(EventStream(handle)));
     }));
 }
 

@@ -77,6 +77,44 @@ func (vm *VM) callDecoratedMethod(functionIndex int64, decorated runtime.Value, 
 	return result, err
 }
 
+// startResolved enters a hook, operator or parent method already resolved to index as a call by name does, through its decorators; slots starts with instance, which is nil for a static one.
+func (vm *VM) startResolved(instruction Instruction, ip int, index int64, instance *runtime.Instance, slots []runtime.Value, returnOverride runtime.Value) (int, error) {
+	function := &vm.curMod.Chunk.Functions[index]
+	if !vm.requiresCallSitePolymorphism {
+		return vm.startPrevalidatedFunction(instruction, ip, function, slots, returnOverride)
+	}
+	if err := vm.ensureCallableDecorators(); err != nil {
+		return 0, vm.callPropagate(instruction, err)
+	}
+	args := slots
+	if instance != nil {
+		args = slots[1:]
+	}
+	var result runtime.Value
+	if decorated, ok := vm.decoratedFunc(index); ok {
+		if function.Async && !vm.syncMode {
+			result = vm.startDecoratedAsync(decorated, args, instance, index, function.Name)
+		} else {
+			value, err := vm.callDecoratedMethod(index, decorated, args, instance)
+			if err != nil {
+				return vm.propagateDecoratedCallbackError(instruction, ip, err, function.Name)
+			}
+			result = value
+		}
+	} else if task, ok := vm.startAsyncMethod(index, slots); ok {
+		result = task
+	} else if function.IsGenerator && !vm.generatorExecution {
+		result = vm.lazyGenerator(index, slots)
+	} else {
+		return vm.startPrevalidatedFunction(instruction, ip, function, slots, returnOverride)
+	}
+	if returnOverride != nil {
+		result = returnOverride
+	}
+	vm.push(result)
+	return ip, nil
+}
+
 // RuntimeClassFor resolves a class value to the runtime class its instances carry.
 func (vm *VM) RuntimeClassFor(class runtime.BytecodeClass) (*runtime.Class, bool) {
 	if class.Module == vm.moduleName && class.Index >= 0 && int(class.Index) < len(vm.curMod.Chunk.Classes) && vm.curMod.Chunk.Classes[class.Index].Name == class.Name {
@@ -101,7 +139,7 @@ func (vm *VM) CallableArity(fn runtime.Value) (required, max int, variadic, ok b
 		return 0, 0, false, false
 	}
 	var info FunctionInfo
-	if module == "" || module == vm.moduleName {
+	if vm.ownsModule(module) {
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			return 0, 0, false, false
 		}

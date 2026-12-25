@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on an object a standard library
+ *          function creates.
+ */
+import pathlib;
+
+pathlib.of("a.txt").extension2();

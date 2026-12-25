@@ -276,10 +276,6 @@ func (l fakeModuleLoader) ModuleFunctionParamNames(module string, index int64) (
 	return nil, fmt.Errorf("fake loader has no module function metadata")
 }
 
-func (l fakeModuleLoader) CallModuleMethodFrom(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, invoker *bytecode.VM) (runtime.Value, error) {
-	return nil, fmt.Errorf("unexpected module method call %s.%s", className, methodName)
-}
-
 func (l fakeModuleLoader) OrderModuleFunctionNamedArgs(module string, index int64, paramOffset int, args []runtime.Value, names []string, caller *bytecode.VM) ([]runtime.Value, error) {
 	return nil, fmt.Errorf("fake loader has no module function metadata")
 }
@@ -324,8 +320,8 @@ func (l fakeModuleLoader) ResolveMethodValue(module, className, name string, cal
 	return runtime.BytecodeFunction{}, false
 }
 
-func (l fakeModuleLoader) CallModuleDestructor(module string, className string, instance *runtime.Instance, caller *bytecode.VM) error {
-	return fmt.Errorf("unexpected module destructor call %s.%s", module, className)
+func (l fakeModuleLoader) CallModuleDestructors(module string, className string, instance *runtime.Instance, caller *bytecode.VM) runtime.DestructorFailures {
+	return runtime.DestructorFailures{{Class: className, Err: fmt.Errorf("unexpected module destructor call %s.%s", module, className)}}
 }
 
 func (l fakeModuleLoader) CallInheritedConstructorInModule(module string, className string, instance *runtime.Instance, caller *bytecode.VM) error {
@@ -372,7 +368,7 @@ func (l fakeModuleLoader) FindFunctionByName(name string) (runtime.Value, bool) 
 	return nil, false
 }
 
-func (l fakeModuleLoader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget) (runtime.Value, error) {
+func (l fakeModuleLoader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget, caller *bytecode.VM) (runtime.Value, error) {
 	return nil, fmt.Errorf("module %s is not loaded", class.Module)
 }
 
@@ -406,7 +402,7 @@ func (l fakeModuleLoader) MethodOverloadApplies(module, className, methodName st
 	return false
 }
 
-func (l fakeModuleLoader) CallModuleStaticMethodByName(module, className, methodName string, args []runtime.Value) (runtime.Value, bool, error) {
+func (l fakeModuleLoader) CallModuleStaticMethodByName(module, className, methodName string, args []runtime.Value, caller *bytecode.VM) (runtime.Value, bool, error) {
 	return nil, false, nil
 }
 

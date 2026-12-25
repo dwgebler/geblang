@@ -2,6 +2,7 @@ module llm.azure;
 import llm.openai;
 import llm.shared;
 import sys;
+import async.tasks as tasks;
 
 /**
  * Azure OpenAI. Uses the v1 API (`<endpoint>/openai/v1/...`, the deployment
@@ -38,7 +39,7 @@ export class AzureClient extends openai.OpenaiClient {
 
     func _authHeaders(): dict<string, any> {
         if (this.token != null) {
-            let value = this.token instanceof string ? this.token : (this.token as callable)();
+            let value = this.token instanceof string ? this.token : tasks.resolve((this.token as callable)());
             return {"Authorization": "Bearer " + (value as string)};
         }
         return {"api-key": this.apiKey};

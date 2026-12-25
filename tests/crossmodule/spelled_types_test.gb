@@ -1,0 +1,113 @@
+import test;
+import spelled_user as user;
+import spelled_deep as spelled_depot;
+import spelled_depot as other;
+
+type Maybe = Pair;
+type Pair = ?spelled_depot.Item;
+
+class Kid extends spelled_depot.Item implements other.Seen {
+    func seen(): string {
+        return "kid";
+    }
+}
+
+class Four implements other.IntBox {
+    func get(): int {
+        return 4;
+    }
+}
+
+func pick(int v): string {
+    return "int";
+}
+
+func pick(decimal v): string {
+    return "decimal";
+}
+
+func kind(Error v): string {
+    return "Error";
+}
+
+func kind(int v): string {
+    return "int";
+}
+
+func shout<T implements other.Seen>(T value): string {
+    return user.label(value) + "!";
+}
+
+func again<T implements other.Seen>(T value, int times): string {
+    if (times == 0) {
+        return shout(value);
+    }
+    return again(value, times - 1);
+}
+
+class Shelf {
+    func shoutOne<U implements other.Seen>(U value): string {
+        return shout(value);
+    }
+}
+
+class SpelledTypesTest extends test.Test {
+    @test
+    func importedModuleReturnsItsClassThroughAnAlias(): void {
+        this.assertEquals("note", user.note().seen());
+        this.assertEquals(2, user.notes().length);
+        this.assertEquals(3, user.three().get());
+    }
+
+    @test
+    func aliasOfAModulePathNamesTheImportedModule(): void {
+        spelled_depot.Item item = spelled_depot.Item();
+        this.assertEquals(7, item.deepOnly());
+        spelled_depot.Item kid = Kid();
+        this.assertEquals(["deep item", "deep item"], [user.take(item), user.take(kid)]);
+        other.Item plain = other.Item();
+        this.assertEquals(1, plain.plainOnly());
+        any held = item;
+        this.assertTrue(held instanceof spelled_depot.Item);
+        this.assertFalse(held instanceof other.Item);
+    }
+
+    @test
+    func supertypeArgumentsAreFollowedThroughAnAlias(): void {
+        other.Box<int> box = Four();
+        other.IntBox again = box;
+        this.assertEquals(4, again.get());
+    }
+
+    @test
+    func aliasMayNameALaterAlias(): void {
+        Maybe none = null;
+        Maybe some = spelled_depot.Item();
+        this.assertEquals([true, false], [none == null, some == null]);
+    }
+
+    @test
+    func variadicCallsFitTypedPlaces(): void {
+        int one = user.count(1);
+        int many = user.count(1, 2, 3);
+        list<int> rest = [5, 6];
+        int spread = user.count(1, ...rest);
+        this.assertEquals([1, 3, 3, 3], [one, many, spread, user.total()]);
+    }
+
+    @test
+    func exactOverloadsWinInTypedPlaces(): void {
+        string exact = pick(1);
+        string widened = pick(1.5);
+        string number = kind(1);
+        string failure = kind(ValueError("x"));
+        this.assertEquals(["int", "decimal", "int", "Error"], [exact, widened, number, failure]);
+    }
+
+    @test
+    func constrainedParametersPassToGenericFunctions(): void {
+        this.assertEquals("kid!", again(Kid(), 2));
+        this.assertEquals("kid!", Shelf().shoutOne(Kid()));
+        this.assertEquals(["kid", "kid"], user.labels([Kid(), Kid()]));
+    }
+}

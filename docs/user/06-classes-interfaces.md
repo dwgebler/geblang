@@ -440,7 +440,8 @@ class Dog extends Animal {
 `parent.method()` calls the parent implementation from an override. `parent(...)`
 calls the parent constructor. An explicit `parent(...)` call suppresses the
 automatic no-argument parent constructor call, so the parent constructor only
-runs once. The rule applies at every level: a parent constructor reached through
+runs once. A call inside a nested function or closure does not suppress it. The
+rule applies at every level: a parent constructor reached through
 `parent(...)` that does not call `parent(...)` itself still runs its own parent
 constructor automatically first, so in `G <- P <- S` with `S()` calling
 `parent()`, the order is `G()`, `P()`, then the rest of `S()`.
@@ -2515,6 +2516,63 @@ let f = LogFile("data.txt");
 /* At program exit (or when `del f;` runs), ~LogFile fires. */
 ```
 
+Destructors are inherited in the same way as constructors, but run in the
+opposite order, from the object's own class upwards:
+
+- A class that declares no destructor runs its nearest ancestor's.
+- After a class's own destructor, its parent's runs automatically.
+- An explicit `parent()` in a destructor runs the parent's at that point instead
+  of afterwards. It takes no arguments. As in a constructor, writing the call
+  anywhere in the destructor's own body turns the automatic one off, even in a
+  branch that does not run.
+- A `parent()` inside a nested function or closure does not turn the automatic
+  call off. Calling that function runs the parent's destructor, which then runs
+  again automatically, so write `parent()` in the destructor's own body.
+- `parent` in a nested function or closure always means the parent of the class
+  it is written in, whatever calls it.
+
+The rules apply at every level and to parents imported from another module:
+
+```gb
+import io;
+
+class Connection {
+    func ~Connection() {
+        io.println("connection closed");
+    }
+}
+
+class Session extends Connection {
+    func ~Session() {
+        io.println("session ended");
+    }
+}
+
+class LoggedSession extends Session {
+    func ~LoggedSession() {
+        io.println("ending");
+        parent();
+        io.println("logged");
+    }
+}
+
+let session = LoggedSession();
+del session;
+```
+
+Output:
+
+```text
+ending
+session ended
+connection closed
+logged
+```
+
+A destructor that throws does not stop the parent's from running automatically.
+When more than one of an object's destructors throws, `del` and `parent()`
+raise the first error and the others are written to stderr.
+
 After the exit sweep, the runtime closes the native handles the program left
 open, such as files, sockets, database transactions and connections. This is
 best effort on both runtimes: a close that fails there is ignored and never
@@ -2524,6 +2582,21 @@ close result matters.
 A copy made by `clone.deep` or `deepCopy()` is destroyed the same way as a
 constructed instance; see [Copy Hook](#copy-hook---clone) for classes that own
 a resource.
+
+Where an object was made decides how long it lives without a `del`:
+
+- By the program, a module, an `async` function, a generator, a callback or a
+  server started with `{"shareHandler": true}`: until the program exits. A
+  long-running program should `del` such objects when it is done with them.
+- By an isolated server request or connection, or a `sys.onSignal` handler:
+  until that request, connection or handler call has finished. A task, a stream
+  callback or a WebSocket callback that a handler returns continues its request,
+  so the handler's objects are destroyed once, after the callback and any task
+  it returns have finished.
+- By another task that such a request started: until the request has finished,
+  or until the task has, whichever is later.
+- By a generator or callback of such a request that runs after the request has
+  finished: until the program exits.
 
 At the program-exit sweep, destructors fire in reverse-creation order (LIFO)
 so younger instances - which may depend on older ones - clean up first.
@@ -2535,7 +2608,9 @@ exit status without printing an error, and the remaining destructors still
 run. When several do, the last one to run wins. A program that already ended
 with a non-zero status (a failing `sys.exit`, a non-zero `main` result or an
 uncaught error) keeps that status. A destructor run by `del` exits at once,
-like any other call to `sys.exit`.
+like any other call to `sys.exit`. When a request's objects are destroyed, a
+destructor's `sys.exit` is logged to stderr like any other destructor error; the
+request's response is still sent and the server keeps running.
 
 ### Explicit destruction with `del`
 
@@ -2551,12 +2626,59 @@ io.println("file already closed");
 ```
 
 `del` only accepts an identifier - `del a.b;` and `del a[0];` are parse
-errors. After `del x`, the static analyzer rejects subsequent references to
+errors. A function can `del` a variable it captured; the other functions that
+share the variable then find it undeclared.
+
+After `del x`, the static analyzer rejects subsequent references to
 `x` in the same control-flow path with `use of destroyed binding "x"`. A
-fresh `let x = ...;` re-introduces the name with a new lifetime.
+fresh `let x = ...;` re-introduces the name with a new lifetime. A `del` inside
+a closure or nested function counts when that function runs, so the surrounding
+code can go on using the variable.
 
 Destructors that throw during a sweep print the error to stderr but do not
 crash the sweep.
+
+### Releasing objects early
+
+An object whose class has a destructor is kept in memory until its destructor
+has run, wherever it was made: in a function, a task, a generator or a callback.
+In an isolated server request that is the end of the request. Everywhere else it
+is the end of the program, so a worker, scheduler or loop that makes many such
+objects keeps growing unless it deletes them. Objects without a destructor are
+freed as soon as nothing uses them.
+
+Delete the object when the function is done with it. `defer`, or `del` in a
+`finally` block, also covers an error on the way:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Batch {
+    list<int> rows = [1, 2, 3];
+
+    func ~Batch() {
+        io.println("batch released");
+    }
+}
+
+async func process(): int {
+    let batch = Batch();
+    defer func(): void {
+        del batch;
+    }();
+    return batch.rows.length();
+}
+
+io.println(await process());
+io.println("next");
+```
+
+```text
+batch released
+3
+next
+```
 
 ### Decorated destructors
 

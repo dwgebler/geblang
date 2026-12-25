@@ -1,0 +1,13 @@
+module reexported_type_facade;
+import reexported_type_source as source;
+
+export type Mail = source.Mail;
+export type Base = source.Base;
+
+export func send(source.Mail mail): string {
+    return source.send(mail);
+}
+
+export func greet(source.Base base): string {
+    return base.hi();
+}

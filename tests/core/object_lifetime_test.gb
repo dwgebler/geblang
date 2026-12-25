@@ -1,0 +1,97 @@
+/**
+ * @title Object lifetimes
+ * @summary Destructors of objects made by requests, tasks and callbacks:
+ * an isolated request's run when it ends, a shared server's and a task's
+ * stay usable.
+ */
+import async;
+import async.channel as channel;
+import http;
+import test;
+
+let closed = channel.Channel(20);
+
+class Resource {
+    string name;
+    bool open = true;
+
+    func Resource(string name) {
+        this.name = name;
+    }
+
+    func ~Resource() {
+        this.open = false;
+        closed.send(this.name);
+    }
+}
+
+async func make(string name): Resource {
+    return Resource(name);
+}
+
+func body(any server): string {
+    return http.get("http://" + http.serverAddr(server) + "/").text();
+}
+
+class ObjectLifetimeTest extends test.Test {
+    @test
+    func aTasksResultStaysOpenUntilDeleted(): void {
+        let resource = await make("task");
+        this.assertTrue(resource.open);
+        del resource;
+        this.assertEquals("task", closed.recv());
+    }
+
+    @tag("integration")
+    @test
+    func anIsolatedRequestDestroysItsObjectsWhenItEnds(): void {
+        let server = http.listen("127.0.0.1:0", func(http.Request request): any {
+            let own = Resource("own");
+            let awaited = await make("awaited");
+            return http.response("${own.open} ${awaited.open}");
+        });
+        this.assertEquals("true true", body(server));
+        this.assertEquals(["awaited", "own"], [closed.recv(), closed.recv()]);
+        http.close(server);
+    }
+
+    @tag("integration")
+    @test
+    func aTaskThatOutlivesItsRequestKeepsItsObjects(): void {
+        let ended = channel.Channel(1);
+        let seen = channel.Channel(1);
+        let server = http.listen("127.0.0.1:0", func(http.Request request): any {
+            let own = Resource("request");
+            async.run(func(): void {
+                let mine = Resource("background");
+                ended.recv();
+                seen.send(mine.open);
+            });
+            return http.response("started");
+        });
+        this.assertEquals("started", body(server));
+        this.assertEquals("request", closed.recv());
+        ended.send(true);
+        this.assertTrue(seen.recv() as bool);
+        this.assertEquals("background", closed.recv());
+        http.close(server);
+    }
+
+    @tag("integration")
+    @test
+    func aSharedServerKeepsWhatItStores(): void {
+        dict<string, any> cache = {};
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(http.Request request): any {
+                if (!cache.contains("connection")) {
+                    cache["connection"] = Resource("connection");
+                }
+                return http.response("${(cache["connection"] as Resource).open}");
+            },
+            {"shareHandler": true}
+        );
+        this.assertEquals(["true", "true"], [body(server), body(server)]);
+        http.close(server);
+    }
+}

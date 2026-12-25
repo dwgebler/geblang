@@ -1,0 +1,119 @@
+/**
+ * @title Chains of dropped generators
+ * @summary Generators that walk each other are reclaimed together when the
+ * outermost one is dropped, however deep the chain, and one that something
+ * else still holds goes on.
+ */
+import collections;
+import profile;
+import test;
+
+func numbers(): generator<int> {
+    for (i in 1..5) {
+        yield i;
+    }
+}
+
+func walk(int depth): generator<int> {
+    if (depth == 0) {
+        yield 1;
+        return;
+    }
+    for (v in walk(depth - 1)) {
+        yield v;
+    }
+}
+
+func pass(generator<int> source): generator<int> {
+    for (v in source) {
+        yield v;
+    }
+}
+
+func holding(int depth): generator<int> {
+    if (depth == 0) {
+        yield 1;
+        return;
+    }
+    let inner = holding(depth - 1);
+    defer inner.close();
+    yield inner.next();
+}
+
+func pipeline(int depth): generator<int> {
+    any g = numbers();
+    for (i in 1..depth) {
+        let source = g as generator<int>;
+        g = i % 2 == 0 ? pass(source) : (v for v in collections.lazyMap(source, (int x) => x));
+    }
+    return g as generator<int>;
+}
+
+func mostWaiting(int chains, callable make): int {
+    int most = 0;
+    for (i in 1..chains) {
+        (make() as generator<int>).next();
+        if (i % 50 == 0) {
+            int now = profile.memStats()["goroutines"] as int;
+            most = now > most ? now : most;
+        }
+    }
+    return most;
+}
+
+func heapInUse(): int {
+    for (i in 1..3) {
+        profile.gc();
+    }
+    return profile.memStats()["heapAlloc"] as int;
+}
+
+class GeneratorChainsTest extends test.Test {
+    @test
+    func deepChainsStayBounded(): void {
+        this.assertTrue(mostWaiting(2000, () => walk(20)) < 26000);
+        this.assertTrue(mostWaiting(2000, () => holding(20)) < 26000);
+        this.assertTrue(mostWaiting(2000, () => pipeline(20)) < 26000);
+    }
+
+    @test
+    func generatorsReachableFromTheirOwnScopeStayBounded(): void {
+        int most = 0;
+        for (i in 1..30000) {
+            let g = (x for x in [1, 2]);
+            g.next();
+            if (i % 500 == 0) {
+                int now = profile.memStats()["goroutines"] as int;
+                most = now > most ? now : most;
+            }
+        }
+        this.assertTrue(most < 20000);
+    }
+
+    @test
+    func finishedGeneratorExpressionsKeepNoMemory(): void {
+        int before = heapInUse();
+        for (i in 1..20000) {
+            for (v in (x * i for x in [1, 2])) {}
+        }
+        this.assertTrue(heapInUse() - before < 8000000);
+    }
+
+    @test
+    func anInnerGeneratorHeldElsewhereGoesOn(): void {
+        list<generator<int>> shared = [];
+        for (i in 1..300) {
+            let inner = numbers();
+            pass(pass(inner)).next();
+            shared.push(inner);
+        }
+        mostWaiting(200, () => walk(20));
+        profile.gc();
+        int sum = 0;
+        for (g in shared) {
+            sum += g.next();
+        }
+        this.assertEquals(600, sum);
+        this.assertEquals([3, 4, 5], [v for v in shared[299]]);
+    }
+}

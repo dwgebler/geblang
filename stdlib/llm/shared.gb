@@ -4,6 +4,7 @@ import http;
 import json;
 import random;
 import sys;
+import async.tasks as tasks;
 
 /**
  * Request and reply translation shared by the llm providers: the
@@ -479,11 +480,11 @@ export func messagesResult(dict<string, any> resp, string model): dict<string, a
 /** Passes a typed stream event to opts.onEvent, and text deltas to the chatStream callback. */
 export func emit(callable callback, dict<string, any> opts, dict<string, any> event): void {
     if (event["type"] == "text") {
-        callback(event["text"] as string);
+        tasks.resolve(callback(event["text"] as string));
     }
     if (opts.contains("onEvent")) {
         let onEvent = opts["onEvent"] as callable;
-        onEvent(event);
+        tasks.resolve(onEvent(event));
     }
 }
 

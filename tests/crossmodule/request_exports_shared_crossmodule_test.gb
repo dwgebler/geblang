@@ -1,0 +1,37 @@
+/**
+ * @title shareHandler requests share what a module exports
+ * @summary With {"shareHandler": true} a request's changes to exported
+ * variables, objects, closures, bound methods and decorated functions of an
+ * imported module are seen by the next request and by the program.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import request_exports_donor as lib;
+from request_exports_donor import items, tick, wrapped;
+
+func handler(dict<string, any> request): dict<string, any> {
+    lib.items.push(2);
+    lib.add(3);
+    let calls = [lib.TOCK(), lib.tick(), lib.grow(), lib.live(), lib.dig(4), lib.dig("abc")];
+    return {"status": 200, "body": "${calls} ${lib.wrapped()} ${items}"};
+}
+
+class RequestExportsSharedCrossModuleTest extends test.Test {
+    @tag("integration")
+    @test
+    func changesReachTheNextRequestAndTheProgram(): void {
+        let server = http.listen("127.0.0.1:0", handler, {"shareHandler": true});
+        let url = "http://" + http.serverAddr(server);
+
+        let first = http.get(url).text();
+        let second = http.get(url).text();
+        http.close(server);
+
+        this.assertEquals("[1, 1, 1, 4, 4, 7] 5/1/1 [1, 2, 3]", first);
+        this.assertEquals("[2, 2, 2, 9, 11, 14] 10/2/2 [1, 2, 3, 2, 3]", second);
+        this.assertEquals([3, 3, 11], [lib.TOCK(), tick(), lib.live()]);
+        this.assertEquals("12/3/3", wrapped());
+    }
+}

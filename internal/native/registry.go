@@ -86,6 +86,14 @@ func (r *Registry) CallKey(key string, args []runtime.Value) (runtime.Value, err
 	return fn(args)
 }
 
+// CallKeyWith is CallKey with the conversion hooks of the backend that called the native.
+func (r *Registry) CallKeyWith(ctx ConversionContext, key string, args []runtime.Value) (runtime.Value, error) {
+	if isConversionKey(key) && LookupPatch(key) == nil {
+		return callConversion(ctx, key, args)
+	}
+	return r.CallKey(key, args)
+}
+
 // Patch installs an override that shadows the registered function
 // for the given module.name key. Used by test.mock; the engine
 // pairs it with Snapshot/Restore so patches roll back at @test

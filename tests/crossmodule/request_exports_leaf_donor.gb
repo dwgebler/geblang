@@ -1,0 +1,25 @@
+module request_exports_leaf_donor;
+
+export list<int> deep = [1];
+export let depth = 0;
+
+export func dig(int n): int {
+    depth += n;
+    deep.push(n);
+    return depth;
+}
+
+export func dig(string s): int {
+    depth += s.length();
+    return depth;
+}
+
+func counter(): callable {
+    let n = 0;
+    return func(): int {
+        n += 1;
+        return n;
+    };
+}
+
+export const TOCK = counter();

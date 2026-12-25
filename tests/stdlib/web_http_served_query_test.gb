@@ -1,0 +1,120 @@
+/**
+ * @title web.http query values on a served request
+ * @summary `query()` and `queryParam()` give the same result for a request
+ *          from a server, from `web.http.request` and from `web.testing`, and
+ *          agree with `http.Request.query(name)`.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import json;
+import test;
+import http;
+import web.http as wh;
+import web.router as router;
+import web.testing as webtest;
+
+let app = router.newRouter();
+list<any> servers = [];
+list<string> bases = [];
+
+func show(dict<string, any> request): dict<string, any> {
+    let ctx = wh.context(request);
+    return wh.jsonStatus(
+        {
+            "query": ctx.query(),
+            "a": ctx.queryParam("a"),
+            "object": wh.requestObject(request).query(),
+        },
+        200
+    );
+}
+
+func fromObject(http.Request request): http.Response {
+    if (request.path == "/native") {
+        return http.response(request.query("a") ?? "none");
+    }
+    return router.handle(app, request);
+}
+
+func fromDict(dict<string, any> request): dict<string, any> {
+    return router.handle(app, request);
+}
+
+@tag("integration")
+class WebHttpServedQueryTest extends test.Test {
+    func setUpClass(): void {
+        router.get(app, "/s", show);
+        router.get(app, "/s?a=1", show);
+        servers = [
+            http.listen("127.0.0.1:0", fromObject),
+            http.listen("127.0.0.1:0", fromDict),
+        ];
+        for (server in servers) {
+            bases.push("http://" + http.serverAddr(server));
+        }
+    }
+
+    func tearDownClass(): void {
+        for (server in servers) {
+            http.close(server);
+        }
+    }
+
+    func assertSameEverywhere(string queryText, dict<string, any> expected): void {
+        string target = "/s?" + queryText;
+        string a = (expected.get("a") ?? "") as string;
+        dict<string, any> want = {"query": expected, "a": a, "object": expected};
+
+        for (base in bases) {
+            this.assertEquals(want, json.parse(http.get(base + target).text()));
+        }
+        this.assertEquals(expected, wh.request("GET", target)["query"]);
+        this.assertEquals(expected, wh.requestWithBody("POST", target, "x")["query"]);
+        this.assertEquals(expected, wh.Request({"method": "GET", "path": target}).query());
+        let tested = webtest.client(app).get(target);
+        this.assertEquals(want, json.parse(tested["body"] as string));
+        string expectedNative = expected.hasKey("a") ? a : "none";
+        this.assertEquals(
+            expectedNative,
+            http.get(bases[0] + "/native?" + queryText).text()
+        );
+    }
+
+    @test
+    func valuesAreDecoded(): void {
+        this.assertSameEverywhere("a=x+y&b=%C3%A9&c=1%2B2&d%20e=f", {
+            "a": "x y",
+            "b": "\u{e9}",
+            "c": "1+2",
+            "d e": "f",
+        });
+    }
+
+    @test
+    func aRepeatedKeyKeepsItsFirstValue(): void {
+        this.assertSameEverywhere("a=1&b=2&a=3", {"a": "1", "b": "2"});
+    }
+
+    @test
+    func emptyValuesAndBareKeysAreEmptyStrings(): void {
+        this.assertSameEverywhere("a&b=&&c==", {"a": "", "b": "", "c": "="});
+        this.assertSameEverywhere("", {});
+    }
+
+    @test
+    func pairsThatCannotBeDecodedAreLeftOut(): void {
+        this.assertSameEverywhere("a=%25&b=2;c=3", {"a": "%"});
+        for (base in bases) {
+            let answer = json.parse(http.get(base + "/s?b=%zz&a=1").text()) as dict<string, any>;
+            this.assertEquals({"a": "1"}, answer["query"]);
+        }
+    }
+
+    @test
+    func anEncodedQuestionMarkInThePathIsNotAQuery(): void {
+        for (base in bases) {
+            let answer = json.parse(http.get(base + "/s%3Fa=1").text()) as dict<string, any>;
+            this.assertEquals({}, answer["query"]);
+        }
+    }
+}

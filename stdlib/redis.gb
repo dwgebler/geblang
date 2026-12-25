@@ -2,6 +2,7 @@ module redis;
 import bytes;
 import net;
 import time;
+import async.tasks as tasks;
 
 # Reject an implausible bulk length instead of allocating toward the deadline (Redis proto-max-bulk-len default).
 let MAX_BULK_BYTES = 536870912;
@@ -590,10 +591,10 @@ export class Subscription {
 
     ## Calls handler(message) for each message until shouldStop() returns true (checked at least every 250 ms) or nothing is subscribed.
     func consumeUntil(callable handler, callable shouldStop): void {
-        while (!(shouldStop() as bool)) {
+        while (!(tasks.resolve(shouldStop()) as bool)) {
             let message = this.next(250);
             if (message != null) {
-                handler(message);
+                tasks.resolve(handler(message));
             } else if (this.closed || (this.count() == 0 && this.queued.isEmpty())) {
                 return;
             }

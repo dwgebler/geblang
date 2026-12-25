@@ -38,7 +38,7 @@ func (e *Evaluator) webUse(call *ast.CallExpression, args []runtime.Value) (runt
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
-	app.middlewares = append(app.middlewares, args[1])
+	app.middlewares = append(app.middlewares, ownedCallback(call, args[1]))
 	return runtime.Null{}, nil
 }
 
@@ -55,7 +55,7 @@ func (e *Evaluator) webBefore(call *ast.CallExpression, args []runtime.Value) (r
 	}
 	app.mu.Lock()
 	defer app.mu.Unlock()
-	app.beforeMiddlewares = append(app.beforeMiddlewares, args[1])
+	app.beforeMiddlewares = append(app.beforeMiddlewares, ownedCallback(call, args[1]))
 	return runtime.Null{}, nil
 }
 
@@ -97,6 +97,7 @@ func (e *Evaluator) registerWebRoute(call *ast.CallExpression, appValue runtime.
 	if !runtime.IsCallableValue(handlerValue) {
 		return nil, native.OptionValueError("%s handler must be function", call.Callee.String())
 	}
+	handlerValue = ownedCallback(call, handlerValue)
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	route := webRoute{method: strings.ToUpper(method), path: path.Value, handler: handlerValue, parts: splitWebPath(path.Value), ordinal: len(app.routes)}
@@ -131,20 +132,29 @@ func (e *Evaluator) registerWebRoute(call *ast.CallExpression, appValue runtime.
 	return runtime.Null{}, nil
 }
 
-// webCallableParamIsType reports whether the callable's param at index declares
-// the given bare type name (e.g. "Request", "Response"). Native functions carry
-// no parameter metadata and so default to false (dict).
-func webCallableParamIsType(fn runtime.Value, index int, name string) bool {
-	function, ok := callbackFunction(fn)
-	return ok && callbackParamIsType(function, index, name)
+// webCallbackArgs builds a web callback's arguments as objects or dicts, whichever it declares; response is nil when it takes none.
+func (e *Evaluator) webCallbackArgs(fn runtime.Value, request runtime.Dict, response runtime.Value) []runtime.Value {
+	function, _ := callbackFunction(fn)
+	specs := []callbackArg{e.webRequestCallbackArg(request)}
+	if response != nil {
+		specs = append(specs, callbackArg{
+			class:  "Response",
+			plain:  func() runtime.Value { return response },
+			object: func() runtime.Value { return e.webResponseObject(response) },
+		})
+	}
+	return callbackArgs(function, specs...)
 }
 
-// webRequestArg returns a rich Request instance when the callable opts in by
-// typing its first parameter `Request`; otherwise the request dict unchanged.
-func (e *Evaluator) webRequestArg(fn runtime.Value, request runtime.Dict) runtime.Value {
-	if !webCallableParamIsType(fn, 0, "Request") {
-		return request
+func (e *Evaluator) webRequestCallbackArg(request runtime.Dict) callbackArg {
+	return callbackArg{
+		class:  "Request",
+		plain:  func() runtime.Value { return request },
+		object: func() runtime.Value { return e.webRequestObject(request) },
 	}
+}
+
+func (e *Evaluator) webRequestObject(request runtime.Dict) runtime.Value {
 	class := e.httpRequestClass
 	if class == nil && e.parent != nil {
 		class = e.parent.httpRequestClass
@@ -165,12 +175,7 @@ func requestInstanceDict(request *runtime.Instance) runtime.Dict {
 	return dict
 }
 
-// webResponseArg returns a rich Response instance when the callable's parameter
-// at index is typed `Response`; otherwise the response dict unchanged.
-func (e *Evaluator) webResponseArg(fn runtime.Value, index int, response runtime.Value) runtime.Value {
-	if !webCallableParamIsType(fn, index, "Response") {
-		return response
-	}
+func (e *Evaluator) webResponseObject(response runtime.Value) runtime.Value {
 	if instance, ok := responseObject(response); ok {
 		return instance
 	}
@@ -195,7 +200,7 @@ func (e *Evaluator) webResponseArg(fn runtime.Value, index int, response runtime
 func (e *Evaluator) runWebAfterMiddlewares(call *ast.CallExpression, middlewares []runtime.Value, request runtime.Dict, response runtime.Value) (runtime.Value, error) {
 	for i := len(middlewares) - 1; i >= 0; i-- {
 		mw := middlewares[i]
-		result, err := e.callWebCallback(call, mw, []runtime.Value{e.webRequestArg(mw, request), e.webResponseArg(mw, 1, response)})
+		result, err := e.callWebCallback(call, mw, request, response)
 		if err != nil {
 			return nil, err
 		}
@@ -204,12 +209,48 @@ func (e *Evaluator) runWebAfterMiddlewares(call *ast.CallExpression, middlewares
 	return response, nil
 }
 
-// callWebCallback re-enters a VM callback on the VM that called web.handle, so it runs inside that caller's request.
-func (e *Evaluator) callWebCallback(call *ast.CallExpression, fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
-	if f, ok := callbackFunction(fn); ok && f.BridgeInvoke != nil && call != nil && call.NativeHost != nil {
-		return f.BridgeInvoke(call.NativeHost, args)
+// ownedCallback marks a callback a request registers as its own, so running it copies nothing.
+func ownedCallback(call *ast.CallExpression, callback runtime.Value) runtime.Value {
+	if call != nil && call.NativeHost != nil {
+		if host, ok := call.NativeHost.(programHost); ok {
+			return host.OwnedCallback(callback)
+		}
 	}
-	return e.callValue(fn, args)
+	return callback
+}
+
+// callWebCallback runs a route or middleware with the request, and the response when there is one, in the forms it declares.
+func (e *Evaluator) callWebCallback(call *ast.CallExpression, fn runtime.Value, request runtime.Dict, response runtime.Value) (runtime.Value, error) {
+	_, invokable := fn.(*runtime.Instance)
+	target := e.requestCallback(call, fn)
+	if invokable {
+		fn = target
+	}
+	args := e.webCallbackArgs(fn, request, response)
+	if f, ok := callbackFunction(target); ok && f.BridgeInvoke != nil && call != nil && call.NativeHost != nil {
+		return runtime.SettleTasks(f.BridgeInvoke(call.NativeHost, args))
+	}
+	return e.callerOf(call).call(target, args)
+}
+
+// requestCallback is fn as the caller of web.handle runs it, so it runs inside that caller's request; an object becomes its __invoke.
+func (e *Evaluator) requestCallback(call *ast.CallExpression, fn runtime.Value) runtime.Value {
+	if call != nil && call.NativeHost != nil {
+		if host, ok := call.NativeHost.(programHost); ok {
+			return host.RequestCallback(fn)
+		}
+	}
+	instance, ok := fn.(*runtime.Instance)
+	if !ok {
+		return fn
+	}
+	if e.isolation != nil {
+		instance = e.isolation.adoptInstance(instance)
+	}
+	if method, ok := e.instanceMethodValue(instance, "__invoke"); ok {
+		return method
+	}
+	return instance
 }
 
 func (e *Evaluator) webHandle(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -276,7 +317,7 @@ func (e *Evaluator) routeWebRequest(call *ast.CallExpression, app *webApp, reque
 
 func (e *Evaluator) dispatchWebRequest(call *ast.CallExpression, app *webApp, request runtime.Dict, routeLimit int, beforeMiddlewares, middlewares []runtime.Value, run *webHeaderRun) (runtime.Value, error) {
 	for _, middleware := range beforeMiddlewares {
-		result, err := e.callWebCallback(call, middleware, []runtime.Value{e.webRequestArg(middleware, request)})
+		result, err := e.callWebCallback(call, middleware, request, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -298,7 +339,7 @@ func (e *Evaluator) dispatchWebRequest(call *ast.CallExpression, app *webApp, re
 				putDictV(requestWithParams, webNonceRequestKey, runtime.String{Value: nonce})
 			}
 		}
-		response, err := e.callWebCallback(call, route.handler, []runtime.Value{e.webRequestArg(route.handler, requestWithParams)})
+		response, err := e.callWebCallback(call, route.handler, requestWithParams, nil)
 		if err != nil {
 			return nil, err
 		}

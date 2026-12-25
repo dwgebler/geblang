@@ -1,0 +1,15 @@
+module reexported_type_source;
+
+export interface Mail {
+    func subject(): string;
+}
+
+export class Base {
+    func hi(): string {
+        return "hi";
+    }
+}
+
+export func send(Mail mail): string {
+    return mail.subject();
+}

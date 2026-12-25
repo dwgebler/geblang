@@ -1,0 +1,114 @@
+/**
+ * @title Types keep the module they were declared with
+ * @summary A type alias exported by another module names the same type in a
+ *          file whose imports give that module's name to a different module.
+ */
+import test;
+import type_identity_donor as donor;
+import type_identity_two as type_identity_one;
+import web.http as http;
+from type_identity_donor import Native, User;
+
+class Child extends donor.Base {}
+
+class Holder<T> {
+    T value;
+
+    func Holder(T value) {
+        this.value = value;
+    }
+}
+
+func pick(Native value): string {
+    return "native";
+}
+
+func pick(http.Request value): string {
+    return "web";
+}
+
+func returnsUser(any value): User {
+    return value;
+}
+
+func onlyUser<T implements User>(T value): string {
+    return "ok";
+}
+
+class TypeIdentityCrossmoduleTest extends test.Test {
+    @test
+    func instanceofAndMatchNameTheDeclaredType(): void {
+        this.assertTrue(donor.native() instanceof Native);
+        this.assertFalse(donor.web() instanceof Native);
+        this.assertTrue(donor.web() instanceof http.Request);
+        this.assertFalse(donor.native() instanceof http.Request);
+        this.assertTrue(donor.one() instanceof donor.User);
+        this.assertFalse(donor.two() instanceof donor.User);
+        this.assertTrue(donor.two() instanceof type_identity_one.Item);
+        this.assertEquals("user", match (donor.one()) {
+            case type_identity_one.Item => "second";
+            case User => "user";
+            default => "none";
+        });
+    }
+
+    @test
+    func overloadsPickTheDeclaredType(): void {
+        this.assertEquals("native", pick(donor.native()));
+        this.assertEquals("web", pick(donor.web()));
+        this.assertEquals("one", Child().take(donor.one()));
+        this.assertEquals("two", Child().take(donor.two()));
+    }
+
+    @test
+    func typedPlacesAcceptTheDeclaredType(): void {
+        let child = Child();
+        child.held = donor.one();
+        Child.shared = donor.one();
+        child.many = [donor.one()];
+        dict<string, Native> byName = {"a": donor.native()};
+        let holder = Holder<User>(donor.one());
+
+        this.assertEquals(1, child.many.length);
+        this.assertEquals(1, byName.length);
+        this.assertTrue(holder instanceof Holder<User>);
+        this.assertFalse(holder instanceof Holder<type_identity_one.Item>);
+        this.assertTrue(returnsUser(donor.one()) instanceof User);
+        this.assertTrue([donor.native()] as list<Native> instanceof list<Native>);
+    }
+
+    @test
+    func typedPlacesRejectTheOtherModulesType(): void {
+        let child = Child();
+
+        this.assertThrowsOf(func(): void {
+            child.held = donor.two();
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            Child.shared = donor.two();
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            child.many = [donor.two()];
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            dict<string, Native> byName = {"a": donor.web()};
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            Holder<User>(donor.two());
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            returnsUser(donor.two());
+        }, TypeError);
+        this.assertThrowsOf(func(): void {
+            let value = donor.web() as Native;
+        }, TypeError);
+    }
+
+    @test
+    func aConstraintNamesTheDeclaredType(): void {
+        this.assertEquals("ok", onlyUser(donor.one()));
+        this.assertThrowsOf(func(): void {
+            onlyUser(donor.two());
+        }, TypeError);
+    }
+}

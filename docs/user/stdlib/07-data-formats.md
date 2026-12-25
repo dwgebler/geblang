@@ -309,8 +309,18 @@ Parsed without a target class, numbers become:
 | Format | Whole number | Any other number |
 |--------|--------------|------------------|
 | JSON | `int` (any size) | `decimal` (`1.5`, and `1e3` as `1000.0`) |
-| YAML | `int` | `float` |
+| YAML | `int` (any size) | `float` |
 | TOML | `int` | `float` |
+
+A whole number of more than 10000 digits is a `ParseError` in JSON and YAML.
+`json.stringify` and `json.write` write an `int` of any size as a JSON number
+with all its digits; before 1.54.0 one beyond 64 bits was written as a string.
+Readers that hold numbers as 64-bit floats, JavaScript among them, lose digits
+beyond 2^53, so send such a value as a string if the consumer needs all of
+them. An `int` computed to more than 10000 digits is written in full, but
+`parse` will not read it back. A `decimal` is written with at most ten digits
+after the point, as it prints; convert it to text with `format(scale)` when
+more are needed.
 
 JSON never produces a `float`, so arithmetic on parsed JSON numbers is exact
 decimal arithmetic. Use `parseAs` with a typed field, or a cast, when a
@@ -335,6 +345,7 @@ io.println(typeof(json.parse("0.1")));
 io.println(typeof(yaml.parse("value: 0.1")["value"]));
 io.println(typeof(toml.parse("value = 0.1")["value"]));
 io.println("0.1" as decimal);
+io.println(json.stringify(yaml.parse("id: 12345678901234567890123")));
 ```
 
 ```text
@@ -342,6 +353,7 @@ decimal
 float
 float
 0.1
+{"id":12345678901234567890123}
 ```
 
 ## YAML
@@ -359,6 +371,9 @@ Import `yaml`:
 A key repeated within one mapping is a `ParseError` naming the key and its
 line (`yaml: line 3: duplicate mapping key "a"`); `reader` ends with an `error`
 event instead. Keys are compared as text, so `1` and `'1'` are the same key.
+An alias used as a key (`*name : value`) is the text of the scalar it stands
+for. A mapping or sequence used as a key (`? [a, b]`), directly or through an
+alias, is a `ParseError` with its line (1.54.0).
 The same key in different mappings is fine. Pass `{"allowDuplicateKeys":
 true}` as the options dict to accept repeated keys; the last value wins. The
 options dict accepts only `allowDuplicateKeys` (a `bool`); any other key or a
@@ -391,9 +406,45 @@ io.println(yaml.parse("a: 1\na: 2\n", {"allowDuplicateKeys": true}));
 {"a": 2}
 ```
 
+An unquoted date or timestamp (`2026-01-01`, `2026-01-01T10:00:00Z`) is read
+as the text written (1.54.0). `parseAs` converts it for a `datetime.Instant`
+field: RFC 3339, `2026-01-01 10:00:00` and `2026-01-01` are accepted, and a
+form without a zone is UTC. A decimal whole number of any size is an exact
+`int`; `_` between digits is ignored. Hexadecimal, octal and binary integers
+must fit 64 bits; longer ones are read as text. `reader` and `stream` read
+scalars exactly as `parse` does. `stringify` writes an `int` of any size as a
+plain number and quotes text that would otherwise read back as a number or a
+date.
+
+<!-- doctest:run -->
+```gb
+import io;
+import yaml;
+import datetime;
+
+class Release {
+    datetime.Instant date;
+}
+
+io.println(yaml.parse("date: 2026-01-01"));
+io.println(yaml.parseAs("date: 2026-01-01", Release).date);
+io.println(yaml.stringify({"date": "2026-01-01", "build": 12345678901234567890123}));
+```
+
+```text
+{"date": "2026-01-01"}
+2026-01-01T00:00:00Z
+date: "2026-01-01"
+build: 12345678901234567890123
+```
+
 Anchors and aliases are expanded into copies. One document may produce at most
-100,000 values through aliases, merge keys included; beyond that `parse` throws and `reader` ends
-with an `error` event, so a small document cannot exhaust memory.
+100,000 values through aliases, merge keys included, and at most 8 MiB of
+mapping-key text and digits of integers longer than 18 digits, and at most 64 MiB
+of other text; beyond that
+`parse` throws and `reader` ends with an `error` event, so a small document
+cannot exhaust memory. `parseAs` also limits the text aliases repeat into
+`decimal` and `datetime.Instant` fields.
 
 Nesting deeper than 10000 levels is a `ParseError` (an `error` event in
 `reader`). Tags never construct objects: a tagged value such as
@@ -423,7 +474,11 @@ TOML is typically configuration-sized and does not expose a streaming reader.
 A value deeper than 128 levels is a `ParseError`. Each key part (of a dotted
 key, a table header or an inline table) and each array around the value counts
 as one level: a 128-part dotted key parses and a 129-part one does not, and
-`a = ` followed by 127 nested arrays parses and 128 do not.
+`a = ` followed by 127 nested arrays parses and 128 do not. A document may
+also hold only so many deep keys and table headers: each one deeper than 8
+levels counts the square of the levels beyond 8, and a total over 4,000,000
+is a `ParseError` (1.54.0). That allows 250,000 keys at 12 levels or 27,000 at
+20.
 
 `toml.parse` and `toml.parseAs` build dicts in document order (1.49.0): keys
 keep the order they appear in, a table created implicitly by a dotted key or a

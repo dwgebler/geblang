@@ -802,7 +802,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 	}
 	if stmt.Extends != nil {
 		class.ParentType = stmt.Extends.String()
-		if isBuiltinErrorClass(stmt.Extends.Name) {
+		if e.namesBuiltinError(stmt.Extends.Name, env) {
 			class.Parent, _ = runtime.BuiltinErrorClass(stmt.Extends.Name)
 			e.errorClassParents[class.Name] = stmt.Extends.Name
 		} else {
@@ -1007,6 +1007,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		fn.DecoratorOriginal = true
 		fn.OwnerClass = class
 		class.Destructor = &fn
+		class.DestructorCallsParent = dtor.Body.CallsParent()
 		if len(dtor.Decorators) > 0 {
 			decorate := func() error {
 				e.currentLine = dtor.Token.Line
@@ -1062,16 +1063,9 @@ func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment)
 	if ref == nil || ref.Operator != "" {
 		return nil, false, nil
 	}
-	if moduleName, exportName, ok := strings.Cut(ref.Name, "."); ok {
-		moduleValue, exists := env.Get(moduleName)
-		if !exists {
-			return nil, false, nil
-		}
-		module, ok := moduleValue.(*runtime.Module)
-		if !ok {
-			return nil, false, fmt.Errorf("%s is not a module", moduleName)
-		}
-		if value, exists := module.Exports[exportName]; exists {
+	if prefix, member, qualified := cutLastDot(ref.Name); qualified {
+		path := e.typeModule(prefix, env)
+		if value := e.exportInModule(path, member); value != nil {
 			return value, true, nil
 		}
 		value, aliased := e.resolveAliasedTypeValue(ref, env)
@@ -1084,20 +1078,13 @@ func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment)
 	return value, aliased, nil
 }
 
-func isErrorDerived(class *runtime.Class) bool {
-	for c := class; c != nil; c = c.Parent {
-		if isBuiltinErrorClass(c.Name) {
-			return true
-		}
-	}
-	return false
-}
+func isErrorDerived(class *runtime.Class) bool { return runtime.IsErrorClass(class) }
 
 // newClassInstance starts an instance; one of a user error class carries its error state.
 func newClassInstance(class *runtime.Class) *runtime.Instance {
 	instance := runtime.NewInstance(class, map[string]runtime.Value{})
 	if isErrorDerived(class) {
-		instance.Err = &runtime.Error{Class: class.Name, Parents: declaredErrorParents(class), Declared: true, Module: class.DefinitionModule}
+		instance.Err = &runtime.Error{Class: class.Name, Type: class}
 	}
 	return instance
 }
@@ -1170,8 +1157,8 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	for _, f := range class.ImmutableFields {
 		instance.LockField(f)
 	}
-	if class.Destructor != nil {
-		e.destructibleInstances = append(e.destructibleInstances, instance)
+	if class.Destructible() {
+		e.lifetime.Track(instance)
 	}
 	return instance, nil
 }
@@ -1329,18 +1316,6 @@ func (e *Evaluator) bareExportedFunction(name string) (runtime.Value, bool) {
 	return byModule[first], true
 }
 
-// errorParentChain returns the parent class name list (immediate parent
-// first) for an error-derived class, used when constructing a
-// runtime.Error value so cross-module `instanceof` / typed-parameter
-// matching can walk the chain without re-reading the evaluator state.
-func declaredErrorParents(class *runtime.Class) []string {
-	var parents []string
-	for parent := class.Parent; parent != nil; parent = parent.Parent {
-		parents = append(parents, parent.Name)
-	}
-	return parents
-}
-
 func (e *Evaluator) errorParentChain(className string) []string {
 	var parents []string
 	visited := map[string]bool{className: true}
@@ -1456,8 +1431,8 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		for _, f := range class.ImmutableFields {
 			instance.LockField(f)
 		}
-		if class.Destructor != nil {
-			e.destructibleInstances = append(e.destructibleInstances, instance)
+		if class.Destructible() {
+			e.lifetime.Track(instance)
 		}
 		return instance, nil
 	}
@@ -1474,8 +1449,8 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 	for _, f := range class.ImmutableFields {
 		instance.LockField(f)
 	}
-	if class.Destructor != nil {
-		e.destructibleInstances = append(e.destructibleInstances, instance)
+	if class.Destructible() {
+		e.lifetime.Track(instance)
 	}
 	return instance, nil
 }
@@ -1488,7 +1463,7 @@ func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, const
 	if constructor.OriginalBody != nil {
 		body = constructor.OriginalBody
 	}
-	if evaluatorContainsParentConstructorCall(body) {
+	if body.CallsParent() {
 		return nil
 	}
 	// The implicit parent call belongs to the child constructor, so traces show its frame.
@@ -1522,7 +1497,7 @@ func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, const
 // constructInherited runs the nearest constructor at or above class that takes no arguments; one requiring arguments is skipped.
 func (e *Evaluator) constructInherited(instance *runtime.Instance, class *runtime.Class) error {
 	for class != nil && len(class.Constructors) == 0 {
-		if isBuiltinErrorClass(class.Name) {
+		if runtime.IsBuiltinErrorClassValue(class) {
 			return nil
 		}
 		class = class.Parent
@@ -1559,155 +1534,6 @@ func (e *Evaluator) applyAncestorAutoParent(instance *runtime.Instance, ancestor
 	throwaway := runtime.NewInstance(ancestor, instance.SharedFieldMap())
 	throwaway.LockedFields, throwaway.TypeBindings = instance.LockedFields, instance.TypeBindings
 	return e.applyAutoParentConstructor(throwaway, constructor)
-}
-
-func evaluatorContainsParentConstructorCall(block *ast.BlockStatement) bool {
-	if block == nil {
-		return false
-	}
-	for _, stmt := range block.Statements {
-		if evaluatorStatementContainsParentConstructorCall(stmt) {
-			return true
-		}
-	}
-	return false
-}
-
-func evaluatorStatementContainsParentConstructorCall(stmt ast.Statement) bool {
-	switch stmt := stmt.(type) {
-	case *ast.BlockStatement:
-		return evaluatorContainsParentConstructorCall(stmt)
-	case *ast.ExportStatement:
-		return evaluatorStatementContainsParentConstructorCall(stmt.Statement)
-	case *ast.DeclarationStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Value)
-	case *ast.ExpressionStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Expression)
-	case *ast.ReturnStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Value)
-	case *ast.YieldStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Value)
-	case *ast.SimpleStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Value)
-	case *ast.IfStatement:
-		if evaluatorExpressionContainsParentConstructorCall(stmt.Condition) || evaluatorContainsParentConstructorCall(stmt.Consequence) || evaluatorContainsParentConstructorCall(stmt.Alternative) {
-			return true
-		}
-		for _, elseif := range stmt.ElseIfs {
-			if evaluatorExpressionContainsParentConstructorCall(elseif.Condition) || evaluatorContainsParentConstructorCall(elseif.Body) {
-				return true
-			}
-		}
-	case *ast.WhileStatement:
-		return evaluatorExpressionContainsParentConstructorCall(stmt.Condition) || evaluatorContainsParentConstructorCall(stmt.Body)
-	case *ast.ForStatement:
-		return evaluatorStatementContainsParentConstructorCall(stmt.Init) ||
-			evaluatorExpressionContainsParentConstructorCall(stmt.Condition) ||
-			evaluatorStatementContainsParentConstructorCall(stmt.Update) ||
-			evaluatorExpressionContainsParentConstructorCall(stmt.Iterable) ||
-			evaluatorExpressionContainsParentConstructorCall(stmt.Step) ||
-			evaluatorContainsParentConstructorCall(stmt.Body)
-	case *ast.MatchStatement:
-		if evaluatorExpressionContainsParentConstructorCall(stmt.Expr) {
-			return true
-		}
-		for _, matchCase := range stmt.Cases {
-			if evaluatorExpressionContainsParentConstructorCall(matchCase.Pattern) ||
-				evaluatorExpressionContainsParentConstructorCall(matchCase.Guard) ||
-				evaluatorExpressionContainsParentConstructorCall(matchCase.Value) ||
-				evaluatorContainsParentConstructorCall(matchCase.Body) {
-				return true
-			}
-		}
-	case *ast.TryStatement:
-		if evaluatorContainsParentConstructorCall(stmt.Body) || evaluatorContainsParentConstructorCall(stmt.Finally) {
-			return true
-		}
-		for _, catch := range stmt.Catches {
-			if evaluatorContainsParentConstructorCall(catch.Body) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func evaluatorExpressionContainsParentConstructorCall(expr ast.Expression) bool {
-	switch expr := expr.(type) {
-	case nil:
-		return false
-	case *ast.CallExpression:
-		if ident, ok := expr.Callee.(*ast.Identifier); ok && ident.Value == "parent" {
-			return true
-		}
-		if evaluatorExpressionContainsParentConstructorCall(expr.Callee) {
-			return true
-		}
-		for _, arg := range expr.Arguments {
-			if evaluatorExpressionContainsParentConstructorCall(arg.Value) {
-				return true
-			}
-		}
-	case *ast.PrefixExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Right)
-	case *ast.PostfixExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Left)
-	case *ast.InfixExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Left) || evaluatorExpressionContainsParentConstructorCall(expr.Right)
-	case *ast.AssignmentExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Left) || evaluatorExpressionContainsParentConstructorCall(expr.Value)
-	case *ast.SelectorExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Object)
-	case *ast.IndexExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Left) || evaluatorExpressionContainsParentConstructorCall(expr.Index)
-	case *ast.ListLiteral:
-		for _, element := range expr.Elements {
-			if evaluatorExpressionContainsParentConstructorCall(element) {
-				return true
-			}
-		}
-	case *ast.DictLiteral:
-		for _, entry := range expr.Entries {
-			if evaluatorExpressionContainsParentConstructorCall(entry.Key) || evaluatorExpressionContainsParentConstructorCall(entry.Value) {
-				return true
-			}
-		}
-	case *ast.SetLiteral:
-		for _, element := range expr.Elements {
-			if evaluatorExpressionContainsParentConstructorCall(element) {
-				return true
-			}
-		}
-	case *ast.RangeExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Start) ||
-			evaluatorExpressionContainsParentConstructorCall(expr.End) ||
-			evaluatorExpressionContainsParentConstructorCall(expr.Step)
-	case *ast.FunctionLiteral:
-		return false
-	case *ast.MatchExpression:
-		if evaluatorExpressionContainsParentConstructorCall(expr.Expr) {
-			return true
-		}
-		for _, matchCase := range expr.Cases {
-			if evaluatorExpressionContainsParentConstructorCall(matchCase.Pattern) ||
-				evaluatorExpressionContainsParentConstructorCall(matchCase.Guard) ||
-				evaluatorExpressionContainsParentConstructorCall(matchCase.Value) ||
-				evaluatorContainsParentConstructorCall(matchCase.Body) {
-				return true
-			}
-		}
-	case *ast.SpreadExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Value)
-	case *ast.AwaitExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Value)
-	case *ast.CastExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Value)
-	case *ast.TernaryExpression:
-		return evaluatorExpressionContainsParentConstructorCall(expr.Condition) ||
-			evaluatorExpressionContainsParentConstructorCall(expr.ThenExpr) ||
-			evaluatorExpressionContainsParentConstructorCall(expr.ElseExpr)
-	}
-	return false
 }
 
 func hasImmutableFieldDecoratorEval(decorators []ast.Decorator) bool {
@@ -1958,7 +1784,18 @@ func canonicalTypeKey(typ *ast.TypeRef, env *runtime.Environment) string {
 	if typ.Nullable {
 		out.WriteByte('?')
 	}
-	out.WriteString(nominalTypeKey(typ.Name, env))
+	if typ.CanonicalName != "" {
+		out.WriteString("type:" + typ.CanonicalName)
+	} else {
+		out.WriteString(nominalTypeKey(typ.Name, env))
+	}
+	if typ.Signature {
+		parts := make([]string, len(typ.Params))
+		for i, param := range typ.Params {
+			parts[i] = canonicalTypeKey(param, env)
+		}
+		out.WriteString("(" + strings.Join(parts, ",") + "):" + canonicalTypeKey(typ.Return, env))
+	}
 	if len(typ.Arguments) > 0 {
 		args := make([]string, len(typ.Arguments))
 		for i, arg := range typ.Arguments {
@@ -1972,33 +1809,23 @@ func canonicalTypeKey(typ *ast.TypeRef, env *runtime.Environment) string {
 	return out.String()
 }
 
-// An unresolvable qualified name is an expanded alias target, already module-canonical.
 func nominalTypeKey(name string, env *runtime.Environment) string {
 	if env != nil {
-		var value runtime.Value
-		if prefix, member, qualified := cutLastDot(name); qualified {
-			if moduleValue, ok := env.Get(prefix); ok {
-				if module, ok := moduleValue.(*runtime.Module); ok {
-					value = module.Exports[member]
-				}
-			}
-		} else if v, ok := env.Get(name); ok {
-			value = v
-		}
+		value, _ := env.Get(name)
 		switch nominal := value.(type) {
 		case *runtime.Class:
 			if nominal.DefinitionModule != "" {
 				return "type:" + nominal.DefinitionModule + "." + nominal.Name
 			}
-			return fmt.Sprintf("class@%p", nominal)
+			return "type:" + nominal.Name
 		case *runtime.Interface:
 			if nominal.Module != "" {
 				return "type:" + nominal.Module + "." + nominal.Name
 			}
-			return fmt.Sprintf("interface@%p", nominal)
+			return "type:" + nominal.Name
 		}
 	}
-	if _, _, qualified := cutLastDot(name); qualified {
+	if strings.IndexByte(name, '.') > 0 {
 		return "type:" + name
 	}
 	return strings.ToLower(name)
@@ -2116,40 +1943,23 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 	for i, arg := range out.Arguments {
 		out.Arguments[i] = e.resolveTypeRef(arg, env)
 	}
-	if dot := strings.LastIndexByte(out.Name, '.'); dot > 0 {
-		if module := e.moduleForPrefix(out.Name[:dot], env); module != nil {
-			out.ResolvedModule = module.Canonical
-		} else if canonical, imported := e.importNames[out.Name[:dot]]; imported {
-			out.ResolvedModule = canonical
-		}
-	}
 	var nominalValue runtime.Value
 	if prefix, member, qualified := cutLastDot(out.Name); qualified {
-		if value, ok := env.Get(prefix); ok {
-			if module, ok := value.(*runtime.Module); ok {
-				nominalValue = module.Exports[member]
-			}
+		path := e.typeModule(prefix, env)
+		if e.loadedModule(path) != nil || native.IsNativeModule(path) {
+			out.ResolvedModule = path
 		}
-		if nominalValue == nil {
-			if module := e.moduleForPrefix(prefix, env); module != nil {
-				nominalValue = module.Exports[member]
-			}
+		if nominalValue = e.typeInModule(path, member); nominalValue == nil && native.IsNativeType(path, member) {
+			out.CanonicalName = runtime.QualifiedTypeName(path, member)
 		}
 	} else {
 		nominalValue, _ = env.Get(out.Name)
-	}
-	if nominalValue == nil {
-		if module, name, qualified := cutLastDot(out.Name); qualified {
-			if class, found := e.classInModule(module, name); found {
-				nominalValue = class
-			}
-		}
 	}
 	if value := nominalValue; value != nil {
 		out.Supertypes = runtime.NominalSupertypes(value, out.Arguments)
 		switch nominal := value.(type) {
 		case *runtime.Class:
-			out.CanonicalName = runtime.QualifiedTypeName(nominal.DeclaringModule(), nominal.Name)
+			out.CanonicalName = runtime.QualifiedTypeName(nominal.IdentityModule(), nominal.Name)
 		case *runtime.Interface:
 			out.CanonicalName = runtime.QualifiedTypeName(nominal.Module, nominal.Name)
 		case *runtime.EnumDef:
@@ -2160,18 +1970,21 @@ func (e *Evaluator) resolveTypeRef(ref *ast.TypeRef, env *runtime.Environment) *
 			}
 		}
 	}
+	if out.CanonicalName == "" && e.namesBuiltinError(out.Name, env) {
+		out.CanonicalName = out.Name
+	}
 	if ref.CanonicalName != "" && out.CanonicalName != ref.CanonicalName {
 		// A canonical binding names its type absolutely, not as this scope spells it.
 		out.CanonicalName, out.Supertypes = ref.CanonicalName, nil
 	}
-	if out.CanonicalName == "" {
+	if out.CanonicalName == "" || runtime.IsBuiltinErrorClass(out.CanonicalName) {
 		if scope := e.typeNameScopes[e.currentModule]; scope != nil {
 			canonical := scope(out)
 			if canonical.Name != out.Name {
 				out.CanonicalName = canonical.Name
 			} else if declared := e.typeDeclarations[e.currentModule]; declared != nil && declared(out.Name) {
 				// An entry script's types have no module prefix, so a later declaration still needs its identity pinned.
-				out.CanonicalName = out.Name
+				out.CanonicalName = runtime.QualifiedTypeName("", out.Name)
 			}
 		}
 	}

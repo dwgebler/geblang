@@ -1,0 +1,23 @@
+module request_exports_late_donor;
+from request_exports_donor import counting;
+
+func counter(): callable {
+    let n = 0;
+    return func(): int {
+        n += 1;
+        return n;
+    };
+}
+
+export const TOCK = counter();
+export let seen = [];
+
+@counting
+export func wrapped(): string {
+    return "late";
+}
+
+export func own(): string {
+    seen.push(TOCK());
+    return "${seen}";
+}

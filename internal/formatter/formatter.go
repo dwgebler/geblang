@@ -633,7 +633,11 @@ func (f *fmtr) stmtNoPrefix(s ast.Statement) {
 	case *ast.TypeAliasStatement:
 		f.writeln("type " + s.Name.Value + " = " + s.Type.Source() + ";")
 	default:
-		f.writeln(s.String() + ";")
+		start := f.buf.Len()
+		f.stmt(s)
+		body := strings.TrimPrefix(f.buf.String()[start:], f.pad())
+		f.buf.Truncate(start)
+		f.write(body)
 	}
 }
 
@@ -1354,7 +1358,8 @@ func fmtIsPrimary(e ast.Expression) bool {
 	switch e.(type) {
 	case *ast.InfixExpression, *ast.PrefixExpression, *ast.PostfixExpression,
 		*ast.CastExpression, *ast.TernaryExpression, *ast.AssignmentExpression,
-		*ast.RangeExpression, *ast.AwaitExpression, *ast.SpreadExpression:
+		*ast.RangeExpression, *ast.AwaitExpression, *ast.SpreadExpression,
+		*ast.PipeExpression:
 		return false
 	}
 	return true
@@ -1500,7 +1505,7 @@ func (f *fmtr) multilineChain(e ast.Expression) string {
 	base, segs := flattenChain(e)
 	indent := strings.Repeat("    ", f.depth+1)
 	var b strings.Builder
-	b.WriteString(f.exprChild(base, !fmtIsPrimary(base)))
+	b.WriteString(f.postfixBase(base))
 	prevLine := endLine(base)
 	for _, s := range segs {
 		if s.index != nil {
@@ -1622,6 +1627,22 @@ func (f *fmtr) exprChild(e ast.Expression, needs bool) string {
 	return parenIf(needs || f.isParen(e), f.exprBare(e))
 }
 
+// callee renders what a call or pipe calls; parentheses around a selector there mean "call the value it holds", so every mode keeps them.
+func (f *fmtr) callee(e ast.Expression) string {
+	selector, ok := e.(*ast.SelectorExpression)
+	if ok && selector.Parenthesized {
+		return f.exprChild(e, true)
+	}
+	return f.postfixBase(e)
+}
+
+// postfixBase renders e to the left of a postfix tail.
+func (f *fmtr) postfixBase(e ast.Expression) string {
+	_, isFunction := e.(*ast.FunctionLiteral)
+	_, grouped := f.grouped[e]
+	return f.exprChild(e, !fmtIsPrimary(e) || isFunction && grouped)
+}
+
 func (f *fmtr) exprBare(e ast.Expression) string {
 	if e == nil {
 		return ""
@@ -1658,7 +1679,7 @@ func (f *fmtr) exprBare(e ast.Expression) string {
 		}
 		return f.flatCollection(e)
 	case *ast.PipeExpression:
-		return f.expr(e.Left) + " |> " + f.expr(e.Right)
+		return f.expr(e.Left) + " |> " + f.callee(e.Right)
 	case *ast.ListComprehension:
 		return "[" + f.expr(e.Body) + f.fmtComprehensionClauses(e.Clauses) + "]"
 	case *ast.SetComprehension:
@@ -1709,22 +1730,22 @@ func (f *fmtr) exprBare(e ast.Expression) string {
 		if e.Optional {
 			dot = "?."
 		}
-		return f.exprChild(e.Object, !fmtIsPrimary(e.Object)) + dot + e.Name.Value
+		return f.postfixBase(e.Object) + dot + e.Name.Value
 	case *ast.CallExpression:
 		if f.shouldBreakChain(e) {
 			return f.multilineChain(e)
 		}
-		return f.exprChild(e.Callee, !fmtIsPrimary(e.Callee)) + f.typeArgs(e.TypeArguments) + "(" + f.callArgs(e.Arguments) + ")"
+		return f.callee(e.Callee) + f.typeArgs(e.TypeArguments) + "(" + f.callArgs(e.Arguments) + ")"
 	case *ast.PartialExpression:
 		if f.shouldBreakChain(e) {
 			return f.multilineChain(e)
 		}
-		return f.exprChild(e.Callee, !fmtIsPrimary(e.Callee)) + f.typeArgs(e.TypeArguments) + "(" + f.partialArgs(e.Arguments) + ")"
+		return f.callee(e.Callee) + f.typeArgs(e.TypeArguments) + "(" + f.partialArgs(e.Arguments) + ")"
 	case *ast.IndexExpression:
 		if f.shouldBreakChain(e) {
 			return f.multilineChain(e)
 		}
-		return f.exprChild(e.Left, !fmtIsPrimary(e.Left)) + "[" + f.indexText(e) + "]"
+		return f.postfixBase(e.Left) + "[" + f.indexText(e) + "]"
 	case *ast.SpreadExpression:
 		return "..." + f.expr(e.Value)
 	case *ast.RangeExpression:
@@ -2193,7 +2214,7 @@ func (f *fmtr) renderBrokenCollection(e ast.Expression) string {
 
 // renderBrokenCall renders a call's arguments one per line; a single collection argument instead hugs the parens (callee([ ... ])).
 func (f *fmtr) renderBrokenCall(e *ast.CallExpression, col int) string {
-	return f.renderBrokenArgs(e, f.exprChild(e.Callee, !fmtIsPrimary(e.Callee))+f.typeArgs(e.TypeArguments), col)
+	return f.renderBrokenArgs(e, f.callee(e.Callee)+f.typeArgs(e.TypeArguments), col)
 }
 
 // renderBrokenArgs renders e's arguments broken across lines after an already-rendered callee.
@@ -2306,7 +2327,7 @@ func (f *fmtr) partialArgs(args []ast.CallArgument) string {
 }
 
 func (f *fmtr) renderBrokenPartial(e *ast.PartialExpression, col int) string {
-	callee := f.exprChild(e.Callee, !fmtIsPrimary(e.Callee)) + f.typeArgs(e.TypeArguments)
+	callee := f.callee(e.Callee) + f.typeArgs(e.TypeArguments)
 	if len(e.Arguments) == 1 {
 		a := e.Arguments[0]
 		if !a.Hole && !a.Spread && a.Name == nil && isCollection(a.Value) {

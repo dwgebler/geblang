@@ -1,0 +1,123 @@
+/**
+ * @title YAML dates and large integers
+ * @summary Unquoted dates keep their written text, integers of any size are
+ * exact, and both survive a round trip through stringify.
+ */
+import datetime;
+import json;
+import test;
+import yaml;
+
+class Release {
+    datetime.Instant at;
+}
+
+class Count {
+    int n;
+}
+
+class YamlScalarValuesTest extends test.Test {
+    func readValue(string text): any {
+        let reader = yaml.reader(text);
+        any found = null;
+        while (reader.hasNext()) {
+            let event = reader.next();
+            if (event["type"] == "value" || event["type"] == "error") {
+                found = event["value"];
+            }
+        }
+        return found;
+    }
+
+    func parseMessage(string text): string {
+        try {
+            yaml.parse(text);
+        } catch (ParseError e) {
+            return e.message;
+        }
+        return "";
+    }
+
+    @test
+    func keepsTheWrittenTextOfADate(): void {
+        for (text in ["2026-01-01", "2026-1-2", "2026-01-01 10:00:00", "2026-01-01T10:00:00Z"]) {
+            this.assertEquals(text, yaml.parse("d: " + text)["d"]);
+            this.assertEquals(text, this.readValue("d: " + text));
+        }
+    }
+
+    @test
+    func fillsAnInstantFieldFromAnyWrittenForm(): void {
+        for (text in ["2026-01-02", "2026-1-2", "2026-01-02 00:00:00", "2026-01-02T00:00:00Z"]) {
+            this.assertEquals("2026-01-02T00:00:00Z", "${yaml.parseAs("at: " + text, Release).at}");
+        }
+    }
+
+    @test
+    func readsIntegersOfAnySizeExactly(): void {
+        for (text in ["9223372036854775808", "18446744073709551615", "-12345678901234567890123", "9".repeat(10000)]) {
+            this.assertEquals(text as int, yaml.parse("n: " + text)["n"]);
+            this.assertEquals(text as int, this.readValue("n: " + text));
+            this.assertEquals(text as int, yaml.parseAs("n: " + text, Count).n);
+        }
+    }
+
+    @test
+    func refusesAnIntegerOfMoreThanTenThousandDigits(): void {
+        string text = "a: 1\nn: " + "9".repeat(10001);
+
+        this.assertEquals(
+            "yaml: line 2: number has more than 10000 digits",
+            this.parseMessage(text)
+        );
+        this.assertEquals(
+            "yaml: line 2: number has more than 10000 digits",
+            this.readValue(text)["message"]
+        );
+    }
+
+    @test
+    func roundTripsNumbersAndTextThatLooksLikeThem(): void {
+        list<any> values = [
+            12345678901234567890123,
+            "12345678901234567890123",
+            "9".repeat(400),
+            "9".repeat(20000),
+            "2026-01-01",
+            "2026-01-01 10:00:00",
+            "42",
+        ];
+
+        this.assertEquals(values, yaml.parse(yaml.stringify(values)));
+        this.assertEquals(values, json.parse(json.stringify(yaml.parse(yaml.stringify(values)))));
+    }
+
+    @test
+    func sharesOneLargeIntegerBetweenAliases(): void {
+        string digits = "7".repeat(5000);
+        let doc = yaml.parse("a: &n " + digits + "\nl: [" + "*n, ".repeat(100) + "]\nm: {*n : *n}");
+
+        this.assertEquals(100, doc["l"].length());
+        this.assertEquals(digits as int, doc["l"][99]);
+        this.assertEquals(digits as int, doc["m"][digits]);
+    }
+
+    @test
+    func limitsTheKeyAndNumberTextAliasesRepeat(): void {
+        string expected = "yaml: aliases expand to more than 8 MiB of mapping keys and long integers";
+        string number = "a: &x " + "7".repeat(10000) + "\nl: [" + "*x,".repeat(2000) + "]";
+        string key = "a: &x\n  ? " + "k".repeat(65536) + "\n  : 1\nl: [" + "*x,".repeat(200) + "]";
+
+        for (text in [number, key]) {
+            this.assertEquals(expected, this.parseMessage(text));
+            this.assertEquals(expected, this.readValue(text)["message"]);
+        }
+    }
+
+    @test
+    func aLongTextBehindManyAliasesIsRefused(): void {
+        string text = "a: &x " + "q".repeat(65536) + "\nb: [" + "*x,".repeat(1025) + "]\n";
+        this.assertContains(this.parseMessage(text), "more than 64 MiB of text");
+        this.assertContains(this.readValue(text) as string, "more than 64 MiB of text");
+    }
+}

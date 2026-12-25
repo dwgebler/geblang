@@ -4,6 +4,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 )
 
 // SourceTypeGraph resolves classes, interfaces and enums across source modules by following lexical imports, without evaluating module code.
@@ -23,6 +24,9 @@ type sourceDecl struct {
 	isClass  bool
 	// variants holds an enum's payload-free variants, the ones that are values.
 	variants map[string]bool
+	// aliasArgs are the type arguments of the alias that led here, written in aliasModule.
+	aliasArgs   []*ast.TypeRef
+	aliasModule string
 }
 
 func (d sourceDecl) id() string { return d.module + ":" + d.name }
@@ -154,14 +158,28 @@ func (g *SourceTypeGraph) declWithin(module, name string, seen map[string]bool) 
 	if p == nil {
 		return sourceDecl{}, false
 	}
+	byPath := ""
 	for _, stmt := range p.Statements {
+		if export, ok := stmt.(*ast.ExportStatement); ok {
+			stmt = export.Statement
+		}
 		switch stmt := stmt.(type) {
+		case *ast.TypeAliasStatement:
+			if target, ok := aliasedName(stmt, name); ok {
+				d, ok := g.declWithin(module, target, seen)
+				if len(d.aliasArgs) == 0 {
+					d.aliasArgs, d.aliasModule = stmt.Type.Arguments, module
+				}
+				return d, ok
+			}
 		case *ast.ImportStatement:
 			path := strings.Join(stmt.Path, ".")
-			for _, prefix := range []string{stmt.ModuleName(), path} {
-				if suffix, ok := strings.CutPrefix(name, prefix+"."); ok && !strings.Contains(suffix, ".") {
-					return g.declWithin(path, suffix, seen)
-				}
+			if suffix, ok := strings.CutPrefix(name, stmt.TypeQualifier()+"."); ok && !strings.Contains(suffix, ".") {
+				return g.declWithin(path, suffix, seen)
+			}
+			// Another import may own this spelling as its alias, so the full path is only the fallback.
+			if suffix, ok := strings.CutPrefix(name, path+"."); ok && !strings.Contains(suffix, ".") {
+				byPath = path
 			}
 		case *ast.FromImportStatement:
 			for _, item := range stmt.Names {
@@ -171,7 +189,23 @@ func (g *SourceTypeGraph) declWithin(module, name string, seen map[string]bool) 
 			}
 		}
 	}
+	if byPath != "" {
+		return g.declWithin(byPath, strings.TrimPrefix(name, byPath+"."), seen)
+	}
+	// An expanded alias names the declaring module, which the root need not import.
+	if i := strings.LastIndex(name, "."); i > 0 && module == g.root {
+		return g.declWithin(name[:i], name[i+1:], seen)
+	}
 	return sourceDecl{}, false
+}
+
+// aliasedName is the declaration name stmt gives as another spelling of name; a nullable or combined target is no declaration.
+func aliasedName(stmt *ast.TypeAliasStatement, name string) (string, bool) {
+	target := stmt.Type
+	if stmt.Name.Value != name || target == nil || target.Operator != "" || target.ListAlias || target.Signature || target.Nullable || ast.IsBuiltinTypeName(target.Name) {
+		return "", false
+	}
+	return target.Name, true
 }
 
 // canonRef resolves a type written in module; a name in bindings is a type parameter of the declaration being walked.
@@ -199,9 +233,21 @@ func (g *SourceTypeGraph) canonRef(module string, ref *ast.TypeRef, bindings map
 			return nil
 		}
 		out.name = d.id()
+		if len(d.aliasArgs) > 0 {
+			out.args = g.aliasArguments(d)
+			return out
+		}
 	}
 	for _, arg := range ref.Arguments {
 		out.args = append(out.args, g.canonRef(module, arg, bindings))
+	}
+	return out
+}
+
+func (g *SourceTypeGraph) aliasArguments(d sourceDecl) []*canonType {
+	out := make([]*canonType, len(d.aliasArgs))
+	for i, arg := range d.aliasArgs {
+		out[i] = g.canonRef(d.aliasModule, arg, nil)
 	}
 	return out
 }
@@ -250,11 +296,17 @@ func (g *SourceTypeGraph) ancestor(d sourceDecl, bindings map[string]*canonType,
 			complete = false
 			continue
 		}
+		args := g.aliasArguments(parent)
+		if len(args) == 0 {
+			for _, arg := range ref.Arguments {
+				args = append(args, g.canonRef(d.module, arg, bindings))
+			}
+		}
 		clause := map[string]*canonType{}
 		for i, param := range parent.generics {
 			clause[param] = nil
-			if i < len(ref.Arguments) {
-				clause[param] = g.canonRef(d.module, ref.Arguments[i], bindings)
+			if i < len(args) {
+				clause[param] = args[i]
 			}
 		}
 		out, hit, full := g.ancestor(parent, clause, target, seen)
@@ -271,14 +323,42 @@ func (g *SourceTypeGraph) start(actual typeInfo) (sourceDecl, map[string]*canonT
 	if !ok {
 		return sourceDecl{}, nil, false
 	}
+	args := g.aliasArguments(d)
+	if len(args) == 0 {
+		for _, arg := range actual.args {
+			args = append(args, g.canonInfo(arg))
+		}
+	}
 	bindings := map[string]*canonType{}
 	for i, param := range d.generics {
 		bindings[param] = nil
-		if i < len(actual.args) {
-			bindings[param] = g.canonInfo(actual.args[i])
+		if i < len(args) {
+			bindings[param] = args[i]
 		}
 	}
 	return d, bindings, true
+}
+
+// classExtends reports whether the class actual names is target or descends from it; known is false when either is no source class or a parent cannot be resolved.
+func (g *SourceTypeGraph) classExtends(target, actual string) (assignable, known bool) {
+	wanted, ok := g.decl(g.root, target)
+	if !ok || !wanted.isClass {
+		return false, false
+	}
+	current, ok := g.decl(g.root, actual)
+	for seen := map[string]bool{}; ; {
+		if !ok || !current.isClass || seen[current.id()] {
+			return false, false
+		}
+		seen[current.id()] = true
+		if current.id() == wanted.id() {
+			return true, true
+		}
+		if current.extends == nil {
+			return false, true
+		}
+		current, ok = g.decl(current.module, current.extends.Name)
+	}
 }
 
 // extends reports whether actual names target or a type it extends or implements; known is false when the answer depends on unresolved source.
@@ -325,21 +405,74 @@ func (g *SourceTypeGraph) argsAssignable(target, actual typeInfo) (assignable, r
 	return true, true
 }
 
-// sourceRootedClass reports whether name, as written in the root module, is a class whose whole extends chain resolves to source classes.
-func (g *SourceTypeGraph) sourceRootedClass(name string) bool {
-	module := g.root
+// ancestryEnd follows the extends chain of name, as written in the root module, to the last name with no source declaration; closed is set when the chain ends inside source instead.
+func (g *SourceTypeGraph) ancestryEnd(name string) (module, end string, closed bool) {
+	module = g.root
 	seen := map[string]bool{}
 	for {
 		d, ok := g.decl(module, name)
-		if !ok || !d.isClass || seen[d.id()] {
-			return false
+		if !ok {
+			return module, name, false
 		}
-		if d.extends == nil {
-			return true
+		if !d.isClass || d.extends == nil || seen[d.id()] {
+			return d.module, d.name, true
 		}
 		seen[d.id()] = true
 		module, name = d.module, d.extends.Name
 	}
+}
+
+// sourceRootedClass reports whether name, as written in the root module, is a class whose whole extends chain resolves to source classes.
+func (g *SourceTypeGraph) sourceRootedClass(name string) bool {
+	module, end, closed := g.ancestryEnd(name)
+	if !closed {
+		return false
+	}
+	d, ok := g.decl(module, end)
+	return ok && d.isClass && d.extends == nil
+}
+
+// nativeRoot is the built-in class a class written as name in the root module descends from, or name itself when it is one.
+func (g *SourceTypeGraph) nativeRoot(name string) (string, bool) {
+	module, end, closed := g.ancestryEnd(name)
+	if closed {
+		return "", false
+	}
+	return g.nativeClassNamed(module, end)
+}
+
+// nativeClassNamed resolves name through module's imports to a built-in class.
+func (g *SourceTypeGraph) nativeClassNamed(module, name string) (string, bool) {
+	p := g.program(module)
+	if p == nil {
+		return "", false
+	}
+	for _, stmt := range p.Statements {
+		switch stmt := stmt.(type) {
+		case *ast.ImportStatement:
+			path := strings.Join(stmt.Path, ".")
+			if class, ok := strings.CutPrefix(name, stmt.TypeQualifier()+"."); ok && isNativeClass(path, class) {
+				return path + "." + class, true
+			}
+		case *ast.FromImportStatement:
+			path := strings.Join(stmt.Path, ".")
+			for _, item := range stmt.Names {
+				if item.Name != nil && item.Local() == name && isNativeClass(path, item.Name.Value) {
+					return path + "." + item.Name.Value, true
+				}
+			}
+		}
+	}
+	return "", false
+}
+
+// isNativeClass excludes built-in interfaces, which a class of any ancestry can implement.
+func isNativeClass(module, name string) bool {
+	if !native.IsNativeType(module, name) {
+		return false
+	}
+	_, isInterface := native.ModuleInterfaces(module)[name]
+	return !isInterface
 }
 
 // isClass reports whether name, as written in the root module, resolves to a class declaration.

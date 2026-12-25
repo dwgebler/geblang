@@ -41,7 +41,40 @@
   `http.Request` and then return an `http.Response`, so a server handler can be
   typed with both. A request `dict` still returns a `dict`. Subclasses of
   `http.Request` are accepted, and `geblang check` reports an object of an
-  unrelated class.
+  unrelated class. When the argument is a union, the result covers each member.
+  This is a behaviour change: a program that passes an
+  `http.Request | dict<string, any>` value and uses the result as a `dict` is
+  now rejected before it runs. Cast the argument to say which one it is:
+  `web.handle(app, request as dict<string, any>)`.
+- An `async` function can be used wherever a built-in or standard library
+  module runs your function: server handlers, `web` routes and middleware,
+  `http.stream` and WebSocket callbacks, `net.serve`, `geblang serve` pages,
+  signal and file watchers, job and message handlers, job retry delays,
+  `async.tasks`, `async.scope`, `async.rate`, timers, `store.update`, archive
+  and vector store filters, LLM and MCP tools, MCP `authenticate`, `onProgress` and
+  `onLog` hooks, console bodies, `ffi.callback` and the `handle` method of
+  a `log.custom` handler.
+  The caller waits for the task and uses its result; a task that fails counts
+  as the function throwing. A client used to get `<Task>` or an empty body in
+  most of these cases, and a message was acknowledged before its handler
+  finished. A task that returns another task is waited for to the end.
+- A class can implement a standard library contract with `async` methods: a
+  vector store or embedder given to `rag`, an LLM client given to
+  `llm.conversation`, an MCP client transport, a session store given to the
+  `web` auth and flash helpers, a stream or `jsonl` target, or a message queue.
+  The library waits for each method.
+- `geblang serve` waits for an `async` `serverOptions()` and `shutdown()`.
+  An `async` `serverOptions()` used to stop the server from starting.
+- `geblang test` waits for an `async` test method, for `async` `setup`,
+  `teardown`, `setupClass` and `teardownClass` hooks, and for an `async`
+  callable given to `assertThrows` or `assertThrowsOf`. A failing `async`
+  test used to be reported as passed.
+- `async.call(fn, ...args)` calls a function and returns its final value. An
+  `async` function's body runs in the calling task instead of a new one, and
+  named arguments are passed on.
+- `tasks.resolve(value)` in `async.tasks` gives the final value of a callback's
+  result: it waits for a task, and for a task that one returns, and passes any
+  other value through.
 - `profiler.beginCapture(options)` and `profiler.endCapture()` record the
   database statements and outgoing HTTP requests the current task makes:
   one dict per call with the SQL and parameters or the method, URL and
@@ -62,6 +95,13 @@
   to write instead. The code still runs, but `geblang check --strict` now fails
   for a file that does this. Import the module and write `http.Request`, or use
   `from http import Request;`.
+- `geblang check` reports an unknown method on the result of a call when the
+  result's type is certain: a built-in type, an object a built-in module
+  returns, or an instance from a function that only returns new objects of the
+  class it declares. `words.map((w) => w.trim()).size()`,
+  `datetime.nowInstant().toIso()` and `pathlib.of("a").nope()` are errors, also
+  when the result is held in a `let`. `geblang run`, `build` and `test` report
+  them before the program starts; they used to fail when the call ran.
 - The language server has a quick fix for that warning, which writes the
   qualified name and adds the import when it is missing. Completion, signature
   help and hover also recognise an aliased, imported or renamed built-in type.
@@ -76,8 +116,81 @@
   function, class or module, providing a missing function, and comparing
   versions.
 
+### Changed
+
+- Breaking: `json.stringify` and `json.write` write integers beyond 64 bits as
+  JSON numbers instead of strings, and a JWT claim is signed the same way. Send
+  such a value as a string if its reader holds numbers as 64-bit floats.
+- Breaking: `yaml.parse` keeps the written text of an unquoted date or timestamp:
+  `2026-01-01` is the string `2026-01-01`. It used to be rewritten as
+  `2026-01-01T00:00:00Z`, also in `config` files. `yaml.parseAs` still fills a
+  `datetime.Instant` field from it, and now accepts the same forms quoted.
+- Breaking: a YAML integer of any size is an exact `int`. Beyond 64 bits it used to
+  become a `float`, or text when it had more than about 300 digits, and one from
+  2^63 to 2^64-1 failed the parse. More than 10000 digits is a `ParseError`.
+  `yaml.stringify` writes such an `int` as a plain number instead of quoted
+  text.
+- `yaml.reader` and `yaml.stream` read scalars exactly as `yaml.parse` does.
+  They read `017` as 17, `.inf` and `!!binary` data as text, and accepted a
+  value that did not fit its tag.
+- Breaking: a mapping or sequence used as a YAML mapping key (`? [a, b]`) is a
+  `ParseError`. It used to become the key `""`, so a second one was reported as
+  a duplicate or replaced the first.
+- One YAML document may expand at most 8 MiB of mapping keys and long integers
+  and 64 MiB of other text through aliases, and one TOML document only so many keys and tables nested
+  deeper than 8 levels. Beyond that the document is a `ParseError`.
+
 ### Fixed
 
+- A destructuring pattern that holds anything but plain names is a syntax error.
+  `let {name: n} = d;` used to declare both names and leave `n` null, and
+  `let {int a} = d;` or `let [a, , b] = xs;` ignored what they did not know.
+- `form()` on a `web.http` request leaves out a field that cannot be decoded
+  instead of throwing, so bad client input no longer fails the handler.
+- A closure or nested function can `del` a variable it captured while the code
+  around it still uses the variable, as in `defer func(): void { del r; }();`.
+  The use was refused with `use of destroyed binding`.
+- A type alias that refers to itself, such as `type Tree = int | list<Tree>;`,
+  is an error at the alias. It used to run or check forever with growing memory.
+- `tasks.map` and `tasks.forEach` with `concurrency` start only that many tasks.
+  They used to start one for every item, which took over 1 GB for 16,000 items.
+  Cancelling the caller now stops them too.
+- `web.session.regenerate` and `web.auth.login` use a `regenerate` or `clear`
+  method the session store inherits. A store class that extends another used to
+  keep the record of the old session id.
+- `web.session` and `web.auth` run a store's `async` methods, and `web.router`
+  an `async` handler or middleware, in the calling task.
+- On the VM, a decorated function that called itself, directly or through a
+  helper, a callback, a task or a generator, skipped its decorator after the
+  first call, so a caching decorator on a recursive function did nothing.
+  Every call by name now runs the decorator, as on the evaluator.
+- On the VM, decorators on operator hooks (`__add`, `__eq`, `__neg` and the
+  others), on `__get`, `__set`, `__getStatic`, `__setStatic` and
+  `__callStatic`, and on a parent's method called with `parent.method()` were
+  skipped. They now run.
+- On the VM, calling an `async` function with a spread argument, as in
+  `f(...args)`, returned its result instead of a task, and calling a generator
+  function that way failed. A generator method called with `parent.method()`
+  and an `async` or generator operator hook had the same faults.
+- A task or timer that keeps starting its successor, such as a
+  `setTimeout` callback that sets the next timeout, no longer stops silently
+  after a few thousand rounds, and its memory stays flat. The call that
+  started a task counts towards the call depth only while it is running or
+  waiting. Recursion through `await` still ends with a `FatalError` at the
+  limit.
+- Generators that are stepped a few times and dropped in a tight loop, without
+  a `for-in` loop or `close()`, are reclaimed as the loop runs, also when they
+  walk other generators, however deeply nested. Memory used to grow until the
+  process was killed.
+- An `await`, a channel operation or a lock in a generator body stops with
+  `CancelledError` when the task that is stepping or closing the generator is
+  cancelled. The generator used to run on, and the task with it.
+- Starting a generator is faster on the VM: about three times, or about twice
+  while a task is running.
+- Destructors run after a call-depth `FatalError` on the VM, for local and
+  imported classes, in programs and in request handlers. Each one used to fail
+  with the same error and print the whole trace. A destructor failure now folds
+  repeated trace lines.
 - `reflect.module("math")` for a built-in module prints as `<module math>` on
   the VM, which used to print an empty name, and `dir` on it lists the module's
   members on the evaluator, which used to list none.
@@ -99,9 +212,229 @@
 - An overloaded function can be used as a stream or WebSocket callback, a
   server handler (`http.listen`, `http.serve`, `net.serve`) and in
   `async.run` on the evaluator. It was rejected, or the client got an empty
-  body. An overloaded handler typed with `http.Request` receives the object.
-  On the VM, an overloaded `web` route no longer shares module variables
-  between isolated requests.
+  body. Each call picks the overload the server can call: one taking the
+  request dict if there is one, otherwise one taking `http.Request`; a form
+  that takes no arguments is passed over. A handler
+  typed with a union such as `http.Request|int` receives the object too.
+- A `web` route or middleware registered before the server started works on
+  each isolated request's own copy of the variables it captures and of the
+  object it is a method of. On the VM such requests shared them, as they did on
+  the evaluator for overloaded methods, and an overloaded route also shared
+  module variables on the VM.
+- On the VM, each isolated request has its own copy of the state a decorator
+  keeps, for functions, methods, statics and enum methods, as on the evaluator.
+  A counting or caching decorator used to share it between requests and with
+  the program. Keep state that must outlast a request in a `store.Store`, or
+  use `shareHandler`.
+- On the VM, `import` and `from ... import` inside a server handler give the
+  isolated request its own copy of the module's exported constants, and a module
+  first imported by a request is no longer kept for later ones. An object or
+  closure in an exported `const` could be shared between requests that way.
+- The same isolation covers an object with `__invoke` used as a route or
+  middleware, which kept its fields between requests on both runtimes, and, on
+  the VM, an enum's method or a `reflect.staticMethod` callable used as a route,
+  middleware, `http.stream` or WebSocket callback. With `shareHandler`, an
+  enum's method no longer loses changes to its module's variables.
+- On the evaluator, an object with several `__invoke` forms that is called as a
+  function or passed as a callback uses the form that takes the arguments. Only
+  the first was tried.
+- On the VM, a shared handler sees the module variables that an overloaded or
+  decorated `web` route changed as soon as `web.handle` returns.
+- On the evaluator, a decorated `web` route or server handler receives the
+  `Request` or `Response` object its own parameters declare, whatever the
+  decorator's wrapper declares.
+- A built-in called from an isolated request uses that request's variables
+  for the objects it creates or renders: `db` row mapping (constructors and
+  `__deserialize`), `__serialize` and `__string` in `http.jsonResponse`,
+  `http.postJson`, `log` and `io.stderrPrintln`, and the methods it calls on
+  loggers and stream handlers. On the VM these ran on the program's variables,
+  which concurrent requests shared.
+- `serde.stringify` and `withJson` on a request builder use an object's
+  `__serialize`. They sent its fields.
+- An object with `__invoke` used as a `web` route or middleware receives the
+  request and response in the form that method declares. It always received
+  dicts, so a parameter typed `http.Request` failed.
+- `async.run` with an async method, also a static, overloaded, decorated or
+  `reflect.method` one, runs it as that task: awaiting it gives the method's
+  result and cancelling it stops the method. It could give another task, and
+  on the VM the method kept running after a cancel.
+- Cancelling a decorated async function stops its body when the decorator's
+  wrapper is itself `async`. The body used to run to the end.
+- On the VM, `async.run` with a nested, overloaded or decorated async function
+  from another module runs it as that task, so awaiting it gives the result. On
+  the evaluator, `async.run` with a decorated async function that returns a task
+  gives that task's value, as calling the function does.
+- On the VM, a method called on an object by another module sees and changes the
+  current module variables of the object's own module. If a function changed a
+  variable and then passed the object on, the method read the old value and its
+  own changes were lost. The same applies to operators, casts, `__get`, `__call`,
+  `__serialize` and the other special methods, static methods and hooks,
+  constructors run by `json.parseAs`, destructors, and callbacks, including when
+  the call goes through a task, a generator or a decorated function. A callback
+  made by another module's async function shares the variables of code that is
+  still running, so each sees what the other sets.
+- On the VM, a callback that calls the module that is running it again no longer
+  loses changes to module variables, as in nested `tasks.retry` calls. The outer
+  callback's older value overwrote what the inner one set.
+- On the VM, the stack trace of an error in such nested calls lists each call
+  once, with its line. It could repeat a caller, add a call that had not
+  started, or leave out the line number.
+- On the VM, a stack trace no longer leaves out the function that passed an
+  overloaded callback to `map` or `defer`, repeats a call at the call depth
+  limit, or stops at the destructor of an imported class.
+- On the VM, a deferred call that throws and catches an error of its own no
+  longer replaces or loses the error that was leaving the function.
+- Every form of deferred call evaluates its receiver and arguments once, at the
+  `defer` statement, and an error there is raised there, on both runtimes. Some
+  forms used to be evaluated when the function ended, evaluated twice or
+  refused to compile: constructions, overloaded functions, function literals
+  passed as arguments, `defer (obj.field)(args)` and `defer obj?.method()`,
+  which now defers nothing when `obj` is null.
+- Deferred calls in a module's `init` block run when the block ends. The
+  evaluator ran them when the importing function ended.
+- A call evaluates named arguments in the order they are written. The VM used
+  the order of the parameters.
+- `del` works on a variable captured by a function literal, which failed to
+  run on the VM. After `del` of a captured or module variable, every use of it
+  fails as undeclared; the VM read `null` or kept the old value.
+- On the VM, a constructor called with a spread reports arguments that do not
+  fit as a direct call does, and one that takes no arguments ignores the
+  unknown keys of a spread dict.
+- `geblang fmt --clean` keeps the parentheses in `(this.test)(value)`, which
+  calls the function held in the field rather than a method.
+- On the VM, a `reflect.staticMethod` callable accepts named arguments that skip
+  a parameter with a default, as `reflect.method` and `async.call` do. It failed
+  with `missing argument`.
+- On the VM, methods of a module's own objects can be called by another module
+  while the first one is still loading, and `del` there runs destructors. The
+  call failed with `module ... is not loaded`.
+- On the VM, a `DataFrame.filterFn` callback can change module variables. The
+  changes were lost.
+- On the VM, a module variable set by a task while a generator waits at a
+  `yield` reaches the code that uses the generator. The value was lost.
+- On the VM, a generator sees and changes the current module variables of the
+  code that steps or closes it, in every module and wherever the generator was
+  created. It read the values from the time it was created, and changes made by
+  the generator or its cleanup were lost.
+- On the VM, the function given to `collections.lazyMap` or `lazyFilter` sees
+  and changes its module's current variables when another module uses the
+  result. Its changes were lost.
+- A generator closed while it is running a step ends at its next `yield`, and
+  an error from its cleanup reaches the code that made the step. The step could
+  return the next value or lose the error at random.
+- When one task closes a generator that another task is stepping, the cleanup
+  finishes before that step returns. It could run at the same time as the rest
+  of the program.
+- With `--disable-vm`, every evaluation of a generator expression kept about a
+  kilobyte of memory until the program ended.
+- With `--disable-vm`, a generator dropped inside a `for-in` loop over another
+  generator no longer runs that generator's cleanup at an arbitrary moment, and
+  a comprehension left early raises an error from its generator's cleanup.
+- On the VM, a decorated async function called through another module inside an
+  async function returns a task. It ran at once and returned its plain result.
+- On the VM, a module can call a static method on a class value from the entry
+  script, a `__callStatic` hook inherited from another module, and an inherited
+  generic static method with explicit type arguments. They were reported as an
+  unknown class or method.
+- `async.call` and `async.run` recognise a decorated static async method, and
+  `async.call` runs a nested async function in the calling task when another
+  module makes the call. On the VM these ran in a separate task.
+- `messaging` consumers no longer hang when the stop check throws after a
+  message arrives or the interrupt callback throws; the queue is closed and the
+  error reaches the caller. The stop check is not called again once the consumer
+  is stopping.
+- On the VM, a named argument equal to a parameter's default keeps its own type.
+  `f(n: 1)` could be reported as ambiguous when another form had a `decimal`
+  parameter defaulting to `1.0`, and `f(n: 1.0)` was accepted for an `int`
+  parameter defaulting to `1`.
+- On the VM, a named `int` argument to overloaded nested functions picks the
+  `int` form over a `decimal` or `float` form. It was reported as ambiguous.
+- On the VM, a server handler, stream callback or `web` route can construct a
+  built-in class through a value or an exported alias, as in
+  `export type Response = http.Response;` then `facade.Response("no", 401)`. It
+  failed with `is not callable`, so the request got a 500.
+- On the VM, a module that takes a method value such as `x.handle` from an
+  object of an entry-script class calls the overload the arguments fit; it
+  always used the first one. Reflection in a module on an entry-script class
+  no longer describes the module's own class of the same name.
+- On the VM, a method from `reflect.method` called with named arguments uses
+  the default of a parameter left out in the middle. It threw
+  `missing argument`.
+- Destructors are inherited, as constructors are. A subclass without one runs
+  its nearest ancestor's, and a subclass with one runs its own and then its
+  parent's; an explicit `parent()` in a destructor chooses when the parent's
+  runs. A parent's destructor used to be ignored for objects of a subclass, and
+  `parent()` in a destructor did nothing. **Behaviour change:** remove code in a
+  subclass's destructor that repeats its parent's cleanup.
+- A `parent(...)` call inside a `with` block, an interpolated string or a
+  destructuring turns off the automatic parent constructor call on the
+  evaluator too; the parent's constructor ran twice. On the VM, `parent(...)`
+  and `parent.method()` work inside a closure or arrow function. They failed
+  with `local is undefined`. On the evaluator, `parent` in a closure means the
+  parent of the class it is written in; it was taken from the class of the
+  method that called the closure.
+- An error is matched by the class its module declares, not by its class name.
+  `catch (NotFound e)` no longer catches a `NotFound` declared in another
+  module, and `instanceof`, `as`, typed parameters, variables, collections,
+  overloads and `test.assertThrowsOf` compare the same way. A class of your
+  own named like a built-in error, such as `ParseError`, is separate from the
+  built-in one. Subclasses, import aliases and re-exported names still match.
+  A program that relied on catching another module's class by its name alone
+  must name that class or a parent of both.
+- A `match` pattern for an enum case, a generic `instanceof` target such as
+  `Box<int>`, and an `implements` constraint no longer accept a same-named
+  type of another module.
+- `match` and `instanceof` on an enum case find the enum when it is written
+  through a type alias, or through an import alias that is also the name of
+  another module.
+- An object from a built-in module, such as an `html.Node`, is no longer
+  accepted as a class you declare with the same name. When a value is rejected
+  for a type of the same name, the message says `built-in ParseError` for the
+  built-in one.
+- Overloads that take classes or enums of the same name from different modules,
+  or from the file itself and an import, are told apart when they are nested
+  functions on the VM, or callbacks such as `map`'s on the evaluator. The call
+  was reported as ambiguous.
+- On the VM, a nested overloaded function that takes a generic class or
+  interface accepts an object whose class inherits or implements it, such as an
+  `IntBox extends Box<int>` for a `Box<int>` parameter. The call failed with
+  `no matching overload`.
+- Destructors run at the same time on the VM and the evaluator. On the VM, an
+  object made at the top level of an imported module was destroyed as soon as
+  the import finished; on the evaluator, an object kept by a server with
+  `{"shareHandler": true}` was destroyed when the request that made it ended.
+  Both now live until the program exits.
+- Objects made in an `async` function or a generator are destroyed at program
+  exit, or when their isolated server request ends. Their destructors never ran.
+  **Behaviour change:** such an object now stays in memory until then, as one
+  made in a plain function always has. A long-running program that makes many
+  objects with destructors in tasks should `del` them; see "Releasing objects
+  early" in the classes chapter.
+- An isolated request's objects are destroyed after the task, stream callback or
+  WebSocket callback its handler returned has finished, not before. A callback
+  could find an object its handler had opened already closed.
+  On the VM this includes a handler from another module, as `geblang serve`
+  uses.
+- On the evaluator, a server no longer keeps memory for every isolated request
+  that maps database rows onto a class.
+- `http.wait` returns once a stop has completed. It returned as soon as the
+  server stopped accepting connections, so a program could exit and cut off the
+  replies that `http.shutdown` was waiting for. During a shutdown, `http.close`
+  now ends the remaining requests, and a second `http.shutdown` waits for the
+  first, up to its own deadline.
+- A server request, WebSocket callback or signal handler waits for a pool
+  connection that another one's transaction holds. It could fail with `would
+  wait forever`.
+- On the VM, an object made by a module whose import failed keeps its methods,
+  and its destructor runs at program exit. Calling a method reported that the
+  module is not loaded.
+- Objects made by a generator that runs on after its server request has finished
+  are destroyed at program exit. Their destructors never ran.
+- A `sys.exit` in a destructor that runs at the end of an isolated request or
+  connection is logged and the response is still sent. On the VM the client got a
+  500 response.
+- On the VM, an overloaded static method used as a server handler, `web` route
+  or in `async.run` picks its overload like any other function.
 - On the VM, an isolated server handler sees module variables that changed
   after the function that started the server returned. It used to keep the
   values from that moment.
@@ -111,12 +444,36 @@
   program's.
 - A returned subclass of `http.Response` is sent as a response. The client
   used to get its printed form, such as `<NotFound>`, with status 200.
-- On the evaluator, `instanceof` and `match` with a local `type` alias name
-  the right type when an import gives one module another module's name, as in
-  `import http as native; import web.http as http;`.
+- A type always belongs to the module it was declared with, also when a file
+  imports another module under that module's name, as in
+  `import web.http as http;`. A parameter, field, return type, cast,
+  collection element, overload, `instanceof` or `match` that used an exported
+  `type` alias, or a bare name such as `Request`, could mean the other
+  module's type there. The VM and the evaluator now agree.
+- A type parameter constraint such as `<T implements shapes.Shape>` compares
+  types by their module and accepts a `type` alias. A class of the same name
+  from another module satisfied it, an alias never did, and the evaluator
+  rejected subclasses of an imported class.
+- `value as T` in a generic function or class of another module casts to the
+  type argument also when that module has a class of the same name. It raised
+  `cannot cast`. Overloaded nested functions that take `T` and that class are
+  no longer ambiguous.
+- On the VM, overloaded nested functions choose by the same rules as top-level
+  ones. An error, a `datetime.Instant` and a function argument were rejected
+  with `no matching overload`.
+- A class that implements or extends a type through a name another module
+  exports for it, such as `export type Mail = inner.Mail;`, is accepted where
+  that type is expected.
+- `geblang check` reports a wrong argument to an imported function or a method
+  when the type of another argument is only known at run time. It used to skip
+  the whole call.
 - On the VM, module variables written by the `http.stream` function of a
   shared handler, or by a shared server started inside a task or while a
   module loads, are kept. They used to be lost.
+- On the VM, a module variable set by a task is kept when the generator or
+  top-level module code that started the task has already finished, or finishes
+  at the same moment. The value was lost, and at the same moment the program
+  could also crash.
 - `clone.deep` and `deepCopy()` bind a copied `reflect.method` value to the
   copied object, as they do for `obj.method`. Calling the copy used to change
   the original. A `store.Store` copies what it holds in the same way, so keep
@@ -166,6 +523,15 @@
   `"Name" is not declared` when used as a value, constructed or read with
   `.type`, as reading the type directly does. The VM used to return the
   type early.
+- An alias used as a YAML mapping key gives the text of the scalar it stands
+  for: after `a: &k foo`, `*k : x` sets `foo`. It used to set a key named after
+  the anchor, `k`.
+- Small hostile YAML, TOML and JSON Lines input could use minutes of CPU or
+  gigabytes of memory. A YAML scalar behind many aliases is converted once: a
+  270 KB file with a long number and 24,000 aliases took 50 seconds. Deep TOML
+  tables could take over 1 GB for a 1 MB document. `jsonl.reader` no longer
+  copies the whole line for every read of a source that returns a few bytes at
+  a time.
 - A YAML merge key (`<<`) accepts an alias to a sequence of mappings and
   merges it like the same sequence written inline. Such merges count
   against the alias expansion limit.
@@ -175,6 +541,11 @@
   copy, and a shared handler or a direct call updates the program's
   variables. Before, isolated requests saw each other's writes and the
   program never saw them. These callbacks also run faster.
+- A request's first use of an imported module no longer takes longer the more
+  the module exports: a request copies an exported variable when it first uses
+  it, and never copies functions, classes or enums. One exported list, dict or
+  overloaded function used to make every request copy all of the module's
+  exports.
 - On the VM, a server handler, shared or not, and its stream and WebSocket
   callbacks no longer read the decorated-method state of the code that
   started the server while that code keeps running. A request arriving
@@ -216,6 +587,45 @@
   `geblang.yaml` it was built from, which `geblang build` now stores in the
   binary. Before, it read a `geblang.yaml` found in the directory the binary
   was launched in.
+- `geblang check`, both runtimes, the REPL and the debugger now accept the same
+  programs. These were refused by some or all of them although they are correct:
+  - an imported module that returns, assigns or stores its class as a type it
+    implements through another module or an exported alias;
+  - a type written through an import alias that is also another module's path,
+    such as `import web.http as http;`, passed to or received from a module;
+  - a class that implements or extends an alias of a generic type with
+    arguments, such as `type IntBox = Box<int>;`, used as `Box<int>`;
+  - a variadic function called with any other count than its declared
+    parameters where the result has a declared type, as in
+    `int n = sum(1, 2, 3);`;
+  - an overloaded call with a declared result type where one overload takes the
+    argument exactly and another by widening it, or where one takes an
+    unrelated built-in error, as in `string s = num(1);`;
+  - a type parameter passed on to another generic function whose constraint its
+    own constraint meets, including in a generic method and a function that
+    calls itself.
+- `geblang check` reads a type of a module imported inside a function from that
+  module. Before, a class of the same name in another imported module was used,
+  so an existing method was reported as missing.
+- A type alias may name an alias declared later in the file. Before, `null` or
+  the target's values were refused, on one runtime or on both.
+- In the REPL a class can extend or implement a type of a module imported on an
+  earlier line, and an alias declared on an earlier line can be used as a type.
+- The debugger checks calls into imported modules before it starts the program,
+  as `geblang run` does.
+- `query()` and `queryParam(name)` on a `web.http` `Request` or `Context` read
+  the query string of a request that came from a server. They were always empty
+  there, while requests from `web.http.request` and `web.testing` had their
+  values. All of them now follow `http.Request.query(name)`: the first value
+  of a repeated key is kept (it was the last), a key without `=` has the
+  value `""`, and a pair that cannot be decoded is left out instead of raising
+  an error.
+- `geblang fmt` formats exported destructuring (`export let {name, age} = d;`,
+  `export let a, b = [1, 2];`, `export const [a, b] = c;`) and every other
+  statement written after `export`. It reported a formatter bug or added a
+  second semicolon.
+- `db` row mapping (`mapTo`, `as`, `queryOne(Class, ...)`) fills a `set<T>`
+  field from a column holding a JSON array. It refused every value.
 
 ## 1.53.3
 

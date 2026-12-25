@@ -216,7 +216,7 @@ func SameClassDecl(left, right *Class) bool {
 	if left == nil || right == nil {
 		return false
 	}
-	return strings.EqualFold(bareTypeName(left.Name), bareTypeName(right.Name)) && moduleIdentityEqual(left.DeclaringModule(), right.DeclaringModule())
+	return strings.EqualFold(bareTypeName(left.Name), bareTypeName(right.Name)) && moduleIdentityEqual(left.IdentityModule(), right.IdentityModule())
 }
 
 // ClassIdentityKey renders the declaration identity SameClassDecl compares, for value-keyed hashing.
@@ -224,7 +224,7 @@ func ClassIdentityKey(class *Class) string {
 	if class == nil {
 		return ""
 	}
-	return strings.ToLower(bareTypeName(class.Name)) + "@" + strconv.Quote(strings.ToLower(class.DeclaringModule()))
+	return strings.ToLower(bareTypeName(class.Name)) + "@" + strconv.Quote(strings.ToLower(class.IdentityModule()))
 }
 
 // sameInterface compares declarations, since the VM materialises an interface value per load.

@@ -1,0 +1,8 @@
+import io;
+import json;
+
+/* Integers beyond 64 bits are read exactly and written as JSON numbers. */
+let record = json.parse("{\"n\": 9223372036854775808, \"m\": -9223372036854775809, \"s\": 9223372036854775807}");
+
+io.println(json.stringify(record));
+io.println(json.stringify([json.parse("12345678901234567890123"), 5]));

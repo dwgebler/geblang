@@ -89,7 +89,7 @@ func (r *linkKindResolver) interfaceDecl(module, name string, depth int) (*ast.I
 	}
 	if prefix, member, qualified := cutLastDot(name); qualified {
 		for _, stmt := range program.Statements {
-			if imp, ok := stmt.(*ast.ImportStatement); ok && imp.ModuleName() == prefix {
+			if imp, ok := stmt.(*ast.ImportStatement); ok && imp.TypeQualifier() == prefix {
 				return r.interfaceDecl(strings.Join(imp.Path, "."), member, depth+1)
 			}
 		}

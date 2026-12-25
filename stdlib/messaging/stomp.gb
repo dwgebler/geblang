@@ -6,6 +6,7 @@ import bytes;
 import json;
 import sockets;
 import secrets;
+import async.tasks as tasks;
 
 const int DEFAULT_TIMEOUT_MS = 30000;
 const int DEFAULT_MAX_FRAME_BYTES = 16777216;
@@ -312,7 +313,7 @@ export class StompTopic implements contract.MessageTopic, contract.ManagedMessag
             if (msg == null) {
                 continue;
             }
-            handler(msg);
+            tasks.resolve(handler(msg));
             this.inner.ack(msg["handle"]);
         }
     }

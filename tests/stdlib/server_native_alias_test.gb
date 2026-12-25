@@ -1,0 +1,34 @@
+/**
+ * @title Built-in classes inside a server handler
+ * @summary A handler can construct a built-in class through a module's exported
+ * alias or through a variable, as code outside a handler can.
+ */
+import test;
+import http;
+import server_native_alias_donor as facade;
+
+class ServerNativeAliasTest extends test.Test {
+    func reply(callable handler, bool shared): string {
+        let server = http.listen("127.0.0.1:0", handler, {"shareHandler": shared});
+        try {
+            let answer = http.get("http://" + http.serverAddr(server));
+            return "${answer["status"]} ${answer["body"]}";
+        } finally {
+            http.shutdown(server);
+        }
+    }
+
+    @test
+    func aliasAndValueConstructInAHandler(): void {
+        let viaAlias = func(dict<string, any> request): any { return facade.Response("alias", 402); };
+        let viaValue = func(dict<string, any> request): any {
+            let make = http.Response;
+            return make("value", 403);
+        };
+        for (shared in [false, true]) {
+            this.assertEquals("402 alias", this.reply(viaAlias, shared));
+            this.assertEquals("403 value", this.reply(viaValue, shared));
+            this.assertEquals("401 denied", this.reply(facade.deny, shared));
+        }
+    }
+}

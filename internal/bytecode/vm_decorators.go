@@ -18,6 +18,7 @@ func (vm *VM) ensureCallableDecorators() error {
 
 // applyCallableDecorators with deferMembers leaves source-order functions to their OpDecorateFunction site.
 func (vm *VM) applyCallableDecorators(deferMembers bool) error {
+	defer vm.resumeExpectation(vm.holdExpectation())
 	vm.applyingDecorators = true
 	defer func() {
 		vm.applyingDecorators = false
@@ -108,7 +109,7 @@ func (vm *VM) decorateChunkFunction(index int64, function FunctionInfo) error {
 		delete(vm.decoratedFuncs, index)
 		return nil
 	}
-	vm.decoratedFuncs[index] = vm.boundFunctionValue(index, current)
+	vm.decoratedFuncs[index] = vm.ownDecoration(vm.boundFunctionValue(index, current))
 	return nil
 }
 
@@ -135,7 +136,7 @@ func (vm *VM) decorateClass(classIndex int64) error {
 	vm.decoratorMu.Lock()
 	vm.decoratorSnapshot = nil
 	vm.unshareCallMaps()
-	vm.decoratedClasses[classIndex] = classValue
+	vm.decoratedClasses[classIndex] = vm.ownDecoration(classValue)
 	vm.decoratorMu.Unlock()
 	return nil
 }
@@ -494,11 +495,11 @@ func (vm *VM) importedDecorator(name string) (runtime.Value, error) {
 	if dot < 0 {
 		return nil, nil
 	}
-	module, err := vm.moduleLoader.LoadModule(target[:dot], "")
+	module, err := vm.loadImport(target[:dot], "")
 	if err != nil {
 		return nil, err
 	}
-	value, ok := module.Exports[target[dot+1:]]
+	value, ok := module.ExportedValue(target[dot+1:])
 	if !ok || !vm.isCallableValue(value) {
 		return nil, nil
 	}

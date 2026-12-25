@@ -43,6 +43,9 @@ func InterfaceMatches(iface *Interface, name string) bool {
 // the bare type name leaf. Both backends' element-tag write barriers
 // consult this after the name-level check misses.
 func ValueSatisfiesHierarchyLeaf(value Value, leaf string) bool {
+	if module, name := SplitCanonicalTypeName(leaf); module == BuiltinModule {
+		return ValueIsNominalType(value, module, name)
+	}
 	switch v := value.(type) {
 	case *Instance:
 		for c := v.Class; c != nil; c = c.Parent {
@@ -51,16 +54,13 @@ func ValueSatisfiesHierarchyLeaf(value Value, leaf string) bool {
 			}
 		}
 	case Error:
-		if strings.EqualFold(v.Class, leaf) {
-			return true
+		if strings.Contains(leaf, ".") {
+			module, name := SplitCanonicalTypeName(leaf)
+			return ErrorMatchesExact(v, module, name)
 		}
-		for _, p := range v.Parents {
-			if strings.EqualFold(p, leaf) {
-				return true
-			}
-		}
+		return ErrorIsNamed(v, leaf)
 	case NativeObject:
-		return TypeNamesMatch(v.Kind, bareTypeName(leaf))
+		return !strings.HasPrefix(leaf, entryQualifier+".") && TypeNamesMatch(v.Kind, bareTypeName(leaf))
 	case EnumVariant:
 		if v.Enum != nil && (strings.EqualFold(v.Enum.Name, leaf) || EnumImplements(v.Enum, leaf)) {
 			return true

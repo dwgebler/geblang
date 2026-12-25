@@ -2,6 +2,7 @@ module cli.widgets;
 import cli;
 import time;
 import store;
+import async.tasks as tasks;
 
 ## Spinner draws a rotating frame to stderr while a long-running
 ## task is in progress. Call `.tick()` periodically (the caller
@@ -142,7 +143,7 @@ export func withProgress(int total, string label, callable body, dict<string, an
     let progress = ManagedProgress(total, label, options);
     try {
         progress.checkCancelled();
-        let result = body(progress);
+        let result = tasks.resolve(body(progress));
         progress.checkCancelled();
         return result;
     } finally {

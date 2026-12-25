@@ -579,7 +579,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 				if pool != nil && !pool.IsUnbounded() {
 					defer pool.Release()
 				}
-				child := e.childForCallback()
+				child := e.entryScope(share)
 				defer child.Cleanup()
 				defer recoverHandlerPanic(e.stderr, "net.serve")
 				defer child.startDebugThread("net connection")()
@@ -597,7 +597,7 @@ func (e *Evaluator) netServe(call *ast.CallExpression, args []runtime.Value) (ru
 				if isolatesHere(handler) && !share {
 					callbackHandler = e.isolateHandler(child, handler)
 				}
-				if _, err := child.applyFunction(callbackHandler, []runtime.Value{socketDict}); err != nil {
+				if _, err := child.applyCallback(callbackHandler, []runtime.Value{socketDict}); err != nil {
 					headline, _ := serveErrorParts(err)
 					fmt.Fprintf(e.stderr, "net.serve: handler error: %s\n", headline)
 				}

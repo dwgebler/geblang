@@ -1,0 +1,36 @@
+module chain_state_donor;
+export int value = 0;
+
+export func get(): int {
+    return value;
+}
+
+export func set(int v): void {
+    value = v;
+}
+
+export func drive(any g, int v): any {
+    value = v;
+    let r = g.next();
+    value = value + 100;
+    return "${r}/${value}";
+}
+
+export func relay(callable f): any {
+    value = value + 1;
+    return f();
+}
+
+export async func later(int x): int {
+    value = value + 1000;
+    return x + value;
+}
+
+export class Holder {
+    func drive(any g, int v): any {
+        value = v;
+        return g.next();
+    }
+}
+
+export class Sub extends Holder {}

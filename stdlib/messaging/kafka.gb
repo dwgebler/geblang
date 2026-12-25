@@ -6,6 +6,7 @@ import bytes;
 import datetime;
 import json;
 import kafka;
+import async.tasks as tasks;
 
 /**
  * Kafka backend speaking the native Kafka protocol via the
@@ -197,11 +198,11 @@ export class KafkaTopic implements contract.MessageTopic, contract.ManagedMessag
                     continue;
                 }
                 let m = msg as dict<string, any>;
-                handler({
+                tasks.resolve(handler({
                     "body":   m["value"],
                     "id":     (m["offset"] as string),
                     "handle": m["offset"],
-                });
+                }));
                 kafka.commit(reader);
             }
         } catch (RuntimeError e) {

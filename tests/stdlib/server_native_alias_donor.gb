@@ -1,0 +1,9 @@
+module server_native_alias_donor;
+import http;
+
+export type Response = http.Response;
+
+export func deny(dict<string, any> request): any {
+    let make = http.Response;
+    return make("denied", 401);
+}

@@ -5,6 +5,7 @@ import llm.geminiformat;
 import llm.shared;
 import encoding;
 import json;
+import async.tasks as tasks;
 
 const string DEFAULT_API_VERSION = "2026-10-21";
 const string SAMPLING_REMOVED_VERSION = "2026-10-21";
@@ -145,7 +146,7 @@ export class VertexClient implements contract.Client {
     func _headers(): dict<string, any> {
         string value = "";
         if (this.tokenSource != null) {
-            value = (this.tokenSource as callable)() as string;
+            value = tasks.resolve((this.tokenSource as callable)()) as string;
         } else {
             if (this.token.stale()) {
                 this.token = gcpauth.resolve(this.credOpts, "llm.vertex");

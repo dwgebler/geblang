@@ -1,0 +1,92 @@
+/**
+ * @title Dropped generators
+ * @summary Generators stepped once and dropped are reclaimed while the program
+ * runs, and waiting ones keep seeing module variables.
+ */
+import profile;
+import test;
+
+int factor = 1;
+int total = 0;
+let keep = null;
+
+func scaled(): generator<int> {
+    for (i in 1..3) {
+        total += factor;
+        yield total;
+    }
+}
+
+func nested(): generator<int> {
+    for (x in scaled()) {
+        yield x;
+    }
+}
+
+class Lines {
+    func words(string line): generator<string> {
+        for (word in line.split(" ")) {
+            yield word;
+        }
+    }
+}
+
+class LogLines extends Lines {}
+
+func waitingBodies(): int {
+    return profile.memStats()["goroutines"] as int;
+}
+
+class DroppedGeneratorsTest extends test.Test {
+    @test
+    func droppedInALoopStayBounded(): void {
+        int most = 0;
+        for (i in 1..20000) {
+            keep = scaled();
+            (keep as generator<int>).next();
+            if (i % 500 == 0) {
+                int now = waitingBodies();
+                if (now > most) {
+                    most = now;
+                }
+            }
+        }
+        this.assertTrue(most < 12000);
+    }
+
+    @test
+    func nestedAndInheritedStayBounded(): void {
+        let lines = LogLines();
+        int most = 0;
+        for (i in 1..10000) {
+            nested().next();
+            this.assertEquals("GET", lines.words("GET /path 200").next());
+            if (i % 500 == 0) {
+                int now = waitingBodies();
+                if (now > most) {
+                    most = now;
+                }
+            }
+        }
+        this.assertTrue(most < 12000);
+    }
+
+    @test
+    func manyWaitingGeneratorsShareModuleVariables(): void {
+        factor = 1;
+        total = 0;
+        list<generator<int>> waiting = [];
+        for (i in 1..300) {
+            let g = scaled();
+            g.next();
+            waiting.push(g);
+        }
+        this.assertEquals(300, total);
+        factor = 10;
+        profile.gc();
+        for (g in waiting) {
+            g.next();
+        }
+        this.assertEquals(3300, total);
+    }
+}

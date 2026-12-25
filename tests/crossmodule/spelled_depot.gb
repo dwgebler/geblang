@@ -1,0 +1,23 @@
+module spelled_depot;
+
+export class Item {
+    func hi(): string {
+        return "plain item";
+    }
+
+    func plainOnly(): int {
+        return 1;
+    }
+}
+
+export interface Seen {
+    func seen(): string;
+}
+
+export type Post = Seen;
+
+export interface Box<T> {
+    func get(): T;
+}
+
+export type IntBox = Box<int>;

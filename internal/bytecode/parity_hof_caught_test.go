@@ -193,7 +193,10 @@ io.println("done");
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runParity(t, tc.source, tc.want)
+			evaluated, vm := parityOutputs(t, tc.source)
+			if vm != tc.want || evaluated != tc.want {
+				t.Fatalf("vm %q, evaluator %q, want %q", vm, evaluated, tc.want)
+			}
 		})
 	}
 }
@@ -234,7 +237,37 @@ try {
 }
 io.println("done");
 `,
-			want: "caught KeyError: foreign class boom\ndone\n",
+			want: "caught RuntimeError: foreign class boom\ndone\n",
+		},
+		{
+			name: "ForeignFunctionCaughtByItsOwnClass",
+			modules: map[string]string{
+				"keymod": `module keymod;
+export class KeyError extends RuntimeError {
+    func KeyError(string m) { parent(m); }
+}
+export func keyFn(int x): int {
+    if (x == 1) { throw KeyError("foreign class boom"); }
+    return x;
+}
+`,
+			},
+			main: `import io;
+import keymod;
+class KeyError extends RuntimeError {
+    func KeyError(string m) { parent(m); }
+}
+try {
+    let s = [3, 1, 2].sortBy(keymod.keyFn);
+    io.println("${s}");
+} catch (KeyError e) {
+    io.println("caught local KeyError: ${e.message}");
+} catch (keymod.KeyError e) {
+    io.println("caught keymod.KeyError: ${e.message}");
+}
+io.println("done");
+`,
+			want: "caught keymod.KeyError: foreign class boom\ndone\n",
 		},
 		{
 			name: "ForeignClosureCaught",
@@ -264,7 +297,10 @@ io.println("done");
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runParityModulesDir(t, moduleDirFor(t, tc.modules), tc.main, tc.want)
+			evaluated, vm := parityOutputsModulesDir(t, moduleDirFor(t, tc.modules), tc.main)
+			if vm != tc.want || evaluated != tc.want {
+				t.Fatalf("vm %q, evaluator %q, want %q", vm, evaluated, tc.want)
+			}
 		})
 	}
 }
@@ -340,7 +376,10 @@ run();
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			runParityModulesDir(t, moduleDirFor(t, tc.modules), tc.main, tc.want)
+			evaluated, vm := parityOutputsModulesDir(t, moduleDirFor(t, tc.modules), tc.main)
+			if vm != tc.want || evaluated != tc.want {
+				t.Fatalf("vm %q, evaluator %q, want %q", vm, evaluated, tc.want)
+			}
 		})
 	}
 }

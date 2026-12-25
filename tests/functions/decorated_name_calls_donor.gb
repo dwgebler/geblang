@@ -1,0 +1,33 @@
+module decorated_name_calls_donor;
+
+export int wraps = 0;
+
+export func counted(callable f): callable {
+    return func(any ... args): any {
+        wraps += 1;
+        return f(...args);
+    };
+}
+
+@counted
+export func depth(int d): int {
+    return d <= 0 ? 0 : 1 + depth(d - 1);
+}
+
+export func takeWraps(): int {
+    int n = wraps;
+    wraps = 0;
+    return n;
+}
+
+export class Counter {
+    @counted
+    func __add(any other): any {
+        return 1;
+    }
+
+    @counted
+    func down(int d): int {
+        return d <= 0 ? 0 : 1 + this.down(d - 1);
+    }
+}

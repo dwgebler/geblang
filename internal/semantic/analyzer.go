@@ -48,11 +48,14 @@ type Analyzer struct {
 	// pendingLocals are declarations whose initializer is being analyzed; closures in it see the new name.
 	pendingLocals   []pendingLocal
 	literalDepth    int
+	destroyed       []destroyedBinding
 	strictNumerics  bool
 	typeParamValues typeParamValueState
 	diagnostics     []Diagnostic
 	// branchTypes types the branch values substituted into a call while its conditional arguments are checked.
-	branchTypes        map[ast.Expression]typeInfo
+	branchTypes map[ast.Expression]typeInfo
+	// unionReturns lets callResultType report a union a callee declares.
+	unionReturns       bool
 	nestedFunctionSets map[*ast.FunctionStatement][]*ast.FunctionStatement
 	// argumentErrorCalls are calls whose arguments validateCallArgs already reported.
 	argumentErrorCalls  map[*ast.CallExpression]bool
@@ -63,9 +66,13 @@ type Analyzer struct {
 	interfaces          map[string]interfaceInfo
 	enums               map[string]enumInfo
 	aliases             map[string]typeInfo
+	aliasRefs           map[string]*ast.TypeAliasStatement
+	earlier             []ast.Statement
 	// typeParamScope counts in-scope generic type-param names so the
 	// unknown-type check accepts `func f<T>(T x)`.
 	typeParamScope map[string]int
+	// typeParamBounds holds the constraints of the type parameters in scope, innermost last.
+	typeParamBounds map[string][]typeInfo
 	// scopedImports counts the from-imports in force that a function body or block binds.
 	scopedImports map[string]int
 	// classSurface, when set, returns the full member set (methods +
@@ -82,16 +89,17 @@ type Analyzer struct {
 	staticMethodSigs func(className, methodLower string, typeArguments []*ast.TypeRef) ([]MethodSignature, bool)
 	// moduleFuncSigs, when set, returns the overload signatures of a function (or a class's constructors) declared in an imported source module: qualifier is the module alias of `alias.name(...)`, "" for a name brought in by `from m import name`.
 	moduleFuncSigs func(qualifier, name string) ([]MethodSignature, bool)
-	program        *ast.Program
-	moduleMember   func(canonical, name string) (exists, known bool)
-	moduleNote     func(canonical string) string
+	// constructingFunctions remembers alwaysConstructsResult per qualified name.
+	constructingFunctions map[string]bool
+	program               *ast.Program
+	moduleMember          func(canonical, name string) (exists, known bool)
+	moduleNote            func(canonical string) string
 	// classFieldType resolves a field's declared type across parents/modules; nil disables field-receiver typing.
 	classFieldType func(className, fieldLower string) (*ast.TypeRef, bool)
 	// boundFieldType resolves a field's declared type with the class's type parameters bound to typeArgs.
 	boundFieldType func(className, fieldLower string, typeArgs []*ast.TypeRef) (*ast.TypeRef, bool)
 	// classStaticMember reports a static member reached through an instance; nil disables the check.
 	classStaticMember func(className, memberLower string) (static, field, ok bool)
-	classRelations    func(target, actual string) (bool, bool)
 	sourceTypes       *SourceTypeGraph
 	// methodChecks enables the unknown-method checks (primitive + class).
 	// Off in the execution path; turned on by the check command.
@@ -111,7 +119,9 @@ type Analyzer struct {
 	moduleAliases map[string]bool
 	// aliasModules maps an import alias to its module path; fromImports maps a from-import local name to "module.name".
 	aliasModules map[string]string
-	fromImports  map[string]string
+	// typeQualifiers maps an import alias to the prefix its types carry; see memberTypeName.
+	typeQualifiers map[string]string
+	fromImports    map[string]string
 	// every name bound by any declaration in the file; backs the
 	// unknown-bare-callee check without lexical-scope false positives.
 	declaredNames map[string]struct{}
@@ -198,9 +208,31 @@ func (a *Analyzer) SetClassStaticMemberResolver(fn func(string, string) (bool, b
 	a.classStaticMember = fn
 }
 
-// SetClassRelations installs source-based cross-module ancestry resolution.
-func (a *Analyzer) SetClassRelations(fn func(string, string) (bool, bool)) {
-	a.classRelations = fn
+// SetEarlierTypes supplies type declarations that are in force but were analysed before, such as those of earlier REPL lines. Call before Analyze.
+func (a *Analyzer) SetEarlierTypes(stmts []ast.Statement) {
+	a.earlier = stmts
+}
+
+// collectEarlierTypes adds the earlier declarations this program does not replace.
+func (a *Analyzer) collectEarlierTypes() {
+	for _, stmt := range a.earlier {
+		var name *ast.Identifier
+		switch stmt := stmt.(type) {
+		case *ast.ClassStatement:
+			name = stmt.Name
+		case *ast.InterfaceStatement:
+			name = stmt.Name
+		case *ast.EnumStatement:
+			name = stmt.Name
+		default:
+			continue
+		}
+		if _, replaced := a.declaredNames[name.Value]; !replaced {
+			a.collectTypeDeclarations([]ast.Statement{stmt})
+			_, isClass := stmt.(*ast.ClassStatement)
+			a.declare(name.Value, typeInfo{name: name.Value, known: true, classValue: isClass})
+		}
+	}
 }
 
 // SetSourceTypeGraph installs cross-module class, interface and enum resolution for relations and generic arguments.
@@ -257,6 +289,8 @@ type typeInfo struct {
 	untypedLet bool
 	// callResult is the declared return of the method call a never-reassigned untyped let holds, used only to type it as a receiver.
 	callResult *typeInfo
+	// certain is the exact run-time type of the value a never-reassigned untyped let holds.
+	certain *typeInfo
 	// letType is the inferred type an untyped let written through any still checks writes against.
 	letType *typeInfo
 	// classValue marks the class itself, as opposed to an instance of it.
@@ -344,12 +378,14 @@ type typeParam struct {
 }
 
 func New() *Analyzer {
-	return &Analyzer{scopes: []map[string]typeInfo{{}}, functions: map[string][]methodInfo{}, classes: map[string]classInfo{}, interfaces: map[string]interfaceInfo{}, enums: map[string]enumInfo{}, aliases: map[string]typeInfo{}, typeParamScope: map[string]int{}, scopedImports: map[string]int{}, deprecatedFuncs: map[string]string{}, deprecatedClasses: map[string]string{}, deprecatedMethods: map[string]map[string]string{}, importedNames: map[string]bool{}, moduleAliases: map[string]bool{}, aliasModules: map[string]string{}, fromImports: map[string]string{}, declaredNames: map[string]struct{}{}}
+	return &Analyzer{scopes: []map[string]typeInfo{{}}, functions: map[string][]methodInfo{}, classes: map[string]classInfo{}, interfaces: map[string]interfaceInfo{}, enums: map[string]enumInfo{}, aliases: map[string]typeInfo{}, aliasRefs: map[string]*ast.TypeAliasStatement{}, typeParamScope: map[string]int{}, typeParamBounds: map[string][]typeInfo{}, scopedImports: map[string]int{}, deprecatedFuncs: map[string]string{}, deprecatedClasses: map[string]string{}, deprecatedMethods: map[string]map[string]string{}, importedNames: map[string]bool{}, moduleAliases: map[string]bool{}, aliasModules: map[string]string{}, typeQualifiers: map[string]string{}, fromImports: map[string]string{}, declaredNames: map[string]struct{}{}}
 }
 
 func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	ast.NormalizeBuiltinTypeCase(program)
 	a.program = program
+	a.collectTypeAliases(slices.Concat(a.earlier, program.Statements))
+	a.rejectAliasCycles(program.Statements)
 	a.collectTypeDeclarations(program.Statements)
 	a.rejectInheritanceCycles(program.Statements)
 	collectDeclaredNames(program.Statements, a.declaredNames)
@@ -361,6 +397,7 @@ func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	a.validateInterfaceOverloads()
 	a.validateInterfaceImplementations()
 	sortDiagnostics(a.diagnostics[declarationChecks:])
+	a.collectEarlierTypes()
 	a.validateCastDunderReturns(program.Statements)
 	a.validateCloneHooks(program.Statements)
 	a.collectDeprecations(program.Statements)
@@ -389,6 +426,13 @@ func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	}
 	a.reportUninferableTypeParamCalls()
 	a.warnUnsetClassFields(program.Statements)
+	if len(a.diagnostics) == 0 {
+		return nil
+	}
+	written := WrittenTypeNames(program)
+	for i := range a.diagnostics {
+		a.diagnostics[i].Message = written(a.diagnostics[i].Message)
+	}
 	return a.diagnostics
 }
 
@@ -543,7 +587,7 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 		case *ast.ExportStatement:
 			a.collectTypeDeclarations([]ast.Statement{stmt.Statement})
 		case *ast.TypeAliasStatement:
-			a.aliases[strings.ToLower(stmt.Name.Value)] = a.typeInfoFromRef(stmt.Type)
+			continue
 		case *ast.FunctionStatement:
 			info := a.methodInfoFromFunction(stmt)
 			key := strings.ToLower(info.name)
@@ -555,12 +599,12 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 				info.typeParams = append(info.typeParams, generic.Name.Value)
 			}
 			if stmt.Extends != nil {
-				info.parent = stmt.Extends.Name
-				info.parentArgs = stmt.Extends.Arguments
+				info.parent, info.parentArgs = a.supertype(stmt.Extends)
 			}
 			for _, iface := range stmt.Implements {
-				info.implements = append(info.implements, iface.Name)
-				info.implementsArgs = append(info.implementsArgs, iface.Arguments)
+				name, args := a.supertype(iface)
+				info.implements = append(info.implements, name)
+				info.implementsArgs = append(info.implementsArgs, args)
 			}
 			for _, member := range stmt.Members {
 				fn, ok := member.(*ast.FunctionStatement)
@@ -585,8 +629,9 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 				info.typeParams = append(info.typeParams, generic.Name.Value)
 			}
 			for _, parent := range stmt.Parents {
-				info.parents = append(info.parents, parent.Name)
-				info.parentArgs = append(info.parentArgs, parent.Arguments)
+				name, args := a.supertype(parent)
+				info.parents = append(info.parents, name)
+				info.parentArgs = append(info.parentArgs, args)
 			}
 			for _, method := range stmt.Methods {
 				methodInfo := a.methodInfoFromSignature(method)
@@ -628,8 +673,9 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 				}
 			}
 			for _, iface := range stmt.Implements {
-				info.implements = append(info.implements, iface.Name)
-				info.implementsArgs = append(info.implementsArgs, iface.Arguments)
+				name, args := a.supertype(iface)
+				info.implements = append(info.implements, name)
+				info.implementsArgs = append(info.implementsArgs, args)
 			}
 			for _, method := range stmt.Methods {
 				m := a.methodInfoFromFunction(method)
@@ -640,6 +686,7 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 		case *ast.ImportStatement:
 			a.moduleAliases[stmt.ModuleName()] = true
 			a.aliasModules[stmt.ModuleName()] = strings.Join(stmt.Path, ".")
+			a.typeQualifiers[stmt.ModuleName()] = stmt.TypeQualifier()
 		case *ast.FromImportStatement:
 			for _, item := range stmt.Names {
 				if local := item.Local(); local != "" {
@@ -1079,7 +1126,7 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 			 * followed by `errors.push(...)`). */
 			a.declare(param.Name.Value, a.parameterBindingType(param))
 		}
-		a.analyzeBlock(stmt.Body, stmt)
+		a.analyzeBody(stmt.Body, stmt)
 		a.popScope()
 	case *ast.ReturnStatement:
 		a.analyzeReturn(stmt, fn)
@@ -1232,18 +1279,7 @@ func (a *Analyzer) analyzeInterfaceDefaults(stmt *ast.InterfaceStatement) {
 		a.analyzeExpression(field.Value)
 	}
 	for _, method := range stmt.Defaults {
-		a.pushScope()
-		a.declare("this", typeInfo{name: stmt.Name.Value, known: true})
-		for _, param := range method.Parameters {
-			if param.Default != nil {
-				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
-				a.analyzeExpression(param.Default)
-				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
-			}
-			a.declare(param.Name.Value, a.parameterBindingType(param))
-		}
-		a.analyzeBlock(method.Body, method)
-		a.popScope()
+		a.analyzeMethod(stmt.Name.Value, method)
 	}
 }
 
@@ -1353,7 +1389,26 @@ func (a *Analyzer) analyzeFunctionLiteral(lit *ast.FunctionLiteral) {
 		}
 		a.declare(param.Name.Value, a.parameterBindingType(param))
 	}
-	a.analyzeBlock(lit.Body, fn)
+	a.analyzeBody(lit.Body, fn)
+}
+
+type destroyedBinding struct {
+	scope int
+	name  string
+}
+
+// analyzeBody analyses a function's body; what it dels of the surrounding scopes is gone when it runs, not where it is written.
+func (a *Analyzer) analyzeBody(body *ast.BlockStatement, fn *ast.FunctionStatement) {
+	outside, before := len(a.scopes)-1, len(a.destroyed)
+	a.analyzeBlock(body, fn)
+	for _, binding := range a.destroyed[before:] {
+		if binding.scope < outside {
+			entry := a.scopes[binding.scope][binding.name]
+			entry.destroyed = false
+			a.scopes[binding.scope][binding.name] = entry
+		}
+	}
+	a.destroyed = a.destroyed[:before]
 }
 
 func (a *Analyzer) analyzeBlock(block *ast.BlockStatement, fn *ast.FunctionStatement) {
@@ -1490,6 +1545,24 @@ func (a *Analyzer) checkInterfaceFieldConflicts(stmt *ast.ClassStatement) {
 	}
 }
 
+func (a *Analyzer) analyzeMethod(owner string, method *ast.FunctionStatement) {
+	defer a.pushTypeParams(method.Generics)()
+	a.pushScope()
+	defer a.popScope()
+	if !method.Static {
+		a.declare("this", typeInfo{name: owner, known: true})
+	}
+	for _, param := range method.Parameters {
+		if param.Default != nil {
+			a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
+			a.analyzeExpression(param.Default)
+			a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
+		}
+		a.declare(param.Name.Value, a.parameterBindingType(param))
+	}
+	a.analyzeBody(method.Body, method)
+}
+
 func (a *Analyzer) analyzeClassMembers(stmt *ast.ClassStatement) {
 	popTypeParams := a.pushTypeParams(stmt.Generics)
 	defer popTypeParams()
@@ -1510,20 +1583,7 @@ func (a *Analyzer) analyzeClassMembers(stmt *ast.ClassStatement) {
 		if !ok {
 			continue
 		}
-		a.pushScope()
-		if !method.Static {
-			a.declare("this", typeInfo{name: stmt.Name.Value, known: true})
-		}
-		for _, param := range method.Parameters {
-			if param.Default != nil {
-				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
-				a.analyzeExpression(param.Default)
-				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
-			}
-			a.declare(param.Name.Value, a.parameterBindingType(param))
-		}
-		a.analyzeBlock(method.Body, method)
-		a.popScope()
+		a.analyzeMethod(stmt.Name.Value, method)
 	}
 }
 
@@ -1563,18 +1623,7 @@ func (a *Analyzer) analyzeEnumMembers(stmt *ast.EnumStatement) {
 			}
 			a.errorAt(method.Name.Token, "enum %s method %q collides with a built-in variant accessor", stmt.Name.Value, method.Name.Value)
 		}
-		a.pushScope()
-		a.declare("this", typeInfo{name: stmt.Name.Value, known: true})
-		for _, param := range method.Parameters {
-			if param.Default != nil {
-				a.checkAssignableBranches(param.Type, param.Default, fmt.Sprintf("cannot use %%s default for %s parameter %s", param.Type.String(), param.Name.Value))
-				a.analyzeExpression(param.Default)
-				a.recordSlotHints(a.typeInfoFromRef(param.Type), param.Default)
-			}
-			a.declare(param.Name.Value, a.parameterBindingType(param))
-		}
-		a.analyzeBlock(method.Body, method)
-		a.popScope()
+		a.analyzeMethod(stmt.Name.Value, method)
 	}
 }
 
@@ -1660,6 +1709,11 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 		if !declared.known && !a.reassignedNames[stmt.Name.Value] {
 			if result := a.receiverTypeName(stmt.Value); result.known {
 				declared.callResult = &result
+			}
+		}
+		if a.methodChecks && !a.reassignedNames[stmt.Name.Value] {
+			if result, ok := a.certainReceiver(stmt.Value); ok {
+				declared.certain = &result
 			}
 		}
 	}
@@ -1825,12 +1879,15 @@ func (a *Analyzer) pushTypeParams(generics []*ast.TypeParam) func() {
 	for _, g := range generics {
 		if g.Name != nil {
 			a.typeParamScope[g.Name.Value]++
+			a.typeParamBounds[g.Name.Value] = append(a.typeParamBounds[g.Name.Value], a.typeInfoFromRef(g.Constraint))
 		}
 	}
 	return func() {
 		for _, g := range generics {
 			if g.Name != nil {
 				a.typeParamScope[g.Name.Value]--
+				bounds := a.typeParamBounds[g.Name.Value]
+				a.typeParamBounds[g.Name.Value] = bounds[:len(bounds)-1]
 			}
 		}
 	}
@@ -1944,11 +2001,17 @@ func (a *Analyzer) checkPrimitiveMethodCall(call *ast.CallExpression) {
 		a.errorAt(selector.Name.Token, "Type has no method %s", selector.Name.Value)
 		return
 	}
+	elementsKnown := recv.known
 	if !recv.known {
-		return
+		if recv, ok = a.certainReceiver(selector.Object); !ok {
+			return
+		}
 	}
 	isPrimitive, exists := primitiveMethodLookup(recv.name, selector.Name.Value)
 	if !isPrimitive {
+		if !elementsKnown {
+			a.checkCertainObjectMethod(recv, selector)
+		}
 		return
 	}
 	// null has no methods, so a method missing from T fails on a ?T receiver either way.
@@ -1957,7 +2020,9 @@ func (a *Analyzer) checkPrimitiveMethodCall(call *ast.CallExpression) {
 	}
 	if exists {
 		a.checkPrimitiveMethodArity(call, recv.name, selector)
-		a.checkPrimitiveCallbackArguments(call, recv, selector)
+		if elementsKnown {
+			a.checkPrimitiveCallbackArguments(call, recv, selector)
+		}
 		return
 	}
 	// native.PrimitiveMethods is the authoritative built-in method set,
@@ -2081,6 +2146,20 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 	}
 }
 
+// checkCertainObjectMethod flags a method missing from an object only certainReceiver types.
+func (a *Analyzer) checkCertainObjectMethod(recv typeInfo, selector *ast.SelectorExpression) {
+	if a.classSurface == nil || selector.Parenthesized {
+		return
+	}
+	members, resolvable := a.certainNativeMembers(recv.name)
+	if !resolvable {
+		members, resolvable = a.classSurface(recv.name)
+	}
+	if _, present := members[strings.ToLower(selector.Name.Value)]; resolvable && !present {
+		a.errorAt(selector.Name.Token, "%s has no method %s", recv.name, selector.Name.Value)
+	}
+}
+
 // methodValueTarget resolves `obj.method` used as a value to the method its calls dispatch to, or nil.
 func (a *Analyzer) methodValueTarget(expr ast.Expression) *boundMethod {
 	selector, ok := expr.(*ast.SelectorExpression)
@@ -2153,7 +2232,7 @@ func (a *Analyzer) importedClassReceiver(obj ast.Expression) (string, bool) {
 		if _, shadowed := a.lookup(ident.Value); shadowed {
 			return "", false
 		}
-		return ident.Value + "." + o.Name.Value, true
+		return a.memberTypeName(ident.Value, o.Name.Value), true
 	}
 	return "", false
 }
@@ -2200,17 +2279,21 @@ func (a *Analyzer) checkCallAgainstSignatures(call *ast.CallExpression, tok toke
 		return
 	}
 	countFits := sigsAcceptCount(sigs, len(call.Arguments))
-	for _, arg := range call.Arguments {
+	opaque := make([]bool, len(call.Arguments))
+	for i, arg := range call.Arguments {
 		argType := a.argumentType(arg.Value)
-		// An `any` argument picks its overload at run time, but no overload takes the wrong argument count.
 		if !argType.known || argType.name == "any" {
-			if !countFits {
-				a.errorAt(tok, "no matching overload for %s: no signature takes %d argument(s)", display, len(call.Arguments))
-			}
-			return
+			argType, opaque[i] = typeInfo{name: "any", known: true}, true
 		}
 		args = append(args, argType)
 		literals = append(literals, ast.IsIntegerLiteral(arg.Value))
+	}
+	if !countFits && slices.Contains(opaque, true) {
+		a.errorAt(tok, "no matching overload for %s: no signature takes %d argument(s)", display, len(call.Arguments))
+		return
+	}
+	if slices.Contains(opaque, true) {
+		sigs = acceptingOpaque(sigs, opaque)
 	}
 	if !countFits {
 		a.errorAt(tok, "no matching overload for %s: got (%s)", display, displayTypeInfos(args))
@@ -2224,6 +2307,22 @@ func (a *Analyzer) checkCallAgainstSignatures(call *ast.CallExpression, tok toke
 		param = a.firstParamMismatch(args, literals, expandVariadic(sigs[0], len(args)))
 	}
 	a.errorAt(tok, "%s", callMismatchMessage(display, displayTypeInfos(args), param))
+}
+
+// acceptingOpaque unchecks the parameters that take an argument whose type is only known at run time.
+func acceptingOpaque(sigs []MethodSignature, opaque []bool) []MethodSignature {
+	out := make([]MethodSignature, len(sigs))
+	for i, sig := range sigs {
+		sig = expandVariadic(sig, len(opaque))
+		sig.Params = slices.Clone(sig.Params)
+		for j := range sig.Params {
+			if j < len(opaque) && opaque[j] {
+				sig.Params[j] = nil
+			}
+		}
+		out[i] = sig
+	}
+	return out
 }
 
 // expandVariadic gives sig one fixed parameter per argument, repeating the variadic element type over the tail.
@@ -2329,14 +2428,16 @@ func (a *Analyzer) namedCallMismatch(call *ast.CallExpression, sigs []MethodSign
 	bound := make([]binding.Arg, len(call.Arguments))
 	args := make([]typeInfo, len(call.Arguments))
 	literals := make([]bool, len(call.Arguments))
-	opaque := false
+	opaque := make([]bool, len(call.Arguments))
 	for i, arg := range call.Arguments {
 		if arg.Name != nil {
 			bound[i].Name = arg.Name.Value
 		}
 		args[i] = a.argumentType(arg.Value)
 		literals[i] = ast.IsIntegerLiteral(arg.Value)
-		opaque = opaque || !args[i].known || args[i].name == "any"
+		if !args[i].known || args[i].name == "any" {
+			args[i], opaque[i] = typeInfo{name: "any", known: true}, true
+		}
 	}
 	for _, sig := range sigs {
 		if len(sig.Names) != len(sig.Params) {
@@ -2349,13 +2450,10 @@ func (a *Analyzer) namedCallMismatch(call *ast.CallExpression, sigs []MethodSign
 		if err != nil {
 			continue
 		}
-		if opaque {
-			return "", "", false
-		}
 		inOrder := MethodSignature{Params: make([]*ast.TypeRef, len(args)), Names: make([]string, len(args)), Required: len(args), TypeParams: sig.TypeParams}
 		for index, slot := range result.Slots {
 			// A named call binds one argument to the variadic parameter as one element.
-			if slot != binding.DefaultSlot {
+			if slot != binding.DefaultSlot && !opaque[slot] {
 				inOrder.Params[slot] = sig.Params[index]
 				inOrder.Names[slot] = sig.Names[index]
 			}
@@ -2441,11 +2539,15 @@ func (a *Analyzer) checkLocalSpreadCall(call *ast.CallExpression) {
 
 // displayTypeInfos renders an argument/parameter type list for diagnostics.
 func displayTypeInfos(infos []typeInfo) string {
+	return strings.Join(displayList(infos), ", ")
+}
+
+func displayList(infos []typeInfo) []string {
 	parts := make([]string, len(infos))
 	for i, t := range infos {
 		parts[i] = t.display()
 	}
-	return strings.Join(parts, ", ")
+	return parts
 }
 
 // methodOverloadPossible reports whether one overload could accept args.
@@ -2924,28 +3026,21 @@ func (a *Analyzer) validateCallExpression(expr ast.Expression, expected typeInfo
 	}
 	bound := make([]methodInfo, len(overloads))
 	for i, overload := range overloads {
+		overload = overload.expandedFor(len(args))
 		if len(call.TypeArguments) > 0 {
 			bound[i] = a.bindCallOverload(overload, call.TypeArguments)
 		} else {
 			bound[i] = a.inferCallOverload(overload, args)
 		}
 	}
+	declared := overloads
 	overloads = bound
-	matches := []methodInfo{}
 	argsFit, baseFit := false, false
 	for _, overload := range overloads {
-		if a.callArgumentsBaseCompatible(args, overload.parameters, overload.minArgs) {
-			baseFit = true
-		}
-		if !a.callArgumentsCompatible(args, overload.parameters, overload.minArgs) {
-			continue
-		}
-		argsFit = true
-		if !a.callReturnTypeCompatible(expected, overload) {
-			continue
-		}
-		matches = append(matches, overload)
+		argsFit = argsFit || a.callArgumentsCompatible(args, overload.parameters, overload.minArgs)
+		baseFit = baseFit || a.callArgumentsBaseCompatible(args, overload.parameters, overload.minArgs)
 	}
+	matches := a.selectOverloads(args, overloads, expected)
 	if len(matches) > 1 {
 		exact := []methodInfo{}
 		for _, overload := range matches {
@@ -2964,8 +3059,12 @@ func (a *Analyzer) validateCallExpression(expr ast.Expression, expected typeInfo
 	if len(matches) == 0 && !argsFit && len(a.overloadsWithTypedIntLiterals(call, args, overloads, typeInfo{name: "any", known: true})) == 0 {
 		if !baseFit && !a.argumentErrorCalls[call] {
 			expected := make([]string, len(overloads))
-			for i, overload := range overloads {
-				expected[i] = "(" + displayTypeInfos(overload.parameters) + ")"
+			for i := range overloads {
+				expected[i] = "(" + displayTypeInfos(overloads[i].parameters) + ")"
+				if declared[i].variadic {
+					fixed := len(declared[i].parameters) - 1
+					expected[i] = "(" + strings.Join(append(displayList(declared[i].parameters[:fixed]), "..."+declared[i].parameters[fixed].display()), ", ") + ")"
+				}
 			}
 			a.errorAt(ident.Token, "no matching overload for %s: got (%s), expected %s", ident.Value, displayTypeInfos(args), strings.Join(expected, " or "))
 		}
@@ -2978,6 +3077,39 @@ func (a *Analyzer) validateCallExpression(expr ast.Expression, expected typeInfo
 	if len(matches) > 1 {
 		a.errorAt(ident.Token, "ambiguous overload for %s returning %s", ident.Value, expected.display())
 	}
+}
+
+// selectOverloads picks as the runtimes do: an overload taking an int as it is wins over one that widens it.
+func (a *Analyzer) selectOverloads(args []typeInfo, overloads []methodInfo, expected typeInfo) []methodInfo {
+	saved := a.strictNumerics
+	defer func() { a.strictNumerics = saved }()
+	var matches []methodInfo
+	for _, strict := range []bool{true, false} {
+		a.strictNumerics = strict
+		for _, overload := range overloads {
+			if a.callArgumentsCompatible(args, overload.parameters, overload.minArgs) && a.callReturnTypeCompatible(expected, overload) {
+				matches = append(matches, overload)
+			}
+		}
+		if len(matches) > 0 {
+			break
+		}
+	}
+	return matches
+}
+
+// expandedFor gives a variadic overload one fixed parameter per argument, repeating the variadic element type over the tail.
+func (m methodInfo) expandedFor(count int) methodInfo {
+	if !m.variadic || len(m.parameters) == 0 {
+		return m
+	}
+	fixed := len(m.parameters) - 1
+	parameters := slices.Clone(m.parameters[:fixed])
+	for range count - fixed {
+		parameters = append(parameters, m.parameters[fixed])
+	}
+	m.parameters, m.minArgs = parameters, min(m.minArgs, fixed)
+	return m
 }
 
 func (a *Analyzer) bindCallOverload(overload methodInfo, typeArgs []*ast.TypeRef) methodInfo {
@@ -3203,6 +3335,7 @@ func (a *Analyzer) checkConstructorCallBindings(call *ast.CallExpression, ident 
 	}
 	expected := ""
 	for _, ctor := range ctors {
+		ctor = ctor.expandedFor(len(args))
 		substituted := make([]typeInfo, len(ctor.parameters))
 		copy(substituted, ctor.parameters)
 		fullyBound := true
@@ -3283,6 +3416,7 @@ func (a *Analyzer) validateCallArgs(call *ast.CallExpression) {
 	}
 	overloads = slices.Clone(overloads)
 	for i := range overloads {
+		overloads[i] = overloads[i].expandedFor(len(args))
 		overloads[i].parameters = a.bindCallTypeParams(overloads[i], classTypeParams, call.TypeArguments, args)
 	}
 	baseMatch := false
@@ -3544,7 +3678,7 @@ func (a *Analyzer) checkGenericCallInference(call *ast.CallExpression, name stri
 		if !tp.constraint.known || tp.constraint.name == "any" {
 			continue
 		}
-		if !a.isAssignableType(tp.constraint.name, bound.name) {
+		if a.constraintRuledOut(tp.constraint, bound) {
 			a.errorAt(tokenOfExpression(call), "type parameter %s of %s is inferred as %s which does not satisfy constraint %s",
 				tp.name, name, bound.display(), tp.constraint.display())
 		}
@@ -4314,6 +4448,9 @@ func (a *Analyzer) checkQualifiedTypeImported(ref *ast.TypeRef) {
 	if a.moduleAliases[qualifier] || a.importedNames[qualifier] {
 		return
 	}
+	if _, bound := a.lookup(qualifier); bound {
+		return
+	}
 	if _, declared := a.declaredNames[qualifier]; declared {
 		return
 	}
@@ -4504,6 +4641,9 @@ func (a *Analyzer) isDeclarationName(name string, info typeInfo) bool {
 func (a *Analyzer) markBindingDestroyed(name string) bool {
 	for i := len(a.scopes) - 1; i >= 0; i-- {
 		if entry, ok := a.scopes[i][name]; ok {
+			if !entry.destroyed {
+				a.destroyed = append(a.destroyed, destroyedBinding{scope: i, name: name})
+			}
 			entry.destroyed = true
 			a.scopes[i][name] = entry
 			return true
@@ -5478,23 +5618,22 @@ func (a *Analyzer) importedClassName(expr ast.Expression) (string, bool) {
 	if a.sourceTypes == nil {
 		return "", false
 	}
-	name := ""
+	name, root := "", ""
 	switch callee := expr.(type) {
 	case *ast.Identifier:
 		if !a.importedNames[callee.Value] {
 			return "", false
 		}
-		name = callee.Value
+		name, root = callee.Value, callee.Value
 	case *ast.SelectorExpression:
 		ident, ok := callee.Object.(*ast.Identifier)
 		if !ok || callee.Name == nil || callee.Optional || !a.moduleAliases[ident.Value] {
 			return "", false
 		}
-		name = ident.Value + "." + callee.Name.Value
+		name, root = a.memberTypeName(ident.Value, callee.Name.Value), ident.Value
 	default:
 		return "", false
 	}
-	root := strings.SplitN(name, ".", 2)[0]
 	if _, shadowed := a.lookup(root); shadowed {
 		return "", false
 	}
@@ -5532,7 +5671,7 @@ func (a *Analyzer) importedEnumVariantType(expr *ast.SelectorExpression) (typeIn
 		if !ok || object.Name == nil || object.Optional || !a.moduleAliases[ident.Value] {
 			return typeInfo{}, false
 		}
-		name, root = ident.Value+"."+object.Name.Value, ident.Value
+		name, root = a.memberTypeName(ident.Value, object.Name.Value), ident.Value
 	default:
 		return typeInfo{}, false
 	}
@@ -5667,8 +5806,8 @@ func (a *Analyzer) isAssignableType(target, actual string) bool {
 	if a.canonicalNativeType(target) == a.canonicalNativeType(actual) {
 		return true
 	}
-	if a.classRelations != nil {
-		if assignable, known := a.classRelations(target, actual); known {
+	if a.sourceTypes != nil {
+		if assignable, known := a.sourceTypes.classExtends(target, actual); known {
 			return assignable
 		}
 	}
@@ -5681,6 +5820,9 @@ func (a *Analyzer) isAssignableType(target, actual string) bool {
 				return false
 			}
 		}
+	}
+	if assignable, known := a.errorClassRelation(target, actual); known {
+		return assignable
 	}
 	if isCallableTypeName(target) {
 		return a.typeHasInvoke(actual)
@@ -5916,7 +6058,7 @@ func (a *Analyzer) methodInfoFromFunction(fn *ast.FunctionStatement) methodInfo 
 	for i, param := range fn.Parameters {
 		info.variadic = info.variadic || param.Variadic
 		info.parameters = append(info.parameters, a.typeInfoFromRef(param.Type))
-		if param.Default != nil && i < info.minArgs {
+		if (param.Default != nil || param.Variadic) && i < info.minArgs {
 			info.minArgs = i
 		}
 		if param.Name != nil {
@@ -6328,6 +6470,9 @@ func (t typeInfo) display() string {
 		return displayOperands(t.union, "|")
 	}
 	if !t.known {
+		if t.written != "" {
+			return t.written
+		}
 		return "unknown"
 	}
 	if t.shownSignature != "" {

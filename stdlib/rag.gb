@@ -1,5 +1,7 @@
 module rag;
 
+import async;
+import async.tasks as tasks;
 import vectorstore as vs;
 import re;
 import onnx;
@@ -41,7 +43,7 @@ export class LlmEmbedder implements Embedder {
     }
 
     func embed(string text): list<any> {
-        return this._client.embed(text, this._opts)["vector"] as list<any>;
+        return tasks.resolve(this._client.embed(text, this._opts))["vector"] as list<any>;
     }
 }
 
@@ -117,7 +119,7 @@ export func index(vs.VectorStore store, Embedder embedder, string docId, string 
         meta["text"] = cs;
         meta["docId"] = docId;
         meta["chunk"] = i;
-        store.add(docId + "#" + (i as string), embedder.embed(cs), meta);
+        async.call(store.add, docId + "#" + (i as string), async.call(embedder.embed, cs), meta);
         i = i + 1;
     }
     return chunks.length();
@@ -125,7 +127,7 @@ export func index(vs.VectorStore store, Embedder embedder, string docId, string 
 
 /** Embeds the query and returns the k most similar stored chunks. */
 export func retrieve(vs.VectorStore store, Embedder embedder, string query, int k): list<vs.SearchHit> {
-    return store.search(embedder.embed(query), k);
+    return async.call(store.search, async.call(embedder.embed, query), k);
 }
 
 /**

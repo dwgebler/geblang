@@ -1,0 +1,116 @@
+/**
+ * @title Calls that cross a module boundary while another call is suspended
+ * @summary An error in flight survives cleanup code that throws and catches its
+ *          own errors, traces list each call once with its line, and reflected
+ *          static methods bind named arguments against their own signature.
+ */
+import async;
+import reflect;
+import test;
+import boundary_calls_donor as donor;
+
+class Mine extends donor.Res {}
+
+class Pick {
+    func __invoke(int n): string {
+        return "int ${n}";
+    }
+
+    func __invoke(string s, int times = 2): string {
+        return s.repeat(times);
+    }
+
+    func one(int n): int {
+        return n;
+    }
+}
+
+func tidy(): any {
+    try {
+        donor.fail();
+    } catch (IOError e) {
+        return null;
+    }
+}
+
+func work(): any {
+    throw ValueError("work failed");
+}
+
+func overloaded(int n): any {
+    throw ValueError("callback");
+}
+
+func overloaded(string s): any {
+    return s;
+}
+
+func release(any o): void {
+    del o;
+}
+
+class BoundaryCallsTest extends test.Test {
+    @test
+    func errorInFlightSurvivesCleanupThatCatchesItsOwn(): void {
+        for (deferred in [tidy, func(): any { return [1].map(func(int n): any { return tidy(); }); }]) {
+            string caught = "";
+            try {
+                donor.guarded(deferred, work);
+            } catch (Error e) {
+                caught = "${e.class} ${e.message}";
+            }
+            this.assertEquals("ValueError work failed", caught);
+        }
+    }
+
+    @test
+    func bindingErrorInsideMapHasTheFailingLine(): void {
+        let one = reflect.method(Pick(), "one");
+        string trace = "";
+        try {
+            donor.each(func(any n): any { return donor.two(one, n); }, 1);
+        } catch (Error e) {
+            trace = e.stackTrace().toString();
+        }
+        this.assertTrue(trace.trim().startsWith("at two (boundary_calls_donor.gb:18)"));
+    }
+
+    @test
+    func overloadedCallbackTraceNamesTheFunctionThatCalledIt(): void {
+        string trace = "";
+        try {
+            donor.each(overloaded, 1);
+        } catch (ValueError e) {
+            trace = e.stackTrace().toString();
+        }
+        this.assertTrue(trace.contains("at each (boundary_calls_donor.gb:14)"));
+    }
+
+    @test
+    func destructorTraceContinuesToTheDel(): void {
+        donor.Res.traces.clear();
+        release(donor.Res());
+        release(Mine());
+        this.assertEquals(2, donor.Res.traces.length());
+        for (trace in donor.Res.traces) {
+            this.assertTrue(trace.contains("at release"));
+        }
+    }
+
+    @test
+    func reflectedStaticTakesNamedArgumentsWithAMiddleDefault(): void {
+        for (f in [reflect.staticMethod(donor.Res, "pick"), reflect.staticMethod(Mine, "pick"), donor.own()]) {
+            this.assertEquals("1 5 3", f(a: 1, c: 3));
+            this.assertEquals("1 5 3", f(1, c: 3));
+            this.assertEquals("1 5 3", async.call(f, c: 3, a: 1));
+        }
+    }
+
+    @test
+    func overloadedInvokeIsSelectedByArguments(): void {
+        let pick = Pick();
+        this.assertEquals(["int 4", "abab"], [4, "ab"].map(pick));
+        this.assertEquals("ababab", pick("ab", times: 3));
+        this.assertEquals("abab", donor.each(pick, "ab"));
+    }
+}

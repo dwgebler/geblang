@@ -7,16 +7,39 @@ import template;
 import url;
 import web;
 
-func parsePairs(string text): dict<string, any> {
+/* A repeated field keeps its last value, so a checkbox can follow a hidden default. */
+func parseForm(string text): dict<string, any> {
     dict<string, any> values = {};
-    if (text.isEmpty()) {
-        return values;
-    }
-    for (item in text.split("&")) {
-        string pair = item as string;
+    for (pair in text.split("&")) {
         int eq = pair.indexOf("=");
-        if (eq >= 0) {
+        if (eq < 0) {
+            continue;
+        }
+        try {
             values[url.decode(pair.substring(0, eq))] = url.decode(pair.substring(eq + 1));
+        } catch (Error e) {
+            continue;
+        }
+    }
+    return values;
+}
+
+/* The rules of http.Request.query: a repeated key keeps its first value, and a pair that cannot be decoded is left out. */
+func parseQuery(string text): dict<string, any> {
+    dict<string, any> values = {};
+    for (pair in text.split("&")) {
+        if (pair.isEmpty() || pair.contains(";")) {
+            continue;
+        }
+        int eq = pair.indexOf("=");
+        try {
+            string name = url.decode(eq < 0 ? pair : pair.substring(0, eq));
+            string value = eq < 0 ? "" : url.decode(pair.substring(eq + 1));
+            if (!values.hasKey(name)) {
+                values[name] = value;
+            }
+        } catch (Error e) {
+            continue;
         }
     }
     return values;
@@ -84,13 +107,17 @@ export class Request {
     }
 
     func query(): dict<string, any> {
-        if (this.data.hasKey("query") && this.data["query"] instanceof dict) {
-            return this.data["query"] as dict<string, any>;
+        any sent = this.data.get("query");
+        if (sent instanceof dict) {
+            return sent as dict<string, any>;
+        }
+        if (sent instanceof string) {
+            return parseQuery(sent as string);
         }
         string path = this.path();
         int mark = path.indexOf("?");
         if (mark >= 0) {
-            return parsePairs(path.substring(mark + 1));
+            return parseQuery(path.substring(mark + 1));
         }
         return {};
     }
@@ -112,7 +139,7 @@ export class Request {
             }
         }
         if (this.body() instanceof string) {
-            return parsePairs(this.body() as string);
+            return parseForm(this.body() as string);
         }
         return {};
     }
@@ -350,7 +377,7 @@ export func request(string method, string path): dict<string, any> {
     int mark = path.indexOf("?");
     if (mark >= 0) {
         bare = path.substring(0, mark);
-        query = parsePairs(path.substring(mark + 1));
+        query = parseQuery(path.substring(mark + 1));
     }
     return {"method": method.upper(), "path": bare, "query": query, "body": ""};
 }
@@ -362,7 +389,7 @@ export func requestWithBody(string method, string path, any body): dict<string, 
     int mark = path.indexOf("?");
     if (mark >= 0) {
         bare = path.substring(0, mark);
-        query = parsePairs(path.substring(mark + 1));
+        query = parseQuery(path.substring(mark + 1));
     }
     return {"method": method.upper(), "path": bare, "query": query, "body": body};
 }

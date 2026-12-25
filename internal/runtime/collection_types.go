@@ -716,7 +716,7 @@ func collectionElementMatchesWith(value Value, typ *ast.TypeRef, leaf func(Value
 				}
 				if typ.CanonicalName != "" || strings.Contains(name, ".") {
 					module, _ := SplitCanonicalTypeName(name)
-					if !moduleIdentityEqual(class.DeclaringModule(), module) {
+					if !moduleIdentityEqual(class.IdentityModule(), module) {
 						continue
 					}
 				}
@@ -732,7 +732,7 @@ func collectionElementMatchesWith(value Value, typ *ast.TypeRef, leaf func(Value
 				}
 				return true
 			}
-			module := ""
+			module := AnyModule
 			if typ.CanonicalName != "" || strings.Contains(name, ".") {
 				module, _ = SplitCanonicalTypeName(name)
 			}
@@ -741,7 +741,7 @@ func collectionElementMatchesWith(value Value, typ *ast.TypeRef, leaf func(Value
 		return true
 	}
 	if enum, ok := value.(EnumVariant); ok && enum.Enum != nil {
-		module, bare := "", name
+		module, bare := AnyModule, name
 		if typ.CanonicalName != "" || strings.Contains(name, ".") {
 			module, bare = SplitCanonicalTypeName(name)
 			if !EnumMatchesExact(enum.Enum, module, bare) {
@@ -755,12 +755,11 @@ func collectionElementMatchesWith(value Value, typ *ast.TypeRef, leaf func(Value
 		}
 		return true
 	}
+	if _, ok := value.(Error); ok {
+		return ValueSatisfiesHierarchyLeaf(value, name)
+	}
 	if TypeNamesMatch(value.TypeName(), name) {
 		return true
-	}
-
-	if err, ok := value.(Error); ok {
-		return ErrorValueIsA(err, bareTypeName(name), strings.EqualFold)
 	}
 	return ValueSatisfiesHierarchyLeaf(value, name)
 }
@@ -911,7 +910,7 @@ func NominalSupertypes(value Value, args []*ast.TypeRef) []*ast.TypeRef {
 			return InterfaceTypeArguments(instance, target.Module, bareTypeName(target.Name))
 		}
 		for class := v; class != nil; class = class.Parent {
-			name := QualifiedTypeName(class.DeclaringModule(), class.Name)
+			name := QualifiedTypeName(class.IdentityModule(), class.Name)
 			add(name)
 			if len(class.TypeParameters) > 0 {
 				bindings := DeclaringClassBindings(instance, class)

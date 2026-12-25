@@ -126,7 +126,9 @@ passes through either, and also through middleware that takes an
 
 Before middleware receives `(request)` and should return `null` to continue or
 a response to stop the pipeline. Response middleware receives
-`(request, response)` and should return the transformed response:
+`(request, response)` and should return the transformed response. An object with
+an `__invoke` method works as a route or middleware too, and receives the request
+and response in the form that method declares, as a function does:
 
 ```gb
 import http;
@@ -545,10 +547,13 @@ source `web.router`, runs **isolated per request** by default:
 - **Shared (`shareHandler: true`).** The handler and its state are shared by
   every request instead of copied per request. A change one request makes to
   a module variable is seen by the next, and also by requests running at the
-  same moment. This is the service model a framework wants: one set of
-  controllers, one database pool, one configuration, reused by every request,
-  and frameworks start their server this way. Shared data then needs the rules
-  in [Concurrency and shared state](#concurrency-and-shared-state).
+  same moment. On the bytecode VM, a value the handler assigns to a variable of
+  its own file reaches other requests when the handler returns; use a
+  `store.Store` for state that overlapping requests must see at once. Sharing
+  is the service model a framework wants: one set of controllers, one database
+  pool, one configuration, reused by every request, and frameworks start their
+  server this way. Shared data then needs the rules in
+  [Concurrency and shared state](#concurrency-and-shared-state).
 
 The route handlers and the `before` / `after` callbacks that `web.handle`
 runs belong to the request that calls `web.handle`: inside an isolated
@@ -812,6 +817,9 @@ Use `http.listen` directly when the server is one part of a larger program.
 | `handle` | yes | A function, or a variable holding one, taking a `Request` or a `dict<string, any>` and returning a `Response` or a dict (the same rules as an `http.listen` handler) |
 | `serverOptions(): dict<string, any>` | no | Server options (see [Server options](#server-options)) |
 | `shutdown(): void` | no | Called once when the server stops; if it throws, the error is printed and the exit status is 1 |
+
+Any of the three may be `async`: the server waits for `serverOptions()`
+before it listens and for `shutdown()` before it exits.
 
 Top-level code runs once, before the server starts listening: open database
 pools and read configuration there. The file must not also export `main`, and

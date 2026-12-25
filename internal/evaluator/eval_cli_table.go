@@ -159,7 +159,7 @@ func (e *Evaluator) cliTable(call *ast.CallExpression, args []runtime.Value) (ru
 			found := true
 			if column.value != nil {
 				var err error
-				value, err = e.callValue(column.value, []runtime.Value{row})
+				value, err = e.callerOf(call).call(column.value, []runtime.Value{row})
 				if err != nil {
 					return nil, err
 				}

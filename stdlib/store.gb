@@ -1,6 +1,7 @@
 module store;
 
 import store;
+import async;
 import clone;
 
 /**
@@ -101,7 +102,7 @@ export class Store {
         while (true) {
             let old = store.get(this._handle, key);
             /* Preserve the CAS snapshot when the callback mutates its input. */
-            let next = fn(clone.deep(old));
+            let next = async.call(fn, clone.deep(old));
             if (store.compareAndSet(this._handle, key, old, next)) {
                 return next;
             }

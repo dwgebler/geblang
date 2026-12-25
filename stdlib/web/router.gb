@@ -5,6 +5,7 @@ import reflect;
 import web;
 import web.auth as auth;
 import web.http as webhttp;
+import async;
 
 ## Creates a new router dictionary around a native web app.
 export func newRouter(): dict<string, any> {
@@ -180,7 +181,7 @@ func middlewareFromOptions(dict<string, any> options, dict<string, any> decorato
         let map = options["policies"] as dict<string, any>;
         if (map.hasKey(name)) {
             let factory = map[name];
-            return factory(decorator);
+            return async.call(factory, decorator);
         }
     }
     return null;
@@ -238,17 +239,17 @@ class RoutePipeline {
     func __invoke(dict<string, any> request): dict<string, any> {
         for (middleware in this.beforeList) {
             let beforeMiddleware = middleware;
-            let result = beforeMiddleware(request);
+            let result = async.call(beforeMiddleware, request);
             if (result != null) {
                 return normalizeResponse(result);
             }
         }
         let handler = this.handler;
-        any rawResponse = handler(request);
+        any rawResponse = async.call(handler, request);
         dict<string, any> response = normalizeResponse(rawResponse);
         for (middleware in this.afterList) {
             let afterMiddleware = middleware;
-            any transformed = afterMiddleware(request, response);
+            any transformed = async.call(afterMiddleware, request, response);
             if (transformed instanceof dict) {
                 response = transformed as dict<string, any>;
             } else {

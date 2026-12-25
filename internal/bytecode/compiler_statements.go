@@ -406,7 +406,7 @@ func (c *Compiler) tryEmitTailCall(stmt *ast.ReturnStatement) (bool, error) {
 			return false, nil
 		}
 	}
-	if err := c.compileOrderedArguments(fn, orderedArgs, 0, call.Token.Line, call.Token.Column); err != nil {
+	if err := c.compileOrderedArguments(fn, orderedArgs, call.Arguments, 0, call.Token.Line, call.Token.Column); err != nil {
 		return false, err
 	}
 	c.emitAt(OpTailCall, stmt.Token.Line, stmt.Token.Column, index, int64(len(orderedArgs)))
@@ -770,7 +770,7 @@ func (c *Compiler) castClassTypeParams(ref *ast.TypeRef) string {
 
 func (c *Compiler) currentClassTypeParamConstraintExprs() []string {
 	if c.defaultOwner != nil {
-		return typeParamConstraintExprs(c.defaultOwner.Generics)
+		return c.typeParamConstraintExprs(c.defaultOwner.Generics)
 	}
 	if len(c.classStack) == 0 {
 		return nil
@@ -902,7 +902,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		defaultConstants = append(defaultConstants, -1)
 	}
 	allTypeParams := append(typeParameterNames(stmt.Generics), c.currentClassTypeParams()...)
-	allTypeParamConstraintExprs := append(typeParamConstraintExprs(stmt.Generics), c.currentClassTypeParamConstraintExprs()...)
+	allTypeParamConstraintExprs := append(c.typeParamConstraintExprs(stmt.Generics), c.currentClassTypeParamConstraintExprs()...)
 	preParams := maps.Clone(c.scopes[len(c.scopes)-1])
 	var computed []computedDefault
 	for _, param := range stmt.Parameters {
@@ -1113,7 +1113,7 @@ func (c *Compiler) compileTryStatement(stmt *ast.TryStatement) error {
 		typeIndex := int64(-1)
 		if catch.Type != nil {
 			typeIndex = int64(len(c.chunk.Constants))
-			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: c.qualifyFromImports(catch.Type).String()})
+			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: c.qualifyFromImports(c.resolveTypeRef(catch.Type)).String()})
 		}
 		slot := int64(-1)
 		c.pushScope()
@@ -1277,8 +1277,8 @@ func (c *Compiler) compileWithStatement(stmt *ast.WithStatement) error {
 }
 
 // compileDelStatement emits OpDel for `del x`. The opcode takes
-// two operands: the slot index and a kind flag (0 = local,
-// 1 = global). Other kinds are rejected at compile time.
+// three operands: the slot index, a kind flag (0 = local,
+// 1 = global) and the variable's name. Other kinds are rejected at compile time.
 func (c *Compiler) compileDelStatement(stmt *ast.DelStatement) error {
 	if stmt.Target == nil {
 		return fmt.Errorf("del requires an identifier")
@@ -1291,9 +1291,10 @@ func (c *Compiler) compileDelStatement(stmt *ast.DelStatement) error {
 	if !ok {
 		return fmt.Errorf("del: unknown identifier %q", stmt.Target.Value)
 	}
+	nameIndex := c.addConstant(runtime.String{Value: stmt.Target.Value})
 	switch resolved.kind {
 	case "local":
-		c.emitAt(OpDel, stmt.Token.Line, stmt.Token.Column, resolved.slot, 0)
+		c.emitAt(OpDel, stmt.Token.Line, stmt.Token.Column, resolved.slot, 0, nameIndex)
 		for i := len(c.scopes) - 1; i >= 1; i-- {
 			if entry, ok := c.scopes[i][stmt.Target.Value]; ok {
 				entry.deleted = true
@@ -1302,7 +1303,7 @@ func (c *Compiler) compileDelStatement(stmt *ast.DelStatement) error {
 			}
 		}
 	case "global":
-		c.emitAt(OpDel, stmt.Token.Line, stmt.Token.Column, resolved.slot, 1)
+		c.emitAt(OpDel, stmt.Token.Line, stmt.Token.Column, resolved.slot, 1, nameIndex)
 	default:
 		return fmt.Errorf("del: unsupported binding kind for %q", stmt.Target.Value)
 	}
@@ -1311,290 +1312,6 @@ func (c *Compiler) compileDelStatement(stmt *ast.DelStatement) error {
 
 func (c *Compiler) isDeclaredNonVariable(name string) bool {
 	return c.declaredDecls[name]
-}
-
-func (c *Compiler) compileDeferStatement(stmt *ast.SimpleStatement) error {
-	call, ok := stmt.Value.(*ast.CallExpression)
-	if !ok {
-		return fmt.Errorf("bytecode compiler only supports deferring calls, not %T; use --disable-vm to run with the tree-walking evaluator", stmt.Value)
-	}
-	c.recordCallee(stmt.Token.Line, stmt.Token.Column, call.Callee)
-	// Plain identifier call: defer someFunc(args)
-	if ident, ok := call.Callee.(*ast.Identifier); ok {
-		if c.namesLocalClass(ident.Value) {
-			return c.compileDeferThunk(stmt, call)
-		}
-		if _, hasSpread := callSpreadIndex(call.Arguments); hasSpread {
-			return c.compileDeferIdentifierSpread(stmt, call, ident)
-		}
-		index, orderedArgs, err := c.selectFunctionCall(ident.Value, call.Arguments, 0)
-		if err == nil {
-			if err := c.compileOrderedArguments(c.chunk.Functions[index], orderedArgs, 0, stmt.Token.Line, stmt.Token.Column); err != nil {
-				return err
-			}
-			c.emitAt(OpDeferFuncCall, stmt.Token.Line, stmt.Token.Column, index, int64(len(orderedArgs)))
-			return nil
-		}
-		// Fall back to a variable holding a callable (closure/lambda).
-		if resolved, isVar := c.resolveName(ident.Value); isVar {
-			if resolved.kind == "local" {
-				c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-			} else {
-				c.emitAt(OpGetGlobal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-			}
-			hasNamedArgs := false
-			for _, arg := range call.Arguments {
-				if arg.Name != nil {
-					hasNamedArgs = true
-				}
-				if err := c.compileExpression(arg.Value); err != nil {
-					return err
-				}
-			}
-			if !hasNamedArgs {
-				c.emitAt(OpDeferCallableCall, stmt.Token.Line, stmt.Token.Column, int64(len(call.Arguments)))
-				return nil
-			}
-			operands := []int64{int64(len(call.Arguments))}
-			for _, arg := range call.Arguments {
-				operands = append(operands, c.argNameIndex(arg))
-			}
-			c.emitAt(OpDeferCallableCallNamed, stmt.Token.Line, stmt.Token.Column, operands...)
-			return nil
-		}
-		return fmt.Errorf("defer: %w", err)
-	}
-	module, name, ok := selectorName(call.Callee)
-	if !ok {
-		// Nested selector (e.g. m.Class.staticMethod): defer via a thunk that runs the call verbatim.
-		return c.compileDeferThunk(stmt, call)
-	}
-	// A user-module-qualified call (m.func / cross-module static) is not an instance method; defer it through the regular cross-module call path via a thunk.
-	if c.sourceModuleAliases[module] {
-		return c.compileDeferThunk(stmt, call)
-	}
-	// If the selector object resolves to a variable it's a method call, not a module call.
-	if resolved, isVar := c.resolveName(module); isVar {
-		if resolved.kind == "local" {
-			c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-		} else {
-			c.emitAt(OpGetGlobal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-		}
-		if _, hasSpread := callSpreadIndex(call.Arguments); hasSpread {
-			meta, err := c.compileSpreadCallArguments(call.Arguments)
-			if err != nil {
-				return err
-			}
-			nameIndex := int64(len(c.chunk.Constants))
-			c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: name})
-			operands := append([]int64{nameIndex, int64(len(call.Arguments))}, meta...)
-			c.emitAt(OpDeferMethodCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-			return nil
-		}
-		hasNamedArgs := false
-		for _, arg := range call.Arguments {
-			if arg.Name != nil {
-				hasNamedArgs = true
-			}
-			if err := c.compileExpression(arg.Value); err != nil {
-				return err
-			}
-		}
-		nameIndex := int64(len(c.chunk.Constants))
-		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: name})
-		if !hasNamedArgs {
-			c.emitAt(OpDeferMethodCall, stmt.Token.Line, stmt.Token.Column, nameIndex, int64(len(call.Arguments)))
-			return nil
-		}
-		operands := []int64{nameIndex, int64(len(call.Arguments))}
-		for _, arg := range call.Arguments {
-			operands = append(operands, c.argNameIndex(arg))
-		}
-		c.emitAt(OpDeferMethodCallNamed, stmt.Token.Line, stmt.Token.Column, operands...)
-		return nil
-	}
-	// Resolve any `import path as natpath` alias to its canonical name before dispatching (unaliased calls map to themselves).
-	canonical := c.canonicalModule(module)
-	// Keep dedicated opcodes for io.print/println (they write to stdout directly).
-	if canonical == "io" && (name == "println" || name == "print" || name == "stdoutWrite") && len(call.Arguments) == 1 && call.Arguments[0].Name == nil && !call.Arguments[0].Spread {
-		if err := c.compileExpression(call.Arguments[0].Value); err != nil {
-			return err
-		}
-		switch name {
-		case "println":
-			c.emitAt(OpDeferPrintln, stmt.Token.Line, stmt.Token.Column)
-			return nil
-		case "print":
-			c.emitAt(OpDeferPrint, stmt.Token.Line, stmt.Token.Column)
-			return nil
-		case "stdoutWrite":
-			c.emitAt(OpDeferPrint, stmt.Token.Line, stmt.Token.Column, c.addConstant(runtime.String{Value: call.Callee.String() + " expects a string argument"}))
-			return nil
-		}
-	}
-	if native.IsPureBuiltinModule(canonical) && !native.IsKnownBuiltinMember(canonical, name) {
-		return c.compileUnknownBuiltinDefer(stmt, call)
-	}
-	if !isBytecodeCallableModule(canonical) {
-		// Local static (Class.method) or any other module-qualified call the native path can't record: defer via a thunk.
-		return c.compileDeferThunk(stmt, call)
-	}
-	if _, hasSpread := callSpreadIndex(call.Arguments); hasSpread {
-		meta, err := c.compileSpreadCallArguments(call.Arguments)
-		if err != nil {
-			return err
-		}
-		nameIndex := int64(len(c.chunk.Constants))
-		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical + "." + name})
-		operands := append([]int64{nameIndex, int64(len(call.Arguments))}, meta...)
-		c.emitAt(OpDeferNativeCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-		return nil
-	}
-	hasNamedArgs := false
-	for _, arg := range call.Arguments {
-		if arg.Name != nil {
-			hasNamedArgs = true
-		}
-		if err := c.compileExpression(arg.Value); err != nil {
-			return err
-		}
-	}
-	nameIndex := int64(len(c.chunk.Constants))
-	c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical + "." + name})
-	if !hasNamedArgs {
-		if err := validateNativeArity(canonical, name, call.Arguments); err != nil {
-			return err
-		}
-		c.emitAt(OpDeferNativeCall, stmt.Token.Line, stmt.Token.Column, nameIndex, int64(len(call.Arguments)))
-		return nil
-	}
-	if err := validateNativeNamedArgs(canonical, name, call.Arguments); err != nil {
-		return err
-	}
-	operands := []int64{nameIndex, int64(len(call.Arguments))}
-	for _, arg := range call.Arguments {
-		operands = append(operands, c.argNameIndex(arg))
-	}
-	c.emitAt(OpDeferNativeCallNamed, stmt.Token.Line, stmt.Token.Column, operands...)
-	return nil
-}
-
-// namesLocalClass reports whether name refers to a class declared in this chunk rather than a variable or function.
-func (c *Compiler) namesLocalClass(name string) bool {
-	if _, isVar := c.resolveName(name); isVar {
-		return false
-	}
-	if len(c.funcs[strings.ToLower(name)]) > 0 {
-		return false
-	}
-	classIndex, found := c.classes[strings.ToLower(name)]
-	return found && int(classIndex) < len(c.chunk.Classes) && c.chunk.Classes[classIndex].Name == name
-}
-
-// compileDeferThunk defers a module-qualified / nested-selector / local-static call by freezing the callee value and its arguments at registration time (a closure thunk would instead capture them by execution-time reference).
-// compileUnknownBuiltinDefer evaluates the arguments now and raises the unknown-function error at scope exit, as the evaluator does.
-func (c *Compiler) compileUnknownBuiltinDefer(stmt *ast.SimpleStatement, call *ast.CallExpression) error {
-	line, col := stmt.Token.Line, stmt.Token.Column
-	for _, arg := range call.Arguments {
-		if err := c.compileExpression(arg.Value); err != nil {
-			return err
-		}
-		c.emitAt(OpPop, line, col)
-	}
-	raise := &ast.CallExpression{Token: call.Token, Callee: call.Callee}
-	thunk := &ast.FunctionLiteral{Token: call.Token, Body: &ast.BlockStatement{Token: call.Token, Statements: []ast.Statement{&ast.ExpressionStatement{Token: call.Token, Expression: raise}}}, Inline: true}
-	if err := c.compileExpression(thunk); err != nil {
-		return err
-	}
-	c.emitAt(OpDeferCallableCall, line, col, 0)
-	return nil
-}
-
-func (c *Compiler) compileDeferThunk(stmt *ast.SimpleStatement, call *ast.CallExpression) error {
-	if err := c.compileExpression(call.Callee); err != nil {
-		return err
-	}
-	if _, hasSpread := callSpreadIndex(call.Arguments); hasSpread {
-		meta, err := c.compileSpreadCallArguments(call.Arguments)
-		if err != nil {
-			return err
-		}
-		operands := append([]int64{int64(len(call.Arguments))}, meta...)
-		c.emitAt(OpDeferCallableCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-		return nil
-	}
-	hasNamedArgs := false
-	for _, arg := range call.Arguments {
-		if arg.Name != nil {
-			hasNamedArgs = true
-		}
-		if err := c.compileExpression(arg.Value); err != nil {
-			return err
-		}
-	}
-	if !hasNamedArgs {
-		c.emitAt(OpDeferCallableCall, stmt.Token.Line, stmt.Token.Column, int64(len(call.Arguments)))
-		return nil
-	}
-	operands := []int64{int64(len(call.Arguments))}
-	for _, arg := range call.Arguments {
-		operands = append(operands, c.argNameIndex(arg))
-	}
-	c.emitAt(OpDeferCallableCallNamed, stmt.Token.Line, stmt.Token.Column, operands...)
-	return nil
-}
-
-// compileDeferIdentifierSpread handles `defer someFunc(...xs)`: a compile-time-resolved function uses OpDeferFuncCallSpread; a variable holding a callable falls back to OpDeferCallableCallSpread, matching the non-spread branch's precedence.
-func (c *Compiler) compileDeferIdentifierSpread(stmt *ast.SimpleStatement, call *ast.CallExpression, ident *ast.Identifier) error {
-	if _, isVar := c.resolveName(ident.Value); !isVar {
-		if indices := c.funcs[strings.ToLower(ident.Value)]; len(indices) > 1 {
-			c.emitAt(OpMakeOverloaded, stmt.Token.Line, stmt.Token.Column, indices...)
-			meta, err := c.compileSpreadCallArguments(call.Arguments)
-			if err != nil {
-				return err
-			}
-			operands := append([]int64{int64(len(call.Arguments))}, meta...)
-			c.emitAt(OpDeferCallableCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-			return nil
-		}
-	}
-	funcIdx, err := c.selectFunctionCallSpread(ident.Value)
-	if err == nil {
-		meta, compileErr := c.compileSpreadCallArguments(call.Arguments)
-		if compileErr != nil {
-			return compileErr
-		}
-		operands := append([]int64{funcIdx, int64(len(call.Arguments))}, meta...)
-		c.emitAt(OpDeferFuncCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-		return nil
-	}
-	if resolved, isVar := c.resolveName(ident.Value); isVar {
-		if resolved.kind == "local" {
-			c.emitAt(OpGetLocal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-		} else {
-			c.emitAt(OpGetGlobal, stmt.Token.Line, stmt.Token.Column, resolved.slot)
-		}
-		meta, compileErr := c.compileSpreadCallArguments(call.Arguments)
-		if compileErr != nil {
-			return compileErr
-		}
-		operands := append([]int64{int64(len(call.Arguments))}, meta...)
-		c.emitAt(OpDeferCallableCallSpread, stmt.Token.Line, stmt.Token.Column, operands...)
-		return nil
-	}
-	return fmt.Errorf("defer: %w", err)
-}
-
-// argNameIndex returns the constant-pool index of a String holding the
-// argument's keyword name, or -1 when the argument is positional. Used
-// by the OpDefer*CallNamed encoders.
-func (c *Compiler) argNameIndex(arg ast.CallArgument) int64 {
-	if arg.Name == nil {
-		return -1
-	}
-	idx := int64(len(c.chunk.Constants))
-	c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: arg.Name.Value})
-	return idx
 }
 
 func (c *Compiler) pushFinalizer(ctx finalizerContext) {
@@ -1936,7 +1653,7 @@ func (c *Compiler) compileMatchCaseCondition(valueSlot int64, matchCase ast.Matc
 	switch {
 	case matchCase.EnumVariant != nil:
 		ev := matchCase.EnumVariant
-		typeName := ev.Enum.Value + "." + ev.Variant.Value
+		typeName := c.resolveTypeRef(&ast.TypeRef{Token: ev.Enum.Token, Name: ev.Enum.Value}).String() + "." + ev.Variant.Value
 		c.emitConstant(runtime.String{Value: typeName}, line, col)
 		c.emitAt(OpInstanceOf, line, col)
 	case matchCase.Type != nil:
@@ -2176,9 +1893,10 @@ func (c *Compiler) emitCaseNameTest(leaf *ast.TypeRef, line, col int) error {
 		return nil
 	}
 	var doneJumps []int
+	typed := leaf
 	typeTest := func() {
 		c.emitAt(OpPop, line, col)
-		c.emitInstanceofTarget(name, leaf, line, col)
+		c.emitInstanceofTarget(typed.Name, typed, line, col)
 		doneJumps = append(doneJumps, c.emitJump(OpJump, line, col))
 	}
 	dot := strings.LastIndexByte(name, '.')
@@ -2188,8 +1906,10 @@ func (c *Compiler) emitCaseNameTest(leaf *ast.TypeRef, line, col int) error {
 		member := strings.LastIndexByte(imported, '.')
 		c.emitAt(OpMatchModuleMember, line, col, c.addConstant(runtime.String{Value: imported[:member]}), c.addConstant(runtime.String{Value: imported[member+1:]}))
 	case dot >= 0 && c.isModulePrefix(name[:dot]):
+		typed = leaf.ModuleTyped()
 		c.emitAt(OpMatchModuleMember, line, col, c.addConstant(runtime.String{Value: c.canonicalModule(name[:dot])}), c.addConstant(runtime.String{Value: name[dot+1:]}))
 	default:
+		typed = leaf.ModuleTyped()
 		if dot >= 0 {
 			if head, _, _ := strings.Cut(name, "."); !c.caseNameHeadKnown(head) {
 				return fmt.Errorf("line %d:%d: unknown type or value %q in case pattern", leaf.Token.Line, leaf.Token.Column, head)

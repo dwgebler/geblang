@@ -100,6 +100,7 @@ func init() {
 	exports := map[string][]HandleKind{}
 	for _, kind := range HandleKinds {
 		exports[kind.Module] = append(exports[kind.Module], kind)
+		runtime.ReserveLanguageTypeName(kind.Name)
 	}
 	for module, kinds := range handleReexports {
 		exports[module] = append(exports[module], kinds...)

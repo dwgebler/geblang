@@ -574,6 +574,13 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				if !isBuiltinErrorParent && !isCrossModuleParent && (currentClass.ParentIndex < 0 || int(currentClass.ParentIndex) >= len(c.chunk.Classes)) {
 					return fmt.Errorf("%s has no parent class", currentClass.Name)
 				}
+				if expr.InDestructor {
+					if err := c.compileExpression(&ast.Identifier{Token: expr.Token, Value: "this"}); err != nil {
+						return err
+					}
+					c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, c.classStack[len(c.classStack)-1], parentDestructorArgs)
+					return nil
+				}
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					resolved, ok := c.resolveName("this")
 					if !ok {
@@ -723,7 +730,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitAt(OpZRange, expr.Token.Line, expr.Token.Column, int64(len(expr.Arguments)))
 				return nil
 			}
-			if isBuiltinErrorClass(ident.Value) {
+			if c.namesBuiltinError(ident.Value) {
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					classIndex := int64(len(c.chunk.Constants))
 					c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: ident.Value})
@@ -758,14 +765,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && c.chunk.Classes[classIndex].Name == ident.Value && !c.isBoundName(ident.Value) {
 				classInfo := c.chunk.Classes[classIndex]
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
-					meta, err := c.compileSpreadCallArguments(expr.Arguments)
-					if err != nil {
-						return err
-					}
-					operands := append([]int64{classIndex, int64(len(expr.Arguments))}, meta...)
-					c.emitPlantCallTypeBindings(expr, classInfo.TypeParameters)
-					c.emitAt(OpConstructClassSpread, expr.Token.Line, expr.Token.Column, operands...)
-					return nil
+					return c.compileSpreadConstruction(expr, classIndex)
 				}
 				var orderedArgs []ast.Expression
 				var functionIndex int64
@@ -786,6 +786,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					var err error
 					functionIndex, orderedArgs, err = c.selectFunctionIndicesCallBound(classInfo.Name, classInfo.ConstructorIndices, expr.Arguments, 1, false, bindings)
 					if err != nil {
+						if c.deferredCall == expr {
+							// A deferred construction binds its constructor when it runs.
+							return c.compileSpreadConstruction(expr, classIndex)
+						}
 						if !isAmbiguousOverload(err) || positionalArguments(expr.Arguments) == nil {
 							return err
 						}
@@ -813,7 +817,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					}
 				}
 				if len(classInfo.ConstructorIndices) > 0 && !deferSelection {
-					if err := c.compileOrderedArguments(c.chunk.Functions[functionIndex], orderedArgs, 1, expr.Token.Line, expr.Token.Column); err != nil {
+					if err := c.compileOrderedArguments(c.chunk.Functions[functionIndex], orderedArgs, expr.Arguments, 1, expr.Token.Line, expr.Token.Column); err != nil {
 						return err
 					}
 				} else {
@@ -934,7 +938,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}
 				return err
 			}
-			if err := c.compileOrderedArguments(c.chunk.Functions[index], orderedArgs, 0, expr.Token.Line, expr.Token.Column); err != nil {
+			if err := c.compileOrderedArguments(c.chunk.Functions[index], orderedArgs, expr.Arguments, 0, expr.Token.Line, expr.Token.Column); err != nil {
 				return err
 			}
 			c.emitPlantCallTypeBindings(expr, c.chunk.Functions[index].TypeParameters)
@@ -1097,7 +1101,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 										return err
 									}
 								}
-							} else if err := c.compileOrderedArguments(c.chunk.Functions[functionIndex], orderedArgs, 0, expr.Token.Line, expr.Token.Column); err != nil {
+							} else if err := c.compileOrderedArguments(c.chunk.Functions[functionIndex], orderedArgs, expr.Arguments, 0, expr.Token.Line, expr.Token.Column); err != nil {
 								return err
 							} else {
 								resolvedStatic = !foreignAncestor
@@ -1163,7 +1167,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					if err := c.compileExpression(selector.Object); err != nil {
 						return err
 					}
-					if err := c.compileOrderedArguments(c.chunk.Functions[fnIndex], positionalArguments(expr.Arguments), 1, expr.Token.Line, expr.Token.Column); err != nil {
+					if err := c.compileOrderedArguments(c.chunk.Functions[fnIndex], positionalArguments(expr.Arguments), nil, 1, expr.Token.Line, expr.Token.Column); err != nil {
 						return err
 					}
 					c.emitPlantCallTypeBindings(expr, c.chunk.Functions[fnIndex].TypeParameters)
@@ -1173,6 +1177,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			}
 			if hasNamedMethodArgs {
 				if positional, ok := c.positionalPrimitiveCall(expr, selector); ok {
+					if c.deferredCall == expr {
+						c.deferredCall = positional
+					}
 					return c.compileExpression(positional)
 				}
 			}
@@ -1239,7 +1246,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			} else if c.recordMethodCallSite(selector, expr, nameIndex) {
 				c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
 			} else if id := hotPrimitiveMethodID(selector.Name.Value, len(expr.Arguments)); id != 0 && len(expr.TypeArguments) == 0 {
-				if fused, slot, ok := c.fusablePrimReceiver(receiverStart, argsStart, len(expr.Arguments)); ok {
+				if fused, slot, ok := c.fusablePrimReceiver(receiverStart, argsStart, len(expr.Arguments)); ok && c.deferredCall != expr {
 					c.chunk.Instructions = append(c.chunk.Instructions[:receiverStart], c.chunk.Instructions[receiverStart+1:]...)
 					c.emitAt(fused, expr.Token.Line, expr.Token.Column, slot, nameIndex, int64(len(expr.Arguments)), id)
 				} else {
@@ -1556,6 +1563,10 @@ func (s *freeVarSet) scanStatement(stmt ast.Statement) {
 		}
 	case *ast.ExpressionStatement:
 		s.scanExpr(stmt.Expression)
+	case *ast.DelStatement:
+		if stmt.Target != nil {
+			s.scanExpr(stmt.Target)
+		}
 	case *ast.IfStatement:
 		s.scanExpr(stmt.Condition)
 		s.scanBlock(stmt.Consequence)
@@ -1712,6 +1723,9 @@ func (s *freeVarSet) scanExpr(expr ast.Expression) {
 	switch expr := expr.(type) {
 	case *ast.Identifier:
 		name := expr.Value
+		if name == "parent" && !s.defined["this"] {
+			s.free["this"] = true
+		}
 		if !s.defined[name] {
 			s.free[name] = true
 		}
@@ -1965,6 +1979,9 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 	savedLoops, savedFinalizers := c.loops, c.finalizers
 	c.loops, c.finalizers = nil, nil
 	defer func() { c.loops, c.finalizers = savedLoops, savedFinalizers }()
+	savedExpected := c.expectedTypes
+	c.expectedTypes = nil
+	defer func() { c.expectedTypes = savedExpected }()
 	if err := c.compileComputedDefaults(index, expr.Parameters, computed, preParams); err != nil {
 		c.inFunc--
 		c.returnTypes = c.returnTypes[:len(c.returnTypes)-1]
@@ -3853,32 +3870,68 @@ func (c *Compiler) staticInterfaceAssignable(target string, actual string) bool 
 	return false
 }
 
-func (c *Compiler) compileOrderedArguments(function FunctionInfo, args []ast.Expression, paramOffset int, line int, column int) error {
+func (c *Compiler) compileOrderedArguments(function FunctionInfo, args []ast.Expression, source []ast.CallArgument, paramOffset int, line int, column int) error {
+	slots, err := c.compileOutOfOrderArguments(function, args, source, paramOffset, line, column)
+	if err != nil {
+		return err
+	}
 	for i, arg := range args {
 		if arg == nil {
 			defaultIndex := function.DefaultConstants[i+paramOffset]
 			c.emitAt(OpConstant, line, column, defaultIndex)
 			continue
 		}
-		expectedParamType := ""
-		paramIndex := i + paramOffset
-		if paramIndex < len(function.ParamTypes) {
-			t := function.ParamTypes[paramIndex]
-			if t != "" && t != "any" {
-				expectedParamType = t
-			}
-		} else if function.Variadic && len(function.ParamTypes) > 0 {
-			t := function.ParamTypes[len(function.ParamTypes)-1]
-			if t != "" && t != "any" {
-				expectedParamType = t
-			}
+		if slots != nil {
+			c.emitAt(OpGetLocal, line, column, slots[i])
+			continue
 		}
-		expectedParamType = eraseTypeParams(expectedParamType, function)
-		if err := c.compileExpressionWithExpected(arg, expectedParamType); err != nil {
+		if err := c.compileExpressionWithExpected(arg, argumentTypeHint(function, i+paramOffset)); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// compileOutOfOrderArguments evaluates named arguments written out of parameter order into temporaries, so they still run in source order. It returns nil slots when the order cannot be observed.
+func (c *Compiler) compileOutOfOrderArguments(function FunctionInfo, args []ast.Expression, source []ast.CallArgument, paramOffset int, line int, column int) ([]int64, error) {
+	order := make([]int, 0, len(source))
+	sorted := true
+	for _, arg := range source {
+		position := slices.Index(args, arg.Value)
+		if position < 0 {
+			return nil, nil
+		}
+		sorted = sorted && (len(order) == 0 || order[len(order)-1] < position)
+		order = append(order, position)
+	}
+	if sorted || !argumentsMayHaveEffects(c, source) {
+		return nil, nil
+	}
+	c.pushScope()
+	defer c.popScope()
+	slots := make([]int64, len(args))
+	for _, position := range order {
+		if err := c.compileExpressionWithExpected(args[position], argumentTypeHint(function, position+paramOffset)); err != nil {
+			return nil, err
+		}
+		slots[position] = c.defineLocal("argument#" + strconv.Itoa(position))
+		c.emitAt(OpDefineLocal, line, column, slots[position])
+	}
+	return slots, nil
+}
+
+// argumentTypeHint is the declared type of the parameter at paramIndex, or "" when it says nothing about the argument.
+func argumentTypeHint(function FunctionInfo, paramIndex int) string {
+	if paramIndex >= len(function.ParamTypes) {
+		if !function.Variadic || len(function.ParamTypes) == 0 {
+			return ""
+		}
+		paramIndex = len(function.ParamTypes) - 1
+	}
+	if function.ParamTypes[paramIndex] == "any" {
+		return ""
+	}
+	return eraseTypeParams(function.ParamTypes[paramIndex], function)
 }
 
 // eraseTypeParams widens unbound type parameters to any, so a hint like T never filters an argument's own overloads.
@@ -4597,7 +4650,7 @@ func (c *Compiler) selectFunctionCallSpread(name string) (int64, error) {
 // compileParentCallArguments compiles parent-call arguments with the selected overload's parameter types when known.
 func (c *Compiler) compileParentCallArguments(selected int64, args []ast.Expression, expr *ast.CallExpression) error {
 	if selected >= 0 && int(selected) < len(c.chunk.Functions) {
-		return c.compileOrderedArguments(c.parentBoundFunction(selected), args, 1, expr.Token.Line, expr.Token.Column)
+		return c.compileOrderedArguments(c.parentBoundFunction(selected), args, expr.Arguments, 1, expr.Token.Line, expr.Token.Column)
 	}
 	for _, arg := range args {
 		if err := c.compileExpression(arg); err != nil {
@@ -4785,6 +4838,18 @@ func (c *Compiler) emitPlantIntLiteralArgs(expr *ast.CallExpression, allowNamed 
 
 func isAmbiguousOverload(err error) bool {
 	return IsParityError(err) && strings.HasPrefix(err.Error(), "ambiguous overload for ")
+}
+
+// compileSpreadConstruction constructs a class whose constructor is selected from the evaluated arguments.
+func (c *Compiler) compileSpreadConstruction(expr *ast.CallExpression, classIndex int64) error {
+	meta, err := c.compileSpreadCallArguments(expr.Arguments)
+	if err != nil {
+		return err
+	}
+	operands := append([]int64{classIndex, int64(len(expr.Arguments))}, meta...)
+	c.emitPlantCallTypeBindings(expr, c.chunk.Classes[classIndex].TypeParameters)
+	c.emitAt(OpConstructClassSpread, expr.Token.Line, expr.Token.Column, operands...)
+	return nil
 }
 
 // compileOverloadedSpreadCall invokes an overload set as a value with spread arguments; the VM picks the overload once the spread is expanded.

@@ -1,0 +1,82 @@
+module module_reentry_lib;
+import async;
+import json;
+
+/* Helpers that call back into objects, classes and generators of other modules. */
+export func wrap(callable f): callable {
+    return func(any ... args): any { return f(...args); };
+}
+
+export func awrap(callable f): callable {
+    return async func(any ... args): any {
+        any result = f(...args);
+        return await result;
+    };
+}
+
+export func method(any o): any {
+    return o.bump();
+}
+
+export func text(any o): string {
+    return "${o}";
+}
+
+export func encode(any o): string {
+    return json.stringify(o);
+}
+
+export func missing(any o): any {
+    return o.unknown;
+}
+
+export func fixed(any class_): any {
+    return class_.bumpStatic();
+}
+
+export func hook(any class_): any {
+    return class_.unknown(1);
+}
+
+export func parse(any class_): any {
+    return json.parseAs("{}", class_);
+}
+
+export func drop(any o): void {
+    let own = o;
+    del own;
+}
+
+@wrap
+export func decorated(any o): any {
+    return o.bump();
+}
+
+export async func later(any o): any {
+    return o.bump();
+}
+
+export func steps(any o): generator<any> {
+    yield o.bump();
+}
+
+export async func each(any g, callable f): void {
+    for (x in g) {
+        f(x);
+    }
+}
+
+export async func twice(any o, any ready, any resume): any {
+    o.bump();
+    ready.send(1);
+    resume.recv();
+    return o.bump();
+}
+
+export func start(any f): any {
+    return async.run(f);
+}
+
+export func through(any f): any {
+    return f();
+}

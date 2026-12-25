@@ -723,35 +723,33 @@ func (p *Parser) parseDestructuringAssignmentStatement() *ast.DestructuringState
 }
 
 func (p *Parser) parseDestructuringPattern(stmt *ast.DestructuringStatement) {
-	if p.curTokenIs(token.LBracket) {
-		stmt.IsList = true
-		p.nextToken()
-		for !p.curTokenIs(token.RBracket) && !p.curTokenIs(token.EOF) {
-			if p.curTokenIs(token.Ident) {
-				stmt.Names = append(stmt.Names, &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal})
-			}
-			p.nextToken()
-			if p.curTokenIs(token.Comma) {
-				p.nextToken()
-			}
-		}
-		// curToken = RBracket
-	} else {
-		// LBrace
-		stmt.IsList = false
-		p.nextToken()
-		for !p.curTokenIs(token.RBrace) && !p.curTokenIs(token.EOF) {
-			if p.curTokenIs(token.Ident) {
-				name := p.curToken.Literal
-				stmt.Names = append(stmt.Names, &ast.Identifier{Token: p.curToken, Value: name})
+	stmt.IsList = p.curTokenIs(token.LBracket)
+	closing := token.Type(token.RBrace)
+	if stmt.IsList {
+		closing = token.RBracket
+	}
+	p.nextToken()
+	reported := false
+	for !p.curTokenIs(closing) && !p.curTokenIs(token.EOF) {
+		switch {
+		case p.curTokenIs(token.Ident) && (p.peekTokenIs(token.Comma) || p.peekTokenIs(closing)):
+			name := p.curToken.Literal
+			stmt.Names = append(stmt.Names, &ast.Identifier{Token: p.curToken, Value: name})
+			if !stmt.IsList {
 				stmt.Keys = append(stmt.Keys, name)
 			}
-			p.nextToken()
-			if p.curTokenIs(token.Comma) {
-				p.nextToken()
+		case !reported:
+			reported = true
+			if p.curTokenIs(token.Ident) {
+				p.errorf(p.peekToken, "destructuring takes plain names separated by commas, got %s after %s", p.peekToken.Type, p.curToken.Literal)
+			} else {
+				p.errorf(p.curToken, "destructuring takes plain names separated by commas, got %s", p.curToken.Type)
 			}
 		}
-		// curToken = RBrace
+		p.nextToken()
+		if p.curTokenIs(token.Comma) {
+			p.nextToken()
+		}
 	}
 }
 
@@ -901,7 +899,21 @@ func (p *Parser) parseDestructorStatement(expectedName string) *ast.FunctionStat
 		return stmt
 	}
 	stmt.Body = p.parseBlockStatement()
+	p.markParentDestructorCalls(stmt)
 	return stmt
+}
+
+func (p *Parser) markParentDestructorCalls(dtor *ast.FunctionStatement) {
+	ast.Walk(dtor.Body, func(node any) bool {
+		if call, ok := node.(*ast.CallExpression); ok && call.IsParentCall() {
+			call.InDestructor = true
+			if len(call.Arguments) > 0 {
+				p.errorf(call.Token, "parent() in destructor %s takes no arguments", dtor.Name.Value)
+			}
+		}
+		_, class := node.(*ast.ClassStatement)
+		return !class
+	})
 }
 
 func (p *Parser) parseInterfaceStatement() ast.Statement {

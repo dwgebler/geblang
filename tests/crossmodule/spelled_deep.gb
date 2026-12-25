@@ -1,0 +1,11 @@
+module spelled_deep;
+
+export class Item {
+    func hi(): string {
+        return "deep item";
+    }
+
+    func deepOnly(): int {
+        return 7;
+    }
+}

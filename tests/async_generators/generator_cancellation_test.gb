@@ -1,0 +1,88 @@
+/**
+ * @title Cancellation inside generators
+ * @summary An await in a generator body is a cancellation point of the task
+ * that is stepping the generator, whichever task started it.
+ */
+import async;
+import async.channel as channel;
+import test;
+
+let started = channel.Channel<int>(16);
+let ended = channel.Channel<bool>(16);
+let never = channel.Channel<int>(0);
+list<string> log = [];
+
+func note(string line): void {
+    log.push(line);
+}
+
+func ticks(int free): generator<int> {
+    defer note("generator deferred");
+    for (i in 1..3) {
+        if (i > free) {
+            started.trySend(i);
+            await async.run(func(): any { return never.recv(); });
+        }
+        await async.sleep(0);
+        yield i;
+    }
+}
+
+func pause(): void {
+    started.trySend(0);
+    try {
+        never.recv();
+    } catch (CancelledError e) {
+        log.push("paused");
+    }
+}
+
+func cancelled(callable body): list<string> {
+    log = [];
+    let job = async.run(func(): void {
+        defer ended.trySend(true);
+        try {
+            body();
+            log.push("finished");
+        } catch (CancelledError e) {
+            log.push("task cancelled");
+        }
+    });
+    started.recv();
+    job.cancel();
+    ended.recv();
+    return log;
+}
+
+class GeneratorCancellationTest extends test.Test {
+    @test
+    func theAwaitABodyIsBlockedInStops(): void {
+        this.assertEquals(["generator deferred", "task cancelled"], cancelled(func(): void {
+            for (v in (x for x in ticks(1))) {}
+        }));
+    }
+
+    @test
+    func theNextStepStopsAtItsAwait(): void {
+        this.assertEquals(["paused", "generator deferred", "task cancelled"], cancelled(func(): void {
+            let g = ticks(3);
+            g.next();
+            pause();
+            g.next();
+        }));
+    }
+
+    @test
+    func onlyTheSteppingTaskCounts(): void {
+        let g = ticks(3);
+        this.assertEquals(["paused", "finished"], cancelled(func(): void {
+            g.next();
+            pause();
+        }));
+        this.assertEquals(2, g.next());
+        this.assertEquals(["paused", "generator deferred", "task cancelled"], cancelled(func(): void {
+            pause();
+            g.next();
+        }));
+    }
+}

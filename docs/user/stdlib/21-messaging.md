@@ -82,7 +82,8 @@ q.consume(func(any msg): void {
 
 The callable runs synchronously inside the consume loop, one message at a
 time. The message is acknowledged when the callable returns, so a handler that
-hands the work to `async.run` and returns has already acknowledged it. For
+hands the work to `async.run` and returns has already acknowledged it. An
+`async` handler counts as returning when its task finishes. For
 parallel processing, run several consumers on separate handles instead.
 
 ### Failures and redelivery

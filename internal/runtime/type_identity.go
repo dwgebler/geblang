@@ -21,9 +21,17 @@ func ElementTagDisplay(tag string) string {
 	return tag
 }
 
+// SplitCanonicalTypeName is the inverse of QualifiedTypeName.
 func SplitCanonicalTypeName(canonical string) (module, name string) {
 	if dot := strings.LastIndexByte(canonical, '.'); dot >= 0 {
-		return canonical[:dot], canonical[dot+1:]
+		module, name = canonical[:dot], canonical[dot+1:]
+		if module == entryQualifier {
+			module = ""
+		}
+		return module, name
+	}
+	if IsBuiltinErrorClass(canonical) {
+		return BuiltinModule, canonical
 	}
 	return "", canonical
 }
@@ -78,7 +86,7 @@ func ValueIsNominalType(value Value, module, name string) bool {
 	case EnumVariant:
 		return EnumMatchesExact(v.Enum, module, name)
 	case Error:
-		return ErrorValueIsA(v, name, strings.EqualFold)
+		return ErrorMatchesExact(v, module, name)
 	}
 	return false
 }
@@ -88,9 +96,15 @@ func QualifySameNamedTypes(declared, declaredModule string, value Value) (string
 	var valueModule, valueName string
 	switch v := value.(type) {
 	case *Instance:
-		valueModule, valueName = v.Class.DeclaringModule(), v.Class.Name
+		valueModule, valueName = v.Class.IdentityModule(), v.Class.Name
 	case EnumVariant:
 		valueModule, valueName = v.Enum.Module, v.Enum.Name
+	case Error:
+		class := ErrorClassOf(v)
+		if class == nil {
+			return declared, "", false
+		}
+		valueModule, valueName = class.IdentityModule(), class.Name
 	default:
 		return declared, "", false
 	}
@@ -102,14 +116,14 @@ func QualifySameNamedTypes(declared, declaredModule string, value Value) (string
 	if !strings.EqualFold(bare, valueName) || moduleIdentityEqual(declaredModule, valueModule) {
 		return declared, "", false
 	}
-	return nullable + QualifiedTypeName(declaredModule, bare), QualifiedTypeName(valueModule, valueName), true
+	return nullable + ambiguousTypeName(declaredModule, bare), ambiguousTypeName(valueModule, valueName), true
 }
 
 func ElementTagFor(value Value, tag string) string {
 	if declared, _, same := sameNamedTag(value, tag); same {
 		return declared
 	}
-	return ElementTagDisplay(tag)
+	return DisplayTypeText(ElementTagDisplay(tag))
 }
 
 func ElementValueName(value Value, tag string) string {
@@ -136,4 +150,23 @@ func sameNamedTag(value Value, tag string) (string, string, bool) {
 		declared = "?" + declared
 	}
 	return declared, got, same
+}
+
+// languageTypeNames are the unqualified names built-in values report as their type, beyond the built-in type names.
+var languageTypeNames = map[string]bool{
+	"callable": true, "function": true, "class": true, "interface": true, "iterator": true, "module": true, "Task": true, "Type": true,
+	"ArchiveEntry": true, "ArchiveReader": true, "ArchiveWriter": true, "AsyncAtomicBool": true, "AsyncAtomicInt": true,
+	"AsyncChannel": true, "AsyncMutex": true, "AsyncRWMutex": true, "AsyncSemaphore": true, "AsyncWaitGroup": true,
+	"CsvReader": true, "Font": true, "Generator": true, "HnswIndex": true, "IOBuffer": true, "IOCapture": true, "IOStream": true, "Image": true,
+	"JsonReader": true, "Logger": true, "MemoryCache": true, "SecureRandomSession": true, "Store": true,
+	"StringBuilder": true, "XmlReader": true, "YamlReader": true, "DBRows": true, "NetIpSet": true, "ExtHandle": true,
+	"ReSet": true, "RePattern": true, "PcrePattern": true, "serveFile": true,
+}
+
+// ReserveLanguageTypeName adds the kind of a built-in object; call it only from an init function.
+func ReserveLanguageTypeName(name string) { languageTypeNames[name] = true }
+
+// IsLanguageTypeName reports a canonical spelling of a type no module declares.
+func IsLanguageTypeName(name string) bool {
+	return languageTypeNames[name] || builtinTypeNames[name]
 }

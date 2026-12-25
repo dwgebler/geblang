@@ -1,8 +1,10 @@
 module mcp.client;
+import async;
 import json;
 import mcp.protocol as p;
 import mcp.server as srv;
 import mcp.session as sess;
+import async.tasks as tasks;
 
 /** Carries JSON-RPC messages to a server. `send` returns the response, or null for a notification. */
 export interface Transport {
@@ -24,7 +26,7 @@ export class MemoryTransport implements Transport {
         let wire = json.parse(json.stringify(message)) as dict<string, any>;
         let response = this.server.handle(wire, this.session, func(dict<string, any> n): void {
             if (onNotification != null) {
-                onNotification(json.parse(json.stringify(n)) as dict<string, any>);
+                tasks.resolve(onNotification(json.parse(json.stringify(n)) as dict<string, any>));
             }
         });
         if (response == null) {
@@ -99,7 +101,7 @@ export class Client {
         this.capabilities = (result["capabilities"] ?? {}) as dict<string, any>;
         this.serverInfo = (result["serverInfo"] ?? {}) as dict<string, any>;
         this.instructions = result["instructions"] ?? null;
-        this.transport.send({"jsonrpc": "2.0", "method": "notifications/initialized"}, null);
+        async.call(this.transport.send, {"jsonrpc": "2.0", "method": "notifications/initialized"}, null);
     }
 
     /**
@@ -131,16 +133,16 @@ export class Client {
         return this._send(method, sent, func(dict<string, any> n): void {
             let nParams = (n["params"] ?? {}) as dict<string, any>;
             if (n["method"] == "notifications/progress" && onProgress != null) {
-                (onProgress as func(dict<string, any>): void)(nParams);
+                tasks.resolve((onProgress as callable)(nParams));
             } else if (n["method"] == "notifications/message" && onLog != null) {
-                (onLog as func(dict<string, any>): void)(nParams);
+                tasks.resolve((onLog as callable)(nParams));
             }
         });
     }
 
     func _send(string method, dict<string, any> params, ?func(dict<string, any>): void onNotification): dict<string, any> {
         this._nextId += 1;
-        let response = this.transport.send({"jsonrpc": "2.0", "id": this._nextId, "method": method, "params": params}, onNotification);
+        let response = async.call(this.transport.send, {"jsonrpc": "2.0", "id": this._nextId, "method": method, "params": params}, onNotification);
         if (response == null) {
             throw p.McpError(p.INTERNAL_ERROR, "no response to ${method}");
         }
@@ -237,6 +239,6 @@ export class Client {
     }
 
     func close(): void {
-        this.transport.close();
+        async.call(this.transport.close);
     }
 }

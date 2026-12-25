@@ -231,6 +231,8 @@ class MethodHandlersTest extends test.Test {
             for (i in range(1, 3)) {
                 let socket = net.connectTcp(server["localAddr"] as string);
                 answers.push(net.read(socket, 8) as string);
+                /* The server closes the connection once the handler has returned. */
+                net.read(socket, 8);
                 net.close(socket);
             }
             net.closeListener(server["handle"]);

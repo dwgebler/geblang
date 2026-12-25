@@ -1,0 +1,73 @@
+module error_identity_users_donor;
+
+export interface Retryable {
+    func again(): bool;
+}
+
+export class NotFound extends Error {}
+
+export class ParseError extends RuntimeError {}
+
+export class Deep extends NotFound implements Retryable {
+    func again(): bool {
+        return true;
+    }
+}
+
+export class Pair<T> {
+    T first;
+
+    func Pair(T first) {
+        this.first = first;
+    }
+}
+
+export enum Color {
+    Red,
+    Paid(int)
+}
+
+export func find(string id): string {
+    throw NotFound("users ${id}");
+}
+
+export async func later(): string {
+    throw NotFound("users later");
+}
+
+export func gen(): generator<int> {
+    yield 1;
+    throw NotFound("users gen");
+}
+
+export func handles(func(): any body): string {
+    try {
+        body();
+        return "ok";
+    } catch (NotFound e) {
+        return "own";
+    } catch (ParseError e) {
+        return "own parse";
+    } catch (Error e) {
+        return "other";
+    }
+}
+
+export func tone<T implements Color>(T value): string {
+    return "tone";
+}
+
+export func fits<T>(any value): bool {
+    return value instanceof T;
+}
+
+export func catches<T>(func(): any body): string {
+    try {
+        body();
+        return "ok";
+    } catch (T e) {
+        return "T";
+    } catch (Error e) {
+        return "other";
+    }
+}

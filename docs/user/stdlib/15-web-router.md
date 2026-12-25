@@ -144,6 +144,18 @@ past a check for `/admin`. It is `request["routePath"]` in a dict middleware,
 percent-encoded, or `path()` for a request built by hand without one; see
 [Server request and response objects](14-http-net.md#server-request-and-response-objects).
 
+`query()` on a `web.http` `Request` or `Context` returns the decoded query
+values as a dict, and `queryParam(name)` one of them or `""`. A request from a
+server, one built with `web.http.request` and one sent by `web.testing` give the
+same values, by the rules of `http.Request.query(name)`: a key that appears
+twice keeps its first value, a key without `=` has the value `""`, and a pair
+that cannot be decoded is left out.
+
+`form()` returns the fields of a submitted form, and `formValue(name)` one of
+them or `""`. A field sent twice keeps its last value, so a checkbox can follow
+a hidden field that holds its default. A field that cannot be decoded is left
+out, and `validateForm` then reports it as missing if it is required.
+
 When several routes match, the most specific one wins, whatever order they
 were registered in: at the first segment where two routes differ, a fixed
 segment beats a parameter. So `/users/me` is chosen over `/users/:id` for

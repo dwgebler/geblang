@@ -8,6 +8,8 @@
  */
 import test;
 import io;
+import async;
+import sys;
 import db;
 import web.auth as auth;
 import web.session as session;
@@ -78,6 +80,28 @@ class FakeRedis {
     }
 }
 
+class AsyncStore {
+    list<int> ran = [];
+
+    async func load(dict<string, any> request): dict<string, any> {
+        this.ran.push(sys.goroutineId());
+        await async.sleep(1);
+        return {"user": {"name": "Ada"}};
+    }
+
+    async func save(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request = {}): dict<string, any> {
+        this.ran.push(sys.goroutineId());
+        await async.sleep(1);
+        return response;
+    }
+
+    async func clear(dict<string, any> response, dict<string, any> request): dict<string, any> {
+        this.ran.push(sys.goroutineId());
+        await async.sleep(1);
+        return response;
+    }
+}
+
 class ThreeArgStore {
     dict<string, dict<string, any>> records = {};
     int next = 0;
@@ -105,6 +129,16 @@ class ThreeArgStore {
         return response;
     }
 }
+
+class DerivedStore extends ThreeArgStore {}
+
+class RotatingStore {
+    func regenerate(dict<string, any> response, dict<string, any> data, dict<string, any> options, dict<string, any> request): dict<string, any> {
+        return {"rotated": true};
+    }
+}
+
+class DerivedRotatingStore extends RotatingStore {}
 
 class SessionRotationTest extends test.Test {
     string root;
@@ -242,6 +276,30 @@ class SessionRotationTest extends test.Test {
         this.assertNotEquals(anon, userId);
         this.assertFalse(store.records.contains(anon));
         this.assertEquals("ada", store.records[userId]["user"]);
+    }
+
+    @test
+    func regenerateUsesMethodsAStoreInherits(): void {
+        let store = DerivedStore();
+        string anon = cookieValue(store.save({}, {"cart": 1}, {}));
+        session.regenerate(store, {}, {"user": "ada"}, {}, withSid(anon));
+        this.assertFalse(store.records.contains(anon));
+
+        let rotating = DerivedRotatingStore();
+        this.assertEquals({"rotated": true}, session.regenerate(rotating, {}, {}, {}));
+    }
+
+    @test
+    func storeMethodsRunOnTheCallingTask(): void {
+        let store = AsyncStore();
+        session.regenerate(store, {}, {"user": "ada"}, {}, {"id": "a"});
+        session.withFlash(store, {}, {}, "ok", "saved", {});
+        session.flashes(store, {});
+        session.clearFlashes(store, {}, {}, {});
+        auth.currentUser(store, {});
+        auth.logout(store, {}, {});
+        this.assertEquals([sys.goroutineId()], store.ran.unique());
+        this.assertEquals(9, store.ran.length());
     }
 
     @test

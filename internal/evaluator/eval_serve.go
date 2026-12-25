@@ -23,12 +23,27 @@ func serveConfig(call *ast.CallExpression, args []runtime.Value) (runtime.Value,
 	return runtime.String{Value: cfg}, nil
 }
 
-// serveWantsRequest applies the http.listen rule for whether a handler receives a Request or the request dict.
-func serveWantsRequest(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return nil, fmt.Errorf("%s expects one argument", call.Callee.String())
+// serveWantsRequest applies the http.listen rule for whether a handler, called with any further arguments given, receives a Request or the request dict.
+func (e *Evaluator) serveWantsRequest(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	if len(args) == 0 {
+		return nil, fmt.Errorf("%s expects a handler", call.Callee.String())
 	}
-	return runtime.Bool{Value: webCallableParamIsType(args[0], 0, "Request")}, nil
+	return runtime.Bool{Value: e.handlerTakesRequest(args[0], args[1:]...)}, nil
+}
+
+// handlerTakesRequest reports whether handler, called with a request and rest, gets a Request object.
+func (e *Evaluator) handlerTakesRequest(handler runtime.Value, rest ...runtime.Value) bool {
+	fn, ok := callbackFunction(handler)
+	if !ok {
+		return false
+	}
+	specs := []callbackArg{e.webRequestCallbackArg(httpRequestDict(sampleRequest(), nil, nil).(runtime.Dict))}
+	for _, value := range rest {
+		same := func() runtime.Value { return value }
+		specs = append(specs, callbackArg{plain: same, object: same})
+	}
+	_, isObject := callbackArgs(fn, specs...)[0].(*runtime.Instance)
+	return isObject
 }
 
 func serveAwaitStop(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -88,7 +103,9 @@ func (e *Evaluator) serveAwaitHandlers(call *ast.CallExpression, args []runtime.
 	}
 	for _, handle := range handles {
 		handle.inflight.wait(context.Background())
-		if err := waitHTTPServerDone(handle); err != nil {
+		err := waitHTTPServerDone(handle)
+		handle.finishStop(err)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -139,7 +156,7 @@ func serveStrings(call *ast.CallExpression, value runtime.Value) ([]string, erro
 }
 
 // serveSetRoutes installs the document root's routes and their handlers' argument shapes; the root comes from the serve config.
-func serveSetRoutes(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) serveSetRoutes(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return nil, fmt.Errorf("%s expects two arguments", call.Callee.String())
 	}
@@ -163,7 +180,7 @@ func serveSetRoutes(call *ast.CallExpression, args []runtime.Value) (runtime.Val
 	}
 	wants := make([]bool, len(names))
 	for i, h := range handlers.Elements {
-		wants[i] = webCallableParamIsType(h, 0, "Request")
+		wants[i] = e.handlerTakesRequest(h)
 	}
 	routes, err := native.NewServeRoutes(parsed.Root, names, wants)
 	if err != nil {

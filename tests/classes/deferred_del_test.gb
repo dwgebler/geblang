@@ -1,0 +1,94 @@
+/**
+ * @category Tests
+ * @summary A closure or nested function may del a variable it captured; the
+ *          variable stays usable until that function runs.
+ */
+import test;
+
+class Resource {
+    int size = 5;
+    list<string> log;
+
+    func Resource(list<string> log) {
+        this.log = log;
+    }
+
+    func ~Resource() {
+        this.log.push("released");
+    }
+}
+
+func deferredLiteral(list<string> log): int {
+    let r = Resource(log);
+    defer func(): void {
+        del r;
+    }();
+    log.push("used");
+    return r.size;
+}
+
+func deferredNamed(list<string> log): int {
+    let r = Resource(log);
+    func release(): void {
+        del r;
+    }
+    defer release();
+    log.push("used");
+    return r.size;
+}
+
+async func inTask(list<string> log): int {
+    let r = Resource(log);
+    try {
+        log.push("used");
+        return r.size;
+    } finally {
+        del r;
+    }
+}
+
+func inGenerator(list<string> log): generator<int> {
+    let r = Resource(log);
+    defer func(): void {
+        del r;
+    }();
+    log.push("used");
+    yield r.size;
+}
+
+class DeferredDelTest extends test.Test {
+    @test
+    func aDeferredLiteralReleasesAtTheEnd(): void {
+        list<string> log = [];
+        int size = deferredLiteral(log);
+        this.assertEquals(5, size);
+        this.assertEquals(["used", "released"], log);
+    }
+
+    @test
+    func aDeferredNestedFunctionReleasesAtTheEnd(): void {
+        list<string> log = [];
+        int size = deferredNamed(log);
+        this.assertEquals(5, size);
+        this.assertEquals(["used", "released"], log);
+    }
+
+    @test
+    func aTaskReleasesInFinally(): void {
+        list<string> log = [];
+        int size = await inTask(log);
+        this.assertEquals(5, size);
+        this.assertEquals(["used", "released"], log);
+    }
+
+    @test
+    func aGeneratorReleasesWhenItEnds(): void {
+        list<string> log = [];
+        list<int> sizes = [];
+        for (size in inGenerator(log)) {
+            sizes.push(size);
+        }
+        this.assertEquals([5], sizes);
+        this.assertEquals(["used", "released"], log);
+    }
+}

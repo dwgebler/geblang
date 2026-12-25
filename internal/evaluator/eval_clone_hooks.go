@@ -9,7 +9,7 @@ func (e *Evaluator) copyHooks() *runtime.CopyHooks {
 	return &runtime.CopyHooks{
 		Inspect: func(sample *runtime.Instance) (bool, bool) {
 			_, hook := lookupMethod(sample.Class, cloneHookName)
-			return hook, sample.Class.Destructor != nil
+			return hook, sample.Class.Destructible()
 		},
 		Invoke: func(copy, original *runtime.Instance) error {
 			method, ok := lookupMethod(copy.Class, cloneHookName)
@@ -24,7 +24,7 @@ func (e *Evaluator) copyHooks() *runtime.CopyHooks {
 			return err
 		},
 		Track: func(copy *runtime.Instance) {
-			e.destructibleInstances = append(e.destructibleInstances, copy)
+			e.lifetime.Track(copy)
 		},
 	}
 }

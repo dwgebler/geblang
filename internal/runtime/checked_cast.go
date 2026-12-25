@@ -69,8 +69,10 @@ func MatchesCheckedCast(value Value, typ *ast.TypeRef, match func(Value, *ast.Ty
 		if typ.CanonicalName != "" && strings.Contains(typ.Name, ".") {
 			qualified = typ.CanonicalName
 		}
-		if dot := strings.LastIndexByte(qualified, '.'); dot > 0 && !InstanceClassMatchesExact(v.Class, qualified[:dot], qualified[dot+1:]) {
-			return false
+		if strings.Contains(qualified, ".") {
+			if module, name := SplitCanonicalTypeName(qualified); !InstanceClassMatchesExact(v.Class, module, name) {
+				return false
+			}
 		}
 	}
 	return match(value, typ)

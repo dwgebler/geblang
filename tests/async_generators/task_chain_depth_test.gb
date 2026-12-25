@@ -1,0 +1,81 @@
+/**
+ * @title Task chains and call depth
+ * @summary A task or timer that starts its successor and ends runs past the
+ * call depth limit, in one file and across modules.
+ */
+import async;
+import store;
+import test;
+import time.scheduler as scheduler;
+import task_chain_depth_donor as donor;
+
+let rounds = store.Store();
+
+func more(int target): bool {
+    return (rounds.incr("n") as int) < target;
+}
+
+func waitFor(int target): int {
+    for (i in 1..20000) {
+        if ((rounds.get("n") as int) >= target) {
+            break;
+        }
+        await async.sleep(1);
+    }
+    return rounds.get("n") as int;
+}
+
+class Beating extends donor.Repeating {
+    func Beating(int target) {
+        parent(func(): bool { return more(target); });
+    }
+}
+
+class TaskChainDepthTest extends test.Test {
+    func setup(): void {
+        rounds.set("n", 0);
+    }
+
+    @test
+    func taskStartingItsSuccessorKeepsRunning(): void {
+        func beat(): void {
+            async.run(func(): void {
+                if (more(11000)) {
+                    beat();
+                }
+            });
+        }
+        beat();
+        this.assertEquals(11000, waitFor(11000));
+    }
+
+    @test
+    func inheritedAsyncMethodAcrossModules(): void {
+        Beating(11000).again();
+        this.assertEquals(11000, waitFor(11000));
+    }
+
+    @test
+    func taskStartedByAnotherModule(): void {
+        func beat(): void {
+            if (more(6000)) {
+                donor.later(beat);
+            }
+        }
+        beat();
+        this.assertEquals(6000, waitFor(6000));
+    }
+
+    @test
+    func timerThatSetsItselfAgain(): void {
+        func arm(): void {
+            scheduler.setTimeout(0, func(): void {
+                if (more(4000)) {
+                    arm();
+                }
+            });
+        }
+        arm();
+        this.assertEquals(4000, waitFor(4000));
+    }
+}

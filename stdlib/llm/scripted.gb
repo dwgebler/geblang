@@ -1,5 +1,6 @@
 module llm.scripted;
 import llm.contract;
+import async.tasks as tasks;
 
 /** A `Client` that replies with scripted turns and records every request. */
 export class FakeClient implements contract.Client {
@@ -21,13 +22,13 @@ export class FakeClient implements contract.Client {
         let onEvent = opts["onEvent"] ?? null;
         string text = (result["content"] ?? "") as string;
         if (!text.isEmpty()) {
-            callback(text);
+            tasks.resolve(callback(text));
             if (onEvent != null) {
-                (onEvent as callable)({"type": "text", "text": text});
+                tasks.resolve((onEvent as callable)({"type": "text", "text": text}));
             }
         }
         if (onEvent != null) {
-            (onEvent as callable)({"type": "usage", "usage": result["usage"]});
+            tasks.resolve((onEvent as callable)({"type": "usage", "usage": result["usage"]}));
         }
         return result;
     }

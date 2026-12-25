@@ -1,0 +1,174 @@
+/**
+ * @title A request never shares what a module exports
+ * @summary Whatever an isolated request changes through a module's exports
+ * (variables, objects they hold, constants, closures, bound methods, decorated
+ * functions, class statics, re-exported values) stays in that request, whether
+ * reached as module.name, through a from-import, or by an import inside the
+ * handler.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import test;
+import http;
+import async;
+import request_exports_donor as lib;
+from request_exports_donor import items, table, tags, box, boxes, hits, FIXED, TOCK, tick, grow, live, deep, dig, wrapped, add, Box, Level, counting, state;
+
+@counting
+func local(): string {
+    return "local";
+}
+
+class Sub extends lib.Box {
+    func Sub() {
+        parent();
+    }
+
+    @counting
+    func own(): string {
+        return "own";
+    }
+}
+
+func direct(): string {
+    lib.items.push(2);
+    lib.table["in"].push(2);
+    lib.tags.add(2);
+    lib.box.bump();
+    lib.boxes["a"][0].bump();
+    lib.deep.push(9);
+    lib.Box.note();
+    lib.FIXED.bump();
+    let calls = [lib.TOCK(), lib.tick(), lib.tick(step: 2), lib.grow(), lib.grow(step: 2), lib.live(), lib.add(3), lib.add("ab"), lib.dig(4), lib.dig("abc")];
+    return "${calls} ${lib.wrapped()} ${lib.wrapped()} ${lib.hits} ${lib.Level.Low} ${lib.state()}";
+}
+
+func named(): string {
+    items.push(2);
+    table["in"].push(2);
+    tags.add(2);
+    box.bump();
+    boxes["a"][0].bump();
+    deep.push(9);
+    Box.note();
+    FIXED.bump();
+    let calls = [TOCK(), tick(), tick(step: 2), grow(), grow(step: 2), live(), add(3), add("ab"), dig(4), dig("abc")];
+    return "${calls} ${wrapped()} ${wrapped()} ${hits} ${Level.Low} ${state()}";
+}
+
+func imported(): string {
+    import request_exports_donor as here;
+    from request_exports_donor import wrapped as wrappedHere, tick as tickHere, TOCK as tockHere, FIXED as fixedHere;
+    fixedHere.bump();
+    let calls = [here.tick(), tickHere(), here.TOCK(), tockHere(), here.grow(), here.add(3)];
+    return "${calls} ${here.wrapped()} ${wrappedHere()} ${here.state()}";
+}
+
+func firstImported(): string {
+    import request_exports_late_donor as late;
+    from request_exports_late_donor import TOCK as tockHere, wrapped as wrappedHere;
+    return "${late.TOCK()} ${late.own()} ${tockHere()} ${late.wrapped()} ${wrappedHere()}";
+}
+
+func inTasks(): string {
+    let same = async.all([
+        async.run(() => lib.items is items),
+        async.run(() => lib.box is box),
+        async.run(() => lib.FIXED is FIXED),
+    ]).await();
+    async.run(() => {
+        lib.items.push(5);
+        lib.tick();
+        lib.wrapped();
+    }).await();
+    return "${same} ${tick()} ${wrapped()} ${lib.items}";
+}
+
+func decorated(): string {
+    let sub = Sub();
+    let kept = lib.wrapped;
+    return "${local()} ${local()} ${sub.own()} ${Sub().own()} ${kept()} ${wrapped()}";
+}
+
+func readBefore(): string {
+    return "${lib.leafTock()} ${lib.leafTock()}";
+}
+
+let routes = {
+    "/direct": direct,
+    "/named": named,
+    "/imported": imported,
+    "/first": firstImported,
+    "/tasks": inTasks,
+    "/decorated": decorated,
+    "/before": readBefore,
+};
+
+func handler(dict<string, any> request): dict<string, any> {
+    return {"status": 200, "body": routes[request["path"] as string]()};
+}
+
+func pages(string path): list<string> {
+    let server = http.listen("127.0.0.1:0", handler);
+    let url = "http://" + http.serverAddr(server) + path;
+    let out = [http.get(url).text(), http.get(url).text()];
+    http.close(server);
+    return out;
+}
+
+const CHANGED = "7/1/1 8/2/2 8 Level.Low [1, 2, 3] {\"in\": [1, 2, \"ab\"]} 2 5[1, 2, 3, 5] 8 1[1] 1[1] 7[1, 9, 4]";
+
+class RequestExportsCrossModuleTest extends test.Test {
+    func assertIsolated(string path, string expected): void {
+        let before = state();
+        this.assertEquals([expected, expected], pages(path));
+        this.assertEquals(before, state());
+    }
+
+    @tag("integration")
+    @test
+    func changesThroughTheModuleNameStayInTheRequest(): void {
+        this.assertIsolated("/direct", "[1, 1, 3, 3, 5, 1, 4, 6, 4, 7] " + CHANGED);
+    }
+
+    @tag("integration")
+    @test
+    func changesThroughImportedNamesStayInTheRequest(): void {
+        this.assertIsolated("/named", "[1, 1, 3, 3, 5, 1, 4, 6, 4, 7] " + CHANGED);
+    }
+
+    @tag("integration")
+    @test
+    func anImportInsideTheHandlerGivesTheRequestsCopy(): void {
+        this.assertIsolated("/imported", "[1, 2, 1, 2, 1, 3] 4/1/1 5/2/2 [1, 3] {\"in\": [1]} 1 1[1] 5 1[1] 0[] 0[1]");
+    }
+
+    @tag("integration")
+    @test
+    func aModuleFirstImportedByARequestIsNotKeptForTheNext(): void {
+        this.assertIsolated("/first", "1 [2] 3 late/1/1 late/2/2");
+        import request_exports_late_donor as mine;
+        this.assertEquals("[1] 2 late/1/1", "${mine.own()} ${mine.TOCK()} ${mine.wrapped()}");
+    }
+
+    @tag("integration")
+    @test
+    func tasksOfARequestShareItsCopy(): void {
+        this.assertIsolated("/tasks", "[true, true, true] 2 2/2/2 [1, 5]");
+    }
+
+    @tag("integration")
+    @test
+    func decoratorStateStaysInTheRequest(): void {
+        this.assertIsolated("/decorated", "local/1/1 local/2/2 own/1/1 own/2/2 1/1/1 2/2/2");
+        this.assertEquals("local/1/1", local());
+    }
+
+    @tag("integration")
+    @test
+    func aConstantTheProgramAlreadyReadIsStillCopied(): void {
+        this.assertEquals(1, lib.leafTock());
+        this.assertIsolated("/before", "2 3");
+        this.assertEquals(2, lib.leafTock());
+    }
+}

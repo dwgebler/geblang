@@ -13,6 +13,10 @@ class SubResource extends d.Resource {
     func ~SubResource() { d.appendLog("sub:" + this.name); }
 }
 
+class PlainSubResource extends d.Resource {
+    func PlainSubResource(string name) { parent(name); }
+}
+
 class DestructorCrossModuleTest extends test.Test {
 
     @test
@@ -34,11 +38,19 @@ class DestructorCrossModuleTest extends test.Test {
     }
 
     @test
-    func delOnSubclassOfForeignFiresOwnDestructor(): void {
+    func delOnSubclassOfForeignFiresOwnDestructorThenTheParents(): void {
         d.resetLog();
         let s = SubResource("S");
         del s;
-        this.assertEquals("sub:S;", d.names());
+        this.assertEquals("sub:S;R:S;", d.names());
+    }
+
+    @test
+    func delOnSubclassWithoutADestructorFiresTheForeignParents(): void {
+        d.resetLog();
+        let s = PlainSubResource("P");
+        del s;
+        this.assertEquals("R:P;", d.names());
     }
 
     @test

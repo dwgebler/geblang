@@ -15,15 +15,26 @@ func (e *Evaluator) asyncRun(call *ast.CallExpression, args []runtime.Value) (ru
 	if !ok {
 		return nil, fmt.Errorf("%s expects a function", call.Callee.String())
 	}
-	if fn.Bound != nil && fn.Bound.Instance == nil && len(fn.Bound.Overloads) > 1 {
+	if fn.Bound != nil && len(fn.Bound.Overloads) > 0 {
 		// Selected first, so an async overload runs as this task instead of returning another one.
-		chosen, err := selectOverload(fn.Bound.Label, fn.Bound.Overloads, nil)
-		if err != nil {
-			return nil, err
+		chosen := fn.Bound.Overloads[0]
+		if len(fn.Bound.Overloads) > 1 {
+			var err error
+			if chosen, err = selectOverload(fn.Bound.Label, fn.Bound.Overloads, nil); err != nil {
+				return nil, err
+			}
 		}
-		return e.startAsyncFunction(chosen, nil, nil), nil
+		return e.startCallback(chosen, fn.Bound.Instance), nil
 	}
-	return e.startAsyncFunction(fn, nil, nil), nil
+	return e.startCallback(fn, nil), nil
+}
+
+// startCallback runs fn, async or not, as one new task.
+func (e *Evaluator) startCallback(fn runtime.Function, this *runtime.Instance) *runtime.Task {
+	if fn.DecoratedAsync {
+		return e.startDecoratedAsync(fn, nil, this)
+	}
+	return e.startAsyncFunction(fn, nil, this)
 }
 
 // asyncToken returns a fresh uncompleted Task whose only purpose is

@@ -111,16 +111,20 @@ func ExpandString(source string, lookup Lookup) string {
 	return expanded.String()
 }
 
+// Ambient gives the lookup for built-in module types a program names without an import; the package that knows those types sets it.
+var Ambient = func(*ast.Program) Lookup { return func(string) (string, bool) { return "", false } }
+
 type programScope struct {
+	ambient     Lookup
 	canonical   string
-	imports     map[string]string
+	imports     map[string]*ast.ImportStatement
 	fromImports map[string]string
 	declared    map[string]bool
 	local       map[string]*ast.TypeRef
 }
 
 func newProgramScope(program *ast.Program, canonical string) *programScope {
-	scope := &programScope{canonical: canonical, imports: map[string]string{}, fromImports: map[string]string{}, declared: map[string]bool{}, local: map[string]*ast.TypeRef{}}
+	scope := &programScope{ambient: Ambient(program), canonical: canonical, imports: map[string]*ast.ImportStatement{}, fromImports: map[string]string{}, declared: map[string]bool{}, local: map[string]*ast.TypeRef{}}
 	for _, stmt := range program.Statements {
 		if exported, ok := stmt.(*ast.ExportStatement); ok {
 			stmt = exported.Statement
@@ -128,7 +132,7 @@ func newProgramScope(program *ast.Program, canonical string) *programScope {
 		switch s := stmt.(type) {
 		case *ast.ImportStatement:
 			if name := s.ModuleName(); name != "" {
-				scope.imports[name] = strings.Join(s.Path, ".")
+				scope.imports[name] = s
 			}
 		case *ast.FromImportStatement:
 			for _, item := range s.Names {
@@ -148,7 +152,18 @@ func newProgramScope(program *ast.Program, canonical string) *programScope {
 			}
 		}
 	}
+	for _, cycle := range Cycles(program.Statements) {
+		delete(scope.local, strings.ToLower(cycle.Alias.Name.Value))
+	}
 	return scope
+}
+
+func (s *programScope) importedModule(prefix string) (string, bool) {
+	imp, ok := s.imports[prefix]
+	if !ok || imp.TypesSpelled {
+		return "", false
+	}
+	return strings.Join(imp.Path, "."), true
 }
 
 func (s *programScope) canonicalize(ref *ast.TypeRef, depth int) *ast.TypeRef {
@@ -165,7 +180,7 @@ func (s *programScope) canonicalize(ref *ast.TypeRef, depth int) *ast.TypeRef {
 		return ref.WithSignatureMapped(func(t *ast.TypeRef) *ast.TypeRef { return s.canonicalize(t, depth) })
 	}
 	if dot := strings.LastIndexByte(ref.Name, '.'); dot > 0 {
-		if target, ok := s.imports[ref.Name[:dot]]; ok {
+		if target, ok := s.importedModule(ref.Name[:dot]); ok {
 			out.Name = target + "." + ref.Name[dot+1:]
 		}
 	} else if local, ok := s.local[strings.ToLower(ref.Name)]; ok {
@@ -183,6 +198,8 @@ func (s *programScope) canonicalize(ref *ast.TypeRef, depth int) *ast.TypeRef {
 			out.Name = s.canonical + "." + ref.Name
 		}
 	} else if target, ok := s.fromImports[ref.Name]; ok {
+		out.Name = target
+	} else if target, ok := s.ambient(ref.Name); ok {
 		out.Name = target
 	}
 	if len(ref.Arguments) > 0 {
@@ -257,7 +274,7 @@ func ScopedLookup(program *ast.Program, canonical string, targets Lookup) Lookup
 	return func(name string) (string, bool) {
 		if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 			prefix := name[:dot]
-			if target, ok := scope.imports[prefix]; ok {
+			if target, ok := scope.importedModule(prefix); ok {
 				prefix = target
 			}
 			return targets(prefix + "." + name[dot+1:])

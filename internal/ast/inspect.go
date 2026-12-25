@@ -33,6 +33,14 @@ func nodeFields(t reflect.Type) []int {
 
 // Inspect calls visit with a pointer to every addressable struct node reachable from root, including value nodes such as Decorator and Parameter.
 func Inspect(root any, visit func(any)) {
+	Walk(root, func(node any) bool {
+		visit(node)
+		return true
+	})
+}
+
+// Walk is Inspect that skips everything below a node for which visit returns false.
+func Walk(root any, visit func(any) bool) {
 	var walk func(v reflect.Value)
 	walk = func(v reflect.Value) {
 		switch v.Kind() {
@@ -44,8 +52,8 @@ func Inspect(root any, visit func(any)) {
 			if v.Type() == tokenType {
 				return
 			}
-			if v.CanAddr() {
-				visit(v.Addr().Interface())
+			if v.CanAddr() && !visit(v.Addr().Interface()) {
+				return
 			}
 			for _, i := range nodeFields(v.Type()) {
 				walk(v.Field(i))

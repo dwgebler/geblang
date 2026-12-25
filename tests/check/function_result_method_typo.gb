@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on the built-in value a
+ *          function or a new object's method returns.
+ */
+class Tag {
+    func text(): string {
+        return "t";
+    }
+}
+
+Tag().text().toUpper();

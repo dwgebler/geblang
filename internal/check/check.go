@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"geblang/internal/analysis"
 	"geblang/internal/ast"
 	"geblang/internal/bytecode"
 	"geblang/internal/desugar"
@@ -78,6 +79,8 @@ type Options struct {
 	// ModuleCache, when non-nil, caches parsed module sources keyed by
 	// absolute path so successive cross-module checks don't re-parse.
 	ModuleCache *ModuleCache
+	// Earlier holds the type declarations earlier REPL lines made.
+	Earlier []ast.Statement
 }
 
 // TypeAliasLookup resolves the exported type aliases that program's imports refer to.
@@ -88,24 +91,26 @@ func TypeAliasLookup(program *ast.Program, resolver *modules.Resolver, cache *Mo
 	if cache == nil {
 		return TypeAliasLookupRecording(program, resolver, nil)
 	}
-	source := typealias.NewSourceLookup(func(canonical string) (*ast.Program, bool) {
+	return analysis.TypeLookup(program, sourceModules(resolver, cache))
+}
+
+// sourceModules reads imported modules through resolver and cache.
+func sourceModules(resolver *modules.Resolver, cache *ModuleCache) analysis.Modules {
+	load := sourceProgramLoader(Options{Resolver: resolver}, cache)
+	return analysis.Modules{Resolve: resolvePath(resolver), Load: load, Aliases: typealias.NewSourceLookup(load).Target}
+}
+
+func resolvePath(resolver *modules.Resolver) func(string) (string, bool) {
+	return func(canonical string) (string, bool) {
 		path, err := resolver.Resolve(canonical)
-		if err != nil {
-			return nil, false
-		}
-		program, _, err := cache.load(path)
-		return program, err == nil
-	})
-	return native.ScopedTypeLookup(program, "", source.Target)
+		return path, err == nil
+	}
 }
 
 // TypeAliasLookupRecording reads imported aliases from disk through the shared per-file cache, reporting each module it consults to record.
 func TypeAliasLookupRecording(program *ast.Program, resolver *modules.Resolver, record typealias.SourceRecorder) typealias.Lookup {
-	files := typealias.NewFileLookup(func(canonical string) (string, bool) {
-		path, err := resolver.Resolve(canonical)
-		return path, err == nil
-	}, false, record)
-	return native.ScopedTypeLookup(program, "", files.Target)
+	resolve := resolvePath(resolver)
+	return analysis.TypeLookup(program, analysis.Modules{Resolve: resolve, Aliases: typealias.NewFileLookup(resolve, false, record).Target, Record: record})
 }
 
 // NewDefaultResolver returns a resolver rooted at the file's directory.
@@ -114,23 +119,17 @@ func NewDefaultResolver(file string) *modules.Resolver {
 	return modules.NewResolver([]string{filepath.Dir(file)})
 }
 
-// CrossModuleAnalysis runs the semantic analyzer (wired for cross-module
-// class-method checks when opts.CrossModule and opts.Resolver are set) plus
-// the standalone cross-module walkers (P1 unknown members, P5 unknown qualified
-// types) over an already-parsed program. It does NOT run bytecode.Compile or
-// lint; callers run those separately.
-func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diagnostic {
-	diags := []Diagnostic{}
+// NewAnalyzer returns the analyser of program with the checks opts selects; its imports must be readable through opts.Resolver.
+func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 	analyzer := semantic.New()
+	cache := opts.ModuleCache
+	if cache == nil {
+		cache = NewModuleCache()
+	}
 	if opts.Resolver != nil {
-		analyzer.SetTypeAliasLookup(TypeAliasLookup(program, opts.Resolver, opts.ModuleCache))
-		cache := opts.ModuleCache
-		if cache == nil {
-			cache = NewModuleCache()
-		}
-		load := sourceProgramLoader(opts, cache)
-		analyzer.SetClassRelations(semantic.SourceClassRelations(program, "", load))
-		analyzer.SetSourceTypeGraph(semantic.NewSourceTypeGraph(program, "", load))
+		reach := sourceModules(opts.Resolver, cache)
+		reach.Earlier = opts.Earlier
+		analyzer = analysis.NewAnalyzer(program, reach)
 	}
 	if opts.Lint {
 		analyzer.EnableUnsetFieldWarnings()
@@ -138,11 +137,7 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 	if opts.CrossModule {
 		analyzer.EnableMethodChecks()
 		if opts.Resolver != nil {
-			cache := opts.ModuleCache
-			if cache == nil {
-				cache = NewModuleCache()
-			}
-			graph := buildClassGraph(program, opts, cache)
+			graph := buildClassGraph(analysis.WithEarlier(program, opts.Earlier), opts, cache)
 			analyzer.SetClassSurfaceResolver(graph.surface)
 			analyzer.SetEnumTypeResolver(graph.isEnum)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
@@ -162,6 +157,17 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			analyzer.SetModuleNote(shadowNoteFunc(opts))
 		}
 	}
+	return analyzer
+}
+
+// CrossModuleAnalysis runs the semantic analyzer (wired for cross-module
+// class-method checks when opts.CrossModule and opts.Resolver are set) plus
+// the standalone cross-module walkers (P1 unknown members, P5 unknown qualified
+// types) over an already-parsed program. It does NOT run bytecode.Compile or
+// lint; callers run those separately.
+func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diagnostic {
+	diags := []Diagnostic{}
+	analyzer := NewAnalyzer(program, opts)
 	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported by the compiler.
 	_ = desugar.Arrows(program)
 	for _, sd := range analyzer.Analyze(program) {
@@ -191,6 +197,13 @@ func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diag
 			diags = append(diags, checkCrossModuleInterfaceMethods(file, program, opts)...)
 			diags = append(diags, checkQualifiedDecorators(file, program, opts)...)
 		}
+	}
+	if len(diags) == 0 {
+		return nil
+	}
+	written := semantic.WrittenTypeNames(program)
+	for i := range diags {
+		diags[i].Message = written(diags[i].Message)
 	}
 	return withoutRepeatedDiagnostics(diags)
 }

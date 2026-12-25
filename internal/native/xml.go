@@ -81,13 +81,29 @@ func ValidateXMLDetailed(text string) *ParseError {
 	}
 }
 
-type xmlNode struct {
-	name       string
-	attrs      map[string]string
-	children   []*xmlNode
-	text       strings.Builder
-	childTexts []string
+// xmlOpenElement is an element whose end tag has not been read yet.
+type xmlOpenElement struct {
+	name     string
+	attrs    map[string]runtime.DictEntry
+	children []runtime.Value
+	text     []byte
 }
+
+type xmlElementField struct {
+	key  string
+	name runtime.Value
+}
+
+func newXMLElementField(name string) xmlElementField {
+	return xmlElementField{key: dictKey(name), name: runtime.String{Value: name}}
+}
+
+var (
+	xmlNameField       = newXMLElementField("name")
+	xmlAttributesField = newXMLElementField("attributes")
+	xmlChildrenField   = newXMLElementField("children")
+	xmlTextField       = newXMLElementField("text")
+)
 
 func ParseXML(text string) (runtime.Value, *ParseError) {
 	return ParseXMLLimit(text, DefaultXMLMaxNodes)
@@ -96,17 +112,18 @@ func ParseXML(text string) (runtime.Value, *ParseError) {
 // ParseXMLLimit builds the element tree, refusing more than maxNodes elements.
 func ParseXMLLimit(text string, maxNodes int64) (runtime.Value, *ParseError) {
 	decoder := xml.NewDecoder(strings.NewReader(text))
-	stack := []*xmlNode{}
-	var root *xmlNode
+	stack := []xmlOpenElement{}
+	var root runtime.Value
+	roots := 0
 	var nodes int64
 	for {
 		tok, err := decoder.Token()
 		if err == io.EOF {
-			if root == nil || len(stack) != 0 {
+			if roots == 0 || len(stack) != 0 {
 				parseErr := NewParseError("XML document must contain exactly one root element", text, decoder.InputOffset())
 				return nil, &parseErr
 			}
-			return xmlNodeValue(root), nil
+			return root, nil
 		}
 		if err != nil {
 			parseErr := NewParseError(err.Error(), text, decoder.InputOffset())
@@ -124,27 +141,32 @@ func ParseXMLLimit(text string, maxNodes int64) (runtime.Value, *ParseError) {
 			if nodes > maxNodes {
 				return nil, xmlLimitError(text, decoder.InputOffset(), xmlNodeLimitMessage(maxNodes))
 			}
-			node := &xmlNode{name: tok.Name.Local, attrs: map[string]string{}}
-			for _, attr := range tok.Attr {
-				node.attrs[attr.Name.Local] = attr.Value
-			}
 			if len(stack) == 0 {
-				if root != nil {
+				if roots > 0 {
 					parseErr := NewParseError("XML document must contain exactly one root element", text, decoder.InputOffset())
 					return nil, &parseErr
 				}
-				root = node
-			} else {
-				parent := stack[len(stack)-1]
-				parent.children = append(parent.children, node)
+				roots++
 			}
-			stack = append(stack, node)
+			attrs := map[string]runtime.DictEntry{}
+			for _, attr := range tok.Attr {
+				attrs[dictKey(attr.Name.Local)] = runtime.DictEntry{Key: runtime.String{Value: attr.Name.Local}, Value: runtime.String{Value: attr.Value}}
+			}
+			stack = append(stack, xmlOpenElement{name: tok.Name.Local, attrs: attrs})
 		case xml.EndElement:
 			if len(stack) == 0 {
 				parseErr := NewParseError(fmt.Sprintf("unexpected XML end element %s", tok.Name.Local), text, decoder.InputOffset())
 				return nil, &parseErr
 			}
+			element := xmlElementValue(stack[len(stack)-1])
+			stack[len(stack)-1] = xmlOpenElement{}
 			stack = stack[:len(stack)-1]
+			if len(stack) == 0 {
+				root = element
+			} else {
+				parent := &stack[len(stack)-1]
+				parent.children = append(parent.children, element)
+			}
 		case xml.CharData:
 			if len(stack) == 0 {
 				if strings.TrimSpace(string(tok)) != "" {
@@ -153,7 +175,8 @@ func ParseXMLLimit(text string, maxNodes int64) (runtime.Value, *ParseError) {
 				}
 				continue
 			}
-			stack[len(stack)-1].text.WriteString(string(tok))
+			open := &stack[len(stack)-1]
+			open.text = append(open.text, tok...)
 		}
 	}
 }
@@ -234,20 +257,15 @@ func xmlStringField(dict runtime.Dict, name string) (string, error) {
 	return value.Value, nil
 }
 
-func xmlNodeValue(node *xmlNode) runtime.Value {
-	attrs := map[string]runtime.DictEntry{}
-	for key, value := range node.attrs {
-		keyValue := runtime.String{Value: key}
-		attrs[dictKey(key)] = runtime.DictEntry{Key: keyValue, Value: runtime.String{Value: value}}
-	}
-	children := make([]runtime.Value, 0, len(node.children))
-	for _, child := range node.children {
-		children = append(children, xmlNodeValue(child))
+func xmlElementValue(element xmlOpenElement) runtime.Value {
+	children := element.children
+	if children == nil {
+		children = []runtime.Value{}
 	}
 	return runtime.DictFromEntries(map[string]runtime.DictEntry{
-		dictKey("name"):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: node.name}},
-		dictKey("attributes"): {Key: runtime.String{Value: "attributes"}, Value: runtime.DictFromEntries(attrs, nil)},
-		dictKey("children"):   {Key: runtime.String{Value: "children"}, Value: &runtime.List{Elements: children}},
-		dictKey("text"):       {Key: runtime.String{Value: "text"}, Value: runtime.String{Value: strings.TrimSpace(node.text.String())}},
+		xmlNameField.key:       {Key: xmlNameField.name, Value: runtime.String{Value: element.name}},
+		xmlAttributesField.key: {Key: xmlAttributesField.name, Value: runtime.DictFromEntries(element.attrs, nil)},
+		xmlChildrenField.key:   {Key: xmlChildrenField.name, Value: &runtime.List{Elements: children}},
+		xmlTextField.key:       {Key: xmlTextField.name, Value: runtime.String{Value: string(bytes.TrimSpace(element.text))}},
 	}, nil)
 }

@@ -33,7 +33,7 @@ class DestructorDecoratorsCrossmoduleTest extends test.Test {
         del e;
         Local l = Local();
         del l;
-        this.assertEquals(["before", "bye pool", "after", "before", "bye early", "after", "before", "bye local", "after"], donor.calls);
+        this.assertEquals(["before", "bye pool", "after", "before", "bye early", "after", "before", "bye pool", "after", "before", "bye local", "after"], donor.calls);
     }
 
     @test

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"geblang/internal/analysis"
 	"geblang/internal/ast"
 	"geblang/internal/bytecode"
 	"geblang/internal/embedfold"
@@ -40,7 +42,10 @@ type Options struct {
 
 // moduleRecord is a loaded module's published state, stored once and read lock-free. globalsVM is mutated in place under globalsMu (cross-module global write-back); the record pointer is stable.
 type moduleRecord struct {
-	module *runtime.Module
+	// number is the module's bytecode.ModuleNumber.
+	number uint32
+	// module is replaced when the program first runs the body of a provisional module.
+	module atomic.Pointer[runtime.Module]
 	chunk  bytecode.Chunk
 	// globalsMu guards globalsVM: restores share the read lock, so concurrent calls into one module never wait on each other; a write-back takes the write lock. Module-global writes persist with lost-update semantics under concurrency (use a thread-safe handle for shared state).
 	globalsMu sync.RWMutex
@@ -51,7 +56,9 @@ type moduleRecord struct {
 	ifaceFallbacks bytecode.InterfaceFallbackState
 	// provisional marks a module first loaded inside an isolated request: the program has not run its body yet.
 	provisional atomic.Bool
-	path        string
+	// failed marks what a load that threw left behind; the module is not importable.
+	failed bool
+	path   string
 }
 
 // reentrantMutex serializes module loads across goroutines but lets a load's own goroutine re-enter for nested imports.
@@ -87,7 +94,8 @@ func (m *reentrantMutex) Unlock() {
 
 // Loader implements bytecode.ModuleLoader for a host VM.
 type Loader struct {
-	stdout io.Writer
+	lifetime *runtime.Lifetime
+	stdout   io.Writer
 	// modulePaths is augmented under loadLock during a load for nested resolution; basePaths is the stable list dispatch workers read without locking.
 	modulePaths []string
 	basePaths   []string
@@ -98,6 +106,8 @@ type Loader struct {
 	records sync.Map
 	// bodyChunks holds the chunk of each module whose top level is running, so calls back into it during its own import resolve.
 	bodyChunks sync.Map
+	// failed holds one *moduleRecord per module whose load threw, so objects it made keep their methods, destructors and module state.
+	failed sync.Map
 	// loadOrder lists source modules as they start loading, for reflect.classes().
 	loadOrderMu sync.Mutex
 	loadOrder   []string
@@ -128,10 +138,23 @@ func New(stdout io.Writer, modulePaths []string, stateful bytecode.StatefulNativ
 		opts:        opts,
 		loadLock:    newReentrantMutex(),
 		loading:     map[string]bool{},
+		lifetime:    runtime.NewProgramLifetime(),
 	}
 }
 
+// recordFor returns the code and state of module: as loaded, or as a load that threw left it.
 func (l *Loader) recordFor(module string) (*moduleRecord, bool) {
+	if v, ok := l.records.Load(module); ok {
+		return v.(*moduleRecord), true
+	}
+	if v, ok := l.failed.Load(module); ok {
+		return v.(*moduleRecord), true
+	}
+	return nil, false
+}
+
+// loadedRecord returns module's record once an import of it has succeeded.
+func (l *Loader) loadedRecord(module string) (*moduleRecord, bool) {
 	if v, ok := l.records.Load(module); ok {
 		return v.(*moduleRecord), true
 	}
@@ -168,11 +191,11 @@ func SourceTypeAliasLookup(program *ast.Program, canonical string, paths []strin
 // SourceTypeAliasLookupRecording is SourceTypeAliasLookup that reports each module it consults to record.
 func SourceTypeAliasLookupRecording(program *ast.Program, canonical string, paths []string, record typealias.SourceRecorder) typealias.Lookup {
 	resolver := modules.NewResolver(paths)
-	source := typealias.NewFileLookup(func(module string) (string, bool) {
+	resolve := func(module string) (string, bool) {
 		path, err := resolver.Resolve(module)
 		return path, err == nil
-	}, true, record)
-	return native.ScopedTypeLookup(program, canonical, source.Target)
+	}
+	return analysis.TypeLookup(program, analysis.Modules{Canonical: canonical, Resolve: resolve, Aliases: typealias.NewFileLookup(resolve, true, record).Target, Record: record})
 }
 
 // AliasSourcesFresh reports whether every module a cached chunk consulted for aliases still resolves to the same unchanged file.
@@ -254,10 +277,10 @@ func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Ch
 // ModuleTypeAlias returns an already-loaded module's exported type alias target.
 func (l *Loader) ModuleTypeAlias(module, name string) (string, bool) {
 	rec, ok := l.recordFor(module)
-	if !ok || rec.module == nil {
+	if !ok || rec.module.Load() == nil {
 		return "", false
 	}
-	target, ok := rec.module.TypeAliases[name]
+	target, ok := rec.module.Load().TypeAliases[name]
 	return target, ok
 }
 
@@ -277,8 +300,7 @@ func (l *Loader) AdoptEntryChunk(chunk bytecode.Chunk) {
 func (l *Loader) SetMainVM(vm *bytecode.VM) {
 	l.mainVM = vm
 	vm.MarkTraceRoot()
-	// The entry VM owns program-lifetime destructibles a caller==nil path may adopt from another goroutine; guard its list.
-	vm.EnableDestructibleLocking()
+	l.lifetime = vm.Lifetime()
 }
 
 // SetStateful injects the stateful native caller after construction.
@@ -298,8 +320,8 @@ func (l *Loader) lookupBuiltin(canonical, alias string) *runtime.Module {
 }
 
 func (l *Loader) LoadModule(canonical string, alias string) (*runtime.Module, error) {
-	if rec, ok := l.recordFor(canonical); ok {
-		return rec.module, nil
+	if rec, ok := l.loadedRecord(canonical); ok {
+		return rec.module.Load(), nil
 	}
 	// Serialize cross-goroutine loads (keeps the shared modulePaths mutation + cycle set safe); nested same-goroutine loads re-enter.
 	l.loadLock.Lock()
@@ -309,8 +331,8 @@ func (l *Loader) LoadModule(canonical string, alias string) (*runtime.Module, er
 
 // LoadModuleHeld is LoadModule for an import made by a module body this goroutine is loading, so the lock is already ours.
 func (l *Loader) LoadModuleHeld(canonical string, alias string) (*runtime.Module, error) {
-	if rec, ok := l.recordFor(canonical); ok {
-		return rec.module, nil
+	if rec, ok := l.loadedRecord(canonical); ok {
+		return rec.module.Load(), nil
 	}
 	l.loadLock.reenter()
 	defer l.loadLock.Unlock()
@@ -320,8 +342,8 @@ func (l *Loader) LoadModuleHeld(canonical string, alias string) (*runtime.Module
 // LoadModuleIn runs an import statement for caller: inside an isolated request a module the program has not loaded is loaded for that request only, and the program's own first import runs the module body again.
 func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.VM, held bool) (*runtime.Module, error) {
 	scope := scopeOf(caller)
-	if rec, ok := l.recordFor(canonical); ok && !rec.provisional.Load() {
-		return rec.module, nil
+	if rec, ok := l.loadedRecord(canonical); ok && !rec.provisional.Load() {
+		return rec.module.Load(), nil
 	}
 	if scope != nil {
 		if module, ok := scope.Loaded(canonical); ok {
@@ -334,12 +356,12 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 		l.loadLock.Lock()
 	}
 	defer l.loadLock.Unlock()
-	rec, ok := l.recordFor(canonical)
+	rec, ok := l.loadedRecord(canonical)
 	if !ok {
 		return l.loadIn(canonical, alias, scope)
 	}
 	if !rec.provisional.Load() {
-		return rec.module, nil
+		return rec.module.Load(), nil
 	}
 	if scope != nil {
 		if module, ok := scope.Loaded(canonical); ok {
@@ -350,20 +372,25 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 	if err != nil {
 		return nil, err
 	}
+	module, err := l.exportedModule(canonical, alias, vm, rec.chunk, rec.module.Load().TypeAliases)
+	if err != nil {
+		return nil, err
+	}
 	if scope != nil {
-		scope.AdoptLoaded(canonical, rec.module, vm.GlobalsSnapshotVM())
-		return rec.module, nil
+		scope.AdoptLoaded(canonical, module, vm.GlobalsSnapshotVM())
+		return module, nil
 	}
 	rec.globalsMu.Lock()
 	rec.globalsVM = vm.GlobalsSnapshotVM()
 	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
 	rec.globalsMu.Unlock()
+	rec.module.Store(module)
 	rec.provisional.Store(false)
-	vm.Retire()
-	return rec.module, nil
+	finishModuleBody(vm, rec)
+	return module, nil
 }
 
-// runModuleBody runs a module's top level and init blocks on a fresh VM, inside scope when given.
+// runModuleBody runs a module's top level and init blocks on a fresh VM, inside scope when given; the VM is returned with the error when the body throws.
 func (l *Loader) runModuleBody(canonical, path string, chunk bytecode.Chunk, scope *bytecode.IsolationScope) (*bytecode.VM, error) {
 	previousPaths := l.modulePaths
 	l.modulePaths = append([]string{filepath.Dir(path)}, l.modulePaths...)
@@ -372,17 +399,55 @@ func (l *Loader) runModuleBody(canonical, path string, chunk bytecode.Chunk, sco
 	vm.SetModulePaths(l.modulePaths)
 	vm.SetStatefulNativeCaller(l.stateful)
 	vm.SetIsolationScope(scope)
+	vm.ShareLifetime(l.lifetimeIn(scope))
 	vm.SetHoldsLoadLock(true)
 	err := vm.Run()
 	vm.SetHoldsLoadLock(false)
 	l.modulePaths = previousPaths
 	if err != nil {
 		if thrown := bytecode.ModuleImportError(canonical, path, err); thrown != nil {
-			return nil, thrown
+			return vm, thrown
 		}
-		return nil, fmt.Errorf("evaluate module %s: %w", canonical, err)
+		return vm, fmt.Errorf("evaluate module %s: %w", canonical, err)
 	}
 	return vm, nil
+}
+
+// dropFailed forgets an earlier failed load of a module being imported again, with the workers built from it.
+func (l *Loader) dropFailed(canonical string) {
+	if _, ok := l.failed.LoadAndDelete(canonical); !ok {
+		return
+	}
+	l.vmPoolsMu.Lock()
+	defer l.vmPoolsMu.Unlock()
+	old := l.vmPools.Load()
+	if old == nil || (*old)[canonical] == nil {
+		return
+	}
+	next := maps.Clone(*old)
+	delete(next, canonical)
+	l.vmPools.Store(&next)
+}
+
+// keepFailed publishes what a load that threw left behind, as the evaluator's module environment outlives a failed import.
+func (l *Loader) keepFailed(canonical, path string, chunk bytecode.Chunk, vm *bytecode.VM, scope *bytecode.IsolationScope) {
+	rec := &moduleRecord{
+		number:         bytecode.ModuleNumber(canonical),
+		chunk:          chunk,
+		globalsVM:      vm.GlobalsSnapshotVM(),
+		decorators:     vm.FunctionDecoratorState().ForProgram(),
+		ifaceFallbacks: vm.InterfaceFallbackState(),
+		failed:         true,
+		path:           path,
+	}
+	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
+	if scope != nil {
+		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
+	}
+	l.failed.Store(canonical, rec)
+	if scope == nil {
+		finishModuleBody(vm, rec)
+	}
 }
 
 func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, error) {
@@ -390,13 +455,13 @@ func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, er
 }
 
 func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.IsolationScope) (*runtime.Module, error) {
-	if rec, ok := l.recordFor(canonical); ok {
-		return rec.module, nil
+	if rec, ok := l.loadedRecord(canonical); ok {
+		return rec.module.Load(), nil
 	}
 	path, err := modules.NewResolver(l.modulePaths).Resolve(canonical)
 	if err != nil {
 		if native := l.lookupBuiltin(canonical, alias); native != nil {
-			l.records.Store(canonical, &moduleRecord{module: native})
+			l.storeNative(canonical, native)
 			l.modulesGen.Add(1)
 			return native, nil
 		}
@@ -404,7 +469,7 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	}
 	if l.loading[path] {
 		if native := l.lookupBuiltin(canonical, alias); native != nil {
-			l.records.Store(canonical, &moduleRecord{module: native})
+			l.storeNative(canonical, native)
 			l.modulesGen.Add(1)
 			return native, nil
 		}
@@ -425,17 +490,50 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 		return nil, err
 	}
 	chunk.SetTraceSource(canonical, path)
+	l.dropFailed(canonical)
 	l.bodyChunks.Store(canonical, &chunk)
 	vm, err := l.runModuleBody(canonical, path, chunk, scope)
+	if err != nil {
+		l.keepFailed(canonical, path, chunk, vm, scope)
+		l.bodyChunks.Delete(canonical)
+		return nil, err
+	}
 	l.bodyChunks.Delete(canonical)
+	module, err := l.exportedModule(canonical, alias, vm, chunk, exportedAliases)
 	if err != nil {
 		return nil, err
 	}
+	rec := &moduleRecord{
+		number:         bytecode.ModuleNumber(canonical),
+		chunk:          chunk,
+		globalsVM:      vm.GlobalsSnapshotVM(),
+		decorators:     vm.FunctionDecoratorState().ForProgram(),
+		ifaceFallbacks: vm.InterfaceFallbackState(),
+		path:           path,
+	}
+	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
+	rec.module.Store(module)
+	if scope != nil {
+		rec.provisional.Store(true)
+		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
+		scope.AdoptLoaded(canonical, module, vm.GlobalsSnapshotVM())
+	}
+	l.records.Store(canonical, rec)
+	l.modulesGen.Add(1)
+	if scope == nil {
+		finishModuleBody(vm, rec)
+	}
+
+	return module, nil
+}
+
+// exportedModule is the module value of a body that ran on vm.
+func (l *Loader) exportedModule(canonical, alias string, vm *bytecode.VM, chunk bytecode.Chunk, aliases map[string]string) (*runtime.Module, error) {
 	exports, err := vm.Exports()
 	if err != nil {
 		return nil, fmt.Errorf("export module %s: %w", canonical, err)
 	}
-	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: exportedAliases, Vars: bytecode.ModuleVars(chunk)}
+	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: aliases, Vars: bytecode.ModuleVars(chunk)}
 	for name, value := range module.Exports {
 		if function, ok := value.(runtime.BytecodeFunction); ok {
 			if function.Module == "" {
@@ -458,27 +556,13 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	}
 	l.exportAliasedTypes(canonical, module)
 	module.MarkShared()
-	rec := &moduleRecord{
-		module:         module,
-		chunk:          chunk,
-		globalsVM:      vm.GlobalsSnapshotVM(),
-		decorators:     vm.FunctionDecoratorState(),
-		ifaceFallbacks: vm.InterfaceFallbackState(),
-		path:           path,
-	}
-	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
-	if scope != nil {
-		rec.provisional.Store(true)
-		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
-		scope.AdoptLoaded(canonical, module, vm.GlobalsSnapshotVM())
-	}
-	l.records.Store(canonical, rec)
-	l.modulesGen.Add(1)
-	if scope == nil {
-		vm.Retire()
-	}
-
 	return module, nil
+}
+
+func (l *Loader) storeNative(canonical string, module *runtime.Module) {
+	rec := &moduleRecord{}
+	rec.module.Store(module)
+	l.records.Store(canonical, rec)
 }
 
 // An alias naming a class, interface or enum is exported as that type so it can be constructed and imported.
@@ -527,10 +611,13 @@ func (l *Loader) globalsOwner(module string, caller *bytecode.VM) *bytecode.VM {
 }
 
 func (l *Loader) globalsOwnerIn(module string, caller *bytecode.VM, scope *bytecode.IsolationScope) *bytecode.VM {
-	if caller != nil {
-		if owner := caller.GlobalsOwnerFor(module); owner != nil {
-			return owner
-		}
+	return l.ownerOrScoped(caller.GlobalsOwnerFor(module), module, scope)
+}
+
+// ownerOrScoped is globalsOwnerIn once the call chain's own holder is known.
+func (l *Loader) ownerOrScoped(holder *bytecode.VM, module string, scope *bytecode.IsolationScope) *bytecode.VM {
+	if holder != nil {
+		return holder
 	}
 	if scope != nil {
 		return l.requestOwner(scope, module)
@@ -593,7 +680,22 @@ func (l *Loader) restoreModuleGlobals(vm *bytecode.VM, module string, rec *modul
 	rec.globalsMu.RUnlock()
 }
 
+// chainOf returns caller when its call chain may hold a VM running module, else nil, which holds none; the module's record may be nil.
+func (rec *moduleRecord) chainOf(caller *bytecode.VM, module string) *bytecode.VM {
+	if rec != nil && caller.MayReach(rec.number) || rec == nil && caller.MayReachModule(module) {
+		return caller
+	}
+	return nil
+}
+
 // persistModuleGlobals writes a worker's reassigned module globals back to the module's record; a run that reassigned none takes no lock.
+// finishModuleBody hands a loaded module's variables over to rec, with any write a task made since they were copied.
+func finishModuleBody(vm *bytecode.VM, rec *moduleRecord) {
+	vm.Retire()
+	vm.EndActivation()
+	persistModuleGlobals(vm, rec)
+}
+
 func persistModuleGlobals(vm *bytecode.VM, rec *moduleRecord) {
 	if !vm.HasDirtyGlobals() {
 		return
@@ -686,43 +788,27 @@ func (p *vmPool) Put(vm *bytecode.VM) { p.idle.Put(vm) }
 // per-call configuration only; pooling them avoids a full VM
 // construction per cross-module call.
 func (l *Loader) moduleVM(module string, chunk *bytecode.Chunk, caller *bytecode.VM) (*bytecode.VM, *vmPool) {
-	if host := reentryWorker(module, caller); host != nil {
+	pool, _ := l.poolFor(module)
+	return l.hostedModuleVM(pool, module, chunk, caller)
+}
+
+// hostedModuleVM is moduleVM for a caller that already resolved pool and chunk via hostChunk; a nil pool marks the borrowed re-entry reuse.
+func (l *Loader) hostedModuleVM(pool *vmPool, module string, chunk *bytecode.Chunk, caller *bytecode.VM) (*bytecode.VM, *vmPool) {
+	rec := pool.rec.Load()
+	if host := rec.chainOf(caller, module).ReentryWorker(module); host != nil {
 		return host, nil
 	}
-	pool, rec := l.poolFor(module)
 	vm := l.checkoutWorker(pool, rec, module, chunk, caller, scopeOf(caller))
 	vm.SetTraceCaller(caller)
 	return vm, pool
 }
 
-// reentryWorker returns a still-active ancestor worker for module on caller's chain (hence same goroutine), so a nested call shares its live globals.
-func reentryWorker(module string, caller *bytecode.VM) *bytecode.VM {
-	steps := 0
-	for h := caller; h != nil; h = h.ReentryHost() {
-		if h.ReentryActive() && h.ModuleName() == module {
-			h.IncReentryDepth(caller)
-			return h
-		}
-		if steps++; steps > 4096 { // defensive: never loop on a malformed/cyclic host chain
-			break
-		}
+// lifetimeIn is the owner of instances made in scope, or by the program when it is nil.
+func (l *Loader) lifetimeIn(scope *bytecode.IsolationScope) *runtime.Lifetime {
+	if scope != nil {
+		return scope.Lifetime()
 	}
-	return nil
-}
-
-// hostedModuleVM is moduleVM for a caller that already resolved pool and chunk via hostChunk; a nil pool marks the borrowed re-entry reuse.
-func (l *Loader) hostedModuleVM(pool *vmPool, module string, chunk *bytecode.Chunk, caller *bytecode.VM) (*bytecode.VM, *vmPool) {
-	return l.hostedModuleVMIn(pool, module, chunk, caller, scopeOf(caller))
-}
-
-// hostedModuleVMIn is hostedModuleVM for a call made inside scope, which a callerless call names separately.
-func (l *Loader) hostedModuleVMIn(pool *vmPool, module string, chunk *bytecode.Chunk, caller *bytecode.VM, scope *bytecode.IsolationScope) (*bytecode.VM, *vmPool) {
-	if host := reentryWorker(module, caller); host != nil {
-		return host, nil
-	}
-	vm := l.checkoutWorker(pool, pool.rec.Load(), module, chunk, caller, scope)
-	vm.SetTraceCaller(caller)
-	return vm, pool
+	return l.lifetime
 }
 
 func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, chunk *bytecode.Chunk, caller *bytecode.VM, scope *bytecode.IsolationScope) *bytecode.VM {
@@ -734,13 +820,19 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 	vm.SetModulePaths(l.basePaths)
 	vm.SetStatefulNativeCaller(l.stateful)
 	vm.SetIsolationScope(scope)
+	if caller != nil && caller.IsolationScope() == scope {
+		vm.ShareLifetime(caller.Lifetime())
+	} else {
+		vm.ShareLifetime(l.lifetimeIn(scope))
+	}
 	if caller != nil {
 		if native := caller.StatefulNative(); native != nil {
 			vm.SetStatefulNativeCaller(native)
 		}
 	}
 	var decorators bytecode.FunctionDecoratorState
-	if owner := l.globalsOwnerIn(module, caller, scope); owner != nil && owner != vm {
+	holder, callers := rec.chainOf(caller, module).ModuleHolder(module)
+	if owner := l.ownerOrScoped(holder, module, scope); owner != nil && owner != vm {
 		vm.AdoptGlobalsFrom(owner)
 		switch {
 		case !owner.RequestCopy():
@@ -757,6 +849,10 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 		} else if module == "" && l.mainVM != nil {
 			decorators = l.mainVM.LiveFunctionDecoratorState()
 		}
+	}
+	if callers != nil {
+		vm.SetPersistGlobals(true)
+		vm.JoinCallers(callers)
 	}
 	// Decorators run once, on the VM running the module's top level; a worker only ever reuses their results.
 	decorators = decorators.AsApplied()
@@ -780,9 +876,12 @@ func (l *Loader) releaseModuleVM(pool *vmPool, vm *bytecode.VM, err error) {
 		return
 	}
 	vm.Retire()
+	vm.EndActivation()
 	// Persist module-global writes even when the call threw: the evaluator mutates its live environment immediately, so a write before a throw must survive (the dirty slots already hold only the pre-throw writes).
 	if vm.HasGlobalsOwner() {
 		vm.MergeGlobalsToOwner()
+	} else if vm.HasDirtyGlobals() && vm.MergeIntoCallers() {
+		// The calls that led here keep the module's variables.
 	} else if module := vm.ModuleName(); module != "" {
 		rec := pool.rec.Load()
 		if rec == nil {
@@ -813,11 +912,11 @@ type workerLease struct {
 
 // LeaseModuleWorker checks out a worker for module that caller keeps across calls; only a loaded, non-entry module with no VM for it on caller's chain qualifies.
 func (l *Loader) LeaseModuleWorker(module string, caller *bytecode.VM) (*bytecode.VM, bytecode.ModuleLeaseHost, bool) {
-	if module == "" || caller == nil || (l.mainVM != nil && l.mainVM.ModuleName() == module) || caller.IsolationScope() != nil || caller.GlobalsOwnerFor(module) != nil {
+	if module == "" || caller == nil || (l.mainVM != nil && l.mainVM.ModuleName() == module) || caller.IsolationScope() != nil || caller.OnCallChain(module) {
 		return nil, nil, false
 	}
 	pool, rec := l.poolFor(module)
-	if rec == nil || len(rec.chunk.Functions) == 0 {
+	if rec == nil || rec.failed || len(rec.chunk.Functions) == 0 {
 		return nil, nil, false
 	}
 	vm := l.checkoutWorker(pool, rec, module, &rec.chunk, caller, nil)
@@ -841,25 +940,6 @@ func (w *workerLease) ReleaseLease(worker *bytecode.VM, err error) {
 	w.loader.releaseModuleVM(w.pool, worker, err)
 }
 
-func (w *workerLease) AdoptDestructibles(worker, caller *bytecode.VM) {
-	w.loader.adoptDestructibles(w.pool, worker, caller)
-}
-
-// adoptDestructibles hands a transient worker's destructor lifetimes up to the caller (or the entry VM when caller==nil), so they fire at that owner's exit sweep, not on worker recycle. A borrowed reuse (pool==nil) keeps them with the in-flight owner.
-func (l *Loader) adoptDestructibles(pool *vmPool, worker, caller *bytecode.VM) {
-	if pool == nil {
-		return
-	}
-	target := caller
-	if target == nil {
-		target = l.mainVM
-	}
-	if target == nil || target == worker {
-		return
-	}
-	target.AdoptDestructibles(worker.TakeDestructibles())
-}
-
 func (l *Loader) CallModuleFunction(function runtime.BytecodeFunction, args []runtime.Value, caller *bytecode.VM) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(function.Module)
 	if !ok {
@@ -881,7 +961,6 @@ func (l *Loader) CallModuleFunction(function runtime.BytecodeFunction, args []ru
 		result, err = vm.CallFunctionBound(function.Index, args, function.TypeBindings, false)
 		restore()
 	}
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -904,7 +983,6 @@ func (l *Loader) CallModuleMethodValueAs(module string, funcIndex int64, receive
 	restore := vm.LabelFunction(funcIndex, receiverClass)
 	result, err := vm.CallBoundMethodValue(instance, funcIndex, args, names, caller.CallTypeArguments())
 	restore()
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -922,20 +1000,10 @@ func (l *Loader) ResolveMethodValue(module, className, name string, caller *byte
 
 // CallModuleHandlerIsolated runs a cross-module server handler on its home module's VM. There the handler is same-module, so the VM's per-request isolation applies (a fresh callVM with cloned globals and, for a closure, cloned upvalues); the home VM's own globals are read but never mutated, so nothing persists back and handler state stays per-request.
 func (l *Loader) CallModuleHandlerIsolated(fn runtime.Value, module string, args []runtime.Value, caller *bytecode.VM) (runtime.Value, error) {
-	host, chunk, ok := l.hostChunk(module)
-	if !ok {
-		if module == "" {
-			return nil, fmt.Errorf("entry-script handler invoked without a main chunk")
-		}
-		return nil, fmt.Errorf("module %s is not loaded", module)
-	}
-	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
-	result, err := vm.CallIsolatedHandler(fn, args)
-	l.releaseModuleVM(pool, vm, err)
-	return caller.OwnBridgedValue(result), err
+	return l.CallModuleHandlerIsolatedScoped(fn, module, args, caller, nil)
 }
 
-// CallModuleHandlerIsolatedScoped is CallModuleHandlerIsolated with the request scope's native caller on the home module's worker.
+// CallModuleHandlerIsolatedScoped is CallModuleHandlerIsolated for the server entry native is the scope of, which ends the run's lifetime.
 func (l *Loader) CallModuleHandlerIsolatedScoped(fn runtime.Value, module string, args []runtime.Value, caller *bytecode.VM, native bytecode.StatefulNativeCaller) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(module)
 	if !ok {
@@ -945,8 +1013,10 @@ func (l *Loader) CallModuleHandlerIsolatedScoped(fn runtime.Value, module string
 		return nil, fmt.Errorf("module %s is not loaded", module)
 	}
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
-	vm.SetStatefulNativeCaller(native)
-	result, err := vm.CallIsolatedHandler(fn, args)
+	if native != nil && pool != nil {
+		vm.SetStatefulNativeCaller(native)
+	}
+	result, err := vm.CallIsolatedHandlerScoped(fn, args, native)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -972,7 +1042,6 @@ func (l *Loader) CallModuleClosure(closure runtime.BytecodeClosure, args []runti
 	vm, pool := l.moduleVM(closure.Module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallClosureFast(closure, args)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -988,7 +1057,6 @@ func (l *Loader) ConstructModuleClass(class runtime.BytecodeClass, args []runtim
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.ConstructClassFast(class.Index, args, typeArgs)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
 }
@@ -1003,7 +1071,6 @@ func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []str
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
 	result, err := vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
 }
@@ -1018,7 +1085,6 @@ func (l *Loader) ConstructModuleClassNamed(class runtime.BytecodeClass, args []r
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
 	result, err := vm.ConstructClassFastNamed(class.Index, args, names, typeArgs)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
 }
@@ -1031,7 +1097,6 @@ func (l *Loader) CallModuleOverloaded(module string, indices []int64, displayNam
 	vm, pool := l.moduleVM(module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallOverloadedFast(indices, displayName, args, caller, caller.CallTypeArguments())
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1044,7 +1109,6 @@ func (l *Loader) CallModuleReceiverOverloaded(module string, indices []int64, la
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallReceiverOverloaded(indices, label, name, receiver, args, names, caller)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1057,7 +1121,6 @@ func (l *Loader) CallModuleOverloadedNamed(module string, indices []int64, displ
 	vm, pool := l.moduleVM(module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallOverloadedFastNamed(indices, displayName, args, names, caller, caller.CallTypeArguments())
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1105,7 +1168,7 @@ func (l *Loader) FieldsForModuleClass(class runtime.BytecodeClass) (runtime.Valu
 // DeserializeModuleClass picks the right chunk for a class returned
 // from another module (or the main program) and runs the local
 // deserialize path on a sub-VM bound to that chunk.
-func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget) (runtime.Value, error) {
+func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runtime.Value, typeArgs []string, budget *runtime.ExponentBudget, caller *bytecode.VM) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(class.Module)
 	if !ok {
 		if class.Module == "" {
@@ -1113,7 +1176,7 @@ func (l *Loader) DeserializeModuleClass(class runtime.BytecodeClass, value runti
 		}
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
-	vm, pool := l.hostedModuleVM(host, class.Module, chunk, nil)
+	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
 	result, err := vm.DeserializeIntoChunkClass(class, value, typeArgs, budget)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
@@ -1148,7 +1211,6 @@ func (l *Loader) CallModuleStaticMethod(class runtime.BytecodeClass, methodName 
 	} else {
 		result, err = vm.CallStaticMethodFast(class.Index, methodName, args)
 	}
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1167,7 +1229,6 @@ func (l *Loader) CallModuleStaticMethodNamed(class runtime.BytecodeClass, method
 	} else {
 		result, err = vm.CallStaticMethodNamed(class.Index, methodName, args, names)
 	}
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1177,8 +1238,8 @@ func (l *Loader) nativeClassFor(module, name string) (*runtime.Class, bool) {
 		return nil, false
 	}
 	var value *runtime.Module
-	if record, ok := l.recordFor(module); ok {
-		value = record.module
+	if record, ok := l.loadedRecord(module); ok {
+		value = record.module.Load()
 	} else {
 		value = l.lookupBuiltin(module, module)
 	}
@@ -1215,7 +1276,6 @@ func (l *Loader) CallParentInModule(module string, className string, methodName 
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallMethodAs(className, instance, methodName, args)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1230,7 +1290,6 @@ func (l *Loader) CallModuleOverloadedSpread(module string, indices []int64, name
 	}
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	result, err := vm.CallOverloadedSpread(indices, name, args, names, fromSpread)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1255,7 +1314,6 @@ func (l *Loader) CallParentInModuleNamed(module string, className string, method
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallMethodAsNamed(className, instance, methodName, args, names)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1285,7 +1343,6 @@ func (l *Loader) CallInheritedConstructorInModule(module string, className strin
 	}
 	vm, pool := l.moduleVM(module, chunk, caller)
 	err := vm.ConstructInheritedFrom(className, instance)
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return err
 }
@@ -1453,7 +1510,18 @@ func (l *Loader) MethodOverloadSignatures(module, className, methodName string, 
 	return keys
 }
 
-func (l *Loader) CallModuleStaticMethodByName(module, className, methodName string, args []runtime.Value) (runtime.Value, bool, error) {
+// VisitMethodOverloads visits the distinct overloads of a method of a class in module.
+func (l *Loader) VisitMethodOverloads(module, className, methodName string, static bool, visit func(key string, info *bytecode.FunctionInfo)) {
+	chunk, ok := l.chunkFor(module)
+	if !ok {
+		return
+	}
+	vm, pool := l.moduleVM(module, chunk, nil)
+	vm.VisitOverloads(className, methodName, static, visit)
+	l.releaseModuleVM(pool, vm, nil)
+}
+
+func (l *Loader) CallModuleStaticMethodByName(module, className, methodName string, args []runtime.Value, caller *bytecode.VM) (runtime.Value, bool, error) {
 	chunk, ok := l.chunkFor(module)
 	if !ok {
 		return nil, false, nil
@@ -1464,7 +1532,7 @@ func (l *Loader) CallModuleStaticMethodByName(module, className, methodName stri
 		}
 		for ci := chunk.Classes[i]; ; {
 			if _, present := ci.StaticMethods[strings.ToLower(methodName)]; present {
-				vm, pool := l.moduleVM(module, chunk, nil)
+				vm, pool := l.moduleVM(module, chunk, caller)
 				result, err := vm.CallStaticMethodFast(int64(i), methodName, args)
 				l.releaseModuleVM(pool, vm, err)
 				return result, true, err
@@ -1474,7 +1542,7 @@ func (l *Loader) CallModuleStaticMethodByName(module, className, methodName stri
 				continue
 			}
 			if dot := strings.LastIndex(ci.ParentName, "."); dot >= 0 {
-				return l.CallModuleStaticMethodByName(ci.ParentName[:dot], ci.ParentName[dot+1:], methodName, args)
+				return l.CallModuleStaticMethodByName(ci.ParentName[:dot], ci.ParentName[dot+1:], methodName, args, caller)
 			}
 			return nil, false, nil
 		}
@@ -1498,12 +1566,13 @@ func (l *Loader) CallModuleStaticMethodAs(module, className, methodName string, 
 				vm.AdoptLiteralArgs(caller)
 				var result runtime.Value
 				var err error
-				if len(names) > 0 {
+				if types := caller.CallTypeArguments(); len(types) > 0 {
+					result, err = vm.CallStaticMethodTyped(int64(i), methodName, args, names, types)
+				} else if len(names) > 0 {
 					result, err = vm.CallStaticMethodNamed(int64(i), methodName, args, names)
 				} else {
 					result, err = vm.CallStaticMethodFast(int64(i), methodName, args)
 				}
-				l.adoptDestructibles(pool, vm, caller)
 				l.releaseModuleVM(pool, vm, err)
 				return caller.OwnBridgedValue(result), true, err
 			}
@@ -1757,15 +1826,6 @@ func (l *Loader) ModuleFunctionInfo(module string, index int64) (bytecode.Functi
 }
 
 func (l *Loader) CallModuleMethod(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, caller *bytecode.VM) (runtime.Value, error) {
-	return l.callModuleMethod(module, className, methodName, instance, args, caller, nil)
-}
-
-// CallModuleMethodFrom is CallModuleMethod with no caller (a data-only method wrapper), recording invoker as the worker's profile parent only.
-func (l *Loader) CallModuleMethodFrom(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, invoker *bytecode.VM) (runtime.Value, error) {
-	return l.callModuleMethod(module, className, methodName, instance, args, nil, invoker)
-}
-
-func (l *Loader) callModuleMethod(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, caller *bytecode.VM, invoker *bytecode.VM) (runtime.Value, error) {
 	host, chunk, ok := l.hostChunk(module)
 	if !ok {
 		// Main-chunk classes carry Module="" (e.g. a user class passed to streams.copy).
@@ -1778,16 +1838,8 @@ func (l *Loader) callModuleMethod(module string, className string, methodName st
 		}
 		return nil, fmt.Errorf("module %s is not loaded", module)
 	}
-	scope := scopeOf(caller)
-	if scope == nil {
-		scope = scopeOf(invoker)
-	}
-	vm, pool := l.hostedModuleVMIn(host, module, chunk, caller, scope)
+	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
-	if invoker != nil && pool != nil {
-		vm.SetProfileParent(invoker)
-		vm.SetTraceCaller(invoker)
-	}
 	var result runtime.Value
 	var err error
 	if types := caller.CallTypeArguments(); len(types) > 0 {
@@ -1795,7 +1847,6 @@ func (l *Loader) callModuleMethod(module string, className string, methodName st
 	} else {
 		result, err = vm.CallMethodFast(instance, methodName, args)
 	}
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1827,30 +1878,28 @@ func (l *Loader) CallModuleMethodNamed(module string, className string, methodNa
 	} else {
 		result, err = vm.CallMethodFastNamed(instance, methodName, args, names)
 	}
-	l.adoptDestructibles(pool, vm, caller)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
 
-// CallModuleDestructor fires a cross-module instance's `func ~Class()` in its home chunk on a home worker. The worker suppresses its own cleanup, so a destructor that builds more destructibles hands them up to caller for the re-drain.
-func (l *Loader) CallModuleDestructor(module string, className string, instance *runtime.Instance, caller *bytecode.VM) error {
+// CallModuleDestructors runs instance's destructors from module's class className upwards on a home worker.
+func (l *Loader) CallModuleDestructors(module string, className string, instance *runtime.Instance, caller *bytecode.VM) runtime.DestructorFailures {
 	chunk, ok := l.chunkFor(module)
 	if !ok {
-		return nil
+		return runtime.DestructorFailures{{Class: className, Err: fmt.Errorf("module %s is not loaded", module)}}
 	}
 	for i := range chunk.Classes {
 		if !strings.EqualFold(chunk.Classes[i].Name, className) {
 			continue
 		}
-		di := chunk.Classes[i].DestructorIndex
-		if di < 0 {
-			return nil
-		}
 		vm, pool := l.moduleVM(module, chunk, caller)
-		_, err := vm.CallDestructor(di, instance, false)
-		l.adoptDestructibles(pool, vm, caller)
+		failures := vm.RunDestructors(&chunk.Classes[i], instance, 0)
+		var err error
+		if len(failures) > 0 {
+			err = failures[0].Err
+		}
 		l.releaseModuleVM(pool, vm, err)
-		return err
+		return failures
 	}
 	return nil
 }
@@ -1905,7 +1954,7 @@ func (l *Loader) FindFunctionByName(name string) (runtime.Value, bool) {
 		if !ok {
 			continue
 		}
-		module := v.(*moduleRecord).module
+		module := v.(*moduleRecord).module.Load()
 		if module == nil {
 			continue
 		}
@@ -2011,12 +2060,18 @@ func (l *Loader) ClassValueInModule(module, className string) (runtime.Value, bo
 	return classFromChunk(*chunk, module, className, strings.ToLower(className))
 }
 
-// ModuleVariable reads a module global's current value: from a VM running the module on caller's chain, else the persisted globals.
+// ModuleVariable reads a module global's current value: from a VM running the module on caller's chain or among the calls that led to its task, else the persisted globals.
 func (l *Loader) ModuleVariable(module string, slot int64, caller *bytecode.VM) (runtime.Value, bool) {
-	if owner := l.globalsOwner(module, caller); owner != nil {
+	rec, ok := l.recordFor(module)
+	holder, callers := rec.chainOf(caller, module).ModuleHolder(module)
+	if callers != nil {
+		if value, ok := bytecode.CallerVariable(callers, slot); ok {
+			return value, true
+		}
+	}
+	if owner := l.ownerOrScoped(holder, module, scopeOf(caller)); owner != nil {
 		return owner.GlobalValue(slot)
 	}
-	rec, ok := l.recordFor(module)
 	if !ok {
 		return nil, false
 	}

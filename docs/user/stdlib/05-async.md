@@ -26,6 +26,33 @@ let task = async.run(func(): string { return "done"; });
 let result = await task;
 ```
 
+`async.call(fn, ...args)` calls a function and returns its final value. An
+`async` function's body then runs in the calling task instead of a new one, so
+anything tied to the current task, such as `sys.goroutineId()` or a
+`profiler.beginCapture`, still applies inside it. A plain function is called
+as usual, and a task it returns is waited for. An object with an `__invoke`
+method works too. Tasks the function starts itself are separate as always.
+
+```gb
+async func load(int id, bool fresh = false): string {
+    await async.sleep(10);
+    return "user ${id} ${fresh}";
+}
+
+let a = async.call(load, 1);                 # "user 1 false"
+let b = async.call(load, 2, fresh: true);    # "user 2 true"
+let c = async.call(load, ...{"id": 3});      # "user 3 false"
+```
+
+Use it in code that receives a function and must stay in its own task while
+running it. To start work that runs alongside yours, call the `async` function
+directly or use `async.run`.
+
+Built-ins that run a function for you, such as `http.listen` with a handler or
+`web.get` with a route, accept an `async` function as well. They wait for its
+task and use the result; see
+[Async functions as callbacks](#async-functions-as-callbacks).
+
 ## Concurrency: start first, await later
 
 The whole point of tasks is to overlap work. Do not immediately `await` every
@@ -170,6 +197,45 @@ try {
     io.println("task failed: " + e.message);
 }
 ```
+
+## Async functions as callbacks
+
+A server handler, `web` route or middleware, stream or WebSocket callback,
+socket server, signal or watch callback, job or message handler, and a tool
+for `llm` or `mcp` can be an `async` function or method:
+
+```gb
+import async;
+import http;
+import io;
+
+async func handle(http.Request request): http.Response {
+    await async.sleep(5);
+    return http.response("hello from " + request.path);
+}
+
+let server = http.listen("127.0.0.1:0", handle);
+io.println(http.get("http://" + http.serverAddr(server) + "/tea").text());
+http.close(server);
+```
+
+```text
+hello from /tea
+```
+
+The caller waits for the task before it goes on: the response is sent, the
+stream closed or the message acknowledged only when the task has finished. If
+the task fails, it is as if the function had thrown. A plain function that
+returns a task is treated the same way, and so is a task that returns another
+task. To give your own callback parameters this behaviour, wrap the call,
+`tasks.resolve(callback(value))`, or use `async.call(callback, value)` to run
+an `async` callback in your own task.
+
+Functions passed to collection methods such as `list.map` are different: they
+give back exactly what your function returns, so mapping with an `async`
+function yields a list of tasks. Use
+[`async.tasks.map`](#high-level-task-combinators-asynctasks) to get the
+results.
 
 ## Structured concurrency: `async.scope`
 
@@ -321,9 +387,10 @@ import async.tasks as tasks;
 
 | Function | Description |
 |----------|-------------|
-| `tasks.map(items, fn, opts?)` | Run `fn` over each item concurrently; results in input order. `opts.concurrency` caps parallelism (0 = unbounded). Fail-fast: the first error cancels the rest, and no item that has not started yet runs after it. |
+| `tasks.map(items, fn, opts?)` | Run `fn` over each item concurrently; results in input order. `opts.concurrency` caps parallelism (0 = unbounded): that many tasks take the items in turn, so a long list costs no more tasks than the limit, and one task runs several items. Cancelling the caller stops them. Fail-fast: the first error cancels the rest, and no item that has not started yet runs after it. |
 | `tasks.forEach(items, fn, opts?)` | Like `map` but for side effects; returns `null`. |
 | `tasks.retry(fn, opts?)` | Call `fn` with exponential-backoff retry. `opts`: `attempts` (3), `delayMs` (0), `factor` (2.0), `maxDelayMs` (0 = uncapped), `jitter` (false), `retryIf` (callable). |
+| `tasks.resolve(value)` | The final value of a callback's result: waits for a task, and for a task it returns; any other value is returned unchanged. |
 | `tasks.settle(tasks)` | Await every task without fail-fast; per task `{"ok": true, "value": ...}` or `{"ok": false, "error": ...}`. |
 | `tasks.any(tasks)` | Return the first task, in list order, that succeeds; throws if every task fails. |
 | `tasks.parallel(fns)` | Run a list or dict of zero-arg callables concurrently. A list yields ordered results; a dict yields a same-keyed result dict. |

@@ -26,7 +26,11 @@ func checkCrossModuleTypes(file string, program *ast.Program, opts Options) []Di
 	if cache == nil {
 		cache = NewModuleCache()
 	}
-	c := &crossTypeCollector{aliases: aliases, opts: opts, cache: cache}
+	qualifiers := make(map[string]importAlias, len(aliases))
+	for _, alias := range aliases {
+		qualifiers[alias.types] = alias
+	}
+	c := &crossTypeCollector{aliases: qualifiers, opts: opts, cache: cache}
 	(&astVisitor{typeRef: func(ref *ast.TypeRef) { collectTypeRef(ref, c.visit) }}).program(program)
 	return diagsWithFile(c.diags, file)
 }

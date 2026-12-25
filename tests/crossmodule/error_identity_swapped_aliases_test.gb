@@ -1,0 +1,36 @@
+import test;
+import error_identity_orders_donor as error_identity_users_donor;
+import error_identity_users_donor as error_identity_orders_donor;
+
+class SwappedAliasIdentityTest extends test.Test {
+    @test
+    func aTypeNamesTheModuleItsAliasImports(): void {
+        string seen = "";
+        try {
+            error_identity_users_donor.find("a");
+        } catch (error_identity_orders_donor.NotFound e) {
+            seen = "users";
+        } catch (error_identity_users_donor.NotFound e) {
+            seen = "orders";
+        }
+        this.assertEquals("orders", seen);
+    }
+
+    @test
+    func anEnumPatternNamesTheModuleItsAliasImports(): void {
+        any red = error_identity_users_donor.Color.Red;
+        any paid = error_identity_users_donor.Color.Paid(4);
+        this.assertEquals("orders", match (red) {
+            case error_identity_orders_donor.Color.Red => "users";
+            case error_identity_users_donor.Color.Red => "orders";
+            default => "none";
+        });
+        this.assertEquals("orders 4", match (paid) {
+            case error_identity_orders_donor.Color.Paid(int n) => "users ${n}";
+            case error_identity_users_donor.Color.Paid(int n) => "orders ${n}";
+            default => "none";
+        });
+        this.assertFalse(red instanceof error_identity_orders_donor.Color.Red);
+        this.assertTrue(red instanceof error_identity_users_donor.Color.Red);
+    }
+}

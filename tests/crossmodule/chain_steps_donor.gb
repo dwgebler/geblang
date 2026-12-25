@@ -1,0 +1,37 @@
+module chain_steps_donor;
+import chain_state_donor as st;
+from chain_state_donor import value;
+
+export func keep(callable f): callable {
+    return func(any ... a): any { return f(...a); };
+}
+
+export func each(): generator<string> {
+    while (true) {
+        yield "${st.get()} ${st.value} ${value}";
+    }
+}
+
+@keep
+export func wrapped(): generator<string> {
+    while (true) {
+        yield "${st.get()} ${st.value} ${value}";
+    }
+}
+
+export func nested(any src): generator<string> {
+    for (v in src) {
+        yield "${v}|${st.get()}";
+        st.set(st.value + 1);
+    }
+}
+
+export class G {
+    func each(): generator<string> {
+        while (true) {
+            yield "${st.get()} ${st.value}";
+        }
+    }
+}
+
+export class H extends G {}

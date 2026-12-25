@@ -1,0 +1,103 @@
+module server_callable_kinds_donor;
+import http;
+import io;
+import reflect;
+import websocket;
+
+int hits = 0;
+
+export func reply(any to, string text): any {
+    if (to instanceof dict && (to as dict<string, any>).contains("stream")) {
+        io.write(to["stream"], text);
+        io.close(to["stream"]);
+        return null;
+    }
+    if (to instanceof dict) {
+        return {"status": 200, "body": text};
+    }
+    string kind = "${typeof(to)}";
+    if (kind.contains("StreamHandle")) {
+        http.streamWrite(to as http.StreamHandle, text);
+        http.streamClose(to as http.StreamHandle);
+        return null;
+    }
+    websocket.sendText(to, text);
+    return null;
+}
+
+export interface Defaults {
+    func fallback(any to): any {
+        hits = hits + 1;
+        return reply(to, "fallback ${hits}");
+    }
+}
+
+export enum Tone implements Defaults {
+    High,
+    Low;
+    func ring(any to): any {
+        hits = hits + 1;
+        return reply(to, "ring ${hits}");
+    }
+    async func late(any to): any {
+        hits = hits + 1;
+        return reply(to, "late ${hits}");
+    }
+}
+
+export class Base implements Defaults {
+    static int calls = 0;
+    int own = 0;
+    func bound(any to): any {
+        hits = hits + 1;
+        this.own = this.own + 1;
+        return reply(to, "bound ${hits} ${this.own}");
+    }
+    func many(int n): any {
+        return n;
+    }
+    func many(any to): any {
+        return this.bound(to);
+    }
+    static func fixed(any to): any {
+        hits = hits + 1;
+        Base.calls = Base.calls + 1;
+        return reply(to, "fixed ${hits} ${Base.calls}");
+    }
+    static func choice(int n): any {
+        return n;
+    }
+    static func choice(any to): any {
+        return Base.fixed(to);
+    }
+    static async func slow(any to): any {
+        return Base.fixed(to);
+    }
+}
+
+export func plain(any to): any {
+    hits = hits + 1;
+    return reply(to, "plain ${hits}");
+}
+
+export func made(string kind): any {
+    let b = Base();
+    return match (kind) {
+        case "enum" => Tone.High.ring;
+        case "enum async" => Tone.High.late;
+        case "enum default" => Tone.Low.fallback;
+        case "reflected enum" => reflect.method(Tone.Low, "ring");
+        case "reflected static" => reflect.staticMethod(Base, "fixed");
+        case "reflected overloaded static" => reflect.staticMethod(Base, "choice");
+        case "reflected async static" => reflect.staticMethod(Base, "slow");
+        case "reflected method" => reflect.method(b, "bound");
+        case "reflected default" => reflect.method(b, "fallback");
+        case "reflected function" => reflect.function("plain");
+        case "method" => b.bound;
+        default => plain;
+    };
+}
+
+export func seen(): string {
+    return "${hits} ${Base.calls}";
+}

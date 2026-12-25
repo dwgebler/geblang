@@ -118,10 +118,8 @@ func (g *classGraph) portableMethodBase(scope *moduleScope, ref *ast.TypeRef, fi
 			names = append(names, local)
 		}
 	}
-	for alias, canonical := range g.file.imports {
-		if !strings.Contains(alias, ".") && g.modules[canonical] == target {
-			names = append(names, alias+"."+name)
-		}
+	for _, alias := range g.file.qualifiersOf(g, target) {
+		names = append(names, alias+"."+name)
 	}
 	if len(names) == 0 {
 		return nil

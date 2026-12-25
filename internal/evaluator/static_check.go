@@ -1,9 +1,10 @@
 package evaluator
 
 import (
+	"geblang/internal/analysis"
 	"geblang/internal/ast"
 	"geblang/internal/bytecode"
-	"geblang/internal/native"
+	"geblang/internal/typealias"
 )
 
 // ModuleStaticChecker compiles an imported module the way the VM loader would, e.g. through the bytecode cache.
@@ -18,11 +19,25 @@ func (e *Evaluator) SetModuleStaticChecker(check ModuleStaticChecker) {
 func (e *Evaluator) staticCheck(program *ast.Program) error {
 	opts := bytecode.CompileOptions{
 		NativeSymbols:   CachedNativeModuleSymbols(),
-		TypeAliasLookup: native.ScopedTypeLookup(program, "", e.sourceTypeAliasTargets().Target),
+		TypeAliasLookup: analysis.TypeLookup(program, e.sourceModules("")),
 		ModuleNote:      e.shadowNote,
 	}
 	_, err := bytecode.CompileWithOptions(program, nil, "", opts)
 	return staticError(err)
+}
+
+// sourceModules is how the module named canonical, or "" for the entry program, reaches the modules it imports.
+func (e *Evaluator) sourceModules(canonical string) analysis.Modules {
+	return analysis.Modules{Canonical: canonical, Resolve: e.sourceModulePath, Load: e.sourceTypeProgram, Aliases: typealias.NewSourceLookup(e.sourceTypeProgram).Target}
+}
+
+func (e *Evaluator) sourceModulePath(canonical string) (string, bool) {
+	path, err := e.resolveModulePath(canonical)
+	return path, err == nil
+}
+
+func (e *Evaluator) namesOtherModule(alias, module string) bool {
+	return typealias.NamesOtherModule(e.sourceModulePath, nil)(alias, module)
 }
 
 func (e *Evaluator) moduleStaticCheck(canonical, path string, source []byte, program *ast.Program) error {

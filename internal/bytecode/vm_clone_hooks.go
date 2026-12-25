@@ -2,7 +2,6 @@ package bytecode
 
 import (
 	"fmt"
-	"strings"
 
 	"geblang/internal/native"
 	"geblang/internal/runtime"
@@ -15,7 +14,7 @@ func (vm *VM) copyHooks() *runtime.CopyHooks {
 	return &runtime.CopyHooks{
 		Inspect: func(sample *runtime.Instance) (bool, bool) {
 			_, hook := vm.cloneHookValue(sample)
-			return hook, vm.copyIsDestructible(sample.Class)
+			return hook, vm.classDestructible(sample.Class)
 		},
 		Invoke: func(copy, original *runtime.Instance) error {
 			hook, ok := vm.cloneHookValue(copy)
@@ -29,7 +28,7 @@ func (vm *VM) copyHooks() *runtime.CopyHooks {
 			_, err := vm.callCallable(hook, args)
 			return err
 		},
-		Track: vm.trackDestructible,
+		Track: func(copy *runtime.Instance) { vm.lifetime.Track(copy) },
 	}
 }
 
@@ -43,30 +42,6 @@ func (vm *VM) cloneHookValue(instance *runtime.Instance) (runtime.Function, bool
 	}
 	fn, ok := value.(runtime.Function)
 	return fn, ok
-}
-
-// copyIsDestructible reports whether class declares a destructor, as construction does before tracking an instance.
-func (vm *VM) copyIsDestructible(class *runtime.Class) bool {
-	if class == nil {
-		return false
-	}
-	if class.Module == vm.moduleName {
-		info, ok := vm.classInfo(class.Name)
-		return ok && info.DestructorIndex >= 0
-	}
-	if vm.moduleLoader == nil {
-		return false
-	}
-	chunk, ok := vm.moduleLoader.ModuleChunk(class.Module)
-	if !ok {
-		return false
-	}
-	for i := range chunk.Classes {
-		if strings.EqualFold(chunk.Classes[i].Name, class.Name) {
-			return chunk.Classes[i].DestructorIndex >= 0
-		}
-	}
-	return false
 }
 
 // deepCopyMethod runs a collection's deepCopy() through this VM's copy hooks.

@@ -159,10 +159,7 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 			return nil
 		}
 	}
-	if module, name, isExact := parseExactInstanceofTarget(target); isExact {
-		if module == "" {
-			module = vm.moduleName
-		}
+	if module, name, ok := vm.nominalTarget(target); ok {
 		if instance, ok := value.(*runtime.Instance); ok {
 			matched := runtime.InstanceClassMatchesExact(instance.Class, module, name)
 			for _, extra := range instance.ExtraTypeNames {
@@ -178,9 +175,17 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 			vm.push(runtime.Bool{Value: runtime.EnumMatchesExact(ev.Enum, module, name)})
 			return nil
 		}
+		if errValue, ok := value.(runtime.Error); ok {
+			vm.push(runtime.Bool{Value: vm.errorHasIdentity(errValue, module, name)})
+			return nil
+		}
 		// Native values carry their module in TypeName, unlike class instances.
 		if value.TypeName() == module+"."+name {
 			vm.push(runtime.Bool{Value: true})
+			return nil
+		}
+		if !native.IsNativeModule(module) {
+			vm.push(runtime.Bool{Value: false})
 			return nil
 		}
 		target = name
@@ -245,12 +250,15 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 	target = vm.canonicalGenericBase(target)
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		// `[module.]Enum.Variant` is a variant test; a `module.Interface` or `module.Enum` qualified name falls through to the name/interface check below.
-		if segments := strings.Split(target, "."); len(segments) >= 2 && strings.EqualFold(ev.Enum.Name, segments[len(segments)-2]) {
-			vm.push(runtime.Bool{Value: strings.EqualFold(ev.Variant, segments[len(segments)-1])})
-			return nil
+		if dot := strings.LastIndexByte(target, '.'); dot > 0 && !strings.Contains(target, "<") {
+			if module, name, ok := vm.nominalIdentity(target[:dot]); ok {
+				vm.push(runtime.Bool{Value: runtime.IsNominal(ev.Enum, module, name) && strings.EqualFold(ev.Variant, target[dot+1:])})
+				return nil
+			}
 		}
-		if base, gargs, isGeneric := vmSplitGenericTypeName(stripModulePrefix(target)); isGeneric {
-			vm.push(runtime.Bool{Value: runtime.EnumImplements(ev.Enum, base) && runtime.InstanceMatchesParameterizedInterface(ev, base, gargs, vm.canonicalTypeName)})
+		if base, gargs, isGeneric := vmSplitGenericTypeName(target); isGeneric {
+			module, name := vm.genericBaseIdentity(base)
+			vm.push(runtime.Bool{Value: runtime.InstanceMatchesParameterizedInterface(ev, module, name, gargs, vm.canonicalTypeName)})
 			return nil
 		}
 		stripped := stripModulePrefix(target)
@@ -258,7 +266,7 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 		return nil
 	}
 	if instance, ok := value.(*runtime.Instance); ok {
-		if base, gargs, isGeneric := vmSplitGenericTypeName(stripModulePrefix(target)); isGeneric {
+		if base, gargs, isGeneric := vmSplitGenericTypeName(target); isGeneric {
 			// Frame-bound type-param names in the args resolve first.
 			if len(vm.frames) > 0 {
 				if bindings := vm.frames[len(vm.frames)-1].typeBindings; bindings != nil {
@@ -269,7 +277,8 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 					}
 				}
 			}
-			vm.push(runtime.Bool{Value: vm.instanceMatchesParameterizedClass(instance, base, gargs)})
+			module, name := vm.genericBaseIdentity(base)
+			vm.push(runtime.Bool{Value: runtime.InstanceMatchesParameterizedClass(instance, module, name, gargs, vm.canonicalTypeName)})
 			return nil
 		}
 		// Try the chunk-local ClassInfo first (cheaper and lets
@@ -294,13 +303,11 @@ func (vm *VM) instanceOf(instruction Instruction) error {
 				return nil
 			}
 		}
-		vm.push(runtime.Bool{Value: instance.Err != nil && vm.errorValueMatches(*instance.Err, stripped)})
+		vm.push(runtime.Bool{Value: false})
 		return nil
 	}
 	if errValue, ok := value.(runtime.Error); ok {
-		// The parent chain captured at construction matches ancestors declared in other modules.
-		stripped := stripModulePrefix(target)
-		vm.push(runtime.Bool{Value: vm.errorValueMatches(errValue, stripped)})
+		vm.push(runtime.Bool{Value: vm.errorMatches(errValue, target)})
 		return nil
 	}
 	if handle, ok := value.(runtime.NativeObject); ok && !strings.ContainsAny(target, "<|&") {
@@ -512,46 +519,12 @@ func (vm *VM) collectionElementsAreInstances(instruction Instruction, value runt
 	return vmCollectionMatchesGeneric(value, base, args), nil
 }
 
-// instanceMatchesParameterizedClass: class chain contains base AND
-// reified bindings match the args invariantly; unbound never matches.
-func (vm *VM) instanceMatchesParameterizedClass(instance *runtime.Instance, base string, args []string) bool {
-	base = stripModulePrefix(base)
-	chainMatches := false
-	if classInfo, ok := vm.classInfo(instance.Class.Name); ok && vm.classMatches(classInfo, base) {
-		chainMatches = true
+// genericBaseIdentity is the identity of a generic target's base; one that resolves to nothing is matched by name.
+func (vm *VM) genericBaseIdentity(base string) (module, name string) {
+	if module, name, ok := vm.nominalIdentity(base); ok {
+		return module, name
 	}
-	if !chainMatches && runtimeClassMatches(instance.Class, base) {
-		chainMatches = true
-	}
-	if !chainMatches {
-		return false
-	}
-	var declared []string
-	if classInfo, ok := vm.classInfo(base); ok {
-		declared = classInfo.TypeParameters
-	} else {
-		isClass := false
-		for class := instance.Class; class != nil; class = class.Parent {
-			if strings.EqualFold(class.Name, base) {
-				declared = class.TypeParameters
-				isClass = true
-				break
-			}
-		}
-		if !isClass {
-			return runtime.InstanceMatchesParameterizedInterface(instance, base, args, vm.canonicalTypeName)
-		}
-	}
-	if len(declared) == 0 || len(args) > len(declared) {
-		return false
-	}
-	for i, arg := range args {
-		bound, ok := instance.TypeBindings[declared[i]]
-		if !ok || !typeArgNamesEqual(bound, vm.canonicalTypeName(arg)) {
-			return false
-		}
-	}
-	return true
+	return runtime.AnyModule, stripModulePrefix(base)
 }
 
 // canonicalGenericBase resolves a from-import alias naming a generic target's base, keeping its arguments as written.
@@ -569,8 +542,8 @@ func (vm *VM) canonicalGenericBase(target string) string {
 
 // interfaceTypeArgsMatch checks spec's arguments against those the instance's or enum's implements clauses bind; an unbound one accepts anything.
 func (vm *VM) interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, spec vmTypeSpec) bool {
-	base := vm.canonicalNominalName(spec.base)
-	bound, ok := runtime.InterfaceTypeArguments(instance, "", stripModulePrefix(base))
+	module, name := vm.genericBaseIdentity(spec.base)
+	bound, ok := runtime.InterfaceTypeArguments(instance, module, name)
 	if !ok {
 		return true
 	}
@@ -586,7 +559,7 @@ func (vm *VM) interfaceTypeArgsMatch(typeParams map[string]bool, instance runtim
 			args[i] = "any"
 		}
 	}
-	return runtime.InstanceMatchesParameterizedInterface(instance, base, args, vm.canonicalTypeName)
+	return runtime.InstanceMatchesParameterizedInterface(instance, module, name, args, vm.canonicalTypeName)
 }
 
 func (vm *VM) typeArgLeafEqual(bound, written string) bool {
@@ -907,7 +880,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	}
 	stripped := resolved.stripped
 	if errValue, ok := runtime.AsError(value); ok {
-		if vm.errorValueMatches(errValue, stripped) {
+		if vm.errorMatches(errValue, spec.base) {
 			return finish(value)
 		}
 	}
@@ -1001,7 +974,7 @@ type castTarget struct {
 	castRef   *ast.TypeRef
 	// bindFirst marks a collection cast whose checked match and binding walk the same type, so one walk does both.
 	bindFirst bool
-	// canonical marks a target this file's imports would misread, so it is matched by full name only.
+	// canonical marks a target holding a type argument, whose names belong to the caller's file and are only matched in full.
 	canonical bool
 }
 
@@ -1035,24 +1008,28 @@ func (vm *VM) resolveCastTarget(instruction Instruction, ip int, target string, 
 		}
 	}
 	target = vm.expandTypeAliases(target)
+	canonical := false
 	if len(bindings) > 0 || classParams != "" {
 		if ref, err := parser.ParseTypeRef(target); err == nil {
-			target = typealias.Expand(ref, func(name string) (string, bool) {
+			target = typealias.ExpandOnce(ref, func(name string) (string, bool) {
 				if bound := bindings[name]; bound != "" && bound != name {
+					canonical = canonical || !runtime.IsBuiltinTypeName(bound)
 					return bound, true
 				}
 				if classParams != "" && slices.Contains(strings.Split(classParams, ","), name) {
 					return "any", true
 				}
-				return "", false
+				qualified := vm.canonicalNominalName(name)
+				return qualified, qualified != name
 			}).String()
 		}
 	}
 	resolved := out
-	*resolved = castTarget{expanded: target, primitive: primitiveCastTargets[target]}
-	target = vm.canonicalTypeName(target)
+	*resolved = castTarget{expanded: target, primitive: primitiveCastTargets[target], canonical: canonical}
+	if !canonical {
+		target = vm.canonicalTypeName(target)
+	}
 	resolved.declared = target
-	resolved.canonical = vm.importScopeChunk().misreadsCanonical(target)
 	resolved.spec = vm.typeSpec(target)
 	resolved.castRef = vm.castTypeRef(target)
 	if spec := resolved.spec; len(spec.args) > 0 && spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection {
@@ -1065,7 +1042,7 @@ func (vm *VM) resolveCastTarget(instruction Instruction, ip int, target string, 
 	resolved.stripped = stripModulePrefix(strings.TrimPrefix(target, "?"))
 	switch resolved.spec.kind {
 	case vmTypeList, vmTypeDict, vmTypeSet:
-		resolved.bindFirst = resolved.castRef != nil && vm.castUnqualified[resolved.castRef] && vm.typeRefSpec(resolved.castRef).raw == resolved.spec.raw
+		resolved.bindFirst = !canonical && resolved.castRef != nil && vm.castUnqualified[resolved.castRef] && vm.typeRefSpec(resolved.castRef).raw == resolved.spec.raw
 	}
 	if site != nil {
 		cached := new(castTarget)
@@ -1199,7 +1176,8 @@ func (vm *VM) selectSpreadOverload(instruction Instruction, name overloadName, i
 		if len(bound) < minArgs || (!variadic && len(bound) > maxArgs) {
 			continue
 		}
-		if !vm.runtimeArgumentsMatchWith(function, bound, paramOffset, nil) {
+		// A lone candidate's own entry check names the mismatched parameter.
+		if len(indices) > 1 && !vm.runtimeArgumentsMatchWith(function, bound, paramOffset, nil) {
 			continue
 		}
 		matches = append(matches, index)
@@ -1886,10 +1864,8 @@ func (vm *VM) matchValueToTypeSpec(typeParams map[string]bool, value runtime.Val
 			return vm.interfaceTypeArgsMatch(typeParams, variant, spec)
 		}
 		if instance, ok := value.(*runtime.Instance); ok && instance.Class != nil {
-			declaring := instance.Class
-			for declaring != nil && !strings.EqualFold(stripModulePrefix(declaring.Name), stripModulePrefix(spec.base)) {
-				declaring = declaring.Parent
-			}
+			module, name := vm.genericBaseIdentity(spec.base)
+			declaring := runtime.DeclaringAncestor(instance.Class, module, name)
 			if declaring == nil {
 				return vm.interfaceTypeArgsMatch(typeParams, instance, spec)
 			}
@@ -2015,25 +1991,24 @@ func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) 
 		return vm.forInAccepts(value)
 	}
 	switch value.(type) {
-	case *runtime.Instance, runtime.EnumVariant:
+	case *runtime.Instance, runtime.EnumVariant, runtime.Error:
 		if module, name, ok := vm.nominalIdentity(spec.base); ok {
 			return runtime.ValueIsNominalType(value, module, name)
+		}
+	default:
+		if module, _, ok := vm.nominalIdentity(spec.base); ok && !native.IsNativeModule(module) {
+			return false
 		}
 	}
 	if value.TypeName() == spec.base || vm.qualifiedValueTypeMatches(value.TypeName(), spec.base) {
 		return true
 	}
 	stripped := stripModulePrefix(spec.base)
-	if native, ok := value.(runtime.NativeObject); ok {
-		return strings.EqualFold(native.Kind, stripped)
-	}
-	// Error-derived values: walk the captured parent chain so a
-	// parameter typed `HttpException` accepts a `BadRequestError`.
-	if errValue, ok := runtime.AsError(value); ok && runtime.ErrorValueIsA(errValue, stripped, strings.EqualFold) {
-		return true
+	if object, ok := value.(runtime.NativeObject); ok {
+		return strings.EqualFold(object.Kind, stripped)
 	}
 	if errValue, ok := value.(runtime.Error); ok {
-		return runtime.ErrorValueIsA(errValue, stripped, strings.EqualFold)
+		return runtime.ErrorIsNamed(errValue, stripped)
 	}
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		if strings.EqualFold(ev.Enum.Name, stripped) && vm.qualifierNamesModule(spec.base, ev.Enum.Module) {
@@ -2304,7 +2279,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			case "false":
 				return runtime.Bool{Value: false}, nil
 			}
-			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), target)}
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), runtime.DisplayTypeText(target))}
 		case runtime.Null:
 			return runtime.Bool{Value: false}, nil
 		}
@@ -2346,7 +2321,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			return runtime.NewSet(elements), nil
 		}
 	}
-	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), target)}
+	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), runtime.DisplayTypeText(target))}
 }
 
 func primitiveConversionTarget(name string) (string, bool) {

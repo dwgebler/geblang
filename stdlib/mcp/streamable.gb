@@ -7,6 +7,7 @@ import store;
 import time;
 import async.atomic as atomic;
 import async.sync as sync;
+import async.tasks as tasks;
 import mcp.protocol as p;
 from mcp.session import Session;
 
@@ -45,7 +46,8 @@ func serveRequest(func(dict<string, any>, Session, ?func(dict<string, any>): voi
     if (opts.contains("authenticate")) {
         ?string authorization = header(request, "Authorization");
         if (authorization != null && authorization.lower().startsWith("bearer ")) {
-            auth = (opts["authenticate"] as func(string, dict<string, any>): any)(authorization.substring(7, authorization.length()).trim(), request);
+            string token = authorization.substring(7, authorization.length()).trim();
+            auth = tasks.resolve((opts["authenticate"] as func(string, dict<string, any>): any)(token, request));
         }
         if (auth == null || auth == false) {
             return unauthorized(opts, request, path);

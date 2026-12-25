@@ -1,0 +1,130 @@
+/**
+ * @category Tests
+ * @summary A method of a value more specific than a function's declared result
+ *          can be called, however the call is written.
+ */
+import test;
+import datetime;
+import pathlib;
+import call_result_methods_donor as donor;
+
+func answer(func f): func {
+    return func(any ... args): any { return 42; };
+}
+
+class Plain {
+    func name(): string {
+        return "plain";
+    }
+}
+
+class Special extends Plain {
+    @answer
+    func name(): string {
+        return "special";
+    }
+
+    func own(): int {
+        return 7;
+    }
+}
+
+func special(): Plain {
+    return Special();
+}
+
+func either(bool plain): Plain {
+    if (plain) {
+        return Plain();
+    }
+    return Special();
+}
+
+func hidden(func Plain): Plain {
+    return Plain();
+}
+
+@answer
+func decorated(): string {
+    return "text";
+}
+
+async func later(): string {
+    return "later";
+}
+
+func label(): string {
+    return "label";
+}
+
+func negative(): int {
+    return -5;
+}
+
+class CallResultMethodsTest extends test.Test {
+    @test
+    func testSubclassMethodOnADeclaredParentResult(): void {
+        let held = special();
+
+        this.assertEquals(7, special().own());
+        this.assertEquals(7, held.own());
+        this.assertEquals(7, either(false).own());
+        this.assertEquals(3, donor.pick().radius());
+    }
+
+    @test
+    func testParameterNamedLikeTheClass(): void {
+        this.assertEquals(7, hidden(func(): Plain { return Special(); }).own());
+    }
+
+    @test
+    func testDecoratedResultIsNotTheDeclaredType(): void {
+        Plain typed = Special();
+
+        this.assertEquals(42, decorated().abs());
+        this.assertEquals(42, Special().name().abs());
+        this.assertEquals(42, typed.name().abs());
+    }
+
+    @test
+    func testDynamicMethodOnAFunctionResult(): void {
+        this.assertEquals("anything", donor.recorder().anything());
+    }
+
+    @test
+    func testAsyncResultIsATask(): void {
+        this.assertEquals("LATER", later().await().upper());
+    }
+
+    @test
+    func testShadowedFunctionName(): void {
+        let label = negative;
+
+        this.assertEquals(5, label().abs());
+    }
+
+    @test
+    func testKnownMethodsOnCallResults(): void {
+        let start = datetime.Instant(0);
+        let words = ["b", "a"].map((string w) => w.upper());
+
+        this.assertEquals("A,B", words.sorted().join(","));
+        this.assertEquals("PLAIN", Plain().name().upper());
+        this.assertEquals(86400, start.addDays(1).toUnix());
+        this.assertEquals("a.txt", pathlib.of("a.txt").base().lower());
+    }
+
+    @test
+    func testUnknownMethodThroughAnyFailsWhenItRuns(): void {
+        any words = ["a"].map((string w) => w);
+        string message = "";
+
+        try {
+            words.size();
+        } catch (Error e) {
+            message = e.message;
+        }
+
+        this.assertTrue(message.contains("size"));
+    }
+}

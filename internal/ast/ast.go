@@ -32,6 +32,10 @@ type Program struct {
 	CaseVariantTypes bool
 	// MergedModule names the module a same-module test program was merged with after its `module` declarations were stripped.
 	MergedModule string
+	// HiddenAliases holds the import aliases that never qualify a type name, because each is also another module's path or names two modules.
+	HiddenAliases map[string]bool
+	// AliasesDecided is set once HiddenAliases is final; HiddenSpelled once types written through one spell their module path.
+	AliasesDecided, HiddenSpelled bool
 }
 
 // DeclaredModule returns the program's `module X;` name, or "" for a script.
@@ -78,7 +82,7 @@ type TypeRef struct {
 	Left      *TypeRef
 	Operator  string
 	Right     *TypeRef
-	// ResolvedModule is the canonical module a qualified name's prefix imports, set by the evaluator.
+	// ResolvedModule is the canonical module a qualified name's prefix imports.
 	ResolvedModule string
 	// CanonicalName keeps nominal identity separate from the source spelling used in diagnostics.
 	CanonicalName string
@@ -119,6 +123,17 @@ func (t *TypeRef) ListForm() *TypeRef {
 	elem := *t
 	elem.ListAlias, elem.Nullable = false, false
 	return &TypeRef{Token: t.Token, Name: "list", Nullable: t.Nullable, Arguments: []*TypeRef{&elem}}
+}
+
+// ModuleTyped is a case name as a type: spelled with the module its prefix imports.
+func (t *TypeRef) ModuleTyped() *TypeRef {
+	dot := strings.LastIndexByte(t.Name, '.')
+	if t.ResolvedModule == "" || dot < 0 {
+		return t
+	}
+	out := *t
+	out.Name = t.ResolvedModule + t.Name[dot:]
+	return &out
 }
 
 func (t *TypeRef) SignatureTypes() []*TypeRef {
@@ -394,6 +409,28 @@ type BlockStatement struct {
 
 	functionsOnce sync.Once
 	functions     []string
+
+	parentOnce  sync.Once
+	callsParent bool
+}
+
+// CallsParent reports whether the block calls parent() itself, outside nested functions and classes.
+func (s *BlockStatement) CallsParent() bool {
+	if s == nil {
+		return false
+	}
+	s.parentOnce.Do(func() {
+		Walk(s, func(node any) bool {
+			switch node := node.(type) {
+			case *FunctionLiteral, *FunctionStatement, *ClassStatement:
+				return false
+			case *CallExpression:
+				s.callsParent = s.callsParent || node.IsParentCall()
+			}
+			return !s.callsParent
+		})
+	})
+	return s.callsParent
 }
 
 // FunctionNames lists the distinct names of the functions declared directly in the block, in source order.
@@ -484,6 +521,8 @@ type ImportStatement struct {
 	Path         []string
 	Alias        *Identifier
 	ForceBuiltin bool
+	// TypesSpelled marks an import whose alias no longer qualifies type names; see Program.HiddenAliases.
+	TypesSpelled bool
 }
 
 func (*ImportStatement) statementNode()         {}
@@ -497,6 +536,15 @@ func (s *ImportStatement) ModuleName() string {
 	}
 	return s.Path[len(s.Path)-1]
 }
+
+// TypeQualifier is the prefix that names this import's module in a type: the alias, or the module path once types are spelled out.
+func (s *ImportStatement) TypeQualifier() string {
+	if s.TypesSpelled {
+		return strings.Join(s.Path, ".")
+	}
+	return s.ModuleName()
+}
+
 func (s *ImportStatement) String() string {
 	out := "import " + strings.Join(s.Path, ".")
 	if s.Alias != nil {
@@ -1055,6 +1103,8 @@ type PrecomputedValue struct {
 	Value any
 	// Source is the expression text the value replaced, for diagnostics.
 	Source string
+	// IntegerLiteral marks a value written as an integer literal, which may still widen.
+	IntegerLiteral bool
 }
 
 func (*PrecomputedValue) expressionNode()        {}
@@ -1433,10 +1483,18 @@ type CallExpression struct {
 	Callee        Expression
 	Arguments     []CallArgument
 	End           token.Token // closing paren, so the formatter can measure a multi-line call's end line
+	// InDestructor marks a parent() call written in a destructor, which runs the parent's destructor.
+	InDestructor bool
 	// NativeScope is set only on synthetic calls a VM worker makes for a request; it owns the handles the native opens.
 	NativeScope any
 	// NativeHost is the VM making a synthetic native call, so callbacks the native runs re-enter on it.
 	NativeHost any
+}
+
+// IsParentCall reports a call of the form parent(...).
+func (s *CallExpression) IsParentCall() bool {
+	ident, ok := s.Callee.(*Identifier)
+	return ok && ident.Value == "parent"
 }
 
 func (*CallExpression) expressionNode()        {}
@@ -1849,6 +1907,8 @@ func IsIntegerLiteral(expr Expression) bool {
 		return IsIntegerLiteral(e.ThenExpr) && IsIntegerLiteral(e.ElseExpr)
 	case *IntegerLiteral:
 		return true
+	case *PrecomputedValue:
+		return e.IntegerLiteral
 	}
 	return false
 }

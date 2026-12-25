@@ -1194,7 +1194,7 @@ func (e *Evaluator) httpJSONResponseObject(call *ast.CallExpression, args []runt
 		}
 		status = args[1]
 	}
-	body, err := e.jsonStringFromValue(args[0])
+	body, err := native.EncodeJSONValueCtx(e.callerOf(call).conversion(), args[0])
 	if err != nil {
 		return nil, err
 	}

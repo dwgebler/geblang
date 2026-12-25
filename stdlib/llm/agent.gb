@@ -2,6 +2,7 @@ module llm.agent;
 import json;
 import reflect;
 import llm.contract;
+import async.tasks as tasks;
 
 /** Tool definitions from functions (schema derived from the signature and doc comment) and tool dicts (passed unchanged). */
 export func tools(list<any> entries): list<dict<string, any>> {
@@ -406,9 +407,9 @@ export class Conversation {
                 emit(onEvent, {"type": "thinking", "turn": turn, "text": e["text"]});
             }
         };
-        return this.client.chatStream(this.messages, opts, func(string piece): void {
+        return tasks.resolve(this.client.chatStream(this.messages, opts, func(string piece): void {
             emit(onEvent, {"type": "text", "turn": turn, "text": piece});
-        });
+        }));
     }
 
     /**
@@ -443,13 +444,13 @@ export class Conversation {
             if (stream) {
                 last = this._streamTurn(turns + 1, onEvent);
             } else {
-                last = this.client.chat(this.messages, this.opts);
+                last = tasks.resolve(this.client.chat(this.messages, this.opts));
             }
             turns += 1;
             addUsage(runUsage, (last["usage"] ?? {}) as dict<string, any>);
             addUsage(this.usage, (last["usage"] ?? {}) as dict<string, any>);
             if (price != null) {
-                cost = (price as callable)(runUsage.copy());
+                cost = tasks.resolve((price as callable)(runUsage.copy()));
             }
             emit(onEvent, {"type": "turn", "turn": turns, "result": last});
             emit(onEvent, {"type": "usage", "usage": runUsage.copy()});
@@ -483,7 +484,7 @@ export class Conversation {
                     "content": outcome["content"],
                     "isError": outcome["isError"],
                 });
-                if (stoppedBy == null && stopWhen != null && (stopWhen as callable)(call) as bool) {
+                if (stoppedBy == null && stopWhen != null && tasks.resolve((stopWhen as callable)(call)) as bool) {
                     stoppedBy = call;
                 }
             }
@@ -543,10 +544,10 @@ export class Conversation {
             any value = null;
             if (hasHandler) {
                 let handler = tool["handler"] as func(dict<string, any>): any;
-                value = handler(args as dict<string, any>);
+                value = tasks.resolve(handler(args as dict<string, any>));
             } else {
                 callable fn = tool["function"] as callable;
-                value = fn(...convertArguments(fn, args as dict<string, any>));
+                value = tasks.resolve(fn(...convertArguments(fn, args as dict<string, any>)));
             }
             return {"content": render(value), "isError": false};
         } catch (Error e) {
@@ -633,7 +634,7 @@ func render(any value): string {
 
 func emit(any onEvent, dict<string, any> event): void {
     if (onEvent != null) {
-        (onEvent as callable)(event);
+        tasks.resolve((onEvent as callable)(event));
     }
 }
 

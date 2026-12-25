@@ -2,7 +2,6 @@ package evaluator
 
 import (
 	"fmt"
-	"strings"
 
 	"geblang/internal/native"
 	"geblang/internal/runtime"
@@ -25,35 +24,38 @@ func isRowMapClass(value runtime.Value) bool {
 }
 
 // dbRowMapper resolves a class's field metadata on the backend that owns the class and binds it to columns.
-func (e *Evaluator) dbRowMapper(label string, class runtime.Value, columns []string) (*native.RowMapper, error) {
+func (e *Evaluator) dbRowMapper(caller nativeCaller, label string, class runtime.Value, columns []string) (*native.RowMapper, error) {
 	target := class
 	if bound, ok := class.(runtime.BoundClass); ok {
 		target = bound.Class
 	}
 	if cls, ok := target.(*runtime.Class); ok {
-		fields, err := e.rowMapFields(cls)
+		fields, err := caller.e.rowMapFields(cls)
 		if err != nil {
 			return nil, err
 		}
-		// The db natives run on a shared evaluator, so constructors execute on a child owned by this mapper.
-		return native.NewRowMapper(class, cls.Name, fields, columns, e.childInScope().deserializeIntoClass)
+		return native.NewRowMapper(class, cls.Name, fields, columns)
 	}
 	if isRowMapClass(class) && e.vmDispatcher != nil {
-		resolved, name, fields, deserialize, err := e.vmDispatcher.RowMapperFor(class)
+		// Field metadata is the same for every request, so the program keeps the one cache.
+		resolved, name, fields, err := e.vmDispatcher.RowMapFieldsFor(class)
 		if err != nil {
 			return nil, err
 		}
-		return native.NewRowMapper(resolved, name, fields, columns, deserialize)
+		return native.NewRowMapper(resolved, name, fields, columns)
 	}
 	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s expects a class, got %s", label, class.TypeName())}
 }
 
+// mapDBRow builds the mapped object for the caller, whose request or program owns it.
+func mapDBRow(caller nativeCaller, mapper *native.RowMapper, row runtime.Value) (runtime.Value, error) {
+	return mapper.Map(row, caller.conversion().ClassDeserializer)
+}
+
 // rowMapFields computes a class's mapping metadata once; the *Class key keeps a redefined (REPL) class distinct.
 func (e *Evaluator) rowMapFields(cls *runtime.Class) ([]native.RowMapField, error) {
-	if e.rowMapCache != nil {
-		if cached, ok := e.rowMapCache.Load(cls); ok {
-			return cached.([]native.RowMapField), nil
-		}
+	if cached, ok := e.rowMapCache.Load(cls); ok {
+		return cached.([]native.RowMapField), nil
 	}
 	list, err := e.childInScope().reflectFields(syntheticCall("reflect.fields"), []runtime.Value{cls, runtime.Bool{Value: true}})
 	if err != nil {
@@ -61,9 +63,7 @@ func (e *Evaluator) rowMapFields(cls *runtime.Class) ([]native.RowMapField, erro
 	}
 	fields := native.RowMapFieldsFromReflect(list, e.rowMapEnum)
 	native.MarkConstructorDefaults(fields, constructorParams(cls))
-	if e.rowMapCache != nil {
-		e.rowMapCache.Store(cls, fields)
-	}
+	e.rowMapCache.Store(cls, fields)
 	return fields, nil
 }
 
@@ -85,14 +85,9 @@ func (e *Evaluator) rowMapEnum(typeName string, declaring runtime.Value) *runtim
 	if !ok || cls.Env == nil {
 		return nil
 	}
-	if prefix, member, qualified := strings.Cut(typeName, "."); qualified {
-		if value, ok := cls.Env.Get(prefix); ok {
-			if module, ok := value.(*runtime.Module); ok {
-				enum, _ := module.Exports[member].(*runtime.EnumDef)
-				return enum
-			}
-		}
-		return nil
+	if prefix, member, qualified := cutLastDot(typeName); qualified {
+		enum, _ := e.typeInModule(e.typeModule(prefix, cls.Env), member).(*runtime.EnumDef)
+		return enum
 	}
 	if value, ok := cls.Env.Get(typeName); ok {
 		enum, _ := value.(*runtime.EnumDef)
@@ -111,7 +106,7 @@ func (e *Evaluator) dbRowsMapper(instance *runtime.Instance) *native.RowMapper {
 }
 
 // dbRowsOut maps a yielded row when the Rows value is a mapped view.
-func (e *Evaluator) dbRowsOut(instance *runtime.Instance, row runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) dbRowsOut(caller nativeCaller, instance *runtime.Instance, row runtime.Value) (runtime.Value, error) {
 	mapper := e.dbRowsMapper(instance)
 	if mapper == nil || row == nil {
 		return row, nil
@@ -119,7 +114,7 @@ func (e *Evaluator) dbRowsOut(instance *runtime.Instance, row runtime.Value) (ru
 	if _, isNull := row.(runtime.Null); isNull {
 		return row, nil
 	}
-	mapped, err := mapper.Map(row)
+	mapped, err := mapDBRow(caller, mapper, row)
 	if err != nil {
 		_, _ = e.dbRowsClose(instance)
 		return nil, err
@@ -127,7 +122,7 @@ func (e *Evaluator) dbRowsOut(instance *runtime.Instance, row runtime.Value) (ru
 	return mapped, nil
 }
 
-func (e *Evaluator) dbRowsOutList(instance *runtime.Instance, rows runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) dbRowsOutList(caller nativeCaller, instance *runtime.Instance, rows runtime.Value) (runtime.Value, error) {
 	mapper := e.dbRowsMapper(instance)
 	list, ok := rows.(*runtime.List)
 	if mapper == nil || !ok {
@@ -135,7 +130,7 @@ func (e *Evaluator) dbRowsOutList(instance *runtime.Instance, rows runtime.Value
 	}
 	out := make([]runtime.Value, len(list.Elements))
 	for i, row := range list.Elements {
-		mapped, err := mapper.Map(row)
+		mapped, err := mapDBRow(caller, mapper, row)
 		if err != nil {
 			_, _ = e.dbRowsClose(instance)
 			return nil, err
@@ -145,7 +140,7 @@ func (e *Evaluator) dbRowsOutList(instance *runtime.Instance, rows runtime.Value
 	return &runtime.List{Elements: out}, nil
 }
 
-func (e *Evaluator) dbRowsAs(label string, instance *runtime.Instance, args []runtime.Value) (*runtime.Instance, error) {
+func (e *Evaluator) dbRowsAs(caller nativeCaller, label string, instance *runtime.Instance, args []runtime.Value) (*runtime.Instance, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects a class", label)
 	}
@@ -153,7 +148,7 @@ func (e *Evaluator) dbRowsAs(label string, instance *runtime.Instance, args []ru
 	if err != nil {
 		return nil, err
 	}
-	mapper, err := e.dbRowMapper(label, args[0], h.columns)
+	mapper, err := e.dbRowMapper(caller, label, args[0], h.columns)
 	if err != nil {
 		_, _ = e.dbRowsClose(instance)
 		return nil, err
@@ -164,7 +159,7 @@ func (e *Evaluator) dbRowsAs(label string, instance *runtime.Instance, args []ru
 }
 
 // dbQueryOneRows reads the first row of rows and closes it, mapped onto class when one is given.
-func (e *Evaluator) dbQueryOneRows(label string, rows runtime.Value, class runtime.Value) (runtime.Value, error) {
+func (e *Evaluator) dbQueryOneRows(caller nativeCaller, label string, rows runtime.Value, class runtime.Value) (runtime.Value, error) {
 	instance, ok := rows.(*runtime.Instance)
 	if !ok {
 		return nil, fmt.Errorf("%s: query did not return Rows", label)
@@ -175,7 +170,7 @@ func (e *Evaluator) dbQueryOneRows(label string, rows runtime.Value, class runti
 	}
 	var mapper *native.RowMapper
 	if class != nil {
-		if mapper, err = e.dbRowMapper(label, class, h.columns); err != nil {
+		if mapper, err = e.dbRowMapper(caller, label, class, h.columns); err != nil {
 			_, _ = e.dbRowsClose(instance)
 			return nil, err
 		}
@@ -193,7 +188,7 @@ func (e *Evaluator) dbQueryOneRows(label string, rows runtime.Value, class runti
 		return runtime.Null{}, nil
 	}
 	if mapper != nil {
-		return mapper.Map(row)
+		return mapDBRow(caller, mapper, row)
 	}
 	return row, nil
 }

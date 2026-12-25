@@ -8,6 +8,7 @@ import http;
 import mcp.stdio as stdio;
 import mcp.streamable as streamable;
 import mcp.uritemplate as tpl;
+import async.tasks as tasks;
 
 /** A custom tool result; see `mcp.result`. */
 export class ToolResult {
@@ -441,7 +442,7 @@ export class Server {
         any probe = null;
         if (s.cancelProbe != null) {
             let check = s.cancelProbe as func(any): bool;
-            probe = func(): bool { return check(id); };
+            probe = func(): bool { return tasks.resolve(check(id)); };
         }
         let ctx = Context((params["_meta"] ?? {}) as dict<string, any>, emit, this._logRankFor(params, s, modern), s.auth, probe);
         s._track(id, ctx);
@@ -524,7 +525,7 @@ func invoke(dict<string, any> entry, dict<string, any> args, Context ctx): any {
     if (!ctxParam.isEmpty()) {
         converted[ctxParam] = ctx;
     }
-    return fn(...converted);
+    return tasks.resolve(fn(...converted));
 }
 
 func contents(string uri, any value, any mimeType): list<dict<string, any>> {

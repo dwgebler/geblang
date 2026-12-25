@@ -1,0 +1,435 @@
+/**
+ * @title Async callbacks
+ * @summary Built-ins that run a program's function wait for the task an async
+ *          function returns.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import async;
+import async.atomic as atomic;
+import async.channel as channel;
+import async.scope as scope;
+import async.tasks as tasks;
+import http;
+import io;
+import messaging.managed as managed;
+import net;
+import sys;
+import test;
+import time.scheduler as scheduler;
+import web;
+import web.router as router;
+import web.sse as sse;
+
+list<string> events = [];
+
+func passThrough(callable work): callable {
+    return func(any ... args): any { return work(...args); };
+}
+
+class StaticWork {
+    @passThrough
+    static async func task(): int {
+        return sys.goroutineId();
+    }
+}
+
+class RecordingQueue {
+    func ack(any handle): void {
+        events.push("ack");
+    }
+
+    func nack(dict<string, any> message, bool requeue): void {
+        events.push("nack");
+    }
+}
+
+class OneMessageQueue extends RecordingQueue {
+    bool sent = false;
+
+    func receive(int waitMs): any {
+        if (this.sent) {
+            return null;
+        }
+        this.sent = true;
+        return {"handle": 1};
+    }
+
+    func close(): void {
+        events.push("close");
+    }
+}
+
+/** Its receive waits until the interrupt or close wakes it. */
+class BlockedQueue extends RecordingQueue {
+    let waiting = atomic.AtomicBool(false);
+    let wake = channel.Channel(2);
+    any arriving = null;
+
+    func receive(int waitMs): any {
+        this.waiting.store(true);
+        this.wake.recv();
+        return this.arriving;
+    }
+
+    func close(): void {
+        events.push("close");
+        this.wake.send(true);
+    }
+}
+
+async func slowly(string value): string {
+    await async.sleep(5);
+    events.push(value);
+    return value;
+}
+
+@tag("integration")
+class AsyncCallbacksTest extends test.Test {
+    func setUp(): void {
+        events = [];
+    }
+
+    func fetch(any handler): string {
+        let server = http.listen("127.0.0.1:0", handler);
+        string body = http.get("http://" + http.serverAddr(server) + "/").text();
+        http.close(server);
+        return body;
+    }
+
+    @test
+    func anAsyncHandlerSendsItsResult(): void {
+        string body = this.fetch(async func(http.Request request): any {
+            await async.sleep(2);
+            return http.response("done " + request.path);
+        });
+        this.assertEquals("done /", body);
+    }
+
+    @test
+    func anAsyncRouteAndMiddlewareAreWaitedFor(): void {
+        let app = web.new();
+        web.before(app, async func(http.Request request): any { return null; });
+        web.get(app, "/", async func(http.Request request): any { return http.response("route"); });
+        web.after(
+            app,
+            async func(http.Request request, http.Response response): any {
+                return response.withHeader("X-After", "yes");
+            }
+        );
+        let response = web.handle(app, http.Request({"method": "GET", "path": "/"})) as http.Response;
+        this.assertEquals("route", response.text());
+        this.assertEquals("yes", response.header("X-After"));
+    }
+
+    @test
+    func aSourceRouterWaitsForItsHandler(): void {
+        let app = router.newRouter();
+        router.get(app, "/", async func(dict<string, any> request): any { return "routed"; });
+        this.assertEquals("routed", router.handle(app, {"method": "GET", "path": "/"})["body"]);
+    }
+
+    @test
+    func aStreamStaysOpenUntilItsAsyncCallbackEnds(): void {
+        string body = this.fetch(func(http.Request request): any {
+            return sse.streaming(async func(sse.EventStream stream): void {
+                await async.sleep(5);
+                stream.write(sse.data("late"));
+            });
+        });
+        this.assertContains(body, "late");
+    }
+
+    @test
+    func aSocketServerKeepsTheConnectionForItsAsyncHandler(): void {
+        let server = net.serve(
+            "127.0.0.1",
+            0,
+            async func(dict<string, any> socket): void {
+                await async.sleep(5);
+                io.write(socket["stream"], "hello");
+                io.close(socket["stream"]);
+            }
+        );
+        let parts = (server["localAddr"] as string).split(":");
+        let client = net.dial("127.0.0.1", parts[parts.length() - 1] as int);
+        this.assertEquals("hello", io.readAll(client["stream"]));
+        net.closeListener(server["handle"]);
+    }
+
+    @test
+    func aMessageIsAcknowledgedAfterItsAsyncHandler(): void {
+        managed.handle(
+            RecordingQueue(),
+            async func(dict<string, any> message): void {
+                await slowly("handled");
+            },
+            {"handle": 1}
+        );
+        this.assertEquals(["handled", "ack"], events);
+    }
+
+    @test
+    func aFailedAsyncHandlerRequeuesItsMessage(): void {
+        this.assertThrows(
+            func(): void {
+                managed.handle(
+                    RecordingQueue(),
+                    async func(dict<string, any> message): void {
+                        throw ValueError("bad");
+                    },
+                    {"handle": 1}
+                );
+            },
+            "bad"
+        );
+        this.assertEquals(["nack"], events);
+    }
+
+    @test
+    func aFailureInATaskTheHandlerReturnsRequeuesItsMessage(): void {
+        this.assertThrows(
+            func(): void {
+                managed.handle(
+                    RecordingQueue(),
+                    async func(dict<string, any> message): any {
+                        return async.run(func(): void {
+                            throw ValueError("later");
+                        });
+                    },
+                    {"handle": 1}
+                );
+            },
+            "later"
+        );
+        this.assertEquals(["nack"], events);
+    }
+
+    @test
+    func aStopCheckThatFailsAfterAMessageArrivesEndsTheConsumer(): void {
+        let queue = OneMessageQueue();
+        this.assertThrows(
+            func(): void {
+                managed.consume(
+                    queue,
+                    func(dict<string, any> message): void {
+                        events.push("handled");
+                    },
+                    async func(): bool {
+                        if (queue.sent) {
+                            throw ValueError("stop check failed");
+                        }
+                        return false;
+                    }
+                );
+            },
+            "stop check failed"
+        );
+        this.assertEquals(["close"], events);
+    }
+
+    @test
+    func aFailingInterruptStillClosesTheQueue(): void {
+        let queue = BlockedQueue();
+        this.assertThrows(
+            func(): void {
+                managed.consume(
+                    queue,
+                    func(dict<string, any> message): void {},
+                    func(): bool {
+                        if (queue.waiting.load()) {
+                            throw ValueError("stop check failed");
+                        }
+                        return false;
+                    },
+                    func(): void {
+                        queue.wake.send(true);
+                        throw ValueError("interrupt failed");
+                    }
+                );
+            },
+            "interrupt failed"
+        );
+        this.assertEquals(["close"], events);
+    }
+
+    @test
+    func anInterruptThatFailsBeforeWakingTheReaderStillClosesTheQueue(): void {
+        for (failsInLoop in [true, false]) {
+            events = [];
+            let queue = BlockedQueue();
+            this.assertThrows(
+                func(): void {
+                    managed.consume(
+                        queue,
+                        func(dict<string, any> message): void {},
+                        func(): bool {
+                            if (queue.waiting.load() && !failsInLoop) {
+                                throw ValueError("stop check failed");
+                            }
+                            return queue.waiting.load();
+                        },
+                        async func(): void {
+                            throw ValueError("interrupt failed");
+                        }
+                    );
+                },
+                "interrupt failed"
+            );
+            this.assertEquals(["close"], events);
+        }
+    }
+
+    @test
+    func theStopCheckIsNotAskedAgainOnceTheConsumerIsStopping(): void {
+        let queue = BlockedQueue();
+        queue.arriving = {"handle": 1};
+        let stopping = atomic.AtomicBool(false);
+        managed.consume(
+            queue,
+            func(dict<string, any> message): void {
+                events.push("handled");
+            },
+            func(): bool {
+                if (stopping.load()) {
+                    events.push("asked again");
+                }
+                return queue.waiting.load();
+            },
+            func(): void {
+                stopping.store(true);
+                async.await(async.sleep(20));
+                queue.wake.send(true);
+                async.await(async.sleep(20));
+            }
+        );
+        this.assertEquals(["close"], events);
+    }
+
+    @test
+    func aHandledMessageIsAcknowledgedWhenItsConsumerWasCancelled(): void {
+        let own = channel.Channel(1);
+        let consumer = async.run(func(): void {
+            managed.handle(
+                RecordingQueue(),
+                func(dict<string, any> message): void {
+                    async.cancel(own.recv());
+                    events.push("handled");
+                },
+                {"handle": 1}
+            );
+        });
+        own.send(consumer);
+        for (int i in range(1000)) {
+            if (events.length() == 2) {
+                break;
+            }
+            await async.sleep(5);
+        }
+        this.assertEquals(["handled", "ack"], events);
+    }
+
+    @test
+    func resolveGivesTheFinalValue(): void {
+        this.assertEquals(3, tasks.resolve(3));
+        this.assertNull(tasks.resolve(null));
+        this.assertEquals("x", tasks.resolve(async.run(func(): any { return slowly("x"); })));
+        this.assertThrows(
+            func(): void {
+                tasks.resolve(async.run(func(): any {
+                    return async.run(func(): void {
+                        throw ValueError("inner");
+                    });
+                }));
+            },
+            "inner"
+        );
+    }
+
+    @test
+    func anAsyncPredicateDecidesWhetherToRetry(): void {
+        for (bool again in [true, false]) {
+            int calls = 0;
+            this.assertThrows(
+                func(): void {
+                    tasks.retry(
+                        func(): any {
+                            calls = calls + 1;
+                            throw ValueError("no");
+                        },
+                        {
+                            "attempts": 3,
+                            "retryIf": async func(Error e): bool {
+                                await async.sleep(1);
+                                return again;
+                            },
+                        }
+                    );
+                },
+                "no"
+            );
+            this.assertEquals(again ? 3 : 1, calls);
+        }
+    }
+
+    @test
+    func taskHelpersUseTheResultOfAnAsyncFunction(): void {
+        int calls = 0;
+        any result = tasks.retry(
+            async func(): int {
+                calls = calls + 1;
+                if (calls < 3) {
+                    throw ValueError("again");
+                }
+                return calls;
+            },
+            {"attempts": 5, "delayMs": 1}
+        );
+        this.assertEquals(3, result);
+        this.assertEquals([2, 4], tasks.map([1, 2], async func(int x): int { return x * 2; }));
+        this.assertEquals("body", scope.scope(async func(any group): string { return "body"; }));
+    }
+
+    @test
+    func aTimerFinishesAfterItsAsyncCallback(): void {
+        let timer = scheduler.Timer(1, async func(): void {
+            await slowly("fired");
+        });
+        await timer.task;
+        this.assertEquals(["fired"], events);
+    }
+
+    @test
+    func scopedInputLastsForAnAsyncBody(): void {
+        any line = io.withStdin("typed\n", async func(): any {
+            await async.sleep(2);
+            return io.stdinReadLine();
+        });
+        this.assertEquals("typed", (line as string).trim());
+    }
+
+    @test
+    func callRunsADecoratedStaticMethodInTheCallingTask(): void {
+        int me = sys.goroutineId();
+        this.assertEquals(me, async.call(StaticWork.task));
+        this.assertEquals("int", typeof(await async.run(StaticWork.task)));
+    }
+
+    @test
+    func callRunsAnAsyncFunctionInTheCallingTask(): void {
+        let load = async func(int id, string mode = "cached", int size = 1): string {
+            let helper = async.run(func(): int { return sys.goroutineId(); });
+            bool separate = (await helper) != sys.goroutineId();
+            return "${id} ${mode} ${size} ${sys.goroutineId()} ${separate}";
+        };
+        int me = sys.goroutineId();
+        this.assertEquals("1 cached 1 ${me} true", async.call(load, 1));
+        this.assertEquals("2 cached 3 ${me} true", async.call(load, 2, size: 3));
+        dict<string, any> named = {"id": 4, "size": 5};
+        this.assertEquals("4 cached 5 ${me} true", async.call(load, ...named));
+        this.assertEquals(
+            6,
+            async.call(func(): any { return async.run(func(): any { return 6; }); })
+        );
+    }
+}

@@ -19,8 +19,6 @@ type ModuleLeaseHost interface {
 	EndLeasedCall(worker *VM)
 	// ReleaseLease hands the worker back; err is the error of the call that ended the lease, if any.
 	ReleaseLease(worker *VM, err error)
-	// AdoptDestructibles hands what worker constructed during a call to caller, or to the entry VM when caller is nil.
-	AdoptDestructibles(worker, caller *VM)
 }
 
 type moduleLeaser interface {
@@ -90,19 +88,9 @@ func (vm *VM) leasedModuleCall(instruction Instruction, ip int, function *runtim
 	if !lease.fnDirect || (literals != nil && !lease.fnLiteralSafe) {
 		return 0, nil, false
 	}
-	next, err := vm.runOnLease(lease, instruction, ip, &worker.curMod.Chunk.Functions[function.Index], base, base+1, leaseHosted, "", "")
+	next, err := vm.runOnLease(lease, instruction, ip, &worker.curMod.Chunk.Functions[function.Index], base, base+1, "", "")
 	return next, err, true
 }
-
-// leaseMode is how a leased call hands caller state to its worker.
-type leaseMode uint8
-
-const (
-	// leaseHosted matches a Loader call made with this VM as the caller.
-	leaseHosted leaseMode = iota
-	// leaseCallerless matches a class method wrapper, which calls the loader with no caller.
-	leaseCallerless
-)
 
 // idleLease returns this VM's idle lease for module when args need no bridge and no VM for module is on the call chain; nil means the pooled path must run.
 func (vm *VM) idleLease(module string, args []runtime.VMValue) *moduleLease {
@@ -114,10 +102,13 @@ func (vm *VM) idleLease(module string, args []runtime.VMValue) *moduleLease {
 			return nil
 		}
 	}
-	if vm.GlobalsOwnerFor(module) != nil {
+	lease := vm.heldLease(module)
+	if (lease == nil || vm.MayReach(lease.worker.moduleID)) && vm.OnCallChain(module) {
 		return nil
 	}
-	lease := vm.leaseFor(module)
+	if lease == nil {
+		lease = vm.takeLease(module)
+	}
 	if lease == nil || lease.worker.reentryActive {
 		return nil
 	}
@@ -125,25 +116,19 @@ func (vm *VM) idleLease(module string, args []runtime.VMValue) *moduleLease {
 }
 
 // runOnLease enters function on lease's worker with this VM's stack values from `from` up as its parameters, drops the stack to base, and pushes the result.
-func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, function *FunctionInfo, base, from int, mode leaseMode, frameName, label string) (int, error) {
+func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, function *FunctionInfo, base, from int, frameName, label string) (int, error) {
 	worker, host := lease.worker, lease.host
 	vm.pendingLiteralArgs = nil
 	worker.profileParent = vm
-	owner := vm
-	if mode == leaseHosted {
-		worker.reentryHost = vm
-		worker.forwardThis, worker.forwardOwner = vm.forwardThis, vm.forwardOwner
-		if vm.statefulNative != nil {
-			worker.statefulNative = vm.statefulNative
-		} else {
-			worker.statefulNative = lease.native
-		}
-		worker.pendingStaticLabel = vm.staticLabelHandoff
-		vm.staticLabelHandoff = ""
+	worker.linkBorrowed(vm)
+	worker.forwardThis, worker.forwardOwner = vm.forwardThis, vm.forwardOwner
+	if vm.statefulNative != nil {
+		worker.statefulNative = vm.statefulNative
 	} else {
 		worker.statefulNative = lease.native
-		owner = nil
 	}
+	worker.pendingStaticLabel = vm.staticLabelHandoff
+	vm.staticLabelHandoff = ""
 	worker.reentryActive = true
 	host.BeginLeasedCall(worker)
 	var result runtime.VMValue
@@ -155,19 +140,21 @@ func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, fu
 	} else {
 		result, err = worker.runLeasedFunction(function, vm, base, from, frameName)
 	}
-	if worker.hasDestructibles() {
-		host.AdoptDestructibles(worker, owner)
-	}
 	if err != nil || !worker.Recyclable() || !worker.leaseIdle() {
 		vm.dropLease(worker, err)
 	} else {
+		// Only a captured write-back target reads the activation, and capturing marks the bridge active.
+		if worker.bridgeActive.Load() {
+			worker.EndActivation()
+			worker.bridgeActive.Store(false)
+		}
 		host.EndLeasedCall(worker)
 		worker.finishLeasedCall()
 	}
 	if err != nil {
 		return vm.propagateModuleError(instruction, ip, err)
 	}
-	if result.Kind == runtime.VMKindBoxed && owner != nil {
+	if result.Kind == runtime.VMKindBoxed {
 		result = runtime.VMValueFromValue(vm.OwnBridgedValue(result.Boxed))
 	}
 	vm.pushVM(result)
@@ -244,32 +231,32 @@ func (vm *VM) leaseIdle() bool {
 	return len(vm.stack) == 0 && len(vm.frames) == 0 && vm.pendingThrow == nil && vm.globalsOwner == nil && vm.writeBackChain == nil && vm.constantsExtra == nil && vm.isolationScope == nil && vm.reentryDepth == 0
 }
 
-// finishLeasedCall ends a leased worker's call once its global writes are persisted, keeping its globals for the next call.
+// finishLeasedCall clears a leased worker's call state once its global writes are persisted, keeping its globals for the next call.
 func (vm *VM) finishLeasedCall() {
 	vm.clearDirtyGlobals()
-	// Only a captured write-back target reads the activation, and capturing marks the bridge active.
-	if vm.bridgeActive.Load() {
-		vm.EndActivation()
-		vm.bridgeActive.Store(false)
-	}
 	vm.typeArgHandoff = nil
 	vm.pendingTypeBindings = nil
 	vm.pendingCallTypeArgs = nil
 	vm.pendingLiteralArgs = nil
 	vm.forwardThis = nil
 	vm.forwardOwner = receiverOwner{}
-	vm.reentryHost = nil
+	vm.linkBorrowed(nil)
 	vm.profileParent = nil
 	vm.reentryActive = false
 }
 
-// leaseFor returns this VM's lease for module, taking one on the first call while under the cap.
-func (vm *VM) leaseFor(module string) *moduleLease {
+// heldLease returns the lease this VM already has for module, or nil.
+func (vm *VM) heldLease(module string) *moduleLease {
 	for i := range vm.leases {
 		if vm.leases[i].module == module {
 			return &vm.leases[i]
 		}
 	}
+	return nil
+}
+
+// takeLease leases a worker for module while under the cap.
+func (vm *VM) takeLease(module string) *moduleLease {
 	if len(vm.leases) >= maxModuleLeases {
 		return nil
 	}
@@ -355,6 +342,7 @@ func (vm *VM) linkedImportCall(instruction *Instruction, ip int) (int, error, bo
 	if vm.importSites == nil {
 		vm.importSites = new(importSiteCache)
 	}
+	module = module.Program()
 	site := &vm.importSites[ip&(importSiteCacheSize-1)]
 	if site.ip != ip || site.module != module || site.nameIndex != nameIndex || site.argc != argc {
 		*site = importSite{module: module, ip: ip, nameIndex: nameIndex, argc: argc}
@@ -382,7 +370,8 @@ func (vm *VM) linkImportSite(module *runtime.Module, nameIndex int64) (runtime.B
 	if _, isVar := module.Vars[name.Value]; isVar {
 		return runtime.BytecodeFunction{}, false
 	}
-	function, ok := module.Exports[name.Value].(runtime.BytecodeFunction)
+	exported, _ := module.ExportedValue(name.Value)
+	function, ok := exported.(runtime.BytecodeFunction)
 	if !ok || function.Async {
 		return runtime.BytecodeFunction{}, false
 	}
@@ -405,6 +394,7 @@ func (vm *VM) getImportedMember(instruction *Instruction, ip int) (int, error) {
 	top := len(vm.stack) - 1
 	if top >= 0 && vm.stack[top].Kind == runtime.VMKindBoxed {
 		if module, ok := vm.stack[top].Boxed.(*runtime.Module); ok {
+			module = module.Program()
 			nameIndex := instruction.Operands[0]
 			if vm.memberSites == nil {
 				vm.memberSites = new(importMemberCache)
@@ -434,7 +424,7 @@ func (vm *VM) linkImportedClass(module *runtime.Module, nameIndex int64) runtime
 	if _, isVar := module.Vars[name.Value]; isVar {
 		return nil
 	}
-	value := module.Exports[name.Value]
+	value, _ := module.ExportedValue(name.Value)
 	switch value.(type) {
 	case runtime.BytecodeClass:
 		return value
@@ -476,7 +466,6 @@ type leaseSite struct {
 	module string
 	// target is the class the worker resolves the method on: the receiver's own class or its imported ancestor.
 	target string
-	mode   leaseMode
 	// nativeModule marks a module that also has a native implementation, whose wrapper call keeps the generic path.
 	nativeModule bool
 	worker       *VM
@@ -520,13 +509,8 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 	if site.module == "" {
 		return 0, nil, false
 	}
-	mode := site.mode
-	if mode == leaseCallerless && literals != nil {
-		// With a literal mask the generic path calls the loader with this VM as the caller, not through the wrapper.
-		if site.nativeModule {
-			return 0, nil, false
-		}
-		mode = leaseHosted
+	if site.nativeModule && literals != nil {
+		return 0, nil, false
 	}
 	lease := vm.idleLease(site.module, vm.stack[base+1:])
 	if lease == nil {
@@ -548,7 +532,7 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 	if !worker.stackArgsMatch(function, vm.stack[base+1:]) {
 		return 0, nil, false
 	}
-	next, err := vm.runOnLease(lease, instruction, ip, function, base, base, mode, "", site.label)
+	next, err := vm.runOnLease(lease, instruction, ip, function, base, base, "", site.label)
 	return next, err, true
 }
 
@@ -616,7 +600,7 @@ func (vm *VM) leasedClosureCall(instruction Instruction, ip int, closure runtime
 	if function.Name == "<closure>" && closure.Name != "<closure>" {
 		frameName = closure.Name
 	}
-	next, err := vm.runOnLease(lease, instruction, ip, function, base, from, leaseHosted, frameName, "")
+	next, err := vm.runOnLease(lease, instruction, ip, function, base, from, frameName, "")
 	return next, err, true
 }
 
@@ -645,7 +629,7 @@ func (vm *VM) leasedStaticCall(instruction Instruction, ip int, class *runtime.B
 	if !worker.stackArgsMatchFrom(function, vm.stack[base+1:], 0) {
 		return 0, nil, false
 	}
-	next, err := vm.runOnLease(lease, instruction, ip, function, base, base+1, leaseHosted, "", "")
+	next, err := vm.runOnLease(lease, instruction, ip, function, base, base+1, "", "")
 	return next, err, true
 }
 
@@ -685,7 +669,7 @@ func (vm *VM) leaseMethodTarget(site *leaseSite, class *runtime.Class, name stri
 	if class.Module != vm.moduleName {
 		site.module, site.target = class.Module, class.Name
 		if methods := class.Methods[lowered]; len(methods) > 0 && methods[0].Native != nil {
-			site.mode, site.nativeModule = leaseCallerless, native.IsNativeModule(class.Module)
+			site.nativeModule = native.IsNativeModule(class.Module)
 		}
 		return
 	}

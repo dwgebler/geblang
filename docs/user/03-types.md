@@ -1258,7 +1258,8 @@ type Money = decimal;
 type IntList = int[];
 ```
 
-Aliases document intent but do not create distinct runtime types. An alias
+Aliases document intent but do not create distinct runtime types. An alias may
+name another alias, declared before or after it in the file. An alias
 means exactly its target everywhere a type is written, including `instanceof`
 and `as`, and an alias declared without type arguments can be given some:
 `type Rows = list;` makes `Rows<int>` mean `list<int>`. A `[]` suffix makes a
@@ -1309,8 +1310,21 @@ parameterized class carries its type arguments: after
 `type IntBox = Box<int>;`, `class Cell extends IntBox {}` behaves exactly like
 `class Cell extends Box<int> {}`.
 
+An alias keeps the types of the file that declares it. A file that uses it may
+import a different module under the same name, or declare a class with the same
+name, and the alias still means its own target.
+
 An alias is private to the module that declares it. Use `export type` to make
 an alias available to importers (see Modules And Packages).
+
+An alias cannot refer to itself, directly or through other aliases. For nested
+data of unknown depth, declare a class or use `any`:
+
+<!-- doctest:skip intentional compile error -->
+```gb
+type Tree = int | list<Tree>;
+# error: type alias Tree refers to itself; use a class for nested data, or any
+```
 
 An alias cannot take the name of a built-in type: `string`, `int`, `float`,
 `decimal`, `bool`, `bytes`, `list`, `dict`, `set`, `range`, `void`, `any`,
@@ -2078,6 +2092,11 @@ interface Container<T> {
 ```
 
 ### Generics across function boundaries
+
+A generic function or method can pass a value of its own type parameter to
+another generic function. `geblang check` compares the two constraints and
+reports the call when no value can meet both; otherwise the constraint is
+checked for the actual type when the call runs.
 
 A lambda declared inside a generic function's body inherits the
 outer call site's type bindings. The same is true when a generic

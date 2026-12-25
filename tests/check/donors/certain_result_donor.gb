@@ -1,0 +1,19 @@
+/**
+ * @category Tests
+ * @summary Functions whose results the call-result fixtures call methods on.
+ */
+module certain_result_donor;
+
+export class Shelf {
+    func size(): int {
+        return 1;
+    }
+}
+
+export func titles(): list<string> {
+    return ["a"];
+}
+
+export func shelf(): Shelf {
+    return Shelf();
+}

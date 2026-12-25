@@ -1,0 +1,185 @@
+/**
+ * @title Async functions passed as options
+ * @summary Hooks and filters given to standard library modules as options may
+ * be `async`: the module uses the final value, never the task.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import archive;
+import async;
+import bytes;
+import db;
+import http;
+import io;
+import jobs;
+import mcp;
+import path;
+import store;
+import time.scheduler as scheduler;
+import vectorstore;
+
+/** Say who is calling. */
+func whoami(mcp.Context ctx): string {
+    return "${ctx.auth}";
+}
+
+/** Report progress. */
+func work(mcp.Context ctx): string {
+    ctx.progress(1, 2, "half");
+    ctx.log("info", "working");
+    return "done";
+}
+
+@tag("integration")
+class AsyncOptionCallbacksTest extends test.Test {
+    any listener = null;
+
+    func serve(callable authenticate): string {
+        this.listener = http.listen(
+            "127.0.0.1:0",
+            mcp.server({"name": "guarded"}).tool(whoami).tool(work).httpHandler({
+                "authenticate": authenticate,
+            })
+        );
+        return "http://${http.serverAddr(this.listener)}/mcp";
+    }
+
+    func tearDown(): void {
+        if (this.listener != null) {
+            http.close(this.listener);
+            this.listener = null;
+        }
+    }
+
+    @test
+    func mcpAuthenticateRefusesAWrongToken(): void {
+        let check = async func(string token, dict<string, any> request): any {
+            await async.sleep(1);
+            return token == "right" ? "ada" : null;
+        };
+        for (hook in [check, func(string token, dict<string, any> request): any { return check(token, request); }]) {
+            string url = this.serve(hook);
+            for (version in ["2026-07-28", "2025-11-25"]) {
+                bool refused = false;
+                try {
+                    mcp.connect({"url": url, "token": "wrong", "protocolVersion": version}).callTool(
+                        "whoami",
+                        {}
+                    );
+                } catch (Error e) {
+                    refused = true;
+                }
+                this.assertTrue(refused);
+                let client = mcp.connect({"url": url, "token": "right", "protocolVersion": version});
+                this.assertEquals("ada", client.callTool("whoami", {})["content"][0]["text"]);
+                client.close();
+            }
+            this.tearDown();
+        }
+    }
+
+    @test
+    func mcpAuthenticateMayReturnFalse(): void {
+        string url = this.serve(
+            async func(string token, dict<string, any> request): any { return false; }
+        );
+        let response = http.post(url, "{}", {
+            "Authorization": "Bearer x",
+            "Content-Type": "application/json",
+        });
+        this.assertEquals(401, response["status"]);
+    }
+
+    @test
+    func mcpRequestEndsAfterItsNotificationCallbacks(): void {
+        string url = this.serve(
+            async func(string token, dict<string, any> request): any { return "ada"; }
+        );
+        list<string> seen = [];
+        let client = mcp.connect({"url": url, "token": "t"});
+        client.callTool("work", {}, {
+            "onProgress": async func(dict<string, any> p): void {
+                await async.sleep(20);
+                seen.push("progress");
+            },
+            "onLog": async func(dict<string, any> m): void {
+                await async.sleep(20);
+                seen.push("log");
+            },
+            "logLevel": "info",
+        });
+        this.assertEquals(["progress", "log"], seen);
+        client.close();
+    }
+
+    @test
+    func jobRetryDelayIsTheFinalValue(): void {
+        let conn = db.Connection("sqlite", ":memory:");
+        defer conn.close();
+        let queue = jobs.Queue(conn, {"namespace": "delays"});
+        let runs = store.Store();
+        queue.register("flaky", func(jobs.Job job): void {
+            if (runs.incr("n") == 1) {
+                throw RuntimeError("first try");
+            }
+        }, {"maxAttempts": 2, "backoffMs": async func(int attempt): int {
+            await async.sleep(1);
+            return 0;
+        }});
+        queue.enqueue("flaky", {});
+        jobs.Worker(queue, {"drainOnce": true}).run();
+        jobs.Worker(queue, {"drainOnce": true}).run();
+        this.assertEquals(2, runs.get("n"));
+    }
+
+    @test
+    func filtersDecideWithTheFinalValue(): void {
+        let vectors = vectorstore.MemoryVectorStore();
+        vectors.add("a", [0.1, 0.9], {"lang": "en"});
+        vectors.add("b", [0.2, 0.8], {"lang": "fr"});
+        let hits = vectors.searchWhere(
+            [0.1, 0.9],
+            5,
+            async func(any r): bool {
+                return (r as vectorstore.VectorRecord).metadata["lang"] == "en";
+            }
+        );
+        this.assertEquals(1, hits.length());
+
+        string root = io.tempDir("async-options-*");
+        defer io.remove(root);
+        string source = path.join(root, "in.zip");
+        let writer = archive.create(source, "zip");
+        writer.addFile("keep.txt", bytes.fromString("a"));
+        writer.addFile("skip.txt", bytes.fromString("b"));
+        writer.close();
+        this.assertEquals(["keep.txt"], archive.extract(source, path.join(root, "out"), {"filter": async func(any entry): bool {
+            await async.sleep(1);
+            return (entry as dict<string, any>)["name"] == "keep.txt";
+        }}));
+    }
+
+    @test
+    func storeUpdateStoresTheFinalValue(): void {
+        let counts = store.Store();
+        let next = async func(any old): any {
+            await async.sleep(1);
+            return ((old ?? 0) as int) + 1;
+        };
+        this.assertEquals(1, counts.update("n", next));
+        this.assertEquals(2, counts.update("n", next));
+        this.assertEquals(2, counts.get("n"));
+    }
+
+    @test
+    func theFirstIntervalRunIsWaitedFor(): void {
+        list<int> runs = [];
+        let poll = scheduler.Interval(60000, async func(): void {
+            await async.sleep(5);
+            runs.push(1);
+        });
+        poll.stop();
+        this.assertEquals([1], runs);
+    }
+}

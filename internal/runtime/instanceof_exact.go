@@ -14,8 +14,12 @@ func moduleIdentityEqual(a, b string) bool {
 
 // InstanceClassMatchesExact walks the parent chain for a class or implemented-interface declaration matching (module, name).
 func InstanceClassMatchesExact(class *Class, module, name string) bool {
+	// FatalError has no parent, yet a class declared under it is an Error.
+	if module == BuiltinModule && name == "Error" {
+		return IsErrorClass(class) && (class.Name != "FatalError" || class.Declared)
+	}
 	for c := class; c != nil; c = c.Parent {
-		if strings.EqualFold(c.Name, name) && moduleIdentityEqual(c.DeclaringModule(), module) {
+		if strings.EqualFold(c.Name, name) && moduleIdentityEqual(c.IdentityModule(), module) {
 			return true
 		}
 		for _, iface := range c.Implements {
@@ -71,6 +75,9 @@ func InstanceofBinding(value Value, bound string) (matched, handled bool) {
 		return false, false
 	}
 	module, name := SplitCanonicalTypeName(bound)
+	if IsLanguageTypeName(bound) {
+		module = BuiltinModule
+	}
 	switch v := value.(type) {
 	case *Instance:
 		if v.Class == nil {
@@ -87,6 +94,8 @@ func InstanceofBinding(value Value, bound string) (matched, handled bool) {
 		return matched, true
 	case EnumVariant:
 		return EnumMatchesExact(v.Enum, module, name), true
+	case Error:
+		return ErrorMatchesExact(v, module, name), true
 	}
 	return false, false
 }

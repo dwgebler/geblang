@@ -133,9 +133,8 @@ func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	if isExitError(err) {
 		return nil, err
 	}
-	actualClass := extractThrownErrorClass(err)
 	text := thrownErrorText(err)
-	if !vm.thrownErrorMatchesClass(err, actualClass, expectedClass) {
+	if !runtime.ErrorIsClassValue(runtime.ThrownErrorValue(err), args[1]) {
 		return nil, runtime.AssertionFailure("expected %s, got %s", expectedClass, text)
 	}
 	if expectedSub != "" && !strings.Contains(text, expectedSub) {
@@ -170,78 +169,16 @@ func thrownErrorText(err error) string {
 	return err.Error()
 }
 
-func extractThrownErrorClass(err error) string {
-	var typed runtime.TypedError
-	if errors.As(err, &typed) {
-		return typed.ErrorClass()
-	}
-	return runtime.RecoverableErrorClass(err)
-}
-
-// errorTypeMatchesClass mirrors the evaluator's errorTypeMatches
-// but walks the chunk's class table for user-defined error
-// hierarchies plus the built-in error chain for system classes.
-func (vm *VM) errorTypeMatchesClass(actual, target string) bool {
-	if target == "" || target == "Error" {
-		// FatalError is its own tier, not an Error.
-		return actual != "FatalError"
-	}
-	if actual == target {
-		return true
-	}
-	for current := actual; current != ""; {
-		if current == target {
-			return true
-		}
-		next, ok := vm.lookupErrorParent(current)
-		if !ok {
-			break
-		}
-		current = next
-	}
-	return false
-}
-
-// thrownErrorMatchesClass also consults the thrown error's parent chain, which covers classes declared in other modules.
-func (vm *VM) thrownErrorMatchesClass(err error, actual, target string) bool {
-	if vm.errorTypeMatchesClass(actual, target) {
-		return true
-	}
-	if thrown, ok := boundaryFaultToError(err); ok {
-		for _, parent := range thrown.Parents {
-			if parent == target || parent[strings.LastIndexByte(parent, '.')+1:] == target {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-func (vm *VM) lookupErrorParent(class string) (string, bool) {
-	for _, c := range vm.chunk.Classes {
-		if c.Name == class {
-			if c.ParentName != "" {
-				return c.ParentName, true
-			}
-			break
-		}
-	}
-	if parent := runtime.BuiltinErrorParent(class); parent != "" {
-		return parent, true
-	}
-	return "", false
-}
-
 // assertThrowsImpl mirrors the evaluator's assertThrows so VM-mode
 // tests can use the same helper. Signature:
 // assertThrows(callable) or assertThrows(callable, expectedSubstring).
 // invokeAssertedCallable calls a class the way a call expression does, constructing it; other callables go through callCallable.
 func (vm *VM) invokeAssertedCallable(callable runtime.Value) (runtime.Value, error) {
 	if !runtime.IsClassValue(callable) {
-		return vm.callCallable(callable, nil)
+		return runtime.SettleTasks(vm.callCallable(callable, nil))
 	}
 	constants, wrapper := invokeWrapper(callable, nil)
-	return vm.runWrapperWithRawCall(constants, wrapper, -1, false, nil, nil, traceLink{})
+	return runtime.SettleTasks(vm.runWrapperHosted(constants, wrapper, false, nil, nil, traceLink{}))
 }
 
 func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
@@ -309,11 +246,6 @@ func (vm *VM) crossModuleChainHasMethod(chunk Chunk, info ClassInfo, lowered str
 		chunk, info = *next, *parent
 	}
 	return false
-}
-
-// CallInstanceMethod calls a named method on instance via the VM.
-func (vm *VM) CallInstanceMethod(instance *runtime.Instance, name string, args []runtime.Value) (runtime.Value, error) {
-	return vm.CallMethod(instance, name, args)
 }
 
 // PatchNative installs a registry override so subsequent calls
@@ -481,7 +413,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
 	callHook := func(target *runtime.Instance, name string) error {
 		vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
-		_, err := vm.CallMethodFast(target, name, nil)
+		_, err := runtime.SettleTasks(vm.CallMethodFast(target, name, nil))
 		vm.directEntryLine, vm.callSiteLine = 0, 0
 		return err
 	}

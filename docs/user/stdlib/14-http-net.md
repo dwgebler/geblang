@@ -957,15 +957,23 @@ Two references to the same method value still share one copy of its receiver.
 The handler module's variables that those functions use are the request's
 copies too.
 
+A decorator's own state follows the same rule: a decorated function or method
+uses the request's copy of the variables its decorator captured. A decorator
+that counts or caches starts each request with what the program held, and what a
+request adds is discarded with it. Keep a cache or counter that must last in a
+`store.Store`, or share the handler.
+
 Imported modules are isolated the same way. The first time a request touches a
 module (calling one of its functions, methods, static methods or interface
 defaults, calling a closure created there, or reading one of its variables or
 class statics), the request gets a private view of that module. The module's
-exported variables are copied at that moment; its other variables and its
-class statics are copied one by one as the request first uses them. Everything
+variables, exported or not, and its class statics are copied one by one as the
+request first uses them, so the number of exports does not matter; functions,
+classes and enums need no copy. Everything
 in the same request, including tasks it starts, shares those copies; writes
 never reach the program or another request, and a module the request never
-touches costs nothing. A module first imported inside a request is loaded for that
+touches costs nothing. An `import` inside the handler gives the same private view
+as one at the top of the file. A module first imported inside a request is loaded for that
 request only: its top-level code and `init` blocks run for each request that
 imports it, and again when the program itself first imports it. Its own
 imports of modules the program already loaded use the request's copies.
@@ -1106,6 +1114,11 @@ The dict form carries `method`, `path`, `query`, `headers`, `body`, and
 (resolved exactly as the `Request` accessors below, honoring
 `trustedProxies`). A verified mTLS peer certificate appears under
 `_clientCert`.
+
+`request["query"]` is the raw query string as the client sent it, without the
+`?` and still percent-encoded (`"q=a+b&tag=x"`), or `""` when there is none.
+Read decoded values with `queryParam(name)` or `query()` on a
+[`web.http`](15-web-router.md#routing-and-http-helpers) `Context` or `Request`.
 
 ```gb
 import http;
@@ -1380,9 +1393,12 @@ connections, closes open connections that have not started a request, and
 lets in-flight requests finish within the deadline. If they are still running
 when it passes, `http.shutdown` throws a `TimeoutError`. A `timeoutMs` of `0`
 waits without a limit.
-`http.wait(server)` blocks until the server stops serving, however
-that happens - so a signal handler can drain a server the main program is
-waiting on:
+`http.wait(server)` blocks until the server has stopped, however that
+happens: until a running `http.shutdown` has finished its requests or passed its
+deadline. So a signal handler can drain a server the main program is waiting on.
+`http.close(server)` ends such a shutdown at once, and a second `http.shutdown`
+waits for the first within its own deadline. Neither `http.shutdown` nor
+`http.wait` waits for open WebSockets:
 
 ```gb
 let server = http.listen(":8080", handler);

@@ -1,0 +1,224 @@
+/**
+ * @title Every kind of callable as a server callback
+ * @summary Each request runs a callback on its own copy of the program's state,
+ *          or on the program's own state with shareHandler, whatever kind of
+ *          callable it is and wherever it is registered.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import http;
+import io;
+import net;
+import reflect;
+import test;
+import web;
+import web.router as router;
+import websocket;
+import server_callable_kinds_donor as donor;
+from server_callable_kinds_donor import reply;
+
+int hits = 0;
+
+func deco(callable f): callable {
+    return func(any to): any { return f(to); };
+}
+
+enum Color {
+    Red,
+    Blue;
+    func ring(any to): any {
+        hits = hits + 1;
+        return reply(to, "ring ${hits}");
+    }
+}
+
+class Local {
+    static int calls = 0;
+    int own = 0;
+    func bound(any to): any {
+        hits = hits + 1;
+        this.own = this.own + 1;
+        return reply(to, "bound ${hits} ${this.own}");
+    }
+    func __invoke(any to): any {
+        return this.bound(to);
+    }
+    static func fixed(any to): any {
+        hits = hits + 1;
+        Local.calls = Local.calls + 1;
+        return reply(to, "fixed ${hits} ${Local.calls}");
+    }
+    @deco
+    static func wrapped(any to): any {
+        return Local.fixed(to);
+    }
+    static func choice(int n): any {
+        return n;
+    }
+    static func choice(any to): any {
+        return Local.fixed(to);
+    }
+}
+
+class Child extends Local {}
+
+class Foreign extends donor.Base {}
+
+func plain(any to): any {
+    hits = hits + 1;
+    return reply(to, "plain ${hits}");
+}
+
+func ovl(int n): any {
+    return n;
+}
+
+func ovl(any to): any {
+    return plain(to);
+}
+
+func pair(string tag, any to): any {
+    hits = hits + 1;
+    return reply(to, "${tag} ${hits}");
+}
+
+let local = Local();
+let kinds = {
+    "function": plain,
+    "overloaded function": ovl,
+    "closure": func(any to): any { return plain(to); },
+    "partial": pair("p", _),
+    "invokable": local,
+    "method": local.bound,
+    "inherited method": Child().bound,
+    "static": Local.fixed,
+    "inherited static": Child.fixed,
+    "decorated static": Local.wrapped,
+    "overloaded static": Local.choice,
+    "enum": Color.Red.ring,
+    "reflected function": reflect.function("plain"),
+    "reflected method": reflect.method(local, "bound"),
+    "reflected static": reflect.staticMethod(Local, "fixed"),
+    "reflected inherited static": reflect.staticMethod(Child, "fixed"),
+    "reflected decorated static": reflect.staticMethod(Local, "wrapped"),
+    "reflected overloaded static": reflect.staticMethod(Local, "choice"),
+    "reflected enum": reflect.method(Color.Blue, "ring"),
+    "foreign enum": donor.Tone.High.ring,
+    "foreign async enum": donor.Tone.High.late,
+    "foreign enum default": donor.Tone.High.fallback,
+    "foreign reflected static": reflect.staticMethod(donor.Base, "fixed"),
+    "foreign inherited reflected static": reflect.staticMethod(Foreign, "fixed"),
+    "foreign inherited method": Foreign().bound,
+};
+for (kind in ["enum", "enum async", "enum default", "reflected enum", "reflected static", "reflected overloaded static", "reflected async static", "reflected method", "reflected default", "reflected function", "method", "function"]) {
+    kinds["module's ${kind}"] = donor.made(kind);
+}
+
+func ok(any to): any {
+    return reply(to, "ok");
+}
+
+func twice(any handler, bool share): string {
+    let s = http.listen("127.0.0.1:0", handler, {"shareHandler": share});
+    defer http.close(s);
+    let url = "http://" + http.serverAddr(s) + "/";
+    return "${http.get(url).text()}, ${http.get(url).text()}";
+}
+
+func sockets(any handler, bool share): string {
+    let s = http.listen("127.0.0.1:0", handler, {"shareHandler": share});
+    defer http.close(s);
+    list<string> got = [];
+    for (i in range(1, 2)) {
+        let c = websocket.connect("ws://" + http.serverAddr(s) + "/");
+        got.push(websocket.readText(c));
+        websocket.close(c);
+    }
+    return got.join(", ");
+}
+
+func connect(any cb, bool share): string {
+    let s = net.serve("127.0.0.1", 0, cb, {"shareHandler": share});
+    defer net.closeListener(s["handle"]);
+    let parts = (s["localAddr"] as string).split(":");
+    list<string> got = [];
+    for (i in range(1, 2)) {
+        let c = net.dial("127.0.0.1", parts[parts.length() - 1] as int);
+        got.push("${io.readAll(c["stream"])}");
+        io.close(c["stream"]);
+    }
+    return got.join(", ");
+}
+
+func routed(callable register, any cb): any {
+    let app = web.new();
+    register(app, cb);
+    return func(dict<string, any> r): any { return web.handle(app, r); };
+}
+
+func viaRouter(any cb): any {
+    let app = router.newRouter();
+    router.get(app, "/", cb);
+    return func(dict<string, any> r): any { return router.handle(app, r); };
+}
+
+let paths = {
+    "listen": func(any cb, bool share): any { return twice(cb, share); },
+    "connection": func(any cb, bool share): any { return connect(cb, share); },
+    "route": func(any cb, bool share): any {
+        return twice(routed(func(any app, any f): void {
+            web.get(app, "/", f);
+        }, cb), share);
+    },
+    "before": func(any cb, bool share): any {
+        return twice(routed(func(any app, any f): void {
+            web.before(app, f);
+            web.get(app, "/", ok);
+        }, cb), share);
+    },
+    "router": func(any cb, bool share): any { return twice(viaRouter(cb), share); },
+    "stream": func(any cb, bool share): any {
+        return twice(func(dict<string, any> r): any { return http.stream(cb); }, share);
+    },
+    "stream entry": func(any cb, bool share): any {
+        return twice(func(dict<string, any> r): any { return {"stream": cb}; }, share);
+    },
+    "stream response": func(any cb, bool share): any {
+        return twice(
+            func(dict<string, any> r): any { return http.Response(http.stream(cb)); },
+            share
+        );
+    },
+    "websocket": func(any cb, bool share): any {
+        return sockets(func(dict<string, any> r): any { return websocket.upgrade(cb); }, share);
+    },
+    "websocket entry": func(any cb, bool share): any {
+        return sockets(func(dict<string, any> r): any { return {"websocket": cb}; }, share);
+    },
+};
+
+class ServerCallableKindsTest extends test.Test {
+    func state(): string {
+        return "${hits} ${Local.calls} ${donor.seen()}";
+    }
+
+    @test
+    @tag("integration")
+    func requestsAreIsolatedUnlessTheHandlerIsShared(): void {
+        for (path, run in paths) {
+            for (name, cb in kinds) {
+                if (name == "invokable" && !["route", "before", "router"].contains(path)) {
+                    continue;
+                }
+                let label = "${path} ${name}: ";
+                let before = this.state();
+                let isolated = (run(cb, false) as string).split(", ");
+                this.assertEquals(label + isolated[0], label + isolated[1]);
+                this.assertEquals(label + before, label + this.state());
+                let shared = (run(cb, true) as string).split(", ");
+                this.assertNotEquals(label + shared[0], label + shared[1]);
+                this.assertNotEquals(label + before, label + this.state());
+            }
+        }
+    }
+}

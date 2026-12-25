@@ -8,14 +8,14 @@ import (
 	"geblang/internal/runtime"
 )
 
-// dbTxOwner is the execution context a transaction belongs to: a request or program scope, and the async task within it.
+// dbTxOwner is the execution context a transaction belongs to: a server entry or the program, and the async task within it.
 type dbTxOwner struct {
-	scope *Evaluator
+	entry any
 	task  *runtime.Task
 }
 
 func (e *Evaluator) dbTxOwnerOf(call *ast.CallExpression) dbTxOwner {
-	return dbTxOwner{scope: e.callOwner(call), task: runtime.CurrentTask()}
+	return dbTxOwner{entry: e.callerOf(call).entry(), task: runtime.OwningTask()}
 }
 
 // dbPoolCheck fails an untimed pool call whose only possible connections are held by the caller's own open transactions.

@@ -2,6 +2,7 @@ module web.websocket;
 
 import json;
 import websocket;
+import async.tasks as tasks;
 
 ## Source-level wrapper around a native WebSocket connection handle.
 export class Connection {
@@ -49,7 +50,7 @@ export class Connection {
 ## Creates a WebSocket upgrade response for a connection handler.
 export func upgrade(any handler): dict<string, any> {
     return websocket.upgrade(func(any handle): void {
-        handler(Connection(handle));
+        tasks.resolve(handler(Connection(handle)));
     });
 }
 

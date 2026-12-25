@@ -1,0 +1,86 @@
+module test_async_runner_donor;
+import test;
+import async;
+
+export async func boom(): void {
+    await async.sleep(1);
+    throw ValueError("boom");
+}
+
+export class AsyncBase extends test.Test {
+    bool ready = false;
+
+    async func setup(): void {
+        await async.sleep(2);
+        this.ready = true;
+    }
+
+    @test
+    async func inheritedFails(): void {
+        await async.sleep(1);
+        this.assertTrue(false);
+    }
+}
+
+export class AsyncBodies extends AsyncBase {
+    @test
+    async func passes(): void {
+        await async.sleep(1);
+        this.assertTrue(this.ready);
+    }
+
+    @test
+    async func failsAnAssertion(): void {
+        await async.sleep(1);
+        this.assertEquals(1, 2);
+    }
+
+    @test
+    async func throws(): void {
+        await boom();
+    }
+
+    @test
+    func returnsAFailingTask(): any {
+        return boom();
+    }
+
+    @test
+    async func skips(): void {
+        await async.sleep(1);
+        this.skip("not today");
+    }
+}
+
+export class AsyncSetupClassThrows extends test.Test {
+    async func setupClass(): void {
+        await boom();
+    }
+
+    @test
+    func a(): void {
+        this.assertTrue(true);
+    }
+}
+
+export class AsyncTeardownThrows extends test.Test {
+    async func teardown(): void {
+        await boom();
+    }
+
+    @test
+    func b(): void {
+        this.assertTrue(true);
+    }
+}
+
+export class AsyncTeardownClassThrows extends test.Test {
+    async func teardownClass(): void {
+        await boom();
+    }
+
+    @test
+    func c(): void {
+        this.assertTrue(true);
+    }
+}

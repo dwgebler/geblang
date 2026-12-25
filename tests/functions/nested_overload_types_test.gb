@@ -1,0 +1,50 @@
+/**
+ * @title Nested overloads choose like top-level ones
+ * @summary Overloaded functions declared inside a function accept errors,
+ *          built-in objects and callables by the ordinary parameter rules.
+ */
+import datetime;
+import test;
+
+func describer(): any {
+    func describe(Error value): string {
+        return "error";
+    }
+    func describe(datetime.Instant value): string {
+        return "instant";
+    }
+    func describe(func(int): int value): string {
+        return "int function";
+    }
+    func describe(func(string): string value): string {
+        return "string function";
+    }
+    func describe(int value): string {
+        return "int";
+    }
+    return describe;
+}
+
+class NestedOverloadTypesTest extends test.Test {
+    @test
+    func eachArgumentPicksItsOverload(): void {
+        let describe = describer();
+
+        this.assertEquals("error", describe(TypeError("x")));
+        this.assertEquals("instant", describe(datetime.Instant(2024, 1, 31, 9, 0, 0)));
+        this.assertEquals("int function", describe((int n) => n + 1));
+        this.assertEquals("string function", describe((string s) => s));
+        this.assertEquals("int", describe(4));
+        this.assertThrowsOf(func(): void {
+            describe("text");
+        }, RuntimeError);
+    }
+
+    @test
+    func aCallbackPicksItsOverloadPerElement(): void {
+        let describe = describer();
+        list<any> values = [TypeError("x"), 4];
+
+        this.assertEquals(["error", "int"], values.map(describe));
+    }
+}

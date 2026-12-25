@@ -222,7 +222,7 @@ func (e *Evaluator) dispatchWatchEvents(handle *watchHandle, callback runtime.Fu
 			eventDict := runtime.DictFromEntries(map[string]runtime.DictEntry{}, nil)
 			putDictV(eventDict, "path", runtime.String{Value: event.Name})
 			putDictV(eventDict, "type", runtime.String{Value: fsnotifyEventType(event.Op)})
-			_, _ = runtime.CallRecovering(func() (runtime.Value, error) { return child.applyFunction(callback, []runtime.Value{eventDict}) })
+			_, _ = runtime.CallRecovering(func() (runtime.Value, error) { return child.applyCallback(callback, []runtime.Value{eventDict}) })
 		case _, ok := <-handle.watcher.Errors:
 			if !ok {
 				return
@@ -394,11 +394,11 @@ func (e *Evaluator) logMessage(call *ast.CallExpression, args []runtime.Value, l
 		}
 	}
 	if logger.handler != nil {
-		method, _ := lookupMethod(logger.handler.Class, "handle")
-		_, err := e.applyFunctionWithThis(method, []runtime.Value{runtime.String{Value: level}, message, fields}, logger.handler)
+		result, _, err := e.callerOf(call).invoke(logger.handler, "handle", []runtime.Value{runtime.String{Value: level}, message, fields})
+		_, err = runtime.SettleTasks(result, err)
 		return runtime.Null{}, err
 	}
-	line, err := formatLogLine(e.natives.ConversionContext(), level, message.Value, fields)
+	line, err := formatLogLine(e.callerOf(call).conversion(), level, message.Value, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -430,7 +430,7 @@ func (e *Evaluator) logShorthand(call *ast.CallExpression, args []runtime.Value,
 			return nil, fmt.Errorf("%s fields must be dict", call.Callee.String())
 		}
 	}
-	line, err := formatLogLine(e.natives.ConversionContext(), level, message.Value, fields)
+	line, err := formatLogLine(e.callerOf(call).conversion(), level, message.Value, fields)
 	if err != nil {
 		return nil, err
 	}
@@ -471,8 +471,8 @@ func (e *Evaluator) registerLogger(owner *Evaluator, logger *loggerHandle) runti
 }
 
 // loggerMethod runs logger.info(...) and friends as the matching log module function with the logger first.
-func (e *Evaluator) loggerMethod(logger runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
-	call := &ast.CallExpression{Callee: &ast.Identifier{Value: "Logger." + name}}
+func (e *Evaluator) loggerMethod(caller any, logger runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
+	call := syntheticCallFrom(caller, "Logger."+name)
 	withLogger := append([]runtime.Value{logger}, args...)
 	switch name {
 	case "info", "warn", "error", "debug":

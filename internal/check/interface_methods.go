@@ -162,7 +162,7 @@ func (r *linkKindResolver) declaringModule(module, name string, depth int) (stri
 		}
 		switch s := stmt.(type) {
 		case *ast.ImportStatement:
-			if qualified && s.ModuleName() == prefix {
+			if qualified && s.TypeQualifier() == prefix {
 				return r.declaringModule(strings.Join(s.Path, "."), member, depth+1)
 			}
 		case *ast.ClassStatement:

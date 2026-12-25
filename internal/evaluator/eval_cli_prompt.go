@@ -31,7 +31,7 @@ func (e *Evaluator) cliReadLine(call *ast.CallExpression, args []runtime.Value) 
 	return runtime.String{Value: line}, nil
 }
 
-func (e *Evaluator) validateCLIValue(value runtime.Value, spec runtime.Dict) (string, error) {
+func (c nativeCaller) validateCLIValue(value runtime.Value, spec runtime.Dict) (string, error) {
 	message, err := native.ValidateCLIValue(value, spec)
 	if message != "" || err != nil {
 		return message, err
@@ -40,7 +40,7 @@ func (e *Evaluator) validateCLIValue(value runtime.Value, spec runtime.Dict) (st
 	if !ok {
 		return "", nil
 	}
-	result, err := e.callValue(validator, []runtime.Value{value})
+	result, err := c.call(validator, []runtime.Value{value})
 	if err != nil {
 		return "", err
 	}
@@ -69,18 +69,18 @@ func (e *Evaluator) cliParseArgs(call *ast.CallExpression, args []runtime.Value)
 	if !ok {
 		return nil, fmt.Errorf("cli.parseArgs specification must be a dict")
 	}
-	return native.ParseArgvValidated(argv, spec, e.validateCLIValue), nil
+	return native.ParseArgvValidated(argv, spec, e.callerOf(call).validateCLIValue), nil
 }
 
 func (e *Evaluator) cliPromptInt(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	return e.cliPromptNumber(args, false)
+	return e.cliPromptNumber(call, args, false)
 }
 
 func (e *Evaluator) cliPromptDecimal(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
-	return e.cliPromptNumber(args, true)
+	return e.cliPromptNumber(call, args, true)
 }
 
-func (e *Evaluator) cliPromptNumber(args []runtime.Value, decimal bool) (runtime.Value, error) {
+func (e *Evaluator) cliPromptNumber(call *ast.CallExpression, args []runtime.Value, decimal bool) (runtime.Value, error) {
 	labelName, parserName, invalidMessage := "cli.promptInt", "toIntOrNull", "Please enter a whole number."
 	if decimal {
 		labelName, parserName, invalidMessage = "cli.promptDecimal", "toDecimalOrNull", "Please enter a decimal number."
@@ -136,7 +136,7 @@ func (e *Evaluator) cliPromptNumber(args []runtime.Value, decimal bool) (runtime
 		} else if _, ok := native.IntValueToBigInt(defaultValue); !ok {
 			return nil, fmt.Errorf("%s default must be an int", labelName)
 		}
-		message, err := e.validateCLIValue(defaultValue, options)
+		message, err := e.callerOf(call).validateCLIValue(defaultValue, options)
 		if err != nil {
 			return nil, err
 		}
@@ -170,7 +170,7 @@ func (e *Evaluator) cliPromptNumber(args []runtime.Value, decimal bool) (runtime
 			_, _ = fmt.Fprintln(e.promptWriter(), invalidMessage)
 			continue
 		}
-		message, err := e.validateCLIValue(value, options)
+		message, err := e.callerOf(call).validateCLIValue(value, options)
 		if err != nil {
 			return nil, err
 		}

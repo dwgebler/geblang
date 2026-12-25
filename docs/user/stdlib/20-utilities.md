@@ -278,10 +278,13 @@ behaviour. You provide two abstract methods - `__index(key)` (backs `obj[key]`)
 and `keys()` (the key set) - and inherit `contains`, `get(key, default)`,
 `values`, `length`, `isEmpty`, and `__contains` (so `key in obj` works) as
 default implementations. `get(key, default)` returns the value for `key` or
-`default` when absent. For a mutable map, also define `__setIndex(key, value)` on the
-class; it is intentionally not part of the interface, so read-only maps can omit
-it.
+`default` when absent. `in` and `get` ask `contains`, which looks for the exact
+key in `keys()`; a class that changes keys on the way in, as below, overrides
+`contains` to change them the same way. For a mutable map, also define
+`__setIndex(key, value)` on the class; it is intentionally not part of the
+interface, so read-only maps can omit it.
 
+<!-- doctest:run -->
 ```gb
 import maps;
 import io;
@@ -300,14 +303,28 @@ class CaseInsensitiveHeaders implements maps.DictInterface {
     func keys(): list<any> {
         return this.store.keys();
     }
+    func contains(any key): bool {
+        return this.store.contains((key as string).lower());
+    }
 }
 
 let h = CaseInsensitiveHeaders();
 h["Content-Type"] = "application/json";
-io.println(h["content-type"]);        # application/json
-io.println("CONTENT-TYPE" in h);      # true
-io.println(h.length());               # 1
-io.println(h.get("missing", "n/a"));  # n/a
+io.println(h["content-type"]);
+io.println("CONTENT-TYPE" in h);
+io.println(h.get("Content-type", "n/a"));
+io.println(h.length());
+io.println(h.get("missing", "n/a"));
+```
+
+Output:
+
+```text
+application/json
+true
+application/json
+1
+n/a
 ```
 
 The default methods call only the abstract `keys()` / `__index()` you provide,
@@ -342,11 +359,12 @@ relying on exceptions for control flow.
 
 ### Example
 
+<!-- doctest:run -->
 ```gb
 import result;
 import io;
 
-func divide(int a, int b): Result<int, string> {
+func divide(int a, int b): result.Result<int, string> {
     if (b == 0) {
         return result.err("division by zero");
     }
@@ -361,6 +379,11 @@ if (r.isOk()) {
 }
 
 io.println(divide(5, 0).unwrapOr(-1));  # -1
+```
+
+```text
+5
+-1
 ```
 
 Use `Result` at module or service boundaries where callers need to distinguish

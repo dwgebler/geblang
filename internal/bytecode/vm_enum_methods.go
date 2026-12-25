@@ -98,13 +98,13 @@ func (vm *VM) callDecoratedEnumMethod(index int64, variant runtime.EnumVariant, 
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, true, err
 	}
-	decorated, ok := vm.decoratedFuncs[index]
+	decorated, ok := vm.decoratedFunc(index)
 	if !ok {
 		return nil, false, nil
 	}
 	async := vm.curMod.Chunk.Functions[index].Async
 	if async && !vm.syncMode {
-		return vm.startAsyncTask(decorated, args, variant, vm.ownerOf(index), true, vm.curMod.Chunk.Functions[index].Name), true, nil
+		return vm.startAsyncTask(decorated, args, variant, vm.ownerOf(index), true, vm.curMod.Chunk.Functions[index].Name, true), true, nil
 	}
 	result, err = vm.callCallableWithForwardReceiver(decorated, args, variant, index)
 	if async {
@@ -295,7 +295,7 @@ func (vm *VM) reflectUnboundEnumMethod(enum *runtime.EnumDef, key string) runtim
 					if !native.HasNames(names) {
 						return invoker.callCallable(bound.Callable, args[1:])
 					}
-					return invoker.callReflectedNamed(bound, args[1:], names[1:])
+					return invoker.callWithNames(bound, args[1:], names[1:])
 				}
 			}
 		}

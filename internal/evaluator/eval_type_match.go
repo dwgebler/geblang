@@ -14,62 +14,61 @@ import (
 	"unicode/utf8"
 )
 
-// enumVariantTest treats `[module.]Enum.Variant` naming ev's enum as a variant test; a `module.Interface` or `module.Enum` name is not one.
-func enumVariantTest(ev runtime.EnumVariant, typeName string) (matches bool, isVariantTest bool) {
-	segments := strings.Split(typeName, ".")
-	if len(segments) < 2 || !strings.EqualFold(ev.Enum.Name, segments[len(segments)-2]) {
+// enumVariantTest treats `[module.]Enum.Variant` as a variant test of the enum env resolves it to; a `module.Interface` or `module.Enum` name is not one.
+func (e *Evaluator) enumVariantTest(ev runtime.EnumVariant, typeName string, env *runtime.Environment) (matches bool, isVariantTest bool) {
+	prefix, variant, qualified := cutLastDot(typeName)
+	if !qualified {
 		return false, false
 	}
-	return strings.EqualFold(ev.Variant, segments[len(segments)-1]), true
+	module, name, ok := e.typeIdentity(prefix, env)
+	if !ok {
+		return false, false
+	}
+	return runtime.IsNominal(ev.Enum, module, name) && strings.EqualFold(ev.Variant, variant), true
 }
 
-// valueMatchesType (method form) is the evaluator-aware variant of the
-// free function. It walks `errorClassParents` so cross-module
-// user-defined error class hierarchies (BadRequestError -> HttpException
-// -> RuntimeError, etc.) resolve correctly under `instanceof`. The free
-// function is preserved for call sites that don't have an *Evaluator
-// in hand and only care about plain class / interface matching.
-func (e *Evaluator) valueMatchesType(value runtime.Value, typeName string) bool {
-	if ev, ok := value.(runtime.EnumVariant); ok {
-		if matches, isVariantTest := enumVariantTest(ev, typeName); isVariantTest {
-			return matches
+// valueMatchesType (method form) also decides an error by the class identity canonicalName spells.
+func (e *Evaluator) valueMatchesType(value runtime.Value, canonicalName string) bool {
+	if errValue, ok := value.(runtime.Error); ok && !strings.ContainsAny(canonicalName, "<|&") {
+		if module, name := runtime.SplitCanonicalTypeName(canonicalName); module != "" {
+			return e.errorHasIdentity(errValue, module, name)
 		}
 	}
-	stripped := simpleTypeName(typeName)
-	if errValue, ok := value.(runtime.Error); ok {
-		return e.errorValueMatches(errValue, stripped)
-	}
-	return valueMatchesType(value, typeName)
+	return valueMatchesType(value, canonicalName)
 }
 
 // instanceofExact does module-exact matching for the instanceof operator when the RHS resolves to a user class or interface; handled=false falls back to name-based matching.
 func (e *Evaluator) instanceofExact(value runtime.Value, typeName string, env *runtime.Environment) (bool, bool) {
 	instance, isInstance := value.(*runtime.Instance)
 	variant, isEnum := value.(runtime.EnumVariant)
-	if !isInstance && !isEnum {
-		return false, false
-	}
+	errValue, isError := value.(runtime.Error)
 	if runtime.IsBuiltinTypeName(typeName) || strings.ContainsAny(typeName, "<|&") {
 		return false, false
 	}
-	resolved, ok, err := e.reflectLookupValue(typeName, env)
-	if err != nil {
-		return false, false
-	}
-	var module, name string
-	if !ok {
-		if ambient := e.ambientTypes[e.currentModule]; ambient != nil {
-			if target, found := ambient(typeName); found {
-				module, name, _ = strings.Cut(target, ".")
-			}
+	if isEnum {
+		if matched, isVariantTest := e.enumVariantTest(variant, typeName, env); isVariantTest {
+			return matched, true
 		}
-		if name == "" {
-			return false, false
+	}
+	var resolved runtime.Value
+	var module, name string
+	if prefix, member, qualified := cutLastDot(typeName); qualified {
+		if module = e.typeModule(prefix, env); native.IsNativeModule(module) || e.loadedModule(module) != nil {
+			name = member
+		}
+		resolved = e.typeInModule(module, member)
+	} else if value, ok, err := e.reflectLookupValue(typeName, env); err != nil {
+		return false, false
+	} else if ok {
+		resolved = value
+	} else if ambient := e.ambientTypes[e.currentModule]; ambient != nil {
+		if target, found := ambient(typeName); found {
+			module, name, _ = cutLastDot(target)
 		}
 	}
 	switch decl := resolved.(type) {
 	case *runtime.Class:
-		module, name = decl.DeclaringModule(), decl.Name
+		module, name = decl.IdentityModule(), decl.Name
 	case *runtime.Interface:
 		module, name = decl.Module, decl.Name
 	case *runtime.EnumDef:
@@ -79,8 +78,14 @@ func (e *Evaluator) instanceofExact(value runtime.Value, typeName string, env *r
 			return false, false
 		}
 	}
+	if !isInstance && !isEnum && !isError {
+		return false, !native.IsNativeModule(module)
+	}
 	if isEnum {
 		return runtime.EnumMatchesExact(variant.Enum, module, name), true
+	}
+	if isError {
+		return e.errorHasIdentity(errValue, module, name), true
 	}
 	matched := runtime.InstanceClassMatchesExact(instance.Class, module, name)
 	for _, extra := range instance.ExtraTypeNames {
@@ -134,11 +139,6 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 		}
 		return true
 	}
-	if ev, ok := value.(runtime.EnumVariant); ok {
-		if matches, isVariantTest := enumVariantTest(ev, typeName); isVariantTest {
-			return matches
-		}
-	}
 	if typeName == "iterable" {
 		return forInAccepts(value)
 	}
@@ -154,14 +154,12 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 			}
 			return true
 		}
-		if instance, isInstance := value.(*runtime.Instance); isInstance {
-			return instanceMatchesParameterizedClass(instance, baseName, args)
-		}
-		if ev, isEnum := value.(runtime.EnumVariant); isEnum {
-			return runtime.EnumImplements(ev.Enum, simpleTypeName(baseName)) && runtime.InstanceMatchesParameterizedInterface(ev, baseName, args, nil)
+		if matched, handled := matchesParameterized(value, runtime.AnyModule, simpleTypeName(baseName), args); handled {
+			return matched
 		}
 		return collectionMatchesGenericType(value, baseName, args)
 	}
+	written := typeName
 	typeName = simpleTypeName(typeName)
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		if strings.EqualFold(ev.Enum.Name, typeName) {
@@ -175,7 +173,7 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 		return runtime.EnumImplements(ev.Enum, typeName)
 	}
 	if errValue, ok := value.(runtime.Error); ok {
-		return runtime.ErrorValueIsA(errValue, simpleTypeName(typeName), typeNamesEqual)
+		return runtime.ValueSatisfiesHierarchyLeaf(errValue, written)
 	}
 	if instance, ok := value.(*runtime.Instance); ok {
 		for class := instance.Class; class != nil; class = class.Parent {
@@ -208,35 +206,15 @@ func valueMatchesType(value runtime.Value, typeName string) bool {
 	return typeNamesEqual(value.TypeName(), typeName)
 }
 
-// instanceMatchesParameterizedClass implements `x instanceof Box<string>`
-// for user generic classes: the class chain must contain the base, and
-// the instance's reified bindings must match the type arguments
-// invariantly (positional against the base class's declared params).
-// Unbound params and non-generic bases never match.
-func instanceMatchesParameterizedClass(instance *runtime.Instance, baseName string, args []string) bool {
-	base := simpleTypeName(baseName)
-	var declared []string
-	found := false
-	for class := instance.Class; class != nil; class = class.Parent {
-		if typeNamesEqual(class.Name, base) {
-			declared = class.TypeParameters
-			found = true
-			break
-		}
+// matchesParameterized decides `x instanceof Base<args>` for an instance or enum variant; handled is false for any other value.
+func matchesParameterized(value runtime.Value, module, name string, args []string) (matched, handled bool) {
+	switch v := value.(type) {
+	case *runtime.Instance:
+		return runtime.InstanceMatchesParameterizedClass(v, module, name, args, nil), true
+	case runtime.EnumVariant:
+		return runtime.InstanceMatchesParameterizedInterface(v, module, name, args, nil), true
 	}
-	if !found {
-		return runtime.InstanceMatchesParameterizedInterface(instance, base, args, nil)
-	}
-	if len(declared) == 0 || len(args) > len(declared) {
-		return false
-	}
-	for i, arg := range args {
-		bound, ok := instance.TypeBindings[declared[i]]
-		if !ok || !typealias.EquivalentNames(bound, strings.TrimSpace(arg)) {
-			return false
-		}
-	}
-	return true
+	return false, false
 }
 
 // splitGenericTypeName splits "list<int>" / "dict<string,int>" / "?list<int>"
@@ -479,7 +457,7 @@ func (e *Evaluator) checkConstraintSatisfied(typeName, paramName string, constra
 	if constraint == nil || e.constraintSatisfied(typeName, constraint, env) {
 		return nil
 	}
-	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", typeName, constraintDisplayString(constraint), paramName)}
+	return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", runtime.DisplayTypeText(typeName), constraintDisplayString(constraint), paramName)}
 }
 
 func (e *Evaluator) constraintSatisfied(typeName string, constraint *ast.TypeRef, env *runtime.Environment) bool {
@@ -493,6 +471,28 @@ func (e *Evaluator) constraintSatisfied(typeName string, constraint *ast.TypeRef
 		return e.constraintSatisfied(typeName, constraint.Left, env) && e.constraintSatisfied(typeName, constraint.Right, env)
 	}
 	leaf := constraint.Name
+	module, name, declared := scopeTypeIdentity(leaf, env)
+	if !declared {
+		resolved := e.resolveTypeRef(&ast.TypeRef{Name: leaf}, env)
+		if resolved.Operator != "" {
+			return e.constraintSatisfied(typeName, resolved, env)
+		}
+		leaf = resolved.Name
+		module, name = runtime.SplitCanonicalTypeName(resolved.CanonicalName)
+	}
+	if name != "" {
+		bound, _, _ := strings.Cut(typeName, "<")
+		boundModule, bare := runtime.SplitCanonicalTypeName(bound)
+		if strings.EqualFold(bare, name) && strings.EqualFold(boundModule, module) {
+			return true
+		}
+		if value, ok := e.canonicalNominal(boundModule, bare, env); ok {
+			return runtime.NominalSatisfies(value, module, name)
+		}
+		if strings.EqualFold(bare, name) {
+			return false
+		}
+	}
 	// Identity covers primitives and exact class names.
 	if typeNamesEqual(typeName, leaf) {
 		return true
@@ -508,14 +508,42 @@ func (e *Evaluator) constraintSatisfied(typeName string, constraint *ast.TypeRef
 	if _, isIface := leafVal.(*runtime.Interface); isIface {
 		return classImplementsInterface(boundClass, leaf)
 	}
-	if leafClass, isClass := leafVal.(*runtime.Class); isClass {
-		for c := boundClass; c != nil; c = c.Parent {
-			if typeNamesEqual(c.Name, leafClass.Name) {
-				return true
-			}
-		}
+	leafClass, isClass := leafVal.(*runtime.Class)
+	return isClass && runtime.InstanceClassMatchesExact(boundClass, leafClass.IdentityModule(), leafClass.Name)
+}
+
+// scopeTypeIdentity is the declaring module and name of the type that a bare, unaliased name binds in env.
+func scopeTypeIdentity(name string, env *runtime.Environment) (string, string, bool) {
+	value, ok := env.Get(name)
+	if !ok {
+		return "", "", false
 	}
-	return false
+	if _, aliased := env.GetTypeAlias(name); aliased {
+		return "", "", false
+	}
+	switch nominal := value.(type) {
+	case *runtime.Class:
+		return nominal.IdentityModule(), nominal.Name, true
+	case *runtime.EnumDef:
+		return nominal.Module, nominal.Name, true
+	case *runtime.Interface:
+		module, bare := runtime.SplitCanonicalTypeName(runtime.QualifiedTypeName(nominal.Module, nominal.Name))
+		return module, bare, true
+	}
+	return "", "", false
+}
+
+// canonicalNominal finds the class or enum that module declares as name; the entry script has no module name.
+func (e *Evaluator) canonicalNominal(module, name string, env *runtime.Environment) (runtime.Value, bool) {
+	if value, ok := env.Get(name); ok && runtime.IsNominal(value, module, name) {
+		return value, true
+	}
+	if module == runtime.BuiltinModule {
+		class, ok := runtime.BuiltinErrorClass(name)
+		return class, ok
+	}
+	value := e.typeInModule(module, name)
+	return value, runtime.IsNominal(value, module, name)
 }
 
 // constraintBoundClass resolves a type argument's class, falling back to the cross-module registry for a class declared outside the generic's module.
@@ -729,7 +757,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			case "false":
 				return runtime.Bool{Value: false}, nil
 			}
-			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), target)}
+			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), runtime.DisplayTypeText(target))}
 		case runtime.Null:
 			return runtime.Bool{Value: false}, nil
 		}
@@ -772,7 +800,7 @@ func castValue(value runtime.Value, target string) (runtime.Value, error) {
 			return runtime.NewSet(elements), nil
 		}
 	}
-	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), target)}
+	return nil, runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("cannot cast %s to %s", value.TypeName(), runtime.DisplayTypeText(target))}
 }
 
 func primitiveConversionTarget(name string) (string, bool) {
@@ -970,6 +998,20 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 	if typeName == "dict" {
 		return value.TypeName() == "dict"
 	}
+	if module, name, ok := nominalIdentity(typ, typeParams); ok {
+		switch v := value.(type) {
+		case *runtime.Instance:
+			return runtime.ValueIsNominalType(v, module, name) && instanceMatchesTypeArgs(typeParams, v, typ)
+		case runtime.EnumVariant:
+			return runtime.ValueIsNominalType(v, module, name) && interfaceTypeArgsMatch(typeParams, v, typ)
+		case runtime.Error:
+			return runtime.ValueIsNominalType(v, module, name)
+		default:
+			if !native.IsNativeModule(module) {
+				return false
+			}
+		}
+	}
 	if typeName == "Task" {
 		if _, ok := value.(*runtime.Task); ok {
 			return true
@@ -993,14 +1035,6 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		_, ok := value.(*runtime.Generator)
 		return ok
 	}
-	if module, name, ok := nominalIdentity(typ, typeParams); ok {
-		switch v := value.(type) {
-		case *runtime.Instance:
-			return runtime.ValueIsNominalType(v, module, name) && instanceMatchesTypeArgs(typeParams, v, typ)
-		case runtime.EnumVariant:
-			return runtime.ValueIsNominalType(v, module, name) && interfaceTypeArgsMatch(typeParams, v, typ)
-		}
-	}
 	if typeNamesEqual(value.TypeName(), typ.Name) {
 		if instance, ok := value.(*runtime.Instance); ok && !instanceMatchesTypeArgs(typeParams, instance, typ) {
 			return false
@@ -1008,7 +1042,7 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		return true
 	}
 	if errValue, ok := value.(runtime.Error); ok {
-		return runtime.ErrorValueIsA(errValue, simpleTypeName(typ.Name), typeNamesEqual)
+		return runtime.ValueSatisfiesHierarchyLeaf(errValue, typ.Name)
 	}
 	if ev, ok := value.(runtime.EnumVariant); ok {
 		return runtime.EnumImplements(ev.Enum, simpleTypeName(typ.Name)) && interfaceTypeArgsMatch(typeParams, ev, typ)
@@ -1029,7 +1063,16 @@ func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 }
 
 func nominalIdentity(typ *ast.TypeRef, typeParams map[string]bool) (string, string, bool) {
-	if typ.CanonicalName == "" || typeParams[typ.Name] {
+	if typeParams[typ.Name] {
+		return "", "", false
+	}
+	if typ.CanonicalName == "" {
+		if runtime.IsBuiltinErrorClass(typ.Name) {
+			return runtime.BuiltinModule, typ.Name, true
+		}
+		return "", "", false
+	}
+	if runtime.IsLanguageTypeName(typ.CanonicalName) {
 		return "", "", false
 	}
 	module, name := runtime.SplitCanonicalTypeName(typ.CanonicalName)
@@ -1051,10 +1094,11 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 	if instance == nil || typ == nil || len(typ.Arguments) == 0 {
 		return true
 	}
-	declaring := instance.Class
-	for declaring != nil && !typeNamesEqual(declaring.Name, typ.Name) {
-		declaring = declaring.Parent
+	module, name, ok := nominalIdentity(typ, typeParams)
+	if !ok {
+		module, name = runtime.AnyModule, simpleTypeName(typ.Name)
 	}
+	declaring := runtime.DeclaringAncestor(instance.Class, module, name)
 	if declaring == nil {
 		return interfaceTypeArgsMatch(typeParams, instance, typ)
 	}
@@ -1093,7 +1137,7 @@ func typeArgMatchesBinding(typeParams map[string]bool, bound string, arg *ast.Ty
 
 // interfaceTypeArgsMatch checks typ's arguments against those the instance's or enum's implements clauses bind; an unbound one accepts anything.
 func interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, typ *ast.TypeRef) bool {
-	module, name := "", simpleTypeName(typ.Name)
+	module, name := runtime.AnyModule, simpleTypeName(typ.Name)
 	if typ.CanonicalName != "" {
 		module, name = runtime.SplitCanonicalTypeName(typ.CanonicalName)
 	}

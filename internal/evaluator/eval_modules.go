@@ -3,6 +3,7 @@ package evaluator
 import (
 	"errors"
 	"fmt"
+	"geblang/internal/analysis"
 	"geblang/internal/ast"
 	"geblang/internal/desugar"
 	"geblang/internal/embedfold"
@@ -89,7 +90,6 @@ func (e *Evaluator) evalImportStatement(stmt *ast.ImportStatement, env *runtime.
 		}
 	}
 	e.imports[alias] = true
-	e.noteImportName(alias, canonical)
 	e.importNames[alias] = canonical
 	return signal{}, nil
 }
@@ -152,7 +152,7 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 		}
 		name := item.Name.Value
 		local := item.Local()
-		value, ok := module.Exports[name]
+		value, ok := module.ExportedValue(name)
 		if !ok {
 			if _, isAlias := module.TypeAliases[name]; isAlias {
 				env.DefineTypeAlias(local, e.resolveTypeRef(&ast.TypeRef{Token: item.Name.Token, Name: canonical + "." + name}, env))
@@ -359,7 +359,12 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 		return nil, fmt.Errorf("circular import detected for %s", canonical)
 	}
 	e.loading[path] = true
-	defer delete(e.loading, path)
+	defer func() {
+		delete(e.loading, path)
+		if len(e.loading) == 0 {
+			e.typeSources = nil
+		}
+	}()
 	e.moduleLoadOrder = append(e.moduleLoadOrder, canonical)
 
 	program, err := e.parseAnalyzedModule(canonical, path)
@@ -380,7 +385,13 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	e.currentModule, e.topModule = canonical, canonical
 	importerStack := e.callStack
 	e.callStack = nil
+	e.pushDeferFrame()
 	sig, err := e.evalTopLevelStatements(program.Statements, moduleEnv)
+	if err != nil {
+		e.deferFrames = e.deferFrames[:len(e.deferFrames)-1]
+	} else {
+		sig, err = e.runAndPopDefers(sig)
+	}
 	e.callStack = importerStack
 	e.currentModule, e.topModule = prevModule, prevTop
 	e.debugPath = previousDebugPath
@@ -407,10 +418,9 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 		return nil, fmt.Errorf("export module %s: %w", canonical, err)
 	}
 	typeAliases := typealias.ExportedFromProgram(program, canonical)
-	e.exportAliasedTypes(canonical, exports, typeAliases, moduleEnv)
+	e.exportAliasedTypes(canonical, exports, typeAliases)
 	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases, Vars: exportedVariables(program), Env: moduleEnv}
 	e.modules[canonical] = module
-	e.moduleNameReused = e.moduleNameReused || e.renamedModules[canonical]
 	return module, nil
 }
 
@@ -431,9 +441,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 		d := diags[0]
 		return nil, fmt.Errorf("module %s: %s:%d:%d: %s", canonical, path, d.Line, d.Column, d.Message)
 	}
-	analyzer := semantic.New()
-	analyzer.SetClassRelations(semantic.SourceClassRelations(program, canonical, e.sourceTypeProgram))
-	analyzer.SetTypeAliasLookup(native.ScopedTypeLookup(program, canonical, e.sourceTypeAliasTargets().Target))
+	analyzer := analysis.NewAnalyzer(program, e.sourceModules(canonical))
 	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
 	analyzer.SetModuleNote(e.shadowNote)
 	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported below.
@@ -458,6 +466,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	if err := e.moduleStaticCheck(canonical, path, source, program); err != nil {
 		return nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
+	desugar.ModuleTypeNames(program, nil)
 	desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return nil, fmt.Errorf("desugar module %s: %w", canonical, err)
@@ -469,6 +478,7 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 		return nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
 	e.modulePrograms[path] = program
+	delete(e.typeSources, path)
 	return program, nil
 }
 

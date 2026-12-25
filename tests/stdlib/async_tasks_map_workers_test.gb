@@ -1,0 +1,147 @@
+/**
+ * @title tasks.map with a concurrency limit
+ * @summary A limited map starts no task for an item until a worker is free,
+ * keeps the input order, stops at the first error and when its caller is
+ * cancelled, and gives each item a clean task context.
+ */
+import async;
+import async.atomic as atomic;
+import async.tasks as tasks;
+import profiler;
+import sys;
+import test;
+
+class Doubler {
+    func twice(int n): int {
+        return n * 2;
+    }
+    static func thrice(int n): int {
+        return n * 3;
+    }
+    func __invoke(int n): int {
+        return n * 4;
+    }
+}
+
+class LoudDoubler extends Doubler {}
+
+async func slowSquare(int n): int {
+    await async.sleep(1);
+    return n * n;
+}
+
+class TasksMapWorkersTest extends test.Test {
+    @test
+    func usesNoMoreTasksThanTheLimit(): void {
+        let ids = tasks.map(range(1, 500), func(int i): int {
+            await async.sleep(0);
+            return sys.goroutineId();
+        }, {"concurrency": 4});
+        this.assertEquals(500, ids.length());
+        this.assertTrue(ids.unique().length() <= 4);
+    }
+
+    @test
+    func keepsOrderWhateverFinishesFirst(): void {
+        list<int> waits = [30, 1, 20, 2, 10];
+        let out = tasks.map(waits, func(int ms): string {
+            await async.sleep(ms);
+            return "waited ${ms}";
+        }, {"concurrency": 3});
+        this.assertEquals(["waited 30", "waited 1", "waited 20", "waited 2", "waited 10"], out);
+        this.assertEquals([30, 1, 20, 2, 10], waits);
+    }
+
+    @test
+    func takesEveryKindOfCallable(): void {
+        let limit = {"concurrency": 2};
+        let loud = LoudDoubler();
+        this.assertEquals([2, 4, 6], tasks.map([1, 2, 3], loud.twice, limit));
+        this.assertEquals([3, 6, 9], tasks.map([1, 2, 3], LoudDoubler.thrice, limit));
+        this.assertEquals([4, 8, 12], tasks.map([1, 2, 3], loud, limit));
+        this.assertEquals([1, 4, 9], tasks.map([1, 2, 3], slowSquare, limit));
+        this.assertEquals(
+            [1, 4, 9],
+            tasks.map([1, 2, 3], func(int n): any { return slowSquare(n); }, limit)
+        );
+    }
+
+    @test
+    func handlesEmptyShortAndConstantLists(): void {
+        const list<any> fixed = [1, null, "x"];
+        let same = func(any v): any { return v; };
+        this.assertEquals([], tasks.map([], same, {"concurrency": 3}));
+        this.assertEquals([1, null, "x"], tasks.map(fixed, same, {"concurrency": 100}));
+    }
+
+    @test
+    func workerRaisesTheFirstErrorAndStartsNoFurtherItem(): void {
+        let started = atomic.AtomicInt(0);
+        string message = "";
+        try {
+            tasks.map(range(1, 100), func(int i): int {
+                started.add(1);
+                if (i == 2) {
+                    throw ValueError("item 2");
+                }
+                await async.sleep(200);
+                return i;
+            }, {"concurrency": 2});
+        } catch (ValueError error) {
+            message = error.message;
+        }
+        this.assertEquals("item 2", message);
+        this.assertEquals(2, started.load());
+    }
+
+    @test
+    func cancellingTheCallerStopsTheWorkers(): void {
+        let started = atomic.AtomicInt(0);
+        let stopped = atomic.AtomicInt(0);
+        let task = async.run(func(): any {
+            return tasks.map(range(1, 100), func(int i): int {
+                started.add(1);
+                try {
+                    await async.sleep(5000);
+                } catch (Error error) {
+                    stopped.add(1);
+                }
+                return i;
+            }, {"concurrency": 3});
+        });
+        while (started.load() < 3) {
+            await async.sleep(1);
+        }
+        task.cancel();
+        this.assertThrows(func(): void {
+            await task;
+        });
+        while (stopped.load() < 3) {
+            await async.sleep(1);
+        }
+        await async.sleep(20);
+        this.assertEquals(3, started.load());
+    }
+
+    @test
+    func aCaptureLeftOpenDoesNotReachTheNextItem(): void {
+        let depths = tasks.map([1, 2, 3], func(int i): int {
+            int before = profiler.captureDepth();
+            profiler.beginCapture({});
+            profiler.beginCapture({});
+            return before;
+        }, {"concurrency": 1});
+        this.assertEquals([0, 0, 0], depths);
+    }
+
+    @test
+    func mapsMayNestAndRepeat(): void {
+        let run = func(): any {
+            return tasks.map([1, 2, 3], func(int i): any {
+                return tasks.map([10, 20], func(int j): int { return i * j; }, {"concurrency": 2});
+            }, {"concurrency": 2});
+        };
+        this.assertEquals([[10, 20], [20, 40], [30, 60]], run());
+        this.assertEquals([[10, 20], [20, 40], [30, 60]], run());
+    }
+}

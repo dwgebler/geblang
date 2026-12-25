@@ -18,7 +18,7 @@ func QualifyAmbiguousTypeNames(declared string, resolve func(written string) (st
 	visits := 0
 	collectNominalRefs(value, held, 0, &visits)
 	if len(held) == 0 {
-		return declared, got
+		return DisplayTypeText(declared), got
 	}
 	declaredModules := map[string]string{}
 	valueModules := map[string]string{}
@@ -51,24 +51,32 @@ func QualifyAmbiguousTypeNames(declared string, resolve func(written string) (st
 		}
 	}
 	if len(valueModules) == 0 {
-		return declared, got
+		return DisplayTypeText(declared), got
 	}
 	declared = typeNameToken.ReplaceAllStringFunc(declared, func(token string) string {
 		if module, ok := declaredModules[strings.ToLower(token)]; ok {
-			return QualifiedTypeName(module, token)
+			return ambiguousTypeName(module, token)
 		}
 		return token
 	})
 	out := make([]string, len(got))
 	for i, text := range got {
 		out[i] = typeNameToken.ReplaceAllStringFunc(text, func(token string) string {
-			if module, ok := valueModules[token]; ok {
-				return QualifiedTypeName(module, token)
+			if module, ok := valueModules[token]; ok && !strings.Contains(text, ambiguousTypeName(module, token)) {
+				return ambiguousTypeName(module, token)
 			}
 			return token
 		})
 	}
-	return declared, out
+	return DisplayTypeText(declared), out
+}
+
+// ambiguousTypeName tells apart, in a message, types that share a bare name.
+func ambiguousTypeName(module, name string) string {
+	if module == BuiltinModule {
+		return "built-in " + name
+	}
+	return DisplayTypeText(QualifiedTypeName(module, name))
 }
 
 // collectNominalRefs bounds its walk since it only feeds an error message.
@@ -89,7 +97,11 @@ func collectNominalRefs(value Value, held map[string][]nominalRef, depth int, vi
 	switch v := value.(type) {
 	case *Instance:
 		if v.Class != nil {
-			add(v.Class.Name, v.Class.DeclaringModule())
+			add(v.Class.Name, v.Class.IdentityModule())
+		}
+	case Error:
+		if class := ErrorClassOf(v); class != nil {
+			add(class.Name, class.IdentityModule())
 		}
 	case EnumVariant:
 		if v.Enum != nil {

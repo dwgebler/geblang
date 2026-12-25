@@ -146,7 +146,7 @@ func RenderDestructorFailure(className string, err Error) string {
 	sb.WriteString(": ")
 	sb.WriteString(err.Inspect())
 	if len(err.TraceFrames) > 0 {
-		writeFrames(&sb, err.TraceFrames, err.ErrorLine)
+		writeFrames(&sb, CollapseFrames(err.TraceFrames), err.ErrorLine)
 	}
 	return sb.String()
 }

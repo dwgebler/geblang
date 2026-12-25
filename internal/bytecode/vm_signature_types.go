@@ -54,6 +54,9 @@ func (vm *VM) runtimeClassByIdentity(module, name string) (*runtime.Class, bool)
 			}
 		}
 	}
+	if module == runtime.BuiltinModule {
+		return runtime.BuiltinErrorClass(name)
+	}
 	if vm.moduleLoader == nil {
 		return nil, false
 	}

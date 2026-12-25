@@ -1,0 +1,94 @@
+module request_exports_donor;
+import request_exports_leaf_donor as leaf;
+
+export class Box {
+    static int made = 0;
+    static list<int> log = [];
+    int n = 0;
+    list<int> kept = [];
+
+    func Box() {}
+
+    func bump(int step = 1): int {
+        this.n += step;
+        this.kept.push(this.n);
+        return this.n;
+    }
+
+    static func note(): int {
+        Box.made += 1;
+        Box.log.push(Box.made);
+        return Box.made;
+    }
+}
+
+export func counting(any next): any {
+    let calls = 0;
+    let seen = [];
+    return func(): string {
+        calls += 1;
+        seen.push(calls);
+        return "${next()}/${calls}/${seen.length()}";
+    };
+}
+
+func counter(): callable {
+    let n = 0;
+    return func(int step = 1): int {
+        n += step;
+        return n;
+    };
+}
+
+export list<int> items = [1];
+export dict<string, any> table = {"in": [1]};
+export set<int> tags = {1};
+export let box = Box();
+export let boxes = {"a": [box]};
+export let hits = 0;
+export const FIXED = Box();
+export const TOCK = counter();
+export let tick = counter();
+export let grow = box.bump;
+export let live = func(): int {
+    hits += 1;
+    return hits;
+};
+export let deep = leaf.deep;
+export let dig = leaf.dig;
+
+@counting
+export func wrapped(): string {
+    hits += 1;
+    return "${hits}";
+}
+
+export func add(int n): int {
+    hits += n;
+    items.push(n);
+    return hits;
+}
+
+export func add(string s): int {
+    hits += s.length();
+    table["in"].push(s);
+    return hits;
+}
+
+export enum Level {
+    Low,
+    High,
+}
+
+export interface Named {
+    func name(): string;
+}
+
+export func leafTock(): int {
+    let read = leaf.TOCK;
+    return read();
+}
+
+export func state(): string {
+    return "${items} ${table} ${tags.length()} ${box.n}${box.kept} ${hits} ${FIXED.n}${FIXED.kept} ${Box.made}${Box.log} ${leaf.depth}${leaf.deep}";
+}

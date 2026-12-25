@@ -3,6 +3,7 @@ package formatter
 import (
 	"reflect"
 
+	"geblang/internal/ast"
 	"geblang/internal/token"
 )
 
@@ -42,7 +43,7 @@ func astEquivalent(a, b reflect.Value) bool {
 			if skipASTField(field) {
 				continue
 			}
-			if !astEquivalent(a.Field(i), b.Field(i)) {
+			if !astEquivalent(a.Field(i), b.Field(i)) || isCalleeField(a.Type(), field.Name) && callsHeldValue(a.Field(i)) != callsHeldValue(b.Field(i)) {
 				return false
 			}
 		}
@@ -70,6 +71,16 @@ func astEquivalent(a, b reflect.Value) bool {
 	default:
 		return a.Interface() == b.Interface()
 	}
+}
+
+// isCalleeField reports a field holding what a call or pipe calls, the one place where a selector's parentheses carry meaning.
+func isCalleeField(node reflect.Type, field string) bool {
+	return field == "Callee" || field == "Right" && node == reflect.TypeOf(ast.PipeExpression{})
+}
+
+func callsHeldValue(callee reflect.Value) bool {
+	selector, ok := callee.Interface().(*ast.SelectorExpression)
+	return ok && selector.Parenthesized
 }
 
 // isEmptyValue treats a nil pointer and an empty node (e.g. a nil vs empty block) as the same shape.

@@ -141,7 +141,7 @@ func (vm *VM) pushLeanFrame(fn *FunctionInfo, ip int, line int32) int {
 		vm.defers = vm.defers[:depth+1]
 		vm.defers[depth] = vm.defers[depth][:0]
 	} else {
-		vm.defers = append(vm.defers, nil)
+		vm.growDefers(depth)
 	}
 	bp := len(vm.localsStack)
 	frame.basePointer = bp

@@ -109,7 +109,7 @@ func (r *linkKindResolver) kind(module, name string, depth int) (string, bool) {
 	}
 	if prefix, member, qualified := cutLastDot(name); qualified {
 		for _, stmt := range program.Statements {
-			if imp, ok := stmt.(*ast.ImportStatement); ok && imp.ModuleName() == prefix {
+			if imp, ok := stmt.(*ast.ImportStatement); ok && imp.TypeQualifier() == prefix {
 				kind, _ := r.kind(strings.Join(imp.Path, "."), member, depth+1)
 				return kind, kind != ""
 			}
@@ -165,7 +165,7 @@ func (r *linkKindResolver) hidden(module, name string, depth int) bool {
 				return r.hidden(module, s.Type.Name, depth+1)
 			}
 		case *ast.ImportStatement:
-			if qualified && s.ModuleName() == prefix {
+			if qualified && s.TypeQualifier() == prefix {
 				return r.hiddenMember(strings.Join(s.Path, "."), member, depth+1)
 			}
 		case *ast.FromImportStatement:

@@ -380,6 +380,12 @@ io.println(ConfigError("app.yaml").message);   # cannot read app.yaml
 A `catch` clause matches the named class and everything under it, so
 `catch (IOError e)` also catches `TimeoutError` and `TlsError`.
 
+The class is the one its module declares, whatever name you import it under. Two
+modules that each declare `NotFound` declare two classes: `catch (users.NotFound e)`
+does not catch `orders.NotFound`. A class you declare with the name of a built-in
+error, such as `ParseError`, hides the built-in one in that module and is a
+separate class. Catch `Error`, or a shared parent, to handle both.
+
 Each built-in error class is also a value, like a class you declare. You can
 store it, pass it to a function in this or another module, return it, compare
 it with `==` and `is`, and use it as a set member or dict key.
@@ -441,8 +447,11 @@ try {
   `__string` call, a function declared inside another function, a
   callback a builtin makes, a call into another module, and calls made by
   an awaited task or a generator body, which continue the depth of the
-  call that started them. In an HTTP server handler, a `FatalError` fails
-  that request with status 500 and the server keeps running.
+  call that started them while that call is running or waiting for them. A
+  task that starts another and ends does not add to the depth, so a timer
+  that sets itself again can run for ever. In an HTTP server handler, a
+  `FatalError` fails that request with status 500 and the server keeps
+  running.
 
 A `FatalError` also skips cleanup on its way out: `finally` blocks, `with`
 cleanup (`__exit`), deferred calls and the cleanup of generators that an
@@ -555,7 +564,10 @@ io.println(wrapped.message);  # request failed: bad input
 ```
 
 `errors.is` performs a full hierarchy-aware check. It traverses user-defined
-class chains as well as the built-in error hierarchy.
+class chains as well as the built-in error hierarchy. The name is text:
+`"NotFound"` matches a class of that name from any module, and
+`"users.NotFound"` only the one module `users` declares. Use `instanceof` to test
+for a class itself.
 
 `errors.wrap` returns a new error of the same class with the context prefixed
 to its message. It keeps the class's ancestry, so `catch` clauses and

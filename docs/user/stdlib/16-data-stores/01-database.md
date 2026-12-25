@@ -492,7 +492,7 @@ Column values are converted to each field's declared type:
 | `datetime.Instant` | Driver timestamps, ISO-8601 text (`2026-01-31T10:20:30Z`, `2026-01-31 10:20:30`, `2026-01-31`, read as UTC without a zone), and Unix seconds as an integer or integer text |
 | Backed enum | The variant's backing value |
 | Plain enum | The variant's name |
-| `list<T>`, `dict<K, V>`, `T[]`, a class | JSON text, decoded and then converted like `json.parseAs`, so nested classes, lists of classes and numeric element types are built too |
+| `list<T>`, `set<T>` (a JSON array), `dict<K, V>`, `T[]`, a class | JSON text, decoded and then converted like `json.parseAs`, so nested classes, lists of classes and numeric element types are built too |
 | `any`, or no type | The value unchanged |
 
 A `NULL` column gives `null` for a nullable field. For any other field, a
@@ -663,8 +663,10 @@ tx.queryOne("select 1");    # works: the query runs on the transaction
 A call that another task can unblock, by committing or rolling back its own
 transaction, still waits for it, and a timed call (`execWithTimeout`,
 `queryWithTimeout`, `begin(timeoutMs)`) still waits until its deadline and
-throws `TimeoutError`. The check looks only at the calling task's own
-transactions: a task that queries through the pool while the task awaiting it
+throws `TimeoutError`. Each server request, connection or signal callback counts
+as a task of its own here, together with the stream or WebSocket callback it
+returns, so requests wait for each other's transactions. The check looks only at
+the calling task's own transactions: a task that queries through the pool while the task awaiting it
 (with `await` or `async.all`) holds the only connection still waits forever.
 Pass the transaction to the child task, or commit before awaiting it.
 

@@ -3,6 +3,7 @@ package bytecode
 import (
 	"strings"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -31,9 +32,15 @@ func (vm *VM) resolveNominalIdentity(name string) nominalID {
 	if name == "" || runtime.IsBuiltinTypeName(name) || strings.ContainsAny(name, "<>|&?") {
 		return nominalID{}
 	}
+	if module, bare := runtime.SplitCanonicalTypeName(name); module == "" && bare != name {
+		return nominalID{name: bare, ok: true}
+	}
 	if expanded := vm.expandTypeAliases(name); expanded != name {
 		if strings.ContainsAny(expanded, "<>|&?") {
 			return nominalID{}
+		}
+		if !strings.Contains(expanded, ".") && vm.declaresNominalType(expanded) {
+			return nominalID{module: vm.moduleName, name: expanded, ok: true}
 		}
 		module, bare := runtime.SplitCanonicalTypeName(expanded)
 		return vm.exportedNominal(module, bare)
@@ -53,12 +60,15 @@ func (vm *VM) resolveNominalIdentity(name string) nominalID {
 	if vm.declaresNominalType(name) {
 		return nominalID{module: vm.moduleName, name: name, ok: true}
 	}
+	if runtime.IsBuiltinErrorClass(name) {
+		return nominalID{module: runtime.BuiltinModule, name: name, ok: true}
+	}
 	return nominalID{}
 }
 
 // canonicalNominalID reads a binding's spelling as absolute: a bare name is the entry module's.
 func canonicalNominalID(name string) nominalID {
-	if name == "" || runtime.IsBuiltinTypeName(name) || strings.ContainsAny(name, "<>|&?") {
+	if name == "" || runtime.IsBuiltinTypeName(name) || runtime.IsLanguageTypeName(name) || strings.ContainsAny(name, "<>|&?") {
 		return nominalID{}
 	}
 	module, bare := runtime.SplitCanonicalTypeName(name)
@@ -77,6 +87,9 @@ func (vm *VM) matchCanonical(match func() bool) bool {
 
 // A non-type export, such as a factory function used as a type, has no identity.
 func (vm *VM) exportedNominal(module, member string) nominalID {
+	if module == runtime.BuiltinModule {
+		return nominalID{module: module, name: member, ok: true}
+	}
 	if module == "" || vm.moduleLoader == nil {
 		return nominalID{}
 	}
@@ -86,13 +99,13 @@ func (vm *VM) exportedNominal(module, member string) nominalID {
 	}
 	value, ok := loaded.Exports[member]
 	if !ok {
-		return nominalID{}
+		return nominalID{module: module, name: member, ok: native.IsNativeType(module, member)}
 	}
 	switch v := value.(type) {
 	case runtime.BytecodeClass:
 		return nominalID{module: v.Module, name: v.Name, ok: true}
 	case *runtime.Class:
-		return nominalID{module: v.DeclaringModule(), name: v.Name, ok: true}
+		return nominalID{module: v.IdentityModule(), name: v.Name, ok: true}
 	case *runtime.Interface:
 		return nominalID{module: v.Module, name: v.Name, ok: true}
 	case *runtime.EnumDef:
@@ -101,19 +114,27 @@ func (vm *VM) exportedNominal(module, member string) nominalID {
 	return nominalID{}
 }
 
-func (vm *VM) declaresNominalType(name string) bool {
-	if _, ok := vm.classInfo(name); ok {
-		return true
+func chunkDeclares(chunk *Chunk, name string) bool {
+	for i := range chunk.Classes {
+		if chunk.Classes[i].Name == name {
+			return true
+		}
 	}
-	if _, ok := vm.lookupInterfaceInfo(name); ok {
-		return true
+	for i := range chunk.Interfaces {
+		if chunk.Interfaces[i].Name == name {
+			return true
+		}
 	}
-	for _, constant := range vm.curMod.Chunk.Constants {
-		if enum, ok := constant.(*runtime.EnumDef); ok && strings.EqualFold(enum.Name, name) {
+	for _, constant := range chunk.Constants {
+		if enum, ok := constant.(*runtime.EnumDef); ok && enum.Name == name {
 			return true
 		}
 	}
 	return false
+}
+
+func (vm *VM) declaresNominalType(name string) bool {
+	return chunkDeclares(&vm.curMod.Chunk, name)
 }
 
 func (vm *VM) identityElementTags(spec vmTypeSpec, n int) []string {
@@ -236,6 +257,9 @@ func (vm *VM) foreignNominalIdentity(module, name string) (string, bool) {
 	}
 	if vm.moduleDeclaresEnum(module, name) {
 		return module, true
+	}
+	if runtime.IsBuiltinErrorClass(name) {
+		return runtime.BuiltinModule, true
 	}
 	id := vm.exportedNominal(module, name)
 	return id.module, id.ok

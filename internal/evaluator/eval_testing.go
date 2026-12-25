@@ -89,7 +89,7 @@ func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (run
 				testInstance := testValue.(*runtime.Instance)
 				bodyErr = e.applyOptionalTestHook(testInstance, "setup")
 				if bodyErr == nil {
-					bodyErr = testCallError(e.applyFunctionWithThis(method, nil, testInstance))
+					bodyErr = e.testCallError(e.applyFunctionWithThis(method, nil, testInstance))
 				}
 				teardownErr = e.applyOptionalTestHook(testInstance, "teardown")
 			}
@@ -431,13 +431,18 @@ func (e *Evaluator) applyOptionalTestHook(instance *runtime.Instance, name strin
 	if !ok {
 		return nil
 	}
-	return testCallError(e.applyFunctionWithThis(method, nil, instance))
+	return e.testCallError(e.applyFunctionWithThis(method, nil, instance))
 }
 
-// testCallError turns a sys.exit inside a test into a failure, as the VM runner does.
-func testCallError(_ runtime.Value, err error) error {
+// testCallError waits for a task the test or hook returned, and turns a sys.exit into a failure as the VM runner does.
+func (e *Evaluator) testCallError(value runtime.Value, err error) error {
+	_, err = runtime.SettleTasks(value, err)
 	if exit, ok := asExitError(err); ok {
 		return runtime.TestExitError{Code: exit.code}
+	}
+	var thrown thrownError
+	if errors.As(err, &thrown) {
+		return thrownError{value: e.withConsumerFrames(err, thrown.value)}
 	}
 	return err
 }
@@ -533,8 +538,7 @@ func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, err
 	if err == nil {
 		return nil, runtime.AssertionFailure("expected callable to throw %s, but it returned normally", expectedClass)
 	}
-	actualClass := extractErrorClass(err)
-	if !e.errorTypeMatches(actualClass, expectedClass) {
+	if !runtime.ErrorIsClassValue(runtime.ThrownErrorValue(err), args[1]) {
 		return nil, runtime.AssertionFailure("expected %s, got %s", expectedClass, err.Error())
 	}
 	if expectedSub != "" && !strings.Contains(err.Error(), expectedSub) {
@@ -559,24 +563,13 @@ func classNameFromValue(v runtime.Value) (string, error) {
 	return "", fmt.Errorf("expected class value or class name string, got %s", v.TypeName())
 }
 
-// extractErrorClass pulls the carried Geblang class name out of a
-// thrown error, falling back to "RuntimeError" when the wrapped
-// value doesn't carry an explicit class.
-func extractErrorClass(err error) string {
-	var typed runtime.TypedError
-	if errors.As(err, &typed) {
-		return typed.ErrorClass()
-	}
-	return runtime.RecoverableErrorClass(err)
-}
-
 // invokeAssertedCallable calls a function directly and any other callable, such as a class, as a zero-argument call expression.
 func (e *Evaluator) invokeAssertedCallable(callable runtime.Value) (runtime.Value, error) {
 	if fn, ok := callable.(runtime.Function); ok {
-		return e.applyFunction(fn, nil)
+		return runtime.SettleTasks(e.applyFunction(fn, nil))
 	}
 	call := &ast.CallExpression{Callee: &ast.Identifier{Value: "callable"}}
-	return e.applyCallableValue(callable, call, runtime.NewEnvironment(), nil)
+	return runtime.SettleTasks(e.applyCallableValue(callable, call, runtime.NewEnvironment(), nil))
 }
 
 // assertThrowsImpl invokes the callable arg and asserts it raises.

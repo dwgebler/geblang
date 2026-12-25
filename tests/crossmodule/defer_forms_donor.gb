@@ -1,0 +1,49 @@
+/**
+ * @title Donor for the deferred call form tests
+ */
+module defer_forms_donor;
+
+export list<string> events = [];
+export let shared = "shared";
+
+export func note(string s): string {
+    events.push("arg " + s);
+    return s;
+}
+
+export func plain(string a, string b = "-"): void {
+    events.push("plain ${a} ${b}");
+}
+
+export class Lock {
+    string name;
+    callable release;
+
+    func Lock(string name) {
+        this.name = name;
+        this.release = func(string a, string b = "-"): void {
+            events.push("release ${name} ${a} ${b}");
+        };
+    }
+
+    func close(string a, string b = "-"): void {
+        events.push("close ${this.name} ${a} ${b}");
+    }
+
+    static func sweep(string a, string b = "-"): void {
+        events.push("sweep ${a} ${b}");
+    }
+}
+
+export func missing(): ?Lock {
+    return null;
+}
+
+export func dropShared(): void {
+    del shared;
+}
+
+init {
+    defer events.push("init defer");
+    events.push("init");
+}

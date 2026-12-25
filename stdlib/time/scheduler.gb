@@ -1,6 +1,7 @@
 module time.scheduler;
 
 import async;
+import async.tasks as tasks;
 
 ## A one-shot timer that runs `fn` once after `ms` milliseconds.
 ##
@@ -32,7 +33,7 @@ export class Timer {
             if (stopper.cancelled) {
                 return false;
             }
-            cbLocal();
+            tasks.resolve(cbLocal());
             return true;
         });
     }
@@ -91,7 +92,7 @@ export class Ticker {
                     break;
                 }
                 count = count + 1;
-                cbLocal();
+                tasks.resolve(cbLocal());
             }
             return count;
         });
@@ -132,7 +133,7 @@ export class Interval {
 
     func Interval(int ms, func cb) {
         let first = cb;
-        first();
+        tasks.resolve(first());
         this.inner = Ticker(ms, cb);
     }
 

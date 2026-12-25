@@ -96,7 +96,7 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
 	if !raw {
-		if decorated, ok := vm.decoratedClasses[classIndex]; ok {
+		if decorated, ok := vm.decoratedClass(classIndex); ok {
 			switch dec := decorated.(type) {
 			case runtime.BytecodeClass:
 				if dec.Index != classIndex {
@@ -142,7 +142,7 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	}
 	runtime.ResolveInheritedTypeBindings(instance)
 	if plan.extendsError {
-		instance.Err = &runtime.Error{Class: classInfo.Name, Parents: vm.errorParentChain(&*classInfo), Declared: true, Module: class.Module}
+		instance.Err = &runtime.Error{Class: classInfo.Name, Type: class}
 	}
 	if err := vm.initializeFields(instruction, instance, plan); err != nil {
 		var barrier fieldBarrierError
@@ -177,8 +177,8 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		for _, f := range classInfo.ImmutableFields {
 			instance.LockField(f)
 		}
-		if classInfo.DestructorIndex >= 0 {
-			vm.trackDestructible(instance)
+		if plan.destructible {
+			vm.lifetime.Track(instance)
 		}
 		vm.push(instance)
 		return ip, nil
@@ -239,7 +239,7 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	}
 	// Mark the frame so OpReturn registers the constructed instance
 	// in the destructible-instances list once construction succeeds.
-	if classInfo.DestructorIndex >= 0 && len(vm.frames) > 0 {
+	if plan.destructible && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isDestructibleConstructor = true
 	}
 	// Persist inferred class type parameter bindings onto the instance.
@@ -335,7 +335,7 @@ func (vm *VM) runtimeMethodWrappers(classIndex int64) map[string][]runtime.Funct
 						return nil, fmt.Errorf("method receiver is not available")
 					}
 					invoker, _ := caller.(*VM)
-					return loader.CallModuleMethodFrom(this.Class.Module, this.Class.Name, methodKey, this, args, invoker)
+					return loader.CallModuleMethod(this.Class.Module, this.Class.Name, methodKey, this, args, invoker)
 				},
 			}}
 			continue
@@ -356,7 +356,7 @@ func (vm *VM) runtimeMethodWrappers(classIndex int64) map[string][]runtime.Funct
 				if err := vm.ensureCallableDecorators(); err != nil {
 					return nil, err
 				}
-				if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
+				if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 					return vm.callDecoratedMethod(functionIndex, decorated, args, this)
 				}
 				callArgs := append([]runtime.Value{this}, args...)
@@ -466,7 +466,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 					if err != nil {
 						return 0, err
 					}
-					return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{runtime.String{Value: name}}, nil)
+					return vm.startResolved(instruction, ip, functionIndex, nil, []runtime.Value{runtime.String{Value: name}}, nil)
 				}
 				return 0, vm.runtimeError(instruction, "unknown static member %s.%s", class.Name, name)
 			}
@@ -479,7 +479,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 					vm.push(value)
 					return ip, nil
 				}
-				if value, found, err := vm.moduleLoader.CallModuleStaticMethodByName(class.Module, class.Name, "__getStatic", []runtime.Value{runtime.String{Value: name}}); found {
+				if value, found, err := vm.moduleLoader.CallModuleStaticMethodByName(class.Module, class.Name, "__getStatic", []runtime.Value{runtime.String{Value: name}}, vm); found {
 					if err != nil {
 						return vm.propagateModuleError(instruction, ip, err)
 					}
@@ -640,7 +640,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{instance, runtime.String{Value: name}}, nil)
+		return vm.startResolved(instruction, ip, functionIndex, instance, []runtime.Value{instance, runtime.String{Value: name}}, nil)
 	}
 	return 0, vm.runtimeError(instruction, "%s", vm.missingMemberMessage(instance, name, instance.Class.Name+" has no field "+name, false))
 }
@@ -767,7 +767,7 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{instance, runtime.String{Value: name}, value}, value)
+		return vm.startResolved(instruction, ip, functionIndex, instance, []runtime.Value{instance, runtime.String{Value: name}, value}, value)
 	}
 	return vm.throwTyped(instruction, ip, "RuntimeError", vm.missingMemberMessage(instance, name, instance.Class.Name+" has no field "+name, true))
 }
@@ -778,6 +778,9 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 	}
 	classIndex := instruction.Operands[0]
 	argc := int(instruction.Operands[1])
+	if argc == parentDestructorArgs {
+		return vm.callParentDestructor(instruction, ip, classIndex)
+	}
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
 	spread := len(instruction.Operands) > 2
@@ -885,20 +888,8 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		return ip, nil
 	}
 	if hasNamed {
-		if len(parent.ConstructorIndices) > 1 {
-			if _, args, err = vm.selectSpreadOverload(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, names, fromSpread, 1); err != nil {
-				return 0, err
-			}
-		} else {
-			ctor := &vm.curMod.Chunk.Functions[parent.ConstructorIndices[0]]
-			ctorParams := ctor.ParamNames
-			if len(ctorParams) > 0 {
-				ctorParams = ctorParams[1:]
-			}
-			fa, fnames := dropUnknownSpreadNames(args, names, fromSpread, ctorParams)
-			if args, err = vm.orderRuntimeArguments(instruction, ctor, fa, fnames, 1); err != nil {
-				return 0, err
-			}
+		if _, args, err = vm.selectSpreadOverload(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, names, fromSpread, 1); err != nil {
+			return 0, err
 		}
 	}
 	var functionIndex int64
@@ -976,11 +967,7 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 					return 0, err
 				}
 				callArgs := append([]runtime.Value{instance}, args...)
-				if task, ok := vm.startAsyncMethod(functionIndex, callArgs); ok {
-					vm.push(task)
-					return ip, nil
-				}
-				return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
+				return vm.startResolved(instruction, ip, functionIndex, instance, callArgs, nil)
 			}
 		}
 		boundary := classInfo
@@ -1017,7 +1004,7 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 		return 0, err
 	}
 	callArgs := append([]runtime.Value{instance}, args...)
-	return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callArgs, nil)
+	return vm.startResolved(instruction, ip, functionIndex, instance, callArgs, nil)
 }
 
 // callParentNamed runs a cross-module parent constructor or method with named arguments, bound against the parent's signature in its home chunk.
@@ -1205,10 +1192,10 @@ func (vm *VM) getStaticValue(instruction Instruction, ip int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{runtime.String{Value: name}}, nil)
+		return vm.startResolved(instruction, ip, functionIndex, nil, []runtime.Value{runtime.String{Value: name}}, nil)
 	}
 	if module, parent, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil {
-		if value, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parent, "__getStatic", []runtime.Value{runtime.String{Value: name}}); found {
+		if value, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parent, "__getStatic", []runtime.Value{runtime.String{Value: name}}, vm); found {
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
 			}
@@ -1486,9 +1473,9 @@ func (vm *VM) bindMethodValueAs(instance *runtime.Instance, module string, funcI
 		metadata.Target = "method"
 		metadata.Parameters = parameterMetadataFromFunctionInfo(info, 1)
 		if instance.Class != nil {
-			if keys := vm.memberOverloadKeys(instance.Class.Module, instance.Class.Name, name, false); len(keys) > 1 {
+			if vm.memberOverloadCount(instance.Class.Module, instance.Class.Name, name, false) > 1 {
 				metadata.DefLine, metadata.DefColumn = 0, 0
-				metadata.OverloadParamTypes = splitSignatureKeys(keys)
+				metadata.Overloads = vm.methodOverloadForms(instance.Class.Module, instance.Class.Name, name, false)
 			}
 		}
 	}
@@ -1615,7 +1602,7 @@ func (vm *VM) setStaticValue(instruction Instruction, ip int) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], []runtime.Value{runtime.String{Value: name}, value}, nil)
+		return vm.startResolved(instruction, ip, functionIndex, nil, []runtime.Value{runtime.String{Value: name}, value}, nil)
 	}
 	return 0, vm.runtimeError(instruction, "unknown static member %s.%s", vm.curMod.Chunk.Classes[classIndex].Name, name)
 }
@@ -1754,7 +1741,7 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 		return 0, err
 	}
 	vm.pendingTypeBindings = vm.explicitTypeArgBindings(&vm.curMod.Chunk.Functions[functionIndex], types)
-	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
+	if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 		if vm.curMod.Chunk.Functions[functionIndex].Async && !vm.syncMode {
 			vm.push(vm.startDecoratedAsync(decorated, args, nil, functionIndex, vm.curMod.Chunk.Functions[functionIndex].Name))
 			return ip, nil
@@ -2710,6 +2697,9 @@ func (vm *VM) runtimeClassForParent(classInfo *ClassInfo) *runtime.Class {
 			}
 		}
 	}
+	if class, ok := runtime.BuiltinErrorClass(classInfo.ParentName); ok {
+		return class
+	}
 	return nil
 }
 
@@ -2778,6 +2768,19 @@ func (vm *VM) checkInstanceClassConstraints(instruction Instruction, instance *r
 	return vm.checkClassConstraints(instruction, &*classInfo, instance.TypeBindings)
 }
 
+type constraintKey struct {
+	mod         *ModuleContext
+	bound, expr string
+}
+
+// rememberMetConstraint keeps only satisfied checks: a rejected type may still be loaded later.
+func (vm *VM) rememberMetConstraint(key constraintKey) {
+	if vm.metConstraints == nil {
+		vm.metConstraints = map[constraintKey]struct{}{}
+	}
+	vm.metConstraints[key] = struct{}{}
+}
+
 func (vm *VM) checkConstraintExprs(instruction Instruction, typeParameters []string, constraintExprs []string, typeBindings map[string]string) error {
 	if len(constraintExprs) == 0 {
 		return nil
@@ -2791,18 +2794,24 @@ func (vm *VM) checkConstraintExprs(instruction Instruction, typeParameters []str
 		if !ok {
 			continue
 		}
+		key := constraintKey{mod: vm.curMod, bound: boundName, expr: expr}
+		if _, met := vm.metConstraints[key]; met {
+			continue
+		}
 		classInfo, found := vm.classInfo(boundName)
 		if !found {
 			if foreign := vm.foreignBoundClass(boundName); foreign != nil {
-				if !foreignConstraintSatisfied(boundName, foreign, expr) {
-					return vm.typedFault(instruction, "TypeError", fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", boundName, stripOuterConstraintParens(strings.TrimSpace(expr)), paramName))
+				if !vm.foreignConstraintSatisfied(boundName, foreign, expr) {
+					return vm.typedFault(instruction, "TypeError", fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", runtime.DisplayTypeText(boundName), stripOuterConstraintParens(strings.TrimSpace(expr)), paramName))
 				}
+				vm.rememberMetConstraint(key)
 				continue
 			}
 		}
 		if !vm.constraintExprSatisfied(boundName, classInfo, found, expr) {
-			return vm.typedFault(instruction, "TypeError", fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", boundName, stripOuterConstraintParens(strings.TrimSpace(expr)), paramName))
+			return vm.typedFault(instruction, "TypeError", fmt.Sprintf("type %s does not satisfy constraint %s for type parameter %s", runtime.DisplayTypeText(boundName), stripOuterConstraintParens(strings.TrimSpace(expr)), paramName))
 		}
+		vm.rememberMetConstraint(key)
 	}
 	return nil
 }
@@ -2824,13 +2833,70 @@ func (vm *VM) foreignBoundClass(name string) *runtime.Class {
 	return rc
 }
 
-func foreignConstraintSatisfied(boundName string, class *runtime.Class, expr string) bool {
+func (vm *VM) constraintTarget(name string) string {
+	if target, ok := vm.curMod.Chunk.ConstraintAliases[name]; ok {
+		return target
+	}
+	return vm.expandTypeAliases(name)
+}
+
+// nominalConstraintMet decides a constraint leaf by declaring module; known is false when the bound type is not a class or enum this VM can find.
+func (vm *VM) nominalConstraintMet(boundName, expr string) (met, known bool) {
+	module, name, ok := vm.nominalIdentity(expr)
+	if !ok {
+		return false, false
+	}
+	boundName, _, _ = strings.Cut(boundName, "<")
+	boundModule, bare := runtime.SplitCanonicalTypeName(boundName)
+	if strings.EqualFold(bare, name) && strings.EqualFold(boundModule, module) {
+		return true, true
+	}
+	var bound runtime.Value
+	if boundModule != "" || vm.moduleName == "" {
+		bound = vm.canonicalNominalValue(boundName)
+	} else if vm.moduleLoader != nil {
+		if class, ok := vm.moduleLoader.RuntimeClassFor("", bare); ok {
+			bound = class
+		} else if enum := vm.entryEnum(bare); enum != nil {
+			bound = enum
+		}
+	}
+	if !runtime.IsNominal(bound, boundModule, bare) {
+		return false, strings.EqualFold(bare, name)
+	}
+	return runtime.NominalSatisfies(bound, module, name), true
+}
+
+func (vm *VM) entryEnum(name string) *runtime.EnumDef {
+	chunk, ok := vm.moduleLoader.ModuleChunk("")
+	if !ok {
+		return nil
+	}
+	return chunkEnum(chunk, name)
+}
+
+func chunkEnum(chunk *Chunk, name string) *runtime.EnumDef {
+	for _, value := range chunk.Constants {
+		if enum, ok := value.(*runtime.EnumDef); ok && strings.EqualFold(enum.Name, name) {
+			return enum
+		}
+	}
+	return nil
+}
+
+func (vm *VM) foreignConstraintSatisfied(boundName string, class *runtime.Class, expr string) bool {
 	expr = stripOuterConstraintParens(strings.TrimSpace(expr))
 	if idx := topLevelConstraintOperator(expr, "|"); idx >= 0 {
-		return foreignConstraintSatisfied(boundName, class, expr[:idx]) || foreignConstraintSatisfied(boundName, class, expr[idx+1:])
+		return vm.foreignConstraintSatisfied(boundName, class, expr[:idx]) || vm.foreignConstraintSatisfied(boundName, class, expr[idx+1:])
 	}
 	if idx := topLevelConstraintOperator(expr, "&"); idx >= 0 {
-		return foreignConstraintSatisfied(boundName, class, expr[:idx]) && foreignConstraintSatisfied(boundName, class, expr[idx+1:])
+		return vm.foreignConstraintSatisfied(boundName, class, expr[:idx]) && vm.foreignConstraintSatisfied(boundName, class, expr[idx+1:])
+	}
+	if target := vm.constraintTarget(expr); target != expr {
+		return vm.foreignConstraintSatisfied(boundName, class, target)
+	}
+	if met, known := vm.nominalConstraintMet(boundName, expr); known {
+		return met
 	}
 	if strings.EqualFold(boundName, expr) {
 		return true
@@ -2845,6 +2911,12 @@ func (vm *VM) constraintExprSatisfied(boundName string, classInfo *ClassInfo, fo
 	}
 	if idx := topLevelConstraintOperator(expr, "&"); idx >= 0 {
 		return vm.constraintExprSatisfied(boundName, classInfo, found, expr[:idx]) && vm.constraintExprSatisfied(boundName, classInfo, found, expr[idx+1:])
+	}
+	if target := vm.constraintTarget(expr); target != expr {
+		return vm.constraintExprSatisfied(boundName, classInfo, found, target)
+	}
+	if met, known := vm.nominalConstraintMet(boundName, expr); known {
+		return met
 	}
 	// Identity covers primitives and exact class names.
 	if strings.EqualFold(boundName, expr) {

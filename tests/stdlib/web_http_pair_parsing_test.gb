@@ -59,4 +59,27 @@ class WebHttpPairParsingTest extends test.Test {
             r.headerValues("Set-Cookie")
         );
     }
+
+    @test
+    func aFormFieldThatCannotBeDecodedIsLeftOut(): void {
+        let r = wh.Request(wh.requestWithBody("POST", "/s", "a=%zz&%zz=1&b=2&c&d=x+y%21"));
+        this.assertEquals({"b": "2", "d": "x y!"}, r.form());
+        this.assertEquals("", r.formValue("a"));
+        this.assertEquals({}, wh.Request(wh.requestWithBody("POST", "/s", "%")).form());
+    }
+
+    @test
+    func aRequiredFormFieldThatCannotBeDecodedIsReportedAsMissing(): void {
+        let rules = {"type": "object", "required": ["a"], "properties": {"a": {"type": "string"}}};
+        let bad = wh.Request(wh.requestWithBody("POST", "/s", "a=%zz")).validateForm(rules);
+        let absent = wh.Request(wh.requestWithBody("POST", "/s", "")).validateForm(rules);
+        this.assertFalse(bad["valid"] as bool);
+        this.assertEquals(absent, bad);
+    }
+
+    @test
+    func aRepeatedFormFieldKeepsItsLastValue(): void {
+        let ctx = wh.Context(wh.requestWithBody("POST", "/s", "news=0&news=1"));
+        this.assertEquals("1", ctx.formValue("news"));
+    }
 }

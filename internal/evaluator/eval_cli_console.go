@@ -342,7 +342,7 @@ func (e *Evaluator) serdeStringify(call *ast.CallExpression, args []runtime.Valu
 	default:
 		return nil, fmt.Errorf("%s unsupported format %q", call.Callee.String(), format.Value)
 	}
-	return e.natives.Call(module, "stringify", []runtime.Value{args[1]})
+	return e.natives.CallKeyWith(e.callerOf(call).conversion(), native.Key(module, "stringify"), []runtime.Value{args[1]})
 }
 
 func (e *Evaluator) dotenvParse(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -884,7 +884,7 @@ func (e *Evaluator) ioWithStdin(call *ast.CallExpression, args []runtime.Value) 
 	}
 	restore := e.input.redirect(strings.NewReader(input.Value), true, true)
 	defer restore()
-	return e.callValue(args[1], []runtime.Value{})
+	return e.callerOf(call).call(args[1], []runtime.Value{})
 }
 
 // promptWriter is where interactive prompt / UI rendering goes. With

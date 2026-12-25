@@ -1,0 +1,86 @@
+/**
+ * @title Generators stepped from changing callers
+ * @summary A generator sees its modules' variables as the caller of each step
+ * does, and async.call runs an async function in place at any nesting.
+ */
+import async;
+import chain_state_donor as st;
+import chain_steps_donor as gn;
+import sys;
+import test;
+
+class ChainStepsTest extends test.Test {
+    func steps(any g): list<any> {
+        st.set(5);
+        return [
+            g.next(),
+            st.drive(g, 10),
+            g.next(),
+            st.Sub().drive(g, 20),
+            st.relay(() => g.next()),
+            st.relay(() => st.relay(() => st.drive(g, 30))),
+            g.next(),
+        ];
+    }
+
+    @test
+    func functionsWrappedAndNot(): void {
+        list<any> want = [
+            "5 5 5",
+            "10 10 10/110",
+            "110 110 110",
+            "20 20 20",
+            "21 21 21",
+            "30 30 30/130",
+            "130 130 130",
+        ];
+        this.assertEquals(want, this.steps(gn.each()));
+        this.assertEquals(want, this.steps(gn.wrapped()));
+        this.assertEquals(want, this.steps(st.relay(() => gn.each())));
+    }
+
+    @test
+    func inheritedMethodsAndNestedGenerators(): void {
+        this.assertEquals(
+            ["5 5", "10 10/110", "110 110", "20 20", "21 21", "30 30/130", "130 130"],
+            this.steps(gn.H().each())
+        );
+        this.assertEquals(
+            [
+                "5 5 5|5",
+                "11 11 11|11/111",
+                "112 112 112|112",
+                "21 21 21|21",
+                "23 23 23|23",
+                "31 31 31|31/131",
+                "132 132 132|132",
+            ],
+            this.steps(gn.nested(gn.each()))
+        );
+    }
+
+    @test
+    func failingCallsLeaveTheChain(): void {
+        for (v in [77, 78]) {
+            this.assertThrows(func(): void {
+                st.relay(() => {
+                    st.set(v);
+                    throw ValueError("x");
+                });
+            });
+            this.assertEquals(v, st.get());
+            this.assertEquals(v, st.value);
+        }
+    }
+
+    @test
+    func asyncCallsRunInPlace(): void {
+        int me = sys.goroutineId();
+        any here = async (int x) => sys.goroutineId() == me;
+        for (i in 1..3) {
+            this.assertEquals(true, async.call(here, i));
+            this.assertEquals(true, st.relay(() => async.call(here, i)));
+        }
+        this.assertEquals(false, await async.run(func(): bool { return sys.goroutineId() == me; }));
+    }
+}

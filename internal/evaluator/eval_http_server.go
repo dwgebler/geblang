@@ -2,6 +2,7 @@ package evaluator
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -68,12 +69,12 @@ func (w *serverErrorWriter) Write(p []byte) (int, error) {
 	defer func() { _ = recover() }()
 	runtime.AsyncEnter()
 	defer runtime.AsyncLeave()
-	ev, fn := w.e.sharedCallbackEvaluator(w.fn, true)
+	ev, fn := w.e.programCallbackEvaluator(w.fn)
 	if ev != w.e {
 		defer ev.Cleanup()
 		defer ev.startDebugThread("server error log")()
 	}
-	_, _ = ev.applyFunction(fn, []runtime.Value{runtime.String{Value: msg}})
+	_, _ = ev.applyCallback(fn, []runtime.Value{runtime.String{Value: msg}})
 	return len(p), nil
 }
 
@@ -276,7 +277,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	server := &http.Server{Handler: limits.inflight.wrap(e.httpHandler(handler, pool, tp, maxBody, debug, share, limits)), ErrorLog: errLog}
 	timeouts.apply(server)
 	closeUnstartedConnsOnShutdown(server)
-	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), pool: pool, certPEM: certPEM, inflight: limits.inflight}
+	handle := &httpServerHandle{server: server, listener: listener, done: make(chan error, 1), stopped: make(chan struct{}), pool: pool, certPEM: certPEM, inflight: limits.inflight}
 	e.httpServerMu.Lock()
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpServers)[id] = handle
@@ -304,6 +305,8 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 		}
 		if err == http.ErrServerClosed {
 			err = nil
+		} else {
+			handle.finishStop(err)
 		}
 		handle.done <- err
 		close(handle.done)
@@ -428,10 +431,14 @@ func (e *Evaluator) httpClose(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	handle, ok := e.takeHTTPServerHandle(id)
-	if !ok {
+	handle, owner := e.beginHTTPServerStop(id)
+	if handle == nil {
 		return runtime.Null{}, nil
 	}
+	if !owner {
+		return runtime.Null{}, handle.server.Close()
+	}
+	defer e.endHTTPServerStop(id, handle)
 	return runtime.Null{}, closeHTTPServerHandle(handle)
 }
 
@@ -453,15 +460,26 @@ func (e *Evaluator) httpShutdown(call *ast.CallExpression, args []runtime.Value)
 			return nil, native.OptionValueError("%s timeoutMs must be non-negative", call.Callee.String())
 		}
 	}
-	handle, ok := e.takeHTTPServerHandle(id)
-	if !ok {
+	handle, owner := e.beginHTTPServerStop(id)
+	if handle == nil {
 		return runtime.Null{}, nil
+	}
+	if owner {
+		defer e.endHTTPServerStop(id, handle)
 	}
 	ctx := context.Background()
 	var cancel context.CancelFunc
 	if timeout > 0 {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeout)*time.Millisecond)
 		defer cancel()
+	}
+	if !owner {
+		select {
+		case <-handle.stopped:
+			return runtime.Null{}, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	if err := handle.server.Shutdown(ctx); err != nil {
 		return nil, err
@@ -472,7 +490,7 @@ func (e *Evaluator) httpShutdown(call *ast.CallExpression, args []runtime.Value)
 	return runtime.Null{}, nil
 }
 
-// httpWait blocks until the server behind the handle stops serving
+// httpWait blocks until the server behind the handle has stopped
 // (close or shutdown from anywhere, including a signal handler).
 // Unknown handles return immediately: the server is already gone.
 func (e *Evaluator) httpWait(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -485,12 +503,16 @@ func (e *Evaluator) httpWait(call *ast.CallExpression, args []runtime.Value) (ru
 	}
 	e.httpServerMu.Lock()
 	handle, ok := e.httpServers[id]
+	if !ok {
+		handle, ok = e.httpStopping[id]
+	}
 	e.httpServerMu.Unlock()
 	if !ok {
 		return runtime.Null{}, nil
 	}
-	if err := waitHTTPServerDone(handle); err != nil {
-		return nil, err
+	<-handle.stopped
+	if handle.stopErr != nil {
+		return nil, handle.stopErr
 	}
 	return runtime.Null{}, nil
 }
@@ -523,10 +545,38 @@ func (e *Evaluator) takeHTTPServerHandle(id int64) (*httpServerHandle, bool) {
 	return nil, false
 }
 
+// beginHTTPServerStop takes the handle out of use for a stop; owner is false when another call is already stopping the server.
+func (e *Evaluator) beginHTTPServerStop(id int64) (handle *httpServerHandle, owner bool) {
+	e.httpServerMu.Lock()
+	defer e.httpServerMu.Unlock()
+	if handle, ok := e.httpServers[id]; ok {
+		delete(e.httpServers, id)
+		e.releaseHandle(id)
+		ensureMap(&e.httpStopping)[id] = handle
+		return handle, true
+	}
+	return e.httpStopping[id], false
+}
+
+func (e *Evaluator) endHTTPServerStop(id int64, handle *httpServerHandle) {
+	handle.finishStop(nil)
+	e.httpServerMu.Lock()
+	delete(e.httpStopping, id)
+	e.httpServerMu.Unlock()
+}
+
+func (h *httpServerHandle) finishStop(err error) {
+	h.stopOnce.Do(func() {
+		h.stopErr = err
+		close(h.stopped)
+	})
+}
+
 func closeHTTPServerHandle(handle *httpServerHandle) error {
 	if handle == nil || handle.server == nil {
 		return nil
 	}
+	defer handle.finishStop(nil)
 	if err := handle.server.Close(); err != nil && err != http.ErrServerClosed {
 		return err
 	}
@@ -551,7 +601,6 @@ type handlerLimits struct {
 	ws            wsOptions
 	blocklist     *ipSet
 	logTraces     bool
-	shared        bool
 	maxBodyValues int64
 	streams       chan struct{}
 	inflight      *serverInflight
@@ -559,7 +608,6 @@ type handlerLimits struct {
 
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
 	bodyTimeout := limits.bodyTimeout
-	limits.shared = shareHandler
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Re-checked per request so a kept-alive connection, or a client behind a trusted proxy, is dropped before its body is read.
 		if limits.blocklist != nil {
@@ -634,7 +682,14 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			runtime.AsyncEnter()
 			defer runtime.AsyncLeave()
 		}
-		response, err := e.callHTTPHandler(handler, r, body, tp, shareHandler, limits.maxBodyValues)
+		scope, end := e.openHTTPRequest(shareHandler)
+		// A stream or WebSocket callback continues the request; any other response ends it before the client gets it.
+		defer end()
+		response, err := scope.callHTTPHandler(handler, r, body, tp, shareHandler, limits.maxBodyValues)
+		longLived := err == nil && isLongLivedResponse(response)
+		if !longLived {
+			end()
+		}
 		if err != nil {
 			headline, rendered := serveErrorParts(err)
 			if debug {
@@ -649,7 +704,7 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 			}
 			return
 		}
-		if isLongLivedResponse(response) {
+		if longLived {
 			// A stream or WebSocket gives its maxConcurrent slot back and counts against maxStreams instead.
 			releaseSlot()
 			if limits.streams != nil {
@@ -662,7 +717,7 @@ func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool,
 				}
 			}
 		}
-		e.writeHTTPResponse(w, r, response, limits)
+		scope.writeHTTPResponse(w, r, response, limits)
 	})
 }
 
@@ -693,26 +748,35 @@ func parseMaxStreams(opts runtime.Value, label string) (int, error) {
 	return int(n), nil
 }
 
-func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, shareHandler bool, maxBodyValues int64) (runtime.Value, error) {
+// openHTTPRequest opens the scope one request runs in and returns it with the function that ends the request.
+func (e *Evaluator) openHTTPRequest(shareHandler bool) (*Evaluator, func()) {
 	// Per-request isolation: a child evaluator isolates eval-side dispatch state; an eval handler is also deep-cloned (shareHandler opts out; a VM handler is a trampoline that isolates itself).
 	if !shareHandler {
 		runtime.BeginIsolation()
-		defer runtime.EndIsolation()
 	}
-	child := e.childForCallback()
-	defer child.Cleanup()
-	if child.debug != nil {
-		defer child.startDebugThread("request " + request.Method + " " + request.URL.Path)()
+	child := e.entryScope(shareHandler)
+	return child, sync.OnceFunc(func() {
+		if !shareHandler {
+			defer runtime.EndIsolation()
+		}
+		_ = child.Cleanup()
+	})
+}
+
+// callHTTPHandler runs handler for a request from the request's scope.
+func (e *Evaluator) callHTTPHandler(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, shareHandler bool, maxBodyValues int64) (runtime.Value, error) {
+	if e.debug != nil {
+		defer e.startDebugThread("request " + request.Method + " " + request.URL.Path)()
 	}
 	callbackHandler := handler
 	if isolatesHere(handler) && !shareHandler {
-		callbackHandler = e.isolateHandler(child, handler)
+		callbackHandler = cmp.Or(e.parent, e).isolateHandler(e, handler)
 	}
-	requestArg, err := child.httpRequestArgument(callbackHandler, request, body, tp, maxBodyValues)
+	requestArg, err := e.httpRequestArgument(callbackHandler, request, body, tp, maxBodyValues)
 	if err != nil {
 		return nil, err
 	}
-	return child.applyFunction(callbackHandler, []runtime.Value{requestArg})
+	return e.applyCallback(callbackHandler, []runtime.Value{requestArg})
 }
 
 // requestIsolation is one isolated request's view of program state: program modules and functions declared in them are copied on first use, all through one cloner.
@@ -722,7 +786,7 @@ type requestIsolation struct {
 	roots   map[*runtime.Environment]bool
 }
 
-// isolatesHere reports whether the evaluator must copy handler per request; a VM handler isolates itself.
+// isolatesHere reports whether handler runs on, and is copied by, the evaluator that calls it; a VM handler isolates itself.
 func isolatesHere(handler runtime.Function) bool {
 	if handler.BridgeInvoke != nil {
 		return false
@@ -733,6 +797,8 @@ func isolatesHere(handler runtime.Function) bool {
 // isolateHandler places child inside a new isolated request and returns its copy of handler.
 func (e *Evaluator) isolateHandler(child *Evaluator, handler runtime.Function) runtime.Function {
 	child.isolation = e.newRequestIsolation(handler)
+	// Its keys are the request's own class copies.
+	child.rowMapCache = &sync.Map{}
 	return child.isolation.cloner.CloneFunction(handler)
 }
 
@@ -771,18 +837,26 @@ func (iso *requestIsolation) programModule(canonical string) (*runtime.Module, b
 
 // adopt rebinds a function declared in program state, such as a closure read from a store, to the request's copies.
 func (iso *requestIsolation) adopt(fn runtime.Function) runtime.Function {
-	if fn.Env == nil || !iso.roots[runtime.RootEnvironment(fn.Env)] {
+	env := fn.Env
+	if env == nil && fn.Bound != nil && len(fn.Bound.Overloads) > 0 {
+		env = fn.Bound.Overloads[0].Env
+	}
+	if env == nil || !iso.roots[runtime.RootEnvironment(env)] {
 		return fn
 	}
 	return iso.cloner.CloneFunction(fn)
 }
 
-func (e *Evaluator) callbackEvaluator(handler runtime.Function) (*Evaluator, runtime.Function) {
-	if handler.Native != nil {
-		return e, e.detachedBridge(handler)
+// adoptInstance is the request's copy of an invokable object made in program state.
+func (iso *requestIsolation) adoptInstance(instance *runtime.Instance) *runtime.Instance {
+	method, ok := lookupMethod(instance.Class, "__invoke")
+	if !ok || method.Env == nil || !iso.roots[runtime.RootEnvironment(method.Env)] {
+		return instance
 	}
-	child := e.childForCallback()
-	return child, runtime.CloneFunction(handler)
+	if copied, ok := iso.cloner.CloneValue(instance).(*runtime.Instance); ok {
+		return copied
+	}
+	return instance
 }
 
 // detachedBridge makes a bridged callback run as arriving from its own goroutine, never inside its VM's current call.
@@ -793,13 +867,14 @@ func (e *Evaluator) detachedBridge(handler runtime.Function) runtime.Function {
 	}
 	caller := e.nativeScopeCaller()
 	caller.detached = true
+	caller.entry = new(callbackEntry)
 	handler.NativeFrom = nil
 	handler.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return scoped(caller, args)
 	}
 	handler.ScopedInvoke = func(c any, args []runtime.Value) (runtime.Value, error) {
 		if sc, ok := c.(scopedNativeCaller); ok {
-			sc.detached = true
+			sc.detached, sc.entry = true, caller.entry
 			return scoped(sc, args)
 		}
 		return scoped(caller, args)
@@ -807,12 +882,12 @@ func (e *Evaluator) detachedBridge(handler runtime.Function) runtime.Function {
 	return handler
 }
 
-// sharedCallbackEvaluator runs a callback outside the call that registered it; shared ones keep program state, as on the VM.
-func (e *Evaluator) sharedCallbackEvaluator(handler runtime.Function, shared bool) (*Evaluator, runtime.Function) {
-	if shared && handler.Native == nil {
+// programCallbackEvaluator runs a callback that keeps program state, outside the call that registered it.
+func (e *Evaluator) programCallbackEvaluator(handler runtime.Function) (*Evaluator, runtime.Function) {
+	if isolatesHere(handler) {
 		return e.childForCallback(), handler
 	}
-	return e.callbackEvaluator(handler)
+	return e, e.detachedBridge(handler)
 }
 
 // httpRequestDict builds the dict-form server request. It mirrors the rich
@@ -1592,16 +1667,22 @@ func nativeRequestRouteParams(this *runtime.Instance, args []runtime.Value) (run
 }
 
 func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.Request, body []byte, tp *trustedProxies, maxBodyValues int64) (runtime.Value, error) {
-	if !handlerWantsRequestObject(handler) {
-		return httpRequestDict(request, body, tp), nil
-	}
 	class := e.httpRequestClass
 	if class == nil && e.parent != nil {
 		class = e.parent.httpRequestClass
 	}
-	if class == nil {
+	if class == nil && handlerWantsRequestObject(handler) {
 		return nil, fmt.Errorf("Request class is not available")
 	}
+	argument := callbackArg{
+		class:  "Request",
+		plain:  func() runtime.Value { return httpRequestDict(request, body, tp) },
+		object: func() runtime.Value { return httpRequestObject(class, request, body, tp, maxBodyValues) },
+	}
+	return callbackArgs(handler, argument)[0], nil
+}
+
+func httpRequestObject(class *runtime.Class, request *http.Request, body []byte, tp *trustedProxies, maxBodyValues int64) runtime.Value {
 	fields := fieldsFromEntries(httpRequestEntries(request, body))
 	scheme, host, clientIP := resolveRequestMeta(request, tp)
 	fields["scheme"] = runtime.String{Value: scheme}
@@ -1612,7 +1693,7 @@ func (e *Evaluator) httpRequestArgument(handler runtime.Function, request *http.
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		fields["_clientCert"] = clientCertDict(request.TLS.PeerCertificates[0])
 	}
-	return nativeInstance(class, fields), nil
+	return nativeInstance(class, fields)
 }
 
 func handlerWantsRequestObject(handler runtime.Function) bool {
@@ -1631,6 +1712,9 @@ func callbackFunction(value runtime.Value) (runtime.Function, bool) {
 		fn := overloadedCallback(v.Name, v.Overloads)
 		if fn.BridgeInvoke != nil {
 			fn.BridgeOrigin = v
+			fn.Rebinding = &runtime.MethodRebinding{Receiver: v, Bridged: true, Rebind: func(copied runtime.Value) (runtime.Function, bool) {
+				return callbackFunction(copied)
+			}}
 		}
 		return fn, true
 	case runtime.DecoratorTarget:
@@ -1643,14 +1727,86 @@ func callbackFunction(value runtime.Value) (runtime.Function, bool) {
 	return runtime.Function{}, false
 }
 
-// requestHandler is callbackFunction for a server handler; an overloaded function that cannot take a request is refused before serving.
+// requestHandler is callbackFunction for a server handler; an overload set no request can call is refused before serving.
 func (e *Evaluator) requestHandler(value runtime.Value) (runtime.Function, bool) {
 	fn, ok := callbackFunction(value)
-	if !ok || fn.Bound == nil || fn.Bound.Instance != nil || len(fn.Bound.Overloads) < 2 {
+	overloads := callbackOverloads(fn)
+	if !ok || len(overloads) == 0 {
 		return fn, ok
 	}
-	_, err := selectOverload(fn.Bound.Label, fn.Bound.Overloads, []runtime.Value{e.webRequestArg(fn, runtime.NewDict())})
-	return fn, err == nil
+	argument, err := e.httpRequestArgument(fn, sampleRequest(), nil, nil, 0)
+	return fn, err != nil || overloadsAccept(overloads, []runtime.Value{argument})
+}
+
+// sampleRequest stands in for a request when choosing the form a handler takes.
+func sampleRequest() *http.Request {
+	return &http.Request{Method: http.MethodGet, URL: &neturl.URL{Path: "/"}, Header: http.Header{}, Host: "localhost"}
+}
+
+// callbackOverloads lists the forms of an overloaded callback; nil for a plain function.
+func callbackOverloads(fn runtime.Function) []runtime.Function {
+	if fn.Bound != nil && len(fn.Bound.Overloads) > 1 {
+		return fn.Bound.Overloads
+	}
+	if fn.Bound == nil && fn.Metadata != nil {
+		return fn.Metadata.Overloads
+	}
+	return nil
+}
+
+// overloadsAccept reports whether some overload takes args; several matches still count.
+func overloadsAccept(overloads []runtime.Function, args []runtime.Value) bool {
+	_, err := selectOverload("", overloads, args)
+	return err == nil || !strings.HasPrefix(err.Error(), "no matching overload")
+}
+
+// callbackArg is a callback argument with a plain form and an object form named by its class.
+type callbackArg struct {
+	class  string
+	plain  func() runtime.Value
+	object func() runtime.Value
+}
+
+// callbackArgs builds each argument in the form fn declares; an overload set gets the plain forms unless only objects fit.
+func callbackArgs(fn runtime.Function, specs ...callbackArg) []runtime.Value {
+	args := make([]runtime.Value, len(specs))
+	overloads := callbackOverloads(fn)
+	if len(overloads) == 0 {
+		for i, spec := range specs {
+			if callbackParamIsType(fn, i, spec.class) {
+				args[i] = spec.object()
+			} else {
+				args[i] = spec.plain()
+			}
+		}
+		return args
+	}
+	plain := make([]runtime.Value, len(specs))
+	for i, spec := range specs {
+		plain[i] = spec.plain()
+	}
+	objects := make([]runtime.Value, len(specs))
+	for form := range 1 << len(specs) {
+		for i, spec := range specs {
+			if form&(1<<i) == 0 {
+				args[i] = plain[i]
+				continue
+			}
+			if objects[i] == nil {
+				objects[i] = spec.object()
+			}
+			args[i] = objects[i]
+		}
+		if overloadsAccept(overloads, args) {
+			return args
+		}
+	}
+	return plain
+}
+
+// applyCallback calls fn for a built-in that uses its result, waiting for a task it returns.
+func (e *Evaluator) applyCallback(fn runtime.Function, args []runtime.Value) (runtime.Value, error) {
+	return runtime.SettleTasks(e.applyFunction(fn, args))
 }
 
 // overloadedCallback makes an overloaded function one callable that selects an overload on each call.
@@ -1676,59 +1832,41 @@ func overloadedCallback(name string, overloads []runtime.Function) runtime.Funct
 	return callback
 }
 
-// overloadsTakeType reports whether some overload declares its parameter at index as the named type and none would take the plain dict.
-func overloadsTakeType(overloads [][]string, index int, want string) bool {
+// callbackParamIsType reports whether fn declares its parameter at index as the named type.
+func callbackParamIsType(fn runtime.Function, index int, want string) bool {
+	if params := fn.CallParameters(); len(params) > index {
+		typ := params[index].Type
+		return typ != nil && (typ.Operator == "" && !typ.ListAlias && typeSpellingIs(typ.Name, want) || unionTakesOnlyObject(typ.String(), want))
+	}
+	// VM method values keep their signature only in metadata.
+	if len(fn.Parameters) == 0 && fn.Metadata != nil && len(fn.Metadata.Parameters) > index {
+		typ := fn.Metadata.Parameters[index].Type
+		return typeSpellingIs(typ, want) || unionTakesOnlyObject(typ, want)
+	}
+	return false
+}
+
+// unionTakesOnlyObject reports a union with a member of the named type and none that takes a dict.
+func unionTakesOnlyObject(union, want string) bool {
+	if !strings.Contains(union, "|") {
+		return false
+	}
+	members, ok := splitTopLevelUnion(strings.TrimPrefix(union, "?"))
+	if !ok {
+		return false
+	}
 	found := false
-	for _, types := range overloads {
-		if index >= len(types) {
-			continue
-		}
-		switch typ := types[index]; {
-		case typeSpellingIs(typ, want):
+	for _, member := range members {
+		member = strings.Trim(member, " ()?")
+		base, _, _ := strings.Cut(member, "<")
+		switch {
+		case typeSpellingIs(member, want):
 			found = true
-		case typ == "" || strings.ContainsAny(typ, "|&") || typeNamesEqual(baseTypeOf(typ), "any") || typeNamesEqual(baseTypeOf(typ), "dict"):
+		case typeNamesEqual(base, "any"), typeNamesEqual(base, "dict"), strings.ContainsAny(member, "|&"):
 			return false
 		}
 	}
 	return found
-}
-
-func baseTypeOf(typ string) string {
-	name, _, _ := strings.Cut(strings.TrimPrefix(typ, "?"), "<")
-	return name
-}
-
-func overloadParamTypes(overloads []runtime.Function) [][]string {
-	out := make([][]string, len(overloads))
-	for i, fn := range overloads {
-		for _, param := range fn.CallParameters() {
-			typ := ""
-			if param.Type != nil {
-				typ = param.Type.String()
-			}
-			out[i] = append(out[i], typ)
-		}
-	}
-	return out
-}
-
-// callbackParamIsType reports whether fn declares its parameter at index as the named type.
-func callbackParamIsType(fn runtime.Function, index int, want string) bool {
-	if fn.Bound != nil && len(fn.Bound.Overloads) > 1 {
-		return overloadsTakeType(overloadParamTypes(fn.Bound.Overloads), index, want)
-	}
-	if fn.Metadata != nil && fn.Metadata.OverloadParamTypes != nil {
-		return overloadsTakeType(fn.Metadata.OverloadParamTypes, index, want)
-	}
-	if len(fn.Parameters) > index {
-		typ := fn.Parameters[index].Type
-		return typ != nil && typ.Operator == "" && !typ.ListAlias && typeSpellingIs(typ.Name, want)
-	}
-	// VM method values keep their signature only in metadata.
-	if len(fn.Parameters) == 0 && fn.Metadata != nil && len(fn.Metadata.Parameters) > index {
-		return typeSpellingIs(fn.Metadata.Parameters[index].Type, want)
-	}
-	return false
 }
 
 // typeSpellingIs also accepts the nullable spelling a VM type string keeps.
@@ -1737,16 +1875,17 @@ func typeSpellingIs(name, want string) bool {
 	return !strings.ContainsAny(name, "?|&<>[] ") && typeNamesEqual(name, want)
 }
 
+// writeHTTPResponse writes response from the request's scope, where a stream or WebSocket callback runs.
 func (e *Evaluator) writeHTTPResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, limits handlerLimits) {
 	if instance, ok := responseObject(response); ok {
 		response = responseInstanceDict(instance)
 	}
 	if handler, ok := streamResponseHandler(response); ok {
-		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout, limits.shared)
+		e.writeHTTPStreamResponse(w, response, handler, limits.writeTimeout)
 		return
 	}
 	if handler, ok := websocketResponseHandler(response); ok {
-		e.writeWebSocketResponse(w, r, response, handler, limits.ws, limits.shared, limits.inflight)
+		e.writeWebSocketResponse(w, r, response, handler, limits.ws, limits.inflight)
 		return
 	}
 	if limits.writeTimeout > 0 {
@@ -1929,7 +2068,7 @@ func websocketResponseHandler(response runtime.Value) (runtime.Function, bool) {
 // afterWebSocketUpgrade lets tests act between the upgrade and the connection's tracking.
 var afterWebSocketUpgrade func()
 
-func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions, shared bool, inflight *serverInflight) {
+func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Request, response runtime.Value, handler runtime.Function, opts wsOptions, inflight *serverInflight) {
 	if dict, ok := response.(runtime.Dict); ok {
 		if value, ok := dictField(dict, "headers"); ok {
 			writeHTTPHeaders(w.Header(), value)
@@ -1947,19 +2086,15 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	if opts.maxMessageBytes > 0 {
 		conn.SetReadLimit(opts.maxMessageBytes)
 	}
-	callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, shared)
-	if callbackEval != e {
-		defer callbackEval.Cleanup()
-		defer callbackEval.startDebugThread("websocket")()
-	}
-	handleValue := callbackEval.registerServerWebSocket(callbackEval.scope, conn, opts)
+	defer e.startDebugThread("websocket")()
+	handleValue := e.registerServerWebSocket(e.scope, conn, opts)
 	handleID, _ := websocketHandleID(handleValue)
 	defer func() {
-		if err := callbackEval.closeWebSocketID(handleID); err != nil && !strings.Contains(err.Error(), "unknown websocket connection") {
+		if err := e.closeWebSocketID(handleID); err != nil && !strings.Contains(err.Error(), "unknown websocket connection") {
 			_ = conn.Close()
 		}
 	}()
-	_, err = callbackEval.applyFunction(callbackHandler, []runtime.Value{handleValue})
+	_, err = e.applyCallback(handler, []runtime.Value{handleValue})
 	if err != nil {
 		headline, _ := serveErrorParts(err)
 		fmt.Fprintf(e.stderr, "http.serve: handler error: %s\n", headline)
@@ -1967,7 +2102,7 @@ func (e *Evaluator) writeWebSocketResponse(w http.ResponseWriter, r *http.Reques
 	}
 }
 
-func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function, writeTimeout time.Duration, shared bool) {
+func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runtime.Value, handler runtime.Function, writeTimeout time.Duration) {
 	if writeTimeout > 0 {
 		pw := &progressWriter{ResponseWriter: w, rc: http.NewResponseController(w), timeout: writeTimeout}
 		defer pw.finish()
@@ -1990,15 +2125,11 @@ func (e *Evaluator) writeHTTPStreamResponse(w http.ResponseWriter, response runt
 	if flusher != nil {
 		flusher.Flush()
 	}
-	callbackEval, callbackHandler := e.sharedCallbackEvaluator(handler, shared)
-	if callbackEval != e {
-		defer callbackEval.Cleanup()
-		defer callbackEval.startDebugThread("stream")()
-	}
-	handleValue := callbackEval.registerHTTPStream(callbackEval.scope, w, flusher)
+	defer e.startDebugThread("stream")()
+	handleValue := e.registerHTTPStream(e.scope, w, flusher)
 	handleID, _ := httpStreamHandleID(handleValue)
-	defer callbackEval.closeHTTPStreamID(handleID)
-	if _, err := callbackEval.applyFunction(callbackHandler, []runtime.Value{handleValue}); err != nil {
+	defer e.closeHTTPStreamID(handleID)
+	if _, err := e.applyCallback(handler, []runtime.Value{handleValue}); err != nil {
 		headline, _ := serveErrorParts(err)
 		fmt.Fprintf(e.stderr, "http.serve: stream handler error: %s\n", headline)
 	}

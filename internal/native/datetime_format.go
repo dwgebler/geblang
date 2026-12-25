@@ -26,6 +26,19 @@ var (
 	DateTimeZoneMethods = []string{"name", "toString", "offset", "offsetAt"}
 )
 
+// ValueTypeMethods returns every method of a native value type, named module.Type.
+func ValueTypeMethods(name string) ([]string, bool) {
+	switch name {
+	case "datetime.Instant":
+		return DateTimeInstantMethods, true
+	case "datetime.Duration":
+		return DateTimeDurationMethods, true
+	case "datetime.Zone":
+		return DateTimeZoneMethods, true
+	}
+	return nil, false
+}
+
 var datetimeNamedLayouts = map[string]string{
 	"iso":      time.RFC3339,
 	"rfc3339":  time.RFC3339,

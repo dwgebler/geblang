@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on the result of a function
+ *          that only returns new objects of its declared class.
+ */
+import donors.certain_result_donor as donor;
+
+donor.shelf().length();

@@ -1,0 +1,64 @@
+module object_lifetime_donor;
+import async.channel as channel;
+import http;
+
+export let events = channel.Channel(50);
+
+class Root {
+    string name;
+
+    func Root(string name) {
+        this.name = name;
+    }
+
+    func hello(): string {
+        return "root ${this.name}";
+    }
+
+    func ~Root() {
+        events.send("root ${this.name}");
+    }
+}
+
+export class Resource extends Root {
+    bool open = true;
+
+    func Resource(string name) {
+        parent(name);
+    }
+
+    func hello(): string {
+        return "resource ${this.name}";
+    }
+
+    func parentHello(): any {
+        return () => parent.hello();
+    }
+
+    func write(any stream): void {
+        http.streamWrite(stream, "${this.name} open=${this.open}");
+    }
+
+    func ~Resource() {
+        this.open = false;
+        Helper().run(() => {
+            events.send("closing ${this.name}");
+        });
+    }
+}
+
+class HelperBase {
+    func hello(): string {
+        return "helper base";
+    }
+}
+
+export class Helper extends HelperBase {
+    func hello(): string {
+        return "helper";
+    }
+
+    func run(any action): any {
+        return action();
+    }
+}

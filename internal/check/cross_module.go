@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"geblang/internal/ast"
+	"geblang/internal/desugar"
 	"geblang/internal/lexer"
 	"geblang/internal/parser"
 	"geblang/internal/semantic"
@@ -147,6 +148,8 @@ func (c *ModuleCache) entry(path string) (moduleCacheEntry, error) {
 	}
 	p := parser.New(lexer.New(string(source)))
 	program := p.ParseProgram()
+	// A type another file reads from this module must not name a built-in module through this file's import alias.
+	desugar.ModuleTypeNames(program, nil)
 	entry := moduleCacheEntry{mtime: info.ModTime(), program: program, exports: semantic.ModuleExports(program), parseErrors: p.Errors(), hash: sha256.Sum256(source)}
 	c.mu.Lock()
 	c.entries[path] = entry
@@ -278,17 +281,18 @@ func diagsWithFile(diags []Diagnostic, file string) []Diagnostic {
 
 type importAlias struct {
 	canonical string
-	native    bool
-	ambient   bool
+	// types is the prefix this import's types carry.
+	types   string
+	native  bool
+	ambient bool
 }
 
 func collectImportAliases(program *ast.Program) map[string]importAlias {
 	out := map[string]importAlias{}
 	for _, stmt := range program.Statements {
 		if imp, ok := stmt.(*ast.ImportStatement); ok {
-			alias := imp.ModuleName()
 			canonical := joinPath(imp.Path)
-			out[alias] = importAlias{canonical: canonical, native: IsNativeImport(canonical)}
+			out[imp.ModuleName()] = importAlias{canonical: canonical, native: IsNativeImport(canonical), types: imp.TypeQualifier()}
 		}
 	}
 	return out

@@ -165,16 +165,16 @@ func collectionsJoin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 }
 
 type collectionsIterator struct {
-	next  func() (runtime.Value, bool, error)
-	close func() error
+	next  func(stepper any) (runtime.Value, bool, error)
+	close func(stepper any) error
 }
 
 // closeWith closes the source; an error its cleanup raises replaces err.
-func (it collectionsIterator) closeWith(err error) error {
+func (it collectionsIterator) closeWith(stepper any, err error) error {
 	if it.close == nil {
 		return err
 	}
-	if cerr := it.close(); cerr != nil {
+	if cerr := it.close(stepper); cerr != nil {
 		return cerr
 	}
 	return err
@@ -206,7 +206,7 @@ func collectionsIteratorFor(value runtime.Value, label string) (collectionsItera
 	switch v := value.(type) {
 	case *runtime.List:
 		index := 0
-		return collectionsIterator{next: func() (runtime.Value, bool, error) {
+		return collectionsIterator{next: func(any) (runtime.Value, bool, error) {
 			next, ok := v.At(index)
 			if !ok {
 				return nil, false, nil
@@ -215,12 +215,12 @@ func collectionsIteratorFor(value runtime.Value, label string) (collectionsItera
 			return next, true, nil
 		}}, nil
 	case *runtime.Generator:
-		return collectionsIterator{next: v.Next, close: v.Close}, nil
+		return collectionsIterator{next: v.NextFor, close: v.CloseFor}, nil
 	case runtime.Range:
 		current := new(big.Int).Set(v.Start)
 		end := new(big.Int).Set(v.End)
 		step := new(big.Int).Set(v.Step)
-		return collectionsIterator{next: func() (runtime.Value, bool, error) {
+		return collectionsIterator{next: func(any) (runtime.Value, bool, error) {
 			if !collectionsRangeContains(current, end, step, v.Exclusive) {
 				return nil, false, nil
 			}
@@ -289,22 +289,30 @@ func collectionsTake(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 		return nil, fmt.Errorf("%s count cannot be negative", call.Callee.String())
 	}
 	remaining := new(big.Int).Set(count)
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
+	return runtime.NewSteppedGenerator(func(stepper any) (runtime.Value, bool, error) {
 		if remaining.Sign() <= 0 {
-			return nil, false, source.closeWith(nil)
+			return nil, false, source.closeWith(stepper, nil)
 		}
-		next, ok, err := source.next()
+		next, ok, err := source.next(stepper)
 		if err != nil || !ok {
-			if err = source.closeWith(err); err != nil {
+			if err = source.closeWith(stepper, err); err != nil {
 				return nil, false, err
 			}
 			return next, ok, nil
 		}
 		remaining.Sub(remaining, big.NewInt(1))
 		return next, true, nil
-	}, func() error {
-		return source.closeWith(nil)
+	}, func(stepper any) error {
+		return source.closeWith(stepper, nil)
 	}), nil
+}
+
+// stageRunner picks the evaluator to run a lazy stage's function: the one stepping the stage, since e may be busy in another task by then.
+func (e *Evaluator) stageRunner(stepper any) *Evaluator {
+	if runner, ok := stepper.(*Evaluator); ok {
+		return runner
+	}
+	return e
 }
 
 func (e *Evaluator) collectionsLazyMap(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -316,21 +324,21 @@ func (e *Evaluator) collectionsLazyMap(call *ast.CallExpression, args []runtime.
 		return nil, err
 	}
 	fn := args[1]
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
-		next, ok, err := source.next()
+	return runtime.NewSteppedGenerator(func(stepper any) (runtime.Value, bool, error) {
+		next, ok, err := source.next(stepper)
 		if err != nil || !ok {
-			if err = source.closeWith(err); err != nil {
+			if err = source.closeWith(stepper, err); err != nil {
 				return nil, false, err
 			}
 			return next, ok, nil
 		}
-		mapped, err := e.callValue(fn, []runtime.Value{next})
+		mapped, err := e.stageRunner(stepper).callValue(fn, []runtime.Value{next})
 		if err != nil {
-			return nil, false, source.closeWith(err)
+			return nil, false, source.closeWith(stepper, err)
 		}
 		return mapped, true, nil
-	}, func() error {
-		return source.closeWith(nil)
+	}, func(stepper any) error {
+		return source.closeWith(stepper, nil)
 	}), nil
 }
 
@@ -343,29 +351,29 @@ func (e *Evaluator) collectionsLazyFilter(call *ast.CallExpression, args []runti
 		return nil, err
 	}
 	fn := args[1]
-	return runtime.NewClosableGenerator(func() (runtime.Value, bool, error) {
+	return runtime.NewSteppedGenerator(func(stepper any) (runtime.Value, bool, error) {
 		for {
-			next, ok, err := source.next()
+			next, ok, err := source.next(stepper)
 			if err != nil || !ok {
-				if err = source.closeWith(err); err != nil {
+				if err = source.closeWith(stepper, err); err != nil {
 					return nil, false, err
 				}
 				return next, ok, nil
 			}
-			keep, err := e.callValue(fn, []runtime.Value{next})
+			keep, err := e.stageRunner(stepper).callValue(fn, []runtime.Value{next})
 			if err != nil {
-				return nil, false, source.closeWith(err)
+				return nil, false, source.closeWith(stepper, err)
 			}
 			predOK, err := native.PredicateResult("collections.lazyFilter", keep)
 			if err != nil {
-				return nil, false, source.closeWith(err)
+				return nil, false, source.closeWith(stepper, err)
 			}
 			if predOK {
 				return next, true, nil
 			}
 		}
-	}, func() error {
-		return source.closeWith(nil)
+	}, func(stepper any) error {
+		return source.closeWith(stepper, nil)
 	}), nil
 }
 

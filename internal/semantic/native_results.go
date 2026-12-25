@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"maps"
 	"slices"
 	"strings"
 
@@ -74,6 +75,9 @@ func (a *Analyzer) argumentType(expr ast.Expression) typeInfo {
 	if t := a.expressionTypeName(expr); t.known {
 		return t
 	}
+	if t := a.nativeConstruction(expr); t.known {
+		return t
+	}
 	result, ok := a.nativeResult(expr)
 	if !ok {
 		result, ok = a.callResultType(expr, true)
@@ -86,6 +90,40 @@ func (a *Analyzer) argumentType(expr ast.Expression) typeInfo {
 		result.nullable = false
 	}
 	return result
+}
+
+// nativeConstruction types `Class(...)` for a built-in class, by the spelling used here.
+func (a *Analyzer) nativeConstruction(expr ast.Expression) typeInfo {
+	call, ok := expr.(*ast.CallExpression)
+	if !ok || a.sourceTypes == nil {
+		return typeInfo{}
+	}
+	name := ""
+	switch callee := call.Callee.(type) {
+	case *ast.SelectorExpression:
+		ident, ok := callee.Object.(*ast.Identifier)
+		if !ok || callee.Name == nil || callee.Optional {
+			return typeInfo{}
+		}
+		if _, isNative := a.nativeModuleOf(ident.Value); !isNative {
+			return typeInfo{}
+		}
+		name = a.memberTypeName(ident.Value, callee.Name.Value)
+	case *ast.Identifier:
+		if _, shadowed := a.lookup(callee.Value); shadowed {
+			return typeInfo{}
+		}
+		name = callee.Value
+	default:
+		return typeInfo{}
+	}
+	if _, declared := a.sourceTypes.decl(a.sourceTypes.root, name); declared {
+		return typeInfo{}
+	}
+	if _, ok := a.sourceTypes.nativeRoot(name); !ok {
+		return typeInfo{}
+	}
+	return typeInfo{name: name, known: true}
 }
 
 // nativeResult types a native function or native class method call by its catalogued result.
@@ -107,7 +145,10 @@ func (a *Analyzer) nativeResult(expr ast.Expression) (typeInfo, bool) {
 
 // nativeMethodResult types a method call on a receiver statically known to be a native class.
 func (a *Analyzer) nativeMethodResult(call *ast.CallExpression, selector *ast.SelectorExpression) (typeInfo, bool) {
-	recv := a.receiverTypeName(selector.Object)
+	return a.nativeClassMethodResult(a.receiverTypeName(selector.Object), call, selector.Name.Value)
+}
+
+func (a *Analyzer) nativeClassMethodResult(recv typeInfo, call *ast.CallExpression, method string) (typeInfo, bool) {
 	if !recv.known || recv.nullable || len(recv.args) > 0 {
 		return typeInfo{}, false
 	}
@@ -115,7 +156,7 @@ func (a *Analyzer) nativeMethodResult(call *ast.CallExpression, selector *ast.Se
 	if !ok || !native.IsNativeModule(module) {
 		return typeInfo{}, false
 	}
-	fn, ok := native.LookupClassMethods(module + "." + class)[selector.Name.Value]
+	fn, ok := native.LookupClassMethods(module + "." + class)[method]
 	if !ok {
 		return typeInfo{}, false
 	}
@@ -146,6 +187,105 @@ func (a *Analyzer) nativeResultName(fn native.FunctionDoc, call *ast.CallExpress
 		chosen = results[i]
 	}
 	return chosen, chosen != ""
+}
+
+// maxArgumentTypes bounds the argument type combinations tried for one call.
+const maxArgumentTypes = 16
+
+// nativeResultsByArgument lists the results a native call can have when an argument is a union or nullable, one per form a member selects; ok is false when a member's form is not certain.
+func (a *Analyzer) nativeResultsByArgument(expr ast.Expression) ([]typeInfo, bool) {
+	call, ok := expr.(*ast.CallExpression)
+	if !ok || len(call.TypeArguments) > 0 || !plainPositionalCall(call) {
+		return nil, false
+	}
+	_, fn, ok := a.nativeCallDoc(call)
+	if !ok {
+		return nil, false
+	}
+	lists := append([][]string{fn.Params}, fn.Alternates...)
+	if !slices.ContainsFunc(lists, takesNativeClass) {
+		return nil, false
+	}
+	combinations := []map[ast.Expression]typeInfo{{}}
+	for _, arg := range call.Arguments {
+		members := memberTypes(a.expressionTypeName(arg.Value))
+		if declared, ok := a.declaredUnionResult(arg.Value); ok && len(members) < 2 {
+			members = memberTypes(declared)
+		}
+		if len(members) < 2 {
+			continue
+		}
+		if len(combinations)*len(members) > maxArgumentTypes {
+			return nil, false
+		}
+		var next []map[ast.Expression]typeInfo
+		for _, chosen := range combinations {
+			for _, member := range members {
+				types := maps.Clone(chosen)
+				types[arg.Value] = member
+				next = append(next, types)
+			}
+		}
+		combinations = next
+	}
+	if len(combinations) < 2 {
+		return nil, false
+	}
+	saved := a.branchTypes
+	defer func() { a.branchTypes = saved }()
+	var results []typeInfo
+	for _, types := range combinations {
+		a.branchTypes = maps.Clone(types)
+		for expr, typ := range saved {
+			if _, chosen := types[expr]; !chosen {
+				a.branchTypes[expr] = typ
+			}
+		}
+		if a.nativeClassUncertain(lists, call.Arguments) {
+			return nil, false
+		}
+		if a.fitsNoNativeForm(lists, call.Arguments) {
+			continue
+		}
+		result, ok := a.nativeCallResult(call)
+		if !ok {
+			return nil, false
+		}
+		if !slices.ContainsFunc(results, func(seen typeInfo) bool { return sameResult(seen, result) }) {
+			results = append(results, result)
+		}
+	}
+	return results, len(results) > 0
+}
+
+// memberTypes splits a union, and a nullable type into its base and null.
+func memberTypes(t typeInfo) []typeInfo {
+	var members []typeInfo
+	null := false
+	alternatives := t.union
+	if len(alternatives) == 0 {
+		alternatives = []typeInfo{t}
+	}
+	for _, member := range alternatives {
+		null = null || member.nullable
+		member.nullable, member.declaredNullable = false, false
+		if member.name != "null" {
+			members = append(members, member)
+		}
+	}
+	if null {
+		members = append(members, typeInfo{name: "null", known: true})
+	}
+	return members
+}
+
+func (a *Analyzer) fitsNoNativeForm(lists [][]string, args []ast.CallArgument) bool {
+	for _, params := range lists {
+		if mismatch, mapped := a.nativeArgMismatch("", parseNativeParams(params), args); mapped && mismatch == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func takesNativeClass(params []string) bool {
@@ -190,6 +330,9 @@ func (a *Analyzer) catalogTypeInfo(module string, ref *ast.TypeRef) typeInfo {
 		args := make([]typeInfo, want)
 		for i, arg := range ref.Arguments {
 			args[i] = a.catalogTypeInfo(module, arg)
+			if arg.Name == "any" {
+				args[i].written = "any"
+			}
 		}
 		return typeInfo{name: ref.Name, nullable: ref.Nullable, known: true, args: args}
 	}
@@ -216,7 +359,7 @@ func (a *Analyzer) catalogTypeInfo(module string, ref *ast.TypeRef) typeInfo {
 	if chosen == "" {
 		return typeInfo{}
 	}
-	return typeInfo{name: chosen + "." + class, nullable: ref.Nullable, known: true}
+	return typeInfo{name: a.memberTypeName(chosen, class), nullable: ref.Nullable, known: true}
 }
 
 // nativeClassKind reports whether name, spelled through an import alias, is a catalogued native class.

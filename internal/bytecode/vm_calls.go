@@ -6,7 +6,6 @@ import (
 	"geblang/internal/ast"
 	argbinding "geblang/internal/binding"
 	"geblang/internal/native"
-	"geblang/internal/overload"
 	"geblang/internal/profiling"
 	"geblang/internal/runtime"
 	"slices"
@@ -39,7 +38,7 @@ func (vm *VM) tailCall(instruction Instruction) (int, error) {
 	if int(argc) != paramCount {
 		return 0, vm.runtimeError(instruction, "tail call arity mismatch: %s expects %d, got %d", function.Name, paramCount, argc)
 	}
-	if vm.callDepth() >= int(vm.maxCallDepth.Load()) {
+	if vm.callDepth() >= int(vm.maxCallDepth.Load()) && vm.callDepthReached() {
 		return 0, vm.callDepthExceeded(instruction)
 	}
 	n := len(vm.stack)
@@ -137,26 +136,48 @@ func (vm *VM) callDepthExceeded(instruction Instruction) error {
 	return vm.uncaughtThrowError(instruction, runtime.Error{Class: "FatalError", Message: fmt.Sprintf("maximum call depth exceeded (%d)", vm.maxCallDepth.Load()), Fatal: true})
 }
 
-// adoptCallDepth continues host's call depth in a nested run on this VM and returns the depth base to pass to restoreCallDepth.
-func (vm *VM) adoptCallDepth(host *VM) int64 {
-	old := vm.depthBase.Load()
+// callDepthReached is the slow half of every depth check: calls inherited from a body that has ended do not count.
+func (vm *VM) callDepthReached() bool {
+	return vm.callDepth()-vm.callBody.Load().Ended() >= int(vm.maxCallDepth.Load())
+}
+
+type callDepthState struct {
+	base int64
+	body *runtime.CallBody
+}
+
+func (vm *VM) savedCallDepth() callDepthState {
+	return callDepthState{base: vm.depthBase.Load(), body: vm.callBody.Load()}
+}
+
+// setCallDepth skips unchanged stores: an atomic store costs far more than the load on the leased-call path.
+func (vm *VM) setCallDepth(state callDepthState) {
+	if vm.depthBase.Load() != state.base {
+		vm.depthBase.Store(state.base)
+	}
+	if vm.callBody.Load() != state.body {
+		vm.callBody.Store(state.body)
+	}
+}
+
+// continueCallDepth makes a run on this VM count on from host's active calls.
+func (vm *VM) continueCallDepth(host *VM) {
+	vm.setCallDepth(callDepthState{base: int64(host.callDepth() - len(vm.frames)), body: host.callBody.Load()})
+	if limit := host.maxCallDepth.Load(); limit != vm.maxCallDepth.Load() {
+		vm.maxCallDepth.Store(limit)
+	}
+}
+
+// adoptCallDepth continues host's call depth in a nested run on this VM and returns what to pass to restoreCallDepth.
+func (vm *VM) adoptCallDepth(host *VM) callDepthState {
+	old := vm.savedCallDepth()
 	if host != nil && host != vm {
-		// Stores are skipped when unchanged: an atomic store costs far more than the load on the leased-call path.
-		if base := int64(host.callDepth() - len(vm.frames)); base != old {
-			vm.depthBase.Store(base)
-		}
-		if limit := host.maxCallDepth.Load(); limit != vm.maxCallDepth.Load() {
-			vm.maxCallDepth.Store(limit)
-		}
+		vm.continueCallDepth(host)
 	}
 	return old
 }
 
-func (vm *VM) restoreCallDepth(old int64) {
-	if vm.depthBase.Load() != old {
-		vm.depthBase.Store(old)
-	}
-}
+func (vm *VM) restoreCallDepth(old callDepthState) { vm.setCallDepth(old) }
 
 func (vm *VM) call(instruction Instruction, ip int) (int, error) {
 	if len(instruction.Operands) != 2 && len(instruction.Operands) != 3 {
@@ -181,8 +202,11 @@ func (vm *VM) call(instruction Instruction, ip int) (int, error) {
 		vm.stack = vm.stack[:n-int(argc)]
 		return vm.enterStackArgsProven(instruction, ip, function, stackArgs, proven)
 	}
-	decorated, hasDecorated := vm.decoratedFuncs[index]
-	if !hasDecorated || vm.rawFunctionCalls[index] {
+	decorated, hasDecorated := vm.decoratedFunc(index)
+	if instruction.Op == OpCallBody {
+		decorated, hasDecorated = nil, false
+	}
+	if !hasDecorated {
 		if !function.Async || vm.syncMode {
 			if !function.IsGenerator || vm.generatorExecution {
 				n := len(vm.stack)
@@ -195,31 +219,21 @@ func (vm *VM) call(instruction Instruction, ip int) (int, error) {
 			}
 		}
 	}
-	// Async / generator / callable branches let args escape into a
-	// worker goroutine or stored task, so they keep the raw make().
-	// The terminal startFunction path copies args into locals before
-	// returning, so it can ride the call-args pool.
-	asyncEscape := function.Async && !vm.syncMode
-	generatorEscape := function.IsGenerator && !vm.generatorExecution
-	callableEscape := hasDecorated && !vm.rawFunctionCalls[index]
-	canPool := !asyncEscape && !generatorEscape && !callableEscape
-	var args []runtime.Value
-	if canPool {
-		args = vm.takeCallArgsBuffer(int(argc))
-	} else {
-		args = make([]runtime.Value, argc)
-	}
+	args := make([]runtime.Value, argc)
 	for i := int(argc) - 1; i >= 0; i-- {
 		value, err := vm.pop()
 		if err != nil {
-			if canPool {
-				vm.releaseCallArgsBuffer(args)
-			}
 			return 0, vm.callPropagate(instruction, err)
 		}
 		args[i] = value
 	}
-	if hasDecorated && !vm.rawFunctionCalls[index] {
+	return vm.callEscaping(instruction, ip, index, args, decorated)
+}
+
+// callEscaping enters function index as a call by name whose arguments outlive the call: through decorated when it is not nil, else as a task, a generator or a plain frame.
+func (vm *VM) callEscaping(instruction Instruction, ip int, index int64, args []runtime.Value, decorated runtime.Value) (int, error) {
+	function := &vm.curMod.Chunk.Functions[index]
+	if decorated != nil {
 		if variant, ok := vm.enumMethodCallReceiver(index, args); ok {
 			result, _, err := vm.callDecoratedEnumMethod(index, variant, args[1:])
 			if err != nil {
@@ -249,9 +263,7 @@ func (vm *VM) call(instruction Instruction, ip int) (int, error) {
 		vm.push(vm.lazyGenerator(index, args))
 		return ip, nil
 	}
-	nextIP, err := vm.startFunction(instruction, ip, function, args, nil)
-	vm.releaseCallArgsBuffer(args)
-	return nextIP, err
+	return vm.startFunction(instruction, ip, function, args, nil)
 }
 
 // startAsyncMethod starts an async method body on a worker and reports whether it did; callArgs[0] is the receiver.
@@ -269,18 +281,37 @@ func (vm *VM) startAsyncFunction(index int64, args []runtime.Value) *runtime.Tas
 	// Snapshot parent VM state into a private worker before spawning the
 	// goroutine; the worker touches no parent fields after this point.
 	worker := vm.spawnAsyncWorker()
-	runtime.AsyncEnter()
-	go func() {
-		defer runtime.AsyncLeave()
-		result, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
-			return runtime.CallRecovering(func() (runtime.Value, error) { return worker.CallFunctionBound(index, args, bindings, false) })
-		})
+	worker.runTaskBody(vm, task, func() (runtime.Value, error) {
+		return runtime.CallRecovering(func() (runtime.Value, error) { return worker.runUndecorated(index, args, bindings) })
+	})
+	return task
+}
+
+// runTaskBody completes task with body, run on worker in a new goroutine, or here when the call parent is making claims the body as its own.
+func (worker *VM) runTaskBody(parent *VM, task *runtime.Task, body func() (runtime.Value, error)) {
+	taskLifetime := worker.lifetime.ForTask()
+	ownLifetime := taskLifetime != worker.lifetime
+	worker.ShareLifetime(taskLifetime)
+	finish := func(result runtime.Value, err error) {
+		if ownLifetime {
+			worker.endLifetime()
+		}
 		worker.Retire()
 		worker.EndActivation()
 		worker.writeBackGlobals()
+		worker.dropTargets()
+		worker.callBody.Load().End()
 		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
+	}
+	if parent.claimTaskBody() {
+		finish(body())
+		return
+	}
+	runtime.AsyncEnter()
+	go func() {
+		defer runtime.AsyncLeave()
+		finish(runtime.RunAsTask(task, body))
 	}()
-	return task
 }
 
 // spawnAsyncWorker constructs a worker VM holding snapshots of the parent's
@@ -291,9 +322,11 @@ func (parent *VM) spawnAsyncWorker() *VM {
 	worker := NewWorkerVMWithModuleLoader(parent.chunk, parent.stdout, parent.moduleLoader)
 	worker.wrapperBase = parent.wrapperBase
 	worker.detachedID = runtime.NextTraceBody()
-	worker.maxCallDepth.Store(parent.maxCallDepth.Load())
+	limit := parent.maxCallDepth.Load()
+	worker.maxCallDepth.Store(limit)
 	// Workers continue the spawning call's depth so await and yield recursion stays bounded.
-	worker.depthBase.Store(int64(parent.callDepth()))
+	body := parent.callBody.Load().Spawn(parent.callDepth(), int(limit))
+	worker.setCallDepth(callDepthState{base: int64(body.Base()), body: body})
 	worker.restoreGlobalsVM(parent.globals)
 	worker.SetModuleName(parent.moduleName)
 	worker.SetModulePaths(parent.modulePaths)
@@ -302,8 +335,10 @@ func (parent *VM) spawnAsyncWorker() *VM {
 	}
 	worker.syncMode = true
 	worker.forwardThis, worker.forwardOwner = parent.forwardThis, parent.forwardOwner
-	worker.applyWriteBack(parent.writeBackTargets())
+	worker.applyWriteBack(parent.ownTargets())
+	worker.linkStart(parent.outerCallerTargets())
 	worker.isolationScope = parent.isolationScope
+	worker.ShareLifetime(parent.lifetime)
 	worker.decoratedFuncs = copyRuntimeValueMap(parent.decoratedFuncs)
 	worker.decoratedClasses = copyRuntimeValueMap(parent.decoratedClasses)
 	worker.decoratorsApplied = true
@@ -312,7 +347,6 @@ func (parent *VM) spawnAsyncWorker() *VM {
 	if len(parent.pendingDecorations) > 0 {
 		worker.pendingDecorations = copyBoolMap(parent.pendingDecorations)
 	}
-	worker.rawFunctionCalls = copyBoolMap(parent.rawFunctionCalls)
 	worker.methodReceiverFuncs = copyBoolMap(parent.methodReceiverFuncs)
 	parent.callMapsShared.Store(true)
 	worker.callMapsShared.Store(true)
@@ -325,16 +359,16 @@ func (vm *VM) lazyGenerator(index int64, args []runtime.Value) *runtime.Generato
 	bindings := vm.pendingTypeBindings
 	vm.pendingTypeBindings = nil
 	callVM := vm.spawnAsyncWorker()
-	pipe := runtime.NewGeneratorPipe()
+	pipe := runtime.NewGeneratorPipe().ForBody(callVM.callBody.Load())
 	return pipe.Generator(func() {
-		callVM.startGenerator(pipe, func() (runtime.Value, error) { return callVM.CallFunctionBound(index, args, bindings, false) })
+		callVM.startGenerator(pipe, func() (runtime.Value, error) { return callVM.runUndecorated(index, args, bindings) })
 	}, bridgedError)
 }
 
 func (vm *VM) lazyClosureGenerator(closure runtime.BytecodeClosure, args []runtime.Value) *runtime.Generator {
 	vm.noteEscape()
 	callVM := vm.spawnAsyncWorker()
-	pipe := runtime.NewGeneratorPipe()
+	pipe := runtime.NewGeneratorPipe().ForBody(callVM.callBody.Load())
 	return pipe.Generator(func() {
 		callVM.startGenerator(pipe, func() (runtime.Value, error) { return callVM.callCallable(closure, args) })
 	}, bridgedError)
@@ -345,28 +379,73 @@ func (callVM *VM) startGenerator(pipe *runtime.GeneratorPipe, body func() (runti
 	callVM.generatorExecution = true
 	callVM.generatorPipe = pipe
 	callVM.generatorRoot = true
-	callVM.loadGeneratorGlobals(true)
+	callVM.beginStep()
+	callVM.loadGeneratorGlobals(false)
 	go func() {
-		_, err := runtime.CallRecovering(body)
+		reserveBodyStack(0)
+		_, err := pipe.Run(func() (runtime.Value, error) { return runtime.CallRecovering(body) })
 		callVM.Retire()
+		callVM.suspend(callVM.consumerTargets())
 		callVM.storeGeneratorGlobals()
+		callVM.endStep()
 		pipe.Finish(err)
 	}()
 }
 
+// reserveBodyStack grows a new goroutine's stack once, while it is empty; growing it inside the dispatch loop costs more than the rest of the start.
+//
+//go:noinline
+func reserveBodyStack(i int) byte {
+	var frame [10 << 10]byte
+	return frame[i]
+}
+
 func (vm *VM) startAsyncCallable(fn runtime.Value, args []runtime.Value) *runtime.Task {
-	return vm.startAsyncTask(fn, args, nil, receiverOwner{}, false, "")
+	return vm.startAsyncTask(fn, args, nil, receiverOwner{}, false, "", vm.isDecorated(fn))
 }
 
 // startDecoratedAsync runs an async function's decorator wrapper as the call's Task; receiver is the decorated method's instance (nil otherwise).
 func (vm *VM) startDecoratedAsync(fn runtime.Value, args []runtime.Value, receiver *runtime.Instance, index int64, name string) *runtime.Task {
-	return vm.startAsyncTask(fn, args, instanceReceiver(receiver), vm.ownerOf(index), true, name)
+	return vm.startAsyncTask(fn, args, instanceReceiver(receiver), vm.ownerOf(index), true, name, true)
 }
 
 type forwardState struct {
-	this      runtime.Value
-	owner     receiverOwner
-	depthBase int
+	this  runtime.Value
+	owner receiverOwner
+	depth callDepthState
+	// caller is the VM that made this entry.
+	caller *VM
+	trace  traceState
+	// above is what the worker's chain could reach before this entry.
+	above moduleSet
+}
+
+// traceState is where a run's stack trace starts, which suspended caller continues it and the call it is dispatching.
+type traceState struct {
+	baseline  int
+	host      *VM
+	hostLine  int
+	hostOwned bool
+	body      uint64
+	hofLine   int
+	callLine  int
+}
+
+// beginEntryTrace hides the suspended run from the entry about to start, as on a fresh worker; an entry vm makes itself keeps the line it is called from.
+func (vm *VM) beginEntryTrace(caller *VM, saved *traceState) {
+	*saved = traceState{baseline: vm.traceFrameBaseline, host: vm.traceHost, hostLine: vm.traceHostLine, hostOwned: vm.traceHostOwned, body: vm.runBody, hofLine: vm.hofCallLine, callLine: vm.callSiteLine}
+	vm.traceFrameBaseline = len(vm.frames)
+	vm.traceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = nil, 0, false, 0
+	if caller != vm {
+		vm.hofCallLine, vm.callSiteLine = 0, 0
+	}
+}
+
+func (vm *VM) endEntryTrace(saved *traceState) {
+	vm.inlineFault = nil
+	vm.traceFrameBaseline = saved.baseline
+	vm.traceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = saved.host, saved.hostLine, saved.hostOwned, saved.body
+	vm.hofCallLine, vm.callSiteLine = saved.hofLine, saved.callLine
 }
 
 // receiverOwner names the decorated method whose original body a forwarded receiver belongs to.
@@ -395,7 +474,8 @@ func instanceReceiver(instance *runtime.Instance) runtime.Value {
 	return instance
 }
 
-func (vm *VM) startAsyncTask(fn runtime.Value, args []runtime.Value, receiver runtime.Value, owner receiverOwner, decorated bool, decoratedName string) *runtime.Task {
+// startAsyncTask runs fn as a new task; mayStartBody marks a value whose body, if async, runs as that task rather than start another.
+func (vm *VM) startAsyncTask(fn runtime.Value, args []runtime.Value, receiver runtime.Value, owner receiverOwner, decorated bool, decoratedName string, mayStartBody bool) *runtime.Task {
 	if len(vm.pendingTypeBindings) > 0 {
 		fn = bindCallableBindings(fn, vm.pendingTypeBindings)
 		vm.pendingTypeBindings = nil
@@ -404,28 +484,30 @@ func (vm *VM) startAsyncTask(fn runtime.Value, args []runtime.Value, receiver ru
 	// Snapshot parent state into a private worker; the goroutine touches
 	// only the worker, not the parent VM.
 	worker := vm.spawnAsyncWorker()
+	worker.hostsForeignBody = !vm.runsOwnBody(fn)
 	if receiver != nil {
 		worker.forwardThis, worker.forwardOwner = receiver, owner
 	}
-	runtime.AsyncEnter()
-	go func() {
-		defer runtime.AsyncLeave()
-		result, err := runtime.RunAsTask(task, func() (runtime.Value, error) {
-			result, err := runtime.CallRecovering(func() (runtime.Value, error) { return worker.callCallable(fn, args) })
-			if decorated {
-				result, err = settleWrapperTask(result, err)
-				if err != nil && decoratedName != "" {
-					err = worker.restampDecoratedError(err, decoratedName)
-				}
-				return result, err
+	worker.runTaskBody(vm, task, func() (runtime.Value, error) {
+		ownBody := decorated
+		result, err := runtime.CallRecovering(func() (runtime.Value, error) {
+			if mayStartBody {
+				expected := worker.expectBody()
+				defer func() {
+					worker.withdrawBody(expected)
+					ownBody = ownBody || expected.claimed
+				}()
 			}
-			return result, err
+			return worker.callCallable(fn, args)
 		})
-		worker.Retire()
-		worker.EndActivation()
-		worker.writeBackGlobals()
-		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
-	}()
+		if ownBody {
+			result, err = settleWrapperTask(result, err)
+		}
+		if err != nil && decoratedName != "" {
+			err = worker.restampDecoratedError(err, decoratedName)
+		}
+		return result, err
+	})
 	return task
 }
 
@@ -505,7 +587,7 @@ func (vm *VM) enterFunctionVMValue(instruction Instruction, ip int, function *Fu
 
 // enterFunctionVMValueProven skips the check of each non-null argument whose bit the compiler set in proven.
 func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, function *FunctionInfo, stackArgs []runtime.VMValue, returnOverride runtime.Value, prevalidated bool, proven uint64) (int, error) {
-	if vm.callDepth() >= int(vm.maxCallDepth.Load()) {
+	if vm.callDepth() >= int(vm.maxCallDepth.Load()) && vm.callDepthReached() {
 		return 0, vm.callDepthExceeded(instruction)
 	}
 	argc := len(stackArgs)
@@ -652,7 +734,7 @@ func (vm *VM) enterFunctionVMValueProven(instruction Instruction, ip int, functi
 		vm.defers = vm.defers[:frameDepth+1]
 		vm.defers[frameDepth] = vm.defers[frameDepth][:0]
 	} else {
-		vm.defers = append(vm.defers, nil)
+		vm.growDefers(frameDepth)
 	}
 	if simple {
 		bp := len(vm.localsStack)
@@ -1122,7 +1204,7 @@ func (vm *VM) startPrevalidatedFunction(instruction Instruction, ip int, functio
 }
 
 func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, function *FunctionInfo, provided []runtime.Value, returnOverride runtime.Value, validateTypes bool) (int, error) {
-	if vm.callDepth() >= int(vm.maxCallDepth.Load()) {
+	if vm.callDepth() >= int(vm.maxCallDepth.Load()) && vm.callDepthReached() {
 		return 0, vm.callDepthExceeded(instruction)
 	}
 	if len(provided) > 0 && runtime.MethodPatchesActive() {
@@ -1287,7 +1369,7 @@ func (vm *VM) startFunctionWithValidation(instruction Instruction, ip int, funct
 		vm.defers = vm.defers[:frameDepth+1]
 		vm.defers[frameDepth] = vm.defers[frameDepth][:0]
 	} else {
-		vm.defers = append(vm.defers, nil)
+		vm.growDefers(frameDepth)
 	}
 	// Save the parent's locals slice handle (no copy) and either reuse
 	// it for a nested function statement or allocate a fresh frame
@@ -1495,16 +1577,21 @@ func (vm *VM) nativeCallSpread(instruction Instruction) error {
 	if len(instruction.Operands) != 2+argc {
 		return vm.runtimeError(instruction, "native call-spread argument metadata mismatch")
 	}
-	args, _, _, hasNamed, err := vm.collectSpreadCallArgs(instruction, instruction.Operands[2:], false)
+	module, function, _ := strings.Cut(name.Value, ".")
+	forwards := native.ForwardsNamedArgs(module, function)
+	args, names, _, hasNamed, err := vm.collectSpreadCallArgs(instruction, instruction.Operands[2:], forwards)
 	if err != nil {
 		return err
 	}
-	if hasNamed {
+	if hasNamed && !forwards {
 		// The evaluator rejects named args mixed with spread on natives.
 		return recoverableNativeError{err: errors.New(runtime.NamedArgsUnsupported)}
 	}
+	if !hasNamed {
+		names = nil
+	}
 	vm.nativeCallLine = int(instruction.Line)
-	result, err := vm.evalNativeCall(name.Value, args)
+	result, err := vm.evalNativeCallWithNames(name.Value, args, names)
 	if err != nil {
 		return recoverableNativeError{err: err}
 	}
@@ -1573,6 +1660,21 @@ func vmBindingSignature(function FunctionInfo, paramOffset int) argbinding.Signa
 	}
 }
 
+// orderArgumentsForCaller orders named args for a call made elsewhere.
+func (vm *VM) orderArgumentsForCaller(function *FunctionInfo, args []runtime.Value, names []string, paramOffset int) ([]runtime.Value, error) {
+	ordered, err := vm.orderRuntimeArguments(Instruction{}, function, args, names, paramOffset)
+	return ordered, callerFault(err)
+}
+
+// callerFault drops the location of an argument binding fault, which the caller reports at its call site.
+func callerFault(err error) error {
+	var fault *vmRuntimeError
+	if errors.As(err, &fault) {
+		return errors.New(fault.message)
+	}
+	return err
+}
+
 func (vm *VM) orderRuntimeArguments(instruction Instruction, function *FunctionInfo, args []runtime.Value, names []string, paramOffset int) ([]runtime.Value, error) {
 	if len(args) != len(names) {
 		return nil, vm.runtimeError(instruction, "argument metadata mismatch")
@@ -1623,28 +1725,9 @@ func (vm *VM) orderRuntimeArguments(instruction Instruction, function *FunctionI
 		ordered[i] = cloneContainerDefault(vm.constantValue(defaultIndex))
 		assigned[i] = true
 	}
-	// Normalise away trailing arguments that equal their declared
-	// default so overload selection and re-dispatch see one canonical
-	// shape; downstream default fill restores them.
-	for len(ordered) > 0 {
-		paramIndex := len(ordered) - 1 + paramOffset
-		if paramIndex >= len(function.DefaultConstants) || function.DefaultConstants[paramIndex] < 0 {
-			break
-		}
-		defaultIndex := function.DefaultConstants[paramIndex]
-		last := len(ordered) - 1
-		if last < len(result.Slots) && result.Slots[last] != argbinding.DefaultSlot {
-			// An explicitly supplied collection keeps its caller's identity.
-			switch ordered[last].(type) {
-			case *runtime.List, runtime.Dict, runtime.Set:
-				return ordered, nil
-			}
-		}
-		if assigned[len(ordered)-1] && defaultIndex >= 0 && int(defaultIndex) < vm.constantsLen() && valuesEqual(ordered[len(ordered)-1], vm.constantValue(defaultIndex)) {
-			ordered = ordered[:len(ordered)-1]
-			continue
-		}
-		break
+	// Leave trailing defaults to the call, so they do not count when overloads are compared.
+	for last := len(ordered) - 1; last >= 0 && last < len(result.Slots) && result.Slots[last] == argbinding.DefaultSlot; last-- {
+		ordered = ordered[:last]
 	}
 	return ordered, nil
 }
@@ -1752,107 +1835,6 @@ func (vm *VM) collectSpreadCallArgs(instruction Instruction, meta []int64, allow
 	return args, names, fromSpread, hasNamed, nil
 }
 
-// collectDeferSpreadArgs pops a spread defer's registration-time values without expanding spreads (elements are read at fire time, frozen-reference semantics).
-func (vm *VM) collectDeferSpreadArgs(instruction Instruction, meta []int64) ([]runtime.Value, []string, []bool, error) {
-	argc := len(meta)
-	args := make([]runtime.Value, argc)
-	for i := argc - 1; i >= 0; i-- {
-		v, err := vm.pop()
-		if err != nil {
-			return nil, nil, nil, vm.runtimeError(instruction, "%s", err.Error())
-		}
-		args[i] = v
-	}
-	names := make([]string, argc)
-	mask := make([]bool, argc)
-	for i, m := range meta {
-		switch {
-		case m == spreadArgMeta:
-			mask[i] = true
-		case m == positionalArgMeta:
-		default:
-			nm, ok := vm.constantValue(m).(runtime.String)
-			if !ok {
-				return nil, nil, nil, vm.runtimeError(instruction, "argument name constant must be string")
-			}
-			names[i] = nm.Value
-		}
-	}
-	return args, names, mask, nil
-}
-
-// deferredSpreadArgs is a spread defer's arguments as read when it fires; fromSpread marks the named args a dict spread supplied.
-type deferredSpreadArgs struct {
-	args       []runtime.Value
-	names      []string
-	fromSpread []bool
-	hasNamed   bool
-}
-
-// expandDeferredSpreadArgs splices each frozen spread reference's current contents in place; a dict spread becomes named args.
-func expandDeferredSpreadArgs(action deferredAction, allowDict bool) (deferredSpreadArgs, error) {
-	out := deferredSpreadArgs{
-		args:       make([]runtime.Value, 0, len(action.args)),
-		names:      make([]string, 0, len(action.args)),
-		fromSpread: make([]bool, 0, len(action.args)),
-	}
-	for i, v := range action.args {
-		if action.spreadMask[i] {
-			switch spread := v.(type) {
-			case *runtime.List:
-				for _, el := range spread.Items() {
-					out.args = append(out.args, el)
-					out.names = append(out.names, "")
-					out.fromSpread = append(out.fromSpread, false)
-				}
-			case runtime.Dict:
-				if !allowDict {
-					return out, fmt.Errorf("spread argument must be a list")
-				}
-				dargs, dnames, err := spreadDictNamedArguments(spread, nil, nil)
-				if err != nil {
-					return out, err
-				}
-				out.args = append(out.args, dargs...)
-				out.names = append(out.names, dnames...)
-				for range dargs {
-					out.fromSpread = append(out.fromSpread, true)
-				}
-				out.hasNamed = out.hasNamed || len(dargs) > 0
-			default:
-				if allowDict {
-					return out, fmt.Errorf("spread argument must be a list or dict")
-				}
-				return out, fmt.Errorf("spread argument must be a list")
-			}
-			continue
-		}
-		out.args = append(out.args, v)
-		name := ""
-		if i < len(action.names) {
-			name = action.names[i]
-		}
-		if name != "" {
-			out.hasNamed = true
-		}
-		out.names = append(out.names, name)
-		out.fromSpread = append(out.fromSpread, false)
-	}
-	return out, nil
-}
-
-// dropUnknownFor drops dict-spread keys the callee does not declare; an unresolvable signature leaves the args as they are.
-func (vm *VM) dropUnknownFor(instruction Instruction, callee runtime.Value, method string, spread deferredSpreadArgs) ([]runtime.Value, []string) {
-	if !slices.Contains(spread.fromSpread, true) {
-		return spread.args, spread.names
-	}
-	paramNames, err := vm.receiverParamNames(instruction, callee, method)
-	if err != nil {
-		return spread.args, spread.names
-	}
-	return dropUnknownSpreadNames(spread.args, spread.names, spread.fromSpread, paramNames)
-}
-
 // dropUnknownSpreadNames removes dict-spread named args whose key is not a declared parameter, matching the evaluator's fromSpread silent drop.
 func dropUnknownSpreadNames(args []runtime.Value, names []string, fromSpread []bool, paramNames []string) ([]runtime.Value, []string) {
 	anyFrom := false
@@ -1862,7 +1844,7 @@ func dropUnknownSpreadNames(args []runtime.Value, names []string, fromSpread []b
 			break
 		}
 	}
-	if !anyFrom || len(paramNames) == 0 {
+	if !anyFrom {
 		return args, names
 	}
 	known := make(map[string]bool, len(paramNames))
@@ -1942,6 +1924,9 @@ func (vm *VM) evalNativeCallWithNames(name string, args []runtime.Value, names [
 	if name == "async.run" {
 		return vm.asyncRun(args)
 	}
+	if name == "async.call" {
+		return vm.asyncCall(args, names)
+	}
 	// async.{sleep,await,done,cancel,all,race,timeout} are self-contained on
 	// runtime.Task primitives. When a stateful native caller has been
 	// configured we still route through it so embedders can observe the calls
@@ -1985,18 +1970,14 @@ func (vm *VM) asyncRun(args []runtime.Value) (runtime.Value, error) {
 		return nil, fmt.Errorf("async.run expects one function argument")
 	}
 	switch fn := args[0].(type) {
-	case runtime.BytecodeFunction:
-		return vm.startAsyncCallable(fn, nil), nil
-	case runtime.BytecodeClosure:
-		return vm.startAsyncCallable(fn, nil), nil
-	case runtime.OverloadedFunction:
-		return vm.startAsyncCallable(fn, nil), nil
+	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
+		return vm.startAsyncTask(fn, nil, nil, receiverOwner{}, false, "", vm.mayStartTask(fn)), nil
 	case runtime.Function:
 		// A cross-module callable arrives wrapped as a Native-backed runtime.Function (wrapStatefulNativeValue).
 		if fn.Native == nil {
 			return nil, fmt.Errorf("async.run expects a function, got %s", args[0].TypeName())
 		}
-		return vm.startAsyncCallable(fn, nil), nil
+		return vm.startAsyncTask(fn, nil, nil, receiverOwner{}, false, "", vm.mayStartTask(fn)), nil
 	case runtime.DecoratorTarget:
 		if fn.Callable == nil {
 			return nil, fmt.Errorf("async.run expects a function, got %s", fn.TypeName())
@@ -2205,11 +2186,11 @@ func (vm *VM) wrapStatefulNativeArgs(module, function string, args []runtime.Val
 	if len(args) == 0 {
 		return args
 	}
-	share := serverShareHandler(module, function, args)
+	handlerArg := isolatedHandlerArg(module, function, args)
 	wrapped := make([]runtime.Value, len(args))
 	var seen visitedContainers
 	for i, arg := range args {
-		wrapped[i] = vm.wrapStatefulNativeValue(arg, serverHandlerArg(module, function, i) && !share, &seen)
+		wrapped[i] = vm.wrapStatefulNativeValue(arg, i == handlerArg, &seen)
 		if i == 1 && module == "http" && (function == "listen" || function == "serve") {
 			wrapped[i] = vm.responseBridgingHandler(wrapped[i])
 		}
@@ -2228,21 +2209,18 @@ func (vm *VM) wrapOwnedCallArgs(args []runtime.Value) []runtime.Value {
 	return args
 }
 
-// serverShareHandler reports whether an http.serve/listen or net.serve call set opts.shareHandler to share (not isolate) its handler; opts sits after the handler, whose position differs per server.
-func serverShareHandler(module, function string, args []runtime.Value) bool {
-	optsIdx := -1
-	switch {
-	case module == "http" && (function == "serve" || function == "listen"):
-		optsIdx = 2
-	case module == "net" && function == "serve":
-		optsIdx = 3
-	}
-	if optsIdx < 0 || len(args) <= optsIdx {
-		return false
-	}
-	d, ok := args[optsIdx].(runtime.Dict)
+// isolatedHandlerArg gives the position of the handler a server entry call runs isolated, once per request, connection or signal; -1 when the call is no such entry or its options share the handler.
+func isolatedHandlerArg(module, function string, args []runtime.Value) int {
+	entry, ok := native.IsolatedEntryFor(module, function)
 	if !ok {
-		return false
+		return -1
+	}
+	if entry.OptionsArg < 0 || len(args) <= entry.OptionsArg {
+		return entry.HandlerArg
+	}
+	d, ok := args[entry.OptionsArg].(runtime.Dict)
+	if !ok {
+		return entry.HandlerArg
 	}
 	shared := false
 	d.ForEachEntry(func(_ string, e runtime.DictEntry) bool {
@@ -2254,28 +2232,10 @@ func serverShareHandler(module, function string, args []runtime.Value) bool {
 		}
 		return true
 	})
-	return shared
-}
-
-// serverHandlerArg reports whether arg i of a stateful-native call is a direct
-// server-handler closure (http.serve/listen, net.serve) that runs per-request
-// isolated so concurrent requests do not share/race handler state. Other
-// callbacks (async tasks, synchronous transaction bodies) keep write-back.
-// Framework route handlers that cross module boundaries (web.router/gebweb) are
-// not covered here - that is a separate, scoped project
-// (docs/http-concurrency-evaluation.md).
-func serverHandlerArg(module, function string, argIndex int) bool {
-	switch module {
-	case "http":
-		return (function == "serve" || function == "listen") && argIndex == 1
-	case "net":
-		return function == "serve" && argIndex == 2
-	case "sys":
-		// Signal handlers fire on a signal goroutine while the host VM
-		// may still be running; they share state through `store` only.
-		return function == "onSignal" && argIndex == 1
+	if shared {
+		return -1
 	}
-	return false
+	return entry.HandlerArg
 }
 
 // visitedContainers keeps the first few ids inline because most native calls pass only one or two containers.
@@ -2313,11 +2273,7 @@ func (vm *VM) bridgedOverloads(set runtime.OverloadedFunction, isolated bool) ru
 	}
 	set.Overloads = append([]runtime.Function(nil), set.Overloads...)
 	for i, index := range set.Indices {
-		info, ok := vm.functionInfoIn(set.Module, index)
-		if !ok {
-			continue
-		}
-		fn := vm.bindCallableTypeArgs(bytecodeFunctionFromInfo(info, index, set.Module, false), set.TypeArguments)
+		fn := vm.bindCallableTypeArgs(runtime.BytecodeClosure{Module: set.Module, FunctionIndex: index}, set.TypeArguments)
 		bridge, ok := vm.wrapStatefulNativeValue(fn, isolated, &visitedContainers{}).(runtime.Function)
 		if !ok {
 			continue
@@ -2325,11 +2281,89 @@ func (vm *VM) bridgedOverloads(set runtime.OverloadedFunction, isolated bool) ru
 		member := &set.Overloads[i]
 		member.Native, member.NativeNamed = bridge.Native, bridge.NativeNamed
 		member.BridgeInvoke, member.ScopedInvoke = bridge.BridgeInvoke, bridge.ScopedInvoke
+		member.RequestOwned = bridge.RequestOwned
 	}
 	return set
 }
 
 func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *visitedContainers) runtime.Value {
+	wrapped := vm.bridgeStatefulNativeValue(value, isolated, seen)
+	if vm.isolationScope != nil {
+		if fn, ok := wrapped.(runtime.Function); ok {
+			fn.RequestOwned = true
+			return fn
+		}
+	}
+	return wrapped
+}
+
+// RequestCallback is callback, registered by the program, bound to the copies of the isolated request vm runs in.
+func (vm *VM) RequestCallback(callback runtime.Value) runtime.Value {
+	if vm.isolationScope == nil {
+		if instance, ok := callback.(*runtime.Instance); ok {
+			return vm.invokableCallback(instance)
+		}
+		return callback
+	}
+	switch fn := callback.(type) {
+	case runtime.Function:
+		if fn.RequestOwned {
+			return callback
+		}
+		if fn.Rebinding != nil {
+			if copied, ok := fn.Rebinding.Rebind(vm.isolationScope.CopyLazy(fn.Rebinding.Receiver)); ok {
+				fn = copied
+			}
+		}
+		return vm.hostedCallback(fn)
+	case runtime.OverloadedFunction:
+		if len(fn.Callables) > 0 && !fn.Overloads[0].RequestOwned {
+			return vm.wrapStatefulNativeValue(vm.isolationScope.CopyLazy(fn), false, &visitedContainers{})
+		}
+	case runtime.DecoratorTarget:
+		fn.Callable = vm.RequestCallback(fn.Callable)
+		return fn
+	case *runtime.Instance:
+		if copied, ok := vm.isolationScope.CopyLazy(fn).(*runtime.Instance); ok {
+			fn = copied
+		}
+		return vm.invokableCallback(fn)
+	}
+	return callback
+}
+
+// OwnedCallback is a callback registered by the request vm runs in, which RequestCallback must not copy.
+func (vm *VM) OwnedCallback(callback runtime.Value) runtime.Value {
+	if instance, ok := callback.(*runtime.Instance); ok && vm.isolationScope != nil {
+		return vm.invokableCallback(instance)
+	}
+	return callback
+}
+
+// invokableCallback binds an object's __invoke to vm.
+func (vm *VM) invokableCallback(instance *runtime.Instance) runtime.Value {
+	method, ok := vm.instanceMethodValue(instance, "__invoke")
+	if !ok {
+		return instance
+	}
+	fn, ok := method.(runtime.Function)
+	if !ok {
+		return method
+	}
+	bound := vm.hostedCallback(fn)
+	bound.RequestOwned = vm.isolationScope != nil
+	return bound
+}
+
+// hostedCallback is fn for a built-in that names vm in BridgeInvoke; binding it would keep vm from being reused.
+func (vm *VM) hostedCallback(fn runtime.Function) runtime.Function {
+	if fn.BridgeInvoke == nil {
+		fn, _ = vm.builtinCallable(fn)
+	}
+	return fn
+}
+
+func (vm *VM) bridgeStatefulNativeValue(value runtime.Value, isolated bool, seen *visitedContainers) runtime.Value {
 	switch callable := value.(type) {
 	case runtime.Function:
 		// A round-tripped bridge is re-bridged from its origin so this call's isolation applies.
@@ -2342,8 +2376,8 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 				return vm.isolatedMethodValue(callable)
 			}
 		}
-		if vm.isolationScope != nil && callable.NativeTyped != nil && !callable.BridgeIsolated {
-			return vm.requestMethodValue(callable)
+		if bound, ok := vm.builtinCallable(callable); ok {
+			return bound
 		}
 		return value
 	case runtime.BytecodeFunction:
@@ -2456,8 +2490,11 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 				if isolated {
 					return vm.callCallableIsolated(selected, args)
 				}
+				if host != nil {
+					return host.callOnHost(selected, args)
+				}
 				constants, wrapper := invokeWrapper(selected, args)
-				return vm.runWrapperWithRawCall(constants, wrapper, -1, false, host, nil, traceLink{})
+				return vm.runWrapper(constants, wrapper, traceLink{})
 			}
 			callable.Overloads[i].Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) { return invoke(args, nil) }
 			callable.Overloads[i].BridgeInvoke = func(host any, args []runtime.Value) (runtime.Value, error) {
@@ -2476,6 +2513,7 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 				}
 				return invoke(ordered, nil)
 			}
+			callable.Overloads[i].RequestOwned = vm.isolationScope != nil
 			callable.Overloads[i].ScopedInvoke = func(caller any, args []runtime.Value) (runtime.Value, error) {
 				if native, ok := caller.(StatefulNativeCaller); ok {
 					return vm.callScoped(selected, args, isolated, native)
@@ -2515,7 +2553,14 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		}
 		// Share the list (reference semantics like the evaluator); bridge nested closures in place.
 		for i, element := range callable.Items() {
-			switch element.(type) {
+			switch element := element.(type) {
+			case runtime.Function:
+				if _, ok := vm.builtinCallable(element); !ok {
+					continue
+				}
+				locked := vm.lockProgramWrite()
+				callable.SetAt(i, vm.wrapStatefulNativeValue(element, false, seen))
+				runtime.UnlockProgramWrite(locked)
 			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget:
 				wrapped := vm.wrapStatefulNativeValue(element, false, seen)
 				locked := vm.lockProgramWrite()
@@ -2535,7 +2580,12 @@ func (vm *VM) wrapStatefulNativeValue(value runtime.Value, isolated bool, seen *
 		var rewriteKeys []string
 		var rewriteVals []runtime.Value
 		callable.RangeEntries(func(key string, entry runtime.DictEntry) bool {
-			switch entry.Value.(type) {
+			switch element := entry.Value.(type) {
+			case runtime.Function:
+				if _, ok := vm.builtinCallable(element); ok {
+					rewriteKeys = append(rewriteKeys, key)
+					rewriteVals = append(rewriteVals, vm.wrapStatefulNativeValue(element, false, seen))
+				}
 			case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget:
 				rewriteKeys = append(rewriteKeys, key)
 				rewriteVals = append(rewriteVals, vm.wrapStatefulNativeValue(entry.Value, false, seen))
@@ -2596,25 +2646,52 @@ func (vm *VM) isolatedMethodValue(method runtime.Function) runtime.Function {
 	}
 }
 
-// requestMethodValue makes built-ins run a method value against this request's module state instead of the program's.
-func (vm *VM) requestMethodValue(method runtime.Function) runtime.Function {
+// builtinCallable is fn as a built-in may call it from vm: a function that runs on its caller is bound to vm, since its own entry would run on the VM that made it or on the program's module state.
+func (vm *VM) builtinCallable(fn runtime.Function) (runtime.Function, bool) {
+	if fn.BridgeIsolated || !runsOnCaller(fn) {
+		return fn, false
+	}
+	if vm.isolationScope != nil {
+		if fn.RequestOwned {
+			return fn, false
+		}
+	} else if fn.NativeFrom == nil || fn.ScopedInvoke != nil {
+		// Outside a request a method value's own entry reaches its module through the loader.
+		return fn, false
+	}
+	return vm.callerBound(fn), true
+}
+
+// callerBound makes every call of fn that names no VM run through vm.
+func (vm *VM) callerBound(fn runtime.Function) runtime.Function {
 	vm.bridgeActive.Store(true)
 	vm.noteEscape()
-	bridge := method
-	bridge.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-		return vm.callScoped(method, args, false, nil)
+	bound := fn
+	bound.RequestOwned = vm.isolationScope != nil
+	bound.Native = func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+		return vm.callScoped(fn, args, false, nil)
 	}
-	bridge.NativeNamed = func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
-		if _, ok := caller.(*VM); ok || len(names) > 0 {
-			return method.NativeNamed(caller, args, names)
+	if fn.NativeFrom != nil {
+		bound.NativeFrom = func(caller any, this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+			if _, ok := caller.(*VM); ok {
+				return fn.NativeFrom(caller, this, args)
+			}
+			return vm.callScoped(fn, args, false, nil)
 		}
-		return vm.callScoped(method, args, false, nil)
 	}
-	bridge.ScopedInvoke = func(caller any, args []runtime.Value) (runtime.Value, error) {
+	if fn.NativeNamed != nil {
+		bound.NativeNamed = func(caller any, args []runtime.Value, names []string) (runtime.Value, error) {
+			if _, ok := caller.(*VM); ok || len(names) > 0 {
+				return fn.NativeNamed(caller, args, names)
+			}
+			return vm.callScoped(fn, args, false, nil)
+		}
+	}
+	bound.ScopedInvoke = func(caller any, args []runtime.Value) (runtime.Value, error) {
 		native, _ := caller.(StatefulNativeCaller)
-		return vm.callScoped(method, args, false, native)
+		return vm.callScoped(fn, args, false, native)
 	}
-	return bridge
+	return bound
 }
 
 func detachedCaller(native StatefulNativeCaller) bool {
@@ -2683,7 +2760,7 @@ func (vm *VM) bridgeArgOrderer(callable runtime.Value) func([]runtime.Value, []s
 	}
 	if module == vm.moduleName {
 		return func(args []runtime.Value, names []string) ([]runtime.Value, error) {
-			return vm.orderRuntimeArguments(Instruction{}, &info, args, names, offset)
+			return vm.orderArgumentsForCaller(&info, args, names, offset)
 		}
 	}
 	loader := vm.moduleLoader
@@ -2832,7 +2909,7 @@ func (vm *VM) reorderCallableNamedArgs(instruction Instruction, callee runtime.V
 }
 
 // readArgNames decodes the trailing name-index operands carried by
-// OpDefer*CallNamed. Each entry is a constant-pool index pointing to
+// a named call. Each entry is a constant-pool index pointing to
 // a String holding the argument name, or -1 for a positional arg.
 func (vm *VM) readArgNames(instruction Instruction, nameOperands []int64) ([]string, error) {
 	names := make([]string, len(nameOperands))
@@ -2943,7 +3020,28 @@ func (vm *VM) callCallableSlow(fn runtime.Value, args []runtime.Value) (runtime.
 
 // callCallableSlowHosted runs a bridged callback threading the invoking worker as the synchronous re-entry host so a module call inside the callback reuses that module's in-flight worker.
 func (vm *VM) callCallableSlowHosted(fn runtime.Value, args []runtime.Value, reentryHost *VM) (runtime.Value, error) {
+	if reentryHost != nil && reentryHost != vm && !vm.forwardingFor(reentryHost) {
+		if f, ok := fn.(runtime.BytecodeFunction); !ok || !f.Raw {
+			return reentryHost.callOnHost(fn, args)
+		}
+	}
 	return vm.callCallableModeHostedSync(fn, args, false, reentryHost, false, false)
+}
+
+// callOnHost runs a built-in's callback on vm, the VM that called the built-in, so both see the same module variables.
+func (vm *VM) callOnHost(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
+	constants, wrapper := invokeWrapper(fn, args)
+	return vm.runWrapperHosted(constants, wrapper, false, vm, nil, traceLink{})
+}
+
+// CallIsolatedHandler runs a server-handler callback with per-request isolation.
+func (vm *VM) CallIsolatedHandler(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
+	return vm.callCallableIsolatedNative(fn, args, nil)
+}
+
+// CallIsolatedHandlerScoped is CallIsolatedHandler for the server entry native is the scope of; the loader uses it to run a cross-module handler on its home module's VM.
+func (vm *VM) CallIsolatedHandlerScoped(fn runtime.Value, args []runtime.Value, native StatefulNativeCaller) (runtime.Value, error) {
+	return vm.callCallableIsolatedNative(fn, args, native)
 }
 
 // callCallableIsolated runs a per-request server-handler callback on a fresh
@@ -2952,11 +3050,6 @@ func (vm *VM) callCallableSlowHosted(fn runtime.Value, args []runtime.Value, ree
 // host globals. It never touches shared host-vm fields (no inDispatchLoop
 // dance), since it is invoked from external net/http goroutines, not
 // re-entrantly. Native handlers run directly; cross-module callables fall back.
-// CallIsolatedHandler runs a server-handler callback with per-request isolation; it is the exported entry the loader uses to re-isolate a cross-module handler on its home module's VM.
-func (vm *VM) CallIsolatedHandler(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
-	return vm.callCallableIsolatedNative(fn, args, nil)
-}
-
 func (vm *VM) callCallableIsolated(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
 	return vm.callCallableIsolatedNative(fn, args, nil)
 }
@@ -2980,7 +3073,7 @@ func (vm *VM) runCallableIsolated(fn runtime.Value, args []runtime.Value, native
 		if runsOnCaller(f) {
 			start, cloned := vm.isolatedStart(f)
 			constants, wrapper := invokeWrapper(cloned, args)
-			return vm.runWrapperNative(constants, wrapper, -1, true, nil, start, native, traceLink{})
+			return vm.runWrapperNative(constants, wrapper, true, nil, start, native, traceLink{})
 		}
 		if f.NativeFrom != nil {
 			return f.NativeFrom(vm, nil, args)
@@ -3006,7 +3099,7 @@ func (vm *VM) runCallableIsolated(fn runtime.Value, args []runtime.Value, native
 		wrapper = append(wrapper, Instruction{Op: OpCall, Operands: []int64{f.Index, int64(len(args))}})
 		wrapper = append(wrapper, Instruction{Op: OpReturn})
 		start, _ := vm.isolatedStart(nil)
-		return vm.runWrapperNative(args, wrapper, -1, true, nil, start, native, traceLink{})
+		return vm.runWrapperNative(args, wrapper, true, nil, start, native, traceLink{})
 	case runtime.BytecodeClosure:
 		if f.Module != vm.moduleName {
 			if vm.moduleLoader != nil {
@@ -3016,14 +3109,14 @@ func (vm *VM) runCallableIsolated(fn runtime.Value, args []runtime.Value, native
 		}
 		start, clonedF := vm.isolatedStart(f)
 		constants, wrapper := invokeWrapper(clonedF.(runtime.BytecodeClosure), args)
-		return vm.runWrapperNative(constants, wrapper, -1, true, nil, start, native, traceLink{})
+		return vm.runWrapperNative(constants, wrapper, true, nil, start, native, traceLink{})
 	case runtime.OverloadedFunction:
 		if f.Module != vm.moduleName && vm.moduleLoader != nil {
 			return vm.callModuleHandlerIsolated(fn, f.Module, args, native)
 		}
 		start, cloned := vm.isolatedStart(f)
 		constants, wrapper := invokeWrapper(cloned, args)
-		return vm.runWrapperNative(constants, wrapper, -1, true, nil, start, native, traceLink{})
+		return vm.runWrapperNative(constants, wrapper, true, nil, start, native, traceLink{})
 
 	default:
 		return vm.callCallableSlow(fn, args)
@@ -3038,7 +3131,7 @@ type isolatedRun struct {
 
 // isolatedStart opens a request scope over the handler module's globals, each copied on first use, and copies the handler when given through the same scope so a value aliased by both stays one object.
 func (vm *VM) isolatedStart(handler runtime.Value) (*isolatedRun, runtime.Value) {
-	scope := newIsolationScope()
+	scope := newIsolationScope(vm.lifetime)
 	globals := vm.deferredLiveGlobals(scope)
 	if handler != nil {
 		handler = scope.CopyLazy(handler)
@@ -3055,13 +3148,9 @@ func (vm *VM) deferredLiveGlobals(via runtime.LazyCopier) []runtime.VMValue {
 		return runtime.DeferVMValues(vm.globals, via)
 	}
 	vm.globalsMu.Unlock()
-	for _, t := range retired.chain {
-		t.vm.globalsMu.Lock()
-		if t.vm.activation.Load() == t.activation {
-			defer t.vm.globalsMu.Unlock()
-			return runtime.DeferVMValues(t.vm.globals, via)
-		}
-		t.vm.globalsMu.Unlock()
+	var live []runtime.VMValue
+	if visitLiveTarget(retired.chain, func(target *VM) { live = runtime.DeferVMValues(target.globals, via) }) {
+		return live
 	}
 	if source, ok := vm.moduleLoader.(liveGlobalsSource); ok {
 		if globals, found := source.DeferModuleGlobals(vm.moduleName, via); found {
@@ -3098,7 +3187,7 @@ func (vm *VM) callScoped(fn runtime.Value, args []runtime.Value, isolated bool, 
 		return vm.callCallableIsolatedNative(fn, args, native)
 	}
 	constants, wrapper := invokeWrapper(fn, args)
-	return vm.runWrapperNative(constants, wrapper, -1, false, nil, nil, native, traceLink{})
+	return vm.runWrapperNative(constants, wrapper, false, nil, nil, native, traceLink{})
 }
 
 func (vm *VM) callCallable(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
@@ -3176,7 +3265,7 @@ func overloadParams(fi *FunctionInfo) []ast.Parameter {
 // callOverloadedInHome selects in the home chunk, which resolves parameter types by module identity; the name-based selector cannot.
 //
 //go:noinline
-func (vm *VM) callOverloadedInHome(f runtime.OverloadedFunction, args []runtime.Value) (runtime.Value, bool, error) {
+func (vm *VM) callOverloadedInHome(f runtime.OverloadedFunction, args []runtime.Value, reentryHost *VM) (runtime.Value, bool, error) {
 	if len(f.Overloads) < 2 || len(f.Indices) != len(f.Overloads) || len(f.Callables) != 0 {
 		return nil, false, nil
 	}
@@ -3186,7 +3275,7 @@ func (vm *VM) callOverloadedInHome(f runtime.OverloadedFunction, args []runtime.
 	}
 	if vm.moduleLoader != nil {
 		result, err := vm.moduleLoader.CallModuleOverloaded(f.Module, f.Indices, f.Name, args, vm)
-		return result, true, err
+		return result, true, vm.stitchHostedError(reentryHost, err)
 	}
 	return nil, false, nil
 }
@@ -3252,9 +3341,10 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			old := vm.typeArgHandoff
 			vm.typeArgHandoff = f.TypeArguments
 			defer func() { vm.typeArgHandoff = old }()
-			return vm.moduleLoader.CallModuleOverloaded(f.Module, f.Indices, f.Name, args, vm)
+			result, err := vm.moduleLoader.CallModuleOverloaded(f.Module, f.Indices, f.Name, args, vm)
+			return result, vm.stitchHostedError(reentryHost, err)
 		}
-		if result, handled, err := vm.callOverloadedInHome(f, args); handled {
+		if result, handled, err := vm.callOverloadedInHome(f, args, reentryHost); handled {
 			return result, err
 		}
 		var pos int
@@ -3263,13 +3353,16 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 		if len(f.Callables) == 1 {
 			chosen = f.Overloads[0]
 		} else {
-			pos, chosen, err = overload.SelectWithIndex(f.Name, f.Overloads, args)
+			if pos, err = vm.selectOverloadForm(f, bindEveryForm(f, args, nil)); err == nil {
+				chosen = f.Overloads[pos]
+			}
 		}
 		if err != nil {
 			return nil, err
 		}
 		if pos >= 0 && pos < len(f.Callables) {
-			if chosen.Async && !syncMode {
+			startsTask := !syncMode && vm.startsTaskAtHome(f, pos)
+			if chosen.Async && !syncMode && !startsTask {
 				return vm.startAsyncCallable(f, args), nil
 			}
 			ordered, err := bindBoundArguments(f, pos, args, nil)
@@ -3281,7 +3374,7 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 				if len(info.ParamNames)-offset > len(chosen.Parameters) {
 					offset++
 				}
-				if message := vm.argumentMismatchMessage(&info, ordered, offset, chosen.TypeBindings); message != "" {
+				if message := vm.boundMismatchMessage(f, pos, &info, ordered, offset); message != "" {
 					return nil, vm.typedFault(Instruction{}, "TypeError", message)
 				}
 			}
@@ -3292,7 +3385,7 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 				}
 			}
 			result, err := vm.callCallableModeHostedSync(vm.bindCallableTypeArgs(f.Callables[pos], f.TypeArguments), ordered, allowInline, reentryHost, syncMode, linked)
-			if chosen.Async && pos < len(f.Signatures) && f.Signatures[pos] != nil {
+			if chosen.Async && !startsTask && pos < len(f.Signatures) && f.Signatures[pos] != nil {
 				return settleWrapperTask(result, err)
 			}
 			return result, err
@@ -3374,11 +3467,11 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			}
 		}
 		constants, wrapper := invokeWrapper(f, args)
-		res, err := vm.runWrapperWithRawCall(constants, wrapper, -1, false, reentryHost, nil, vm.linkIf(linked))
+		res, err := vm.runWrapperHosted(constants, wrapper, false, reentryHost, nil, vm.linkIf(linked))
 		return res, vm.stitchHostedError(reentryHost, err)
 	case *runtime.Instance:
 		constants, wrapper := invokeWrapper(f, args)
-		res, err := vm.runWrapperWithRawCall(constants, wrapper, -1, false, reentryHost, nil, vm.linkIf(linked))
+		res, err := vm.runWrapperHosted(constants, wrapper, false, reentryHost, nil, vm.linkIf(linked))
 		return res, vm.stitchHostedError(reentryHost, err)
 	case runtime.DecoratorTarget:
 		if f.Callable != nil {
@@ -3468,8 +3561,11 @@ func (vm *VM) hostedState(reentryHost *VM) (*VM, *VM) {
 
 // inHostChain reports whether vm is suspended in reentryHost's synchronous call chain.
 func (vm *VM) inHostChain(reentryHost *VM) bool {
-	for h, steps := reentryHost, 0; h != nil && steps < 4096; h, steps = h.reentryHost, steps+1 {
-		if h == vm {
+	if !reentryHost.MayReach(vm.moduleID) {
+		return false
+	}
+	for c := hostChainFrom(reentryHost); c.at != nil; c.next() {
+		if c.at == vm {
 			return true
 		}
 	}
@@ -3477,7 +3573,7 @@ func (vm *VM) inHostChain(reentryHost *VM) bool {
 }
 
 func (vm *VM) CallFunction(index int64, args []runtime.Value) (runtime.Value, error) {
-	return vm.callFunctionLinked(index, args, traceLink{})
+	return vm.callFunctionLinked(index, args, traceLink{sameGoroutine: true})
 }
 
 func (vm *VM) callFunctionLinked(index int64, args []runtime.Value, link traceLink) (runtime.Value, error) {
@@ -3576,7 +3672,7 @@ func (vm *VM) enterDirectRun() directRun {
 	return saved
 }
 
-// enterWorkerRun is enterDirectRun for a transient worker run, which hands its destructibles up to its caller at the loader boundary instead of firing them.
+// enterWorkerRun is enterDirectRun for a transient worker run, which never finishes the program.
 func (vm *VM) enterWorkerRun() directRun {
 	saved := vm.enterDirectRun()
 	vm.runSuppressCleanup = true
@@ -3602,10 +3698,10 @@ func (vm *VM) exitDirectRun(saved *directRun) {
 
 // SetTraceCaller names the VM whose call enters this worker's next direct run, so that run's traces continue through the caller.
 func (vm *VM) SetTraceCaller(caller *VM) {
-	vm.depthBase.Store(0)
 	if caller != nil && caller != vm {
-		vm.depthBase.Store(int64(caller.callDepth() - len(vm.frames)))
-		vm.maxCallDepth.Store(caller.maxCallDepth.Load())
+		vm.continueCallDepth(caller)
+	} else {
+		vm.setCallDepth(callDepthState{})
 	}
 	if caller == vm || caller != nil && int(caller.wrapperDepth.Load())+caller.linkedChildren > 0 {
 		caller = nil
@@ -3647,12 +3743,15 @@ type traceLink struct {
 	host      *VM
 	line      int
 	decorated string
+	// sameGoroutine reports that the launching VM is suspended until the run ends, whether or not it has a line to link.
+	sameGoroutine bool
 }
 
 // wrapperLink must only run on this VM's own goroutine; a frameless VM links through the caller that entered it.
 func (vm *VM) wrapperLink() traceLink {
 	link := vm.peekWrapperLink()
 	link.decorated, vm.decoratedCall = vm.decoratedCall, ""
+	link.sameGoroutine = true
 	return link
 }
 
@@ -3664,8 +3763,13 @@ func (vm *VM) peekWrapperLink() traceLink {
 	if line == 0 && len(vm.frames) <= vm.traceFrameBaseline {
 		if pending := vm.pendingTraceHost; pending != nil {
 			host, line = pending, pending.callSiteLine
+			if line == 0 {
+				host, line = pending.entrySite()
+			}
 		} else if vm.traceHost != nil {
 			line = vm.traceHostLine
+		} else {
+			host, line = vm.entrySite()
 		}
 	}
 	if line == 0 {
@@ -3803,8 +3907,16 @@ func (vm *VM) executeClosureDirect(closure runtime.BytecodeClosure, args []runti
 	return result.ToValue(), nil
 }
 
+// runUndecorated runs a call that already went through any decorators, on a fresh task or generator worker.
+func (vm *VM) runUndecorated(index int64, args []runtime.Value, bindings map[string]string) (runtime.Value, error) {
+	if len(bindings) == 0 {
+		return vm.callFunctionRawHosted(index, args, nil, vm.wrapperLink())
+	}
+	return vm.CallFunctionBound(index, args, bindings, true)
+}
+
 func (vm *VM) CallFunctionRaw(index int64, args []runtime.Value) (runtime.Value, error) {
-	return vm.callFunctionRawHosted(index, args, nil, traceLink{})
+	return vm.callFunctionRawHosted(index, args, nil, traceLink{sameGoroutine: true})
 }
 
 func (vm *VM) callFunctionRawHosted(index int64, args []runtime.Value, reentryHost *VM, link traceLink) (runtime.Value, error) {
@@ -3815,23 +3927,13 @@ func (vm *VM) callFunctionRawHosted(index int64, args []runtime.Value, reentryHo
 	for i := range args {
 		wrapper = append(wrapper, Instruction{Op: OpConstant, Operands: []int64{int64(i)}})
 	}
-	wrapper = append(wrapper, Instruction{Op: OpCall, Operands: []int64{index, int64(len(args))}})
+	wrapper = append(wrapper, Instruction{Op: OpCallBody, Operands: []int64{index, int64(len(args))}})
 	wrapper = append(wrapper, Instruction{Op: OpReturn})
-	return vm.runWrapperWithRawCall(args, wrapper, index, false, reentryHost, nil, link)
+	return vm.runWrapperHosted(args, wrapper, false, reentryHost, nil, link)
 }
 
 func (vm *VM) CallClosure(closure runtime.BytecodeClosure, args []runtime.Value) (runtime.Value, error) {
 	return vm.callCallable(closure, args)
-}
-
-// invokeCallable is the installed native callable invoker. It runs the callable
-// on a fresh worker VM (its own stack and snapshot of host state), not inline on
-// this VM: a native call has left the dispatch loop, so an inline callback that
-// throws unwinds through and underflows the host VM's stack. The worker isolates
-// that, and concurrent async callbacks never share frame state. The error keeps
-// its thrown class/message for the caller's catch (see the DataFrame dispatch).
-func (vm *VM) invokeCallable(callable runtime.Value, args []runtime.Value) (runtime.Value, error) {
-	return vm.spawnAsyncWorker().callCallable(callable, args)
 }
 
 func (vm *VM) ReflectConstructorsForChunkClass(class runtime.BytecodeClass) (runtime.Value, error) {
@@ -4054,7 +4156,7 @@ func (vm *VM) ConstructClassWithTypeArgs(index int64, args []runtime.Value, type
 	wrapper = append(wrapper, Instruction{Op: OpPlantCallTypeBindings, Operands: plant})
 	wrapper = append(wrapper, Instruction{Op: OpConstructClass, Operands: []int64{index, int64(len(args))}})
 	wrapper = append(wrapper, Instruction{Op: OpReturn})
-	return vm.runWrapper(extended, wrapper, traceLink{})
+	return vm.runWrapper(extended, wrapper, traceLink{sameGoroutine: true})
 }
 
 // ConstructClassFast constructs a cross-module class by directly running OpConstructClass + the constructor frame on the exclusive worker VM (no synthetic wrapper bytecode / derived call VM), for a non-decorated class; decorated classes fall back to the wrapper path.
@@ -4144,7 +4246,7 @@ func (vm *VM) callInheritedStatic(module, parent, name, label string, args []run
 	if len(names) > 0 {
 		return nil, false, nil
 	}
-	return vm.moduleLoader.CallModuleStaticMethodByName(module, parent, name, args)
+	return vm.moduleLoader.CallModuleStaticMethodByName(module, parent, name, args, vm)
 }
 
 // CallOverloadedFast selects a positional overload against the home chunk and calls it; displayName carries the call-site-qualified name for selection errors. An async winner yields a Task unless the caller is already inside an async worker.
@@ -4231,7 +4333,7 @@ func (vm *VM) ConstructClass(index int64, args []runtime.Value) (runtime.Value, 
 	}
 	wrapper = append(wrapper, Instruction{Op: OpConstructClass, Operands: []int64{index, int64(len(args))}})
 	wrapper = append(wrapper, Instruction{Op: OpReturn})
-	return vm.runWrapper(args, wrapper, traceLink{})
+	return vm.runWrapper(args, wrapper, traceLink{sameGoroutine: true})
 }
 
 // CallMethodAs invokes `name` on `instance` using the supplied
@@ -4382,13 +4484,13 @@ func (vm *VM) CallMethodAs(className string, instance *runtime.Instance, name st
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, err
 	}
-	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok && isConstructor {
+	if decorated, ok := vm.decoratedFunc(functionIndex); ok && isConstructor {
 		if err := vm.runDecoratedConstructor(classInfo, functionIndex, decorated, args, instance, 0); err != nil {
 			return nil, vm.restampDecoratedError(err, vm.chunk.Functions[functionIndex].Name)
 		}
 		return runtime.Null{}, nil
 	}
-	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
+	if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 		if vm.chunk.Functions[functionIndex].Async && !vm.syncMode {
 			return vm.startDecoratedAsync(decorated, args, instance, functionIndex, vm.chunk.Functions[functionIndex].Name), nil
 		}
@@ -4464,7 +4566,7 @@ func (vm *VM) CallMethod(instance *runtime.Instance, name string, args []runtime
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, err
 	}
-	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
+	if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 		if vm.chunk.Functions[functionIndex].Async && !vm.syncMode {
 			return vm.startDecoratedAsync(decorated, args, instance, functionIndex, vm.chunk.Functions[functionIndex].Name), nil
 		}
@@ -4552,7 +4654,7 @@ func (vm *VM) callBoundDecoratedValue(instance *runtime.Instance, funcIndex int6
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, err, true
 	}
-	decorated, ok := vm.decoratedFuncs[funcIndex]
+	decorated, ok := vm.decoratedFunc(funcIndex)
 	if !ok {
 		return nil, nil, false
 	}
@@ -4609,7 +4711,7 @@ func (vm *VM) CallBoundMethodValue(instance *runtime.Instance, funcIndex int64, 
 		if instance != nil {
 			offset = 1
 		}
-		ordered, err := vm.orderRuntimeArguments(Instruction{}, &vm.curMod.Chunk.Functions[funcIndex], args, names, offset)
+		ordered, err := vm.orderArgumentsForCaller(&vm.curMod.Chunk.Functions[funcIndex], args, names, offset)
 		if err != nil {
 			return nil, err
 		}
@@ -4696,18 +4798,7 @@ func (vm *VM) callStaticMethodAs(classIndex int64, name string, args []runtime.V
 				return result, err
 			}
 		}
-		if fallback, ok := vm.lookupStaticMethod(&vm.chunk.Classes[classIndex], "__callStatic"); ok {
-			callArgs, err := vm.magicHookArgs(vm.moduleName, vm.chunk.Classes[classIndex].Name, label, name, "__callStatic", true, args, nil)
-			if err != nil {
-				return nil, err
-			}
-			functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
-			if err != nil {
-				return nil, err
-			}
-			return vm.callStaticFunction(functionIndex, callArgs)
-		}
-		return nil, fmt.Errorf("unknown static method %s.%s", label, name)
+		return vm.callStaticHook(&vm.chunk.Classes[classIndex], label, name, args, nil)
 	}
 	if module, parentClass, outcome := vm.foreignOverloadOwner(&vm.chunk.Classes[classIndex], indices, name, true, args, literals); outcome == foreignRun {
 		restore := vm.handOffLiterals(literals)
@@ -4733,7 +4824,17 @@ func (vm *VM) CallStaticMethodTyped(classIndex int64, name string, args []runtim
 	label := vm.takeStaticLabel(vm.curMod.Chunk.Classes[classIndex].Name)
 	indices, ok := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name)
 	if !ok {
-		return nil, fmt.Errorf("unknown static method %s", name)
+		classInfo := &vm.curMod.Chunk.Classes[classIndex]
+		if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil {
+			old := vm.typeArgHandoff
+			vm.typeArgHandoff = types
+			result, found, err := vm.callInheritedStatic(module, parentClass, name, label, args, names)
+			vm.typeArgHandoff = old
+			if found {
+				return result, err
+			}
+		}
+		return vm.callStaticHook(classInfo, label, name, args, names)
 	}
 	var index int64
 	var err error
@@ -4752,7 +4853,7 @@ func (vm *VM) callStaticFunction(functionIndex int64, args []runtime.Value) (run
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, err
 	}
-	if decorated, ok := vm.decoratedFuncs[functionIndex]; ok {
+	if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 		if vm.chunk.Functions[functionIndex].Async && !vm.syncMode {
 			return vm.startDecoratedAsync(decorated, args, nil, functionIndex, vm.chunk.Functions[functionIndex].Name), nil
 		}
@@ -4792,29 +4893,7 @@ func (vm *VM) CallStaticMethodNamed(classIndex int64, name string, args []runtim
 				return result, err
 			}
 		}
-		if fallback, ok := vm.lookupStaticMethod(classInfo, "__callStatic"); ok {
-			callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
-			if err != nil {
-				return nil, err
-			}
-			functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
-			if err == nil {
-				return vm.callStaticFunction(functionIndex, callArgs)
-			}
-			if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); !boundary || vm.moduleLoader == nil || !vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__callStatic", true, callArgs, true) {
-				return nil, err
-			}
-		}
-		if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && len(vm.OverloadSignatures(classInfo.Name, "__callStatic", true)) > 0 {
-			callArgs, err := vm.magicHookArgs(vm.moduleName, classInfo.Name, label, name, "__callStatic", true, args, names)
-			if err != nil {
-				return nil, err
-			}
-			if result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", callArgs); found {
-				return result, err
-			}
-		}
-		return nil, fmt.Errorf("unknown static method %s.%s", label, name)
+		return vm.callStaticHook(classInfo, label, name, args, names)
 	}
 	functionIndex, ordered, err := vm.selectRuntimeNamedFunction(Instruction{}, staticOverload(label, name), indices, args, names, 0)
 	if err != nil {
@@ -4877,18 +4956,24 @@ func (vm *VM) staticDirectIndex(classIndex int64, name string, args []runtime.Va
 }
 
 func (vm *VM) runWrapper(args []runtime.Value, wrapper []Instruction, link traceLink) (runtime.Value, error) {
-	return vm.runWrapperWithRawCall(args, wrapper, -1, false, nil, nil, link)
+	return vm.runWrapperHosted(args, wrapper, false, nil, nil, link)
 }
 
-func (vm *VM) runWrapperWithRawCall(args []runtime.Value, wrapper []Instruction, rawIndex int64, isolated bool, reentryHost *VM, start *isolatedRun, link traceLink) (runtime.Value, error) {
-	return vm.runWrapperNative(args, wrapper, rawIndex, isolated, reentryHost, start, nil, link)
+func (vm *VM) runWrapperHosted(args []runtime.Value, wrapper []Instruction, isolated bool, reentryHost *VM, start *isolatedRun, link traceLink) (runtime.Value, error) {
+	return vm.runWrapperNative(args, wrapper, isolated, reentryHost, start, nil, link)
 }
 
-// runWrapperNative is runWrapperWithRawCall with an optional native caller that overrides the parent's for this call.
-func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawIndex int64, isolated bool, reentryHost *VM, start *isolatedRun, native StatefulNativeCaller, link traceLink) (runtime.Value, error) {
+// runWrapperNative is runWrapperHosted with an optional native caller that overrides the parent's for this call.
+func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, isolated bool, reentryHost *VM, start *isolatedRun, native StatefulNativeCaller, link traceLink) (runtime.Value, error) {
 	// Fail at the call site in the caller, which holds the trace, before a frameless run would.
-	if link.host != nil && link.host.callDepth() >= int(link.host.maxCallDepth.Load()) {
-		return nil, link.host.callDepthExceeded(Instruction{Line: int32(link.line)})
+	launcher := link.host
+	if launcher == nil && link.sameGoroutine {
+		launcher = vm
+	}
+	if launcher != nil && launcher.callDepth() >= int(launcher.maxCallDepth.Load()) && launcher.callDepthReached() {
+		fault := launcher.callDepthExceeded(Instruction{Line: int32(link.line)})
+		launcher.noteInlineFault(fault)
+		return nil, fault
 	}
 	chunk := vm.chunk
 	meta := vm.chunk.sharedMeta
@@ -4982,7 +5067,11 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		callVM.wrapperArgPrefix = len(args)
 	}
 	// Chain a synchronous same-goroutine module re-entry from inside this callback to the live worker that invoked it (nil when not re-entering).
-	callVM.reentryHost = reentryHost
+	if link.sameGoroutine {
+		callVM.linkCall(reentryHost, vm)
+	} else {
+		callVM.linkCall(reentryHost, nil)
+	}
 	// Profiler link: a VM that has handed out no closures is reachable only from this goroutine, so it stays blocked here while callVM runs.
 	if vm.escapedRefs.Load() == 0 {
 		callVM.profileParent = vm
@@ -5028,18 +5117,27 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 		if retired == nil {
 			callVM.globalsOwner = owner
 		} else {
-			callVM.applyWriteBack(*retired)
+			callVM.applyWriteBack(retired.chain)
 			callVM.refreshGlobalsFromChain()
 		}
 	}
 	callVM.isolationScope = scope
 	callVM.isolatedGlobals = isolated
+	switch {
+	case isolated:
+		callVM.lifetime, callVM.ownsLifetime = scope.lifetime, true
+	case reentryHost != nil:
+		callVM.ShareLifetime(reentryHost.lifetime)
+	default:
+		callVM.ShareLifetime(vm.lifetime)
+	}
 	// Set unconditionally so a pooled worker never keeps an earlier request's scoped caller.
 	callVM.SetStatefulNativeCaller(vm.statefulNative)
 	if native != nil {
 		callVM.SetStatefulNativeCaller(native)
 	}
-	callVM.syncMode = true
+	// A callback run for a VM that is inside a function body starts tasks as any call there does.
+	callVM.syncMode = reentryHost != vm || vm.syncMode
 	if isolated || detachedCaller(native) {
 		// A request or detached callback starts on its own goroutine, never inside vm's decorated call or generator body.
 		callVM.forwardThis, callVM.forwardOwner = nil, receiverOwner{}
@@ -5052,36 +5150,48 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	// Interface defaults ride along so a function body run on this wrapper still dispatches them (built binaries hit this path).
 	shareCallMaps(vm, callVM)
 	callVM.decoratorsApplied = true
-	if rawIndex >= 0 {
-		callVM.rawFunctionCalls = copyBoolMap(callVM.rawFunctionCalls)
-		callVM.rawFunctionCalls[rawIndex] = true
-	}
-	// A transient wrap-bridge run never owns a destructor lifetime; it hands its destructibles up to the caller. The per-request isolated root keeps sweeping its own at request end.
-	callVM.runSuppressCleanup = !isolated
+	callVM.runSuppressCleanup = true
+	callVM.relaysCall = true
 	vm.wrapperDepth.Add(1)
-	callVM.maxCallDepth.Store(vm.maxCallDepth.Load())
 	if link.host != nil {
 		callVM.setTraceLink(link)
-		callVM.depthBase.Store(int64(link.host.callDepth()))
-	} else if reentryHost != nil {
-		callVM.depthBase.Store(int64(reentryHost.callDepth()))
-	} else {
-		callVM.depthBase.Store(vm.depthBase.Load())
+	}
+	callVM.maxCallDepth.Store(vm.maxCallDepth.Load())
+	switch {
+	case isolated:
+		request := vm.callBody.Load().Spawn(int(vm.depthBase.Load()), int(vm.maxCallDepth.Load()))
+		defer request.End()
+		callVM.setCallDepth(callDepthState{base: int64(request.Base()), body: request})
+	case launcher != nil:
+		callVM.continueCallDepth(launcher)
+	case reentryHost != nil:
+		callVM.continueCallDepth(reentryHost)
+	default:
+		callVM.setCallDepth(vm.savedCallDepth())
 	}
 	if link.host == nil {
 		// detachedID is fixed before a worker starts, so it is safe to read from another goroutine.
 		callVM.runBody = vm.detachedID
 	}
-	runErr := callVM.Run()
-	callVM.depthBase.Store(0)
+	run := callVM.Run
+	var entry *entryRun
+	if isolated {
+		entry = &entryRun{vm: callVM, scope: scope}
+		defer entry.release(native)()
+		run = callVM.runSettled
+	}
+	runErr := run()
+	callVM.endWrapperCall()
+	if isolated {
+		// A stream callback runs after vm has moved on to other calls.
+		callVM.profileParent = nil
+	}
+	callVM.setCallDepth(callDepthState{})
 	if link.host != nil {
 		callVM.restoreTraceHost(nil, 0, false)
 		callVM.traceHostDecorated = ""
 	}
 	vm.wrapperDepth.Add(-1)
-	if !isolated {
-		vm.AdoptDestructibles(callVM.TakeDestructibles())
-	}
 	// Propagate any global-state mutations the callVM produced back to the
 	// caller. Without this, deferred function calls and any other paths that
 	// invoke CallFunction from inside a running VM silently discard global
@@ -5093,11 +5203,9 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	// their state stays per-request, which is what keeps concurrent handlers
 	// from racing the shared host globals. A write made before a throw
 	// persists too, as the evaluator's live environment keeps it.
-	poolable := true
-	if isolated {
-		poolable = !scope.end()
-	} else {
+	if !isolated {
 		callVM.Retire()
+		callVM.EndActivation()
 		callVM.MergeGlobalsToOwner()
 	}
 	if runErr != nil {
@@ -5110,14 +5218,46 @@ func (vm *VM) runWrapperNative(args []runtime.Value, wrapper []Instruction, rawI
 	if len(callVM.stack) > 0 {
 		result, popErr = callVM.pop()
 	}
-	if isolated {
-		result = callVM.bridgeResponse(result)
+	if !isolated {
+		if wrapperPool != nil && popErr == nil && callVM.escapedRefs.Load() == 0 {
+			callVM.resetForReuse()
+			wrapperPool.Put(callVM)
+		}
+		return result, popErr
 	}
-	if wrapperPool != nil && popErr == nil && poolable && callVM.escapedRefs.Load() == 0 {
-		callVM.resetForReuse()
-		wrapperPool.Put(callVM)
+	if popErr == nil {
+		entry.pool = wrapperPool
 	}
-	return result, popErr
+	return callVM.bridgeResponse(result), popErr
+}
+
+// entryOwner is a native caller that ends the server entry it runs for.
+type entryOwner interface {
+	AtEntryEnd(end func()) bool
+}
+
+// entryRun is an isolated run of a server entry's handler; pool is set once its VM may be reused.
+type entryRun struct {
+	vm    *VM
+	scope *IsolationScope
+	pool  *wrapperVMPool
+}
+
+// release gives the run's end to the entry its caller runs for, or returns it for the call itself when no entry owns the call.
+func (r *entryRun) release(native StatefulNativeCaller) func() {
+	if owner, ok := native.(entryOwner); ok && owner.AtEntryEnd(r.end) {
+		return func() {}
+	}
+	return r.end
+}
+
+// end destroys the objects the entry made.
+func (r *entryRun) end() {
+	r.vm.sweepDestructors(false)
+	if !r.scope.end() && r.pool != nil && r.vm.escapedRefs.Load() == 0 {
+		r.vm.resetForReuse()
+		r.pool.Put(r.vm)
+	}
 }
 
 // errWrapperEntry makes Run enter the wrapper call from its own loop rather than a nested one.
@@ -5141,7 +5281,7 @@ func (vm *VM) enterWrapperCall(ip int) (int, error) {
 	var next int
 	var err error
 	switch call.Op {
-	case OpCall:
+	case OpCall, OpCallBody:
 		next, err = vm.call(call, ip)
 	case OpMethodCall:
 		next, err = vm.methodCall(call, ip)
@@ -5191,7 +5331,6 @@ func shareCallMaps(parent, child *VM) {
 	child.methodReceiverFuncs = parent.methodReceiverFuncs
 	child.decoratedFuncs = parent.decoratedFuncs
 	child.decoratedClasses = parent.decoratedClasses
-	child.rawFunctionCalls = parent.rawFunctionCalls
 	child.interfaceFallbacks = parent.interfaceFallbacks
 	child.interfaceExtraFields = parent.interfaceExtraFields
 	child.classDeclTracking = parent.classDeclTracking
@@ -5208,7 +5347,6 @@ func (vm *VM) unshareCallMaps() {
 	}
 	vm.decoratedFuncs = copyRuntimeValueMap(vm.decoratedFuncs)
 	vm.decoratedClasses = copyRuntimeValueMap(vm.decoratedClasses)
-	vm.rawFunctionCalls = copyBoolMap(vm.rawFunctionCalls)
 	if vm.methodReceiverFuncs != nil {
 		vm.methodReceiverFuncs = copyBoolMap(vm.methodReceiverFuncs)
 	}
@@ -5314,7 +5452,7 @@ func shiftInstructionOperands(instruction *Instruction, instructionShift int, co
 		if len(instruction.Operands) > 0 {
 			instruction.Operands[0] += int64(constantShift)
 		}
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpDeferNativeCall, OpDeferNativeCallNamed, OpDeferMethodCall, OpDeferMethodCallNamed, OpDeferCallableCallNamed, OpDeferMethodCallSpread, OpDeferNativeCallSpread, OpDeferFuncCallSpread, OpDeferCallableCallSpread, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadErrorClass, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal, OpCallParentConstructor, OpCallParentConstructorNamed, OpCallParentMethodNamed, OpPrint, OpDeferPrint, OpInstanceOfLocal, OpCallResolvedStatic, OpCallGuardedMethod, OpCallImported, OpGetImportedMember, OpCallImportedStatic:
+	case OpConstant, OpDel, OpRuntimeError, OpMatchError, OpNativeCall, OpNativeCallNamed, OpNativeCallSpread, OpGetField, OpSetField, OpCallParentMethod, OpGetStaticValue, OpSetStaticValue, OpCallStaticMethod, OpCallStaticMethodSpread, OpMethodCall, OpMethodCallSpread, OpMethodCallNamed, OpCallSpread, OpConstructClassSpread, OpMakeError, OpImportModule, OpLoadModuleValue, OpCatch, OpTypeAssert, OpAddStringConst, OpAppendStringConst, OpAppendGlobalStringConst, OpAppendStringConstStmt, OpAppendGlobalStringConstStmt, OpBuildDictConstKeys, OpPrimMethod, OpLoadInterface, OpLoadErrorClass, OpLoadTypeParam, OpPrimMethodGlobal, OpPrimMethodLocal, OpCallParentConstructor, OpCallParentConstructorNamed, OpCallParentMethodNamed, OpPrint, OpInstanceOfLocal, OpCallResolvedStatic, OpCallGuardedMethod, OpCallImported, OpGetImportedMember, OpCallImportedStatic:
 		for i := range instruction.Operands {
 			if isConstantOperand(instruction.Op, i) && instruction.Operands[i] >= 0 {
 				instruction.Operands[i] += int64(constantShift)
@@ -5330,6 +5468,8 @@ func shiftInstructionOperands(instruction *Instruction, instructionShift int, co
 		}
 	}
 	switch instruction.Op {
+	case OpDeferCall:
+		instruction.Operands[1] += int64(instructionShift)
 	case OpJump, OpJumpIfFalse, OpIterNext, OpPushExceptionHandler,
 		OpJumpIfNotLessInt, OpJumpIfNotLessEqualInt, OpJumpIfNotGreaterInt,
 		OpJumpIfNotGreaterEqualInt, OpJumpIfNotEqualInt, OpJumpIfEqualInt,
@@ -5355,7 +5495,7 @@ func isConstantOperand(op Op, index int) bool {
 		return index == 0 || index >= 2
 	case OpCallParentConstructor:
 		return index >= 2
-	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpDeferNativeCall, OpDeferMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface, OpLoadErrorClass, OpPrint, OpDeferPrint:
+	case OpConstant, OpRuntimeError, OpMatchError, OpNativeCall, OpGetField, OpSetField, OpMethodCall, OpAddStringConst, OpLoadModuleValue, OpLoadInterface, OpLoadErrorClass, OpPrint:
 		return index == 0
 	case OpTypeAssert, OpLoadTypeParam:
 		return index <= 1
@@ -5373,18 +5513,10 @@ func isConstantOperand(op Op, index int) bool {
 		return index == 0
 	case OpPrimMethodGlobal, OpPrimMethodLocal:
 		return index == 1
-	case OpDeferNativeCallNamed:
-		return index == 0 || index >= 2
-	case OpDeferMethodCallNamed:
-		return index == 0 || index >= 2
-	case OpDeferMethodCallSpread, OpDeferNativeCallSpread:
-		return index == 0 || index >= 2
-	case OpDeferFuncCallSpread:
-		return index >= 2
-	case OpDeferCallableCallNamed, OpDeferCallableCallSpread:
-		return index >= 1
 	case OpCallParentMethod:
 		return index == 1
+	case OpDel:
+		return index == 2
 	case OpCallParentConstructorNamed:
 		return index >= 2
 	case OpCallParentMethodNamed:
@@ -5506,7 +5638,7 @@ func bindCallableBindings(value runtime.Value, bindings map[string]string) runti
 
 // CallFunctionBound preserves invocation-specific bindings through wrapper and async entry.
 func (vm *VM) CallFunctionBound(index int64, args []runtime.Value, bindings map[string]string, raw bool) (runtime.Value, error) {
-	return vm.callFunctionBoundHosted(index, args, bindings, raw, nil, traceLink{})
+	return vm.callFunctionBoundHosted(index, args, bindings, raw, nil, traceLink{sameGoroutine: true})
 }
 
 func (vm *VM) callFunctionBoundHosted(index int64, args []runtime.Value, bindings map[string]string, raw bool, reentryHost *VM, link traceLink) (runtime.Value, error) {
@@ -5515,6 +5647,10 @@ func (vm *VM) callFunctionBoundHosted(index int64, args []runtime.Value, binding
 			return vm.callFunctionRawHosted(index, args, reentryHost, link)
 		}
 		return vm.CallFunctionFast(index, args)
+	}
+	call := OpCall
+	if raw {
+		call = OpCallBody
 	}
 	extended := append([]runtime.Value(nil), args...)
 	operands := []int64{-int64(len(bindings))}
@@ -5533,10 +5669,6 @@ func (vm *VM) callFunctionBoundHosted(index int64, args []runtime.Value, binding
 	for i := range args {
 		wrapper = append(wrapper, Instruction{Op: OpConstant, Operands: []int64{int64(i)}})
 	}
-	wrapper = append(wrapper, Instruction{Op: OpPlantCallTypeBindings, Operands: operands}, Instruction{Op: OpCall, Operands: []int64{index, int64(len(args))}}, Instruction{Op: OpReturn})
-	rawIndex := int64(-1)
-	if raw {
-		rawIndex = index
-	}
-	return vm.runWrapperWithRawCall(extended, wrapper, rawIndex, false, reentryHost, nil, link)
+	wrapper = append(wrapper, Instruction{Op: OpPlantCallTypeBindings, Operands: operands}, Instruction{Op: call, Operands: []int64{index, int64(len(args))}}, Instruction{Op: OpReturn})
+	return vm.runWrapperHosted(extended, wrapper, false, reentryHost, nil, link)
 }

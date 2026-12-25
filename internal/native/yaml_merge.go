@@ -2,15 +2,35 @@ package native
 
 import (
 	"fmt"
+	"slices"
 
 	yamllib "gopkg.in/yaml.v3"
 )
 
 // YAMLPair is one entry of a mapping after its << merge keys are applied.
 type YAMLPair struct {
-	Key, Value *yamllib.Node
-	Merged     bool
-	Aliased    bool
+	Key     string
+	Line    int
+	Value   *yamllib.Node
+	Merged  bool
+	Aliased bool
+}
+
+// yamlKeyText returns a key's written text; an alias stands for the scalar it names, and its text is charged as every use copies it.
+func yamlKeyText(key *yamllib.Node, budget *YAMLAliasBudget) (string, error) {
+	node := key
+	for node.Kind == yamllib.AliasNode && node.Alias != nil {
+		node = node.Alias
+	}
+	if node.Kind != yamllib.ScalarNode {
+		return "", fmt.Errorf("yaml: line %d: a mapping key must be a scalar", key.Line)
+	}
+	if node != key {
+		if err := budget.SpendText(len(node.Value)); err != nil {
+			return "", err
+		}
+	}
+	return node.Value, nil
 }
 
 func yamlIsMergeKey(node *yamllib.Node) bool {
@@ -26,46 +46,44 @@ func YAMLMappingPairs(node *yamllib.Node, allowDuplicateKeys bool, budget *YAMLA
 func yamlMappingPairs(node *yamllib.Node, allowDuplicateKeys bool, budget *YAMLAliasBudget, mergePath map[*yamllib.Node]bool) ([]YAMLPair, error) {
 	mergePath[node] = true
 	defer delete(mergePath, node)
-	explicit := map[string]bool{}
-	mergeAt := -1
+	pairs := make([]YAMLPair, 0, len(node.Content)/2)
+	mergeAt, mergeSlot := -1, 0
 	for i := 0; i+1 < len(node.Content); i += 2 {
 		key := node.Content[i]
 		if !yamlIsMergeKey(key) {
-			if key.Kind == yamllib.ScalarNode {
-				explicit[key.Value] = true
+			text, err := yamlKeyText(key, budget)
+			if err != nil {
+				return nil, err
 			}
+			pairs = append(pairs, YAMLPair{Key: text, Line: key.Line, Value: node.Content[i+1]})
 			continue
 		}
 		if mergeAt >= 0 && !allowDuplicateKeys {
 			return nil, YAMLDuplicateKeyError(key.Value, key.Line)
 		}
-		mergeAt = i
+		mergeAt, mergeSlot = i, len(pairs)
 	}
-	pairs := make([]YAMLPair, 0, len(node.Content)/2)
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		if !yamlIsMergeKey(node.Content[i]) {
-			pairs = append(pairs, YAMLPair{Key: node.Content[i], Value: node.Content[i+1]})
+	if mergeAt < 0 {
+		return pairs, nil
+	}
+	merged, err := yamlMergeSources(node.Content[mergeAt], node.Content[mergeAt+1], allowDuplicateKeys, budget, mergePath)
+	if err != nil {
+		return nil, err
+	}
+	taken := make(map[string]bool, len(pairs)+len(merged))
+	for _, pair := range pairs {
+		taken[pair.Key] = true
+	}
+	added := make([]YAMLPair, 0, len(merged))
+	for _, pair := range merged {
+		if taken[pair.Key] {
 			continue
 		}
-		if i != mergeAt {
-			continue
-		}
-		merged, err := yamlMergeSources(node.Content[i], node.Content[i+1], allowDuplicateKeys, budget, mergePath)
-		if err != nil {
-			return nil, err
-		}
-		taken := map[string]bool{}
-		for _, pair := range merged {
-			text := pair.Key.Value
-			if pair.Key.Kind == yamllib.ScalarNode && (explicit[text] || taken[text]) {
-				continue
-			}
-			taken[text] = true
-			pair.Merged = true
-			pairs = append(pairs, pair)
-		}
+		taken[pair.Key] = true
+		pair.Merged = true
+		added = append(added, pair)
 	}
-	return pairs, nil
+	return slices.Insert(pairs, mergeSlot, added...), nil
 }
 
 // yamlMergeSources returns the entries of every mapping a merge value names, in precedence order.
@@ -108,20 +126,23 @@ func yamlMergeSources(key, value *yamllib.Node, allowDuplicateKeys bool, budget 
 		}
 		at := map[string]int{}
 		for _, pair := range pairs {
-			if _, seen := at[pair.Key.Value]; seen && !pair.Merged && !allowDuplicateKeys && pair.Key.Kind == yamllib.ScalarNode {
-				return nil, YAMLDuplicateKeyError(pair.Key.Value, pair.Key.Line)
+			if _, seen := at[pair.Key]; seen && !pair.Merged && !allowDuplicateKeys {
+				return nil, YAMLDuplicateKeyError(pair.Key, pair.Line)
 			}
 			if aliased || pair.Aliased {
 				if err := budget.Spend(); err != nil {
 					return nil, err
 				}
+				if err := budget.SpendText(len(pair.Key)); err != nil {
+					return nil, err
+				}
 				pair.Aliased = true
 			}
-			if i, seen := at[pair.Key.Value]; seen && pair.Key.Kind == yamllib.ScalarNode {
+			if i, seen := at[pair.Key]; seen {
 				out[i] = pair
 				continue
 			}
-			at[pair.Key.Value] = len(out)
+			at[pair.Key] = len(out)
 			out = append(out, pair)
 		}
 	}

@@ -1,0 +1,33 @@
+module error_identity_orders_donor;
+import error_identity_users_donor as users;
+
+export interface Retryable {
+    func again(): bool;
+}
+
+export type Missing = users.NotFound;
+
+export type BuiltinRuntime = RuntimeError;
+
+export class NotFound extends Error {}
+
+export class ParseError extends Error {}
+
+export class Child extends users.NotFound {}
+
+export class Pair<T> {
+    T first;
+
+    func Pair(T first) {
+        this.first = first;
+    }
+}
+
+export enum Color {
+    Red,
+    Paid(int)
+}
+
+export func find(string id): string {
+    throw NotFound("orders ${id}");
+}

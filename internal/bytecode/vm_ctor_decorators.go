@@ -15,7 +15,7 @@ func (vm *VM) decoratedConstructor(functionIndex int64) (runtime.Value, bool, er
 	if err := vm.ensureCallableDecorators(); err != nil {
 		return nil, false, err
 	}
-	decorated, ok := vm.decoratedFuncs[functionIndex]
+	decorated, ok := vm.decoratedFunc(functionIndex)
 	return decorated, ok, nil
 }
 
@@ -33,7 +33,7 @@ func (vm *VM) runDecoratedConstructor(classInfo *ClassInfo, functionIndex int64,
 
 // runImplicitParentConstructor does synchronously what a constructor's automatic parent() prologue does.
 func (vm *VM) runImplicitParentConstructor(classInfo *ClassInfo, instance *runtime.Instance, line int32) error {
-	if isBuiltinErrorClass(classInfo.ParentName) {
+	if classInfo.ParentIndex < 0 && isBuiltinErrorClass(classInfo.ParentName) {
 		return nil
 	}
 	if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(vm.curMod.Chunk.Classes) {
@@ -127,8 +127,8 @@ func (vm *VM) constructDecorated(instruction Instruction, ip int, classInfo *Cla
 	if err := vm.checkClassConstraints(instruction, classInfo, instance.TypeBindings); err != nil {
 		return 0, err
 	}
-	if classInfo.DestructorIndex >= 0 {
-		vm.trackDestructible(instance)
+	if plan.destructible {
+		vm.lifetime.Track(instance)
 	}
 	if freezes {
 		instance.Frozen = true

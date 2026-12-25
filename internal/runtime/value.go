@@ -994,9 +994,8 @@ type Generator struct {
 	mu       sync.Mutex
 	elements []Value
 	index    int
-	next     func() (Value, bool, error)
-	nextFor  func(consumer any) (Value, bool, error)
-	close    func() error
+	next     func(stepper any) (Value, bool, error)
+	close    func(stepper any) error
 	closed   bool
 	// prefetch backs done(): it peeks one item ahead; Next consumes it first.
 	prefetched  Value
@@ -1008,10 +1007,11 @@ func NewGeneratorFromSlice(elements []Value) *Generator {
 }
 
 func NewGenerator(next func() (Value, bool, error)) *Generator {
-	return &Generator{next: next}
+	return &Generator{next: func(any) (Value, bool, error) { return next() }}
 }
 
-func NewClosableGenerator(next func() (Value, bool, error), close func() error) *Generator {
+// NewSteppedGenerator makes a generator whose steps and close are told which runtime asked for them.
+func NewSteppedGenerator(next func(stepper any) (Value, bool, error), close func(stepper any) error) *Generator {
 	return &Generator{next: next, close: close}
 }
 
@@ -1022,7 +1022,7 @@ func (v *Generator) Next() (Value, bool, error) {
 }
 
 // NextFor is Next with the runtime advancing it named, so a generator body can read that caller's view of shared state.
-func (v *Generator) NextFor(consumer any) (Value, bool, error) {
+func (v *Generator) NextFor(stepper any) (Value, bool, error) {
 	if v == nil {
 		return nil, false, nil
 	}
@@ -1039,11 +1039,8 @@ func (v *Generator) NextFor(consumer any) (Value, bool, error) {
 		return nil, false, nil
 	}
 	v.mu.Unlock()
-	if v.nextFor != nil {
-		return v.nextFor(consumer)
-	}
 	if v.next != nil {
-		return v.next()
+		return v.next(stepper)
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -1062,14 +1059,14 @@ func (v *Generator) PeekDone() (bool, error) {
 }
 
 // PeekDoneFor is PeekDone with the advancing runtime named, as for NextFor.
-func (v *Generator) PeekDoneFor(consumer any) (bool, error) {
+func (v *Generator) PeekDoneFor(stepper any) (bool, error) {
 	v.mu.Lock()
 	if v.hasPrefetch {
 		v.mu.Unlock()
 		return false, nil
 	}
 	v.mu.Unlock()
-	value, ok, err := v.NextFor(consumer)
+	value, ok, err := v.NextFor(stepper)
 	if err != nil {
 		return false, err
 	}
@@ -1085,6 +1082,11 @@ func (v *Generator) PeekDoneFor(consumer any) (bool, error) {
 
 // Close ends the generator, returning an error or exit its cleanup raised.
 func (v *Generator) Close() error {
+	return v.CloseFor(nil)
+}
+
+// CloseFor is Close with the runtime ending it named, as for NextFor.
+func (v *Generator) CloseFor(stepper any) error {
 	if v == nil {
 		return nil
 	}
@@ -1097,7 +1099,7 @@ func (v *Generator) Close() error {
 	closeFn := v.close
 	v.mu.Unlock()
 	if closeFn != nil {
-		return closeFn()
+		return closeFn(stepper)
 	}
 	return nil
 }
@@ -1165,6 +1167,8 @@ type Function struct {
 	// (otherwise `parent` inside a parent's body would re-enter that same
 	// parent through the subclass's instance).
 	OwnerClass *Class
+	// LexicalClass is the class a nested function or closure was written in, which its parent calls resolve from.
+	LexicalClass *Class
 	// OwnerEnum names the enum an enum method belongs to, for labels only.
 	OwnerEnum string
 	// TypeBindings captures the enclosing generic function's type
@@ -1187,6 +1191,8 @@ type Function struct {
 	ScopedInvoke func(caller any, args []Value) (Value, error)
 	// Metadata carries the source bytecode function's reflection metadata when this is a module-boundary bridge wrapper; nil for genuine native functions.
 	Metadata *FunctionMetadata
+	// RequestOwned marks a callback an isolated request registered, already bound to its copies.
+	RequestOwned bool
 	// BridgeOrigin is the home-VM callable a bridge wrapper stands for, so a value handed back unchanged is recognised as the original.
 	BridgeOrigin Value
 	// BridgeIsolated marks a bridge that runs each call per-request isolated.
@@ -1308,8 +1314,8 @@ type FunctionMetadata struct {
 	Module    string
 	DefLine   int64
 	DefColumn int64
-	// OverloadParamTypes lists every overload's parameter types when a method value has several.
-	OverloadParamTypes [][]string
+	// Overloads holds the signature of every form of an overloaded VM method value.
+	Overloads []Function
 }
 
 type ClassMetadata struct {
@@ -1362,7 +1368,8 @@ func (v DecoratorTarget) reflectsCallable() bool {
 type Module struct {
 	Name      string
 	Canonical string
-	Exports   map[string]Value
+	// Exports is nil on a request's copy; read members through Export or ExportedValue.
+	Exports map[string]Value
 	// TypeAliases maps exported `type` aliases to their target, with module qualifiers canonical.
 	TypeAliases map[string]string
 	// Vars maps exported variables to their VM global slot (-1 on the evaluator); Exports holds only their import-time value.
@@ -1371,6 +1378,8 @@ type Module struct {
 	Env *Environment
 	// shared marks a module a request copy would reproduce unchanged; see MarkShared.
 	shared bool
+	// request is set on an isolated request's copy.
+	request *requestExports
 }
 
 // MarkShared records, once its exports are final, whether every export copies as is, so requests share the module.
@@ -1406,8 +1415,7 @@ func (v *Module) Export(name string) (Value, bool) {
 			return v.Env.Get(name)
 		}
 	}
-	value, ok := v.Exports[name]
-	return value, ok
+	return v.ExportedValue(name)
 }
 
 // ImportedVar is the binding `from M import x` creates for an exported variable, so reads see M's current value.
@@ -1494,6 +1502,14 @@ type PendingFunction struct {
 
 func (PendingFunction) TypeName() string { return "null" }
 func (PendingFunction) Inspect() string  { return "null" }
+
+// DeletedVariable holds a captured or global variable's slot after del.
+type DeletedVariable struct {
+	Name string
+}
+
+func (DeletedVariable) TypeName() string { return "null" }
+func (DeletedVariable) Inspect() string  { return "null" }
 
 func (v *BytecodeCell) TypeName() string {
 	if v == nil || v.Value == nil {
@@ -1908,15 +1924,11 @@ type Error struct {
 	Message    string
 	StackTrace string
 	Fields     map[string]Value
-	// Declared marks an error constructed from a user class declared in Module, so reflect can recover that class.
-	Declared bool
-	Module   string
+	// Type is the declared class the error was constructed from; nil for a built-in class or one errors.new only names.
+	Type *Class
 	// Object is the user error-class instance this error was thrown from.
 	Object *Instance
-	// Parents captures the parent class chain (immediate parent first,
-	// "Error" last for the built-in chain) so cross-module `instanceof`
-	// / catch on error-derived classes can walk past the chunk
-	// boundary without re-looking up the source module's class table.
+	// Parents names the ancestors of an error that has no class value.
 	Parents []string
 	// Fatal marks an error that no try/catch may intercept (not even
 	// catch(any)); it always unwinds to the top. Used for FatalError,
@@ -2004,7 +2016,12 @@ func (v Error) HasStackTrace() bool {
 // IsFatal reports whether the error must bypass every try/catch (even
 // catch(any)) and unwind to the top. True for the FatalError class and
 // for errors explicitly flagged Fatal (VM corruption, stack overflow).
-func (v Error) IsFatal() bool { return v.Fatal || v.Class == "FatalError" }
+func (v Error) IsFatal() bool {
+	if v.Fatal {
+		return true
+	}
+	return v.Class == "FatalError" && v.Type == nil
+}
 
 func (v Error) Inspect() string {
 	if v.Message == "" {
@@ -2122,8 +2139,10 @@ type Class struct {
 	// at `with`-block exit (and via explicit cleanup paths added by
 	// future work) - see the executor's WithStatement handling.
 	Destructor *Function
-	Env        *Environment
-	Immutable  bool
+	// DestructorCallsParent marks a destructor that calls parent() itself, so the parent's does not run automatically.
+	DestructorCallsParent bool
+	Env                   *Environment
+	Immutable             bool
 	// Declared marks a class built from a Geblang class declaration; runtime-provided classes leave it false.
 	Declared bool
 	// ImmutableFields names the fields declared `@immutable` on this class
@@ -2137,6 +2156,16 @@ type Class struct {
 	DefinitionLine   int
 	DefinitionColumn int
 	staticMu         sync.RWMutex
+}
+
+// Destructible reports whether the class or an ancestor declares a destructor.
+func (c *Class) Destructible() bool {
+	for ; c != nil; c = c.Parent {
+		if c.Destructor != nil {
+			return true
+		}
+	}
+	return false
 }
 
 // StaticValue reads one of this class's own static members.
@@ -2183,6 +2212,14 @@ func (v *Class) ParentTypeText() (string, bool) {
 		return v.Parent.Name, true
 	}
 	return "", false
+}
+
+// IdentityModule is DeclaringModule with the built-in error classes in a module of their own.
+func (v *Class) IdentityModule() string {
+	if !v.Declared && v.isBuiltinError() {
+		return BuiltinModule
+	}
+	return v.DeclaringModule()
 }
 
 // DeclaringModule prefers the evaluator's DefinitionModule, falling back to the VM's Module.

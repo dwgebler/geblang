@@ -1,0 +1,3 @@
+module type_identity_two;
+
+export class Item {}

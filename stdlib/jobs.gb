@@ -14,6 +14,7 @@ import cron;
 import random;
 import bytes;
 import datetime;
+import async.tasks as tasks;
 
 export class JobError extends RuntimeError {
     func JobError(string message) {
@@ -215,7 +216,7 @@ export class Queue {
         }
         if (this._onEvent != null) {
             try {
-                (this._onEvent as callable)(event);
+                tasks.resolve((this._onEvent as callable)(event));
             } catch (Error e) {
                 io.stderrPrintln(
                     "jobs: event hook failed: " + e.message.substring(0, e.message.length() > 4096 ? 4096 : e.message.length())
@@ -406,7 +407,7 @@ export class Queue {
         any policy = opts["backoffMs"] ?? [1000, 5000, 30000, 120000, 600000];
         int delay = 0;
         if (policy instanceof callable) {
-            delay = policy(attempt) as int;
+            delay = tasks.resolve(policy(attempt)) as int;
         } else {
             let delays = policy as list<int>;
             if (delays.length() == 0) {
@@ -1010,7 +1011,7 @@ export class Worker {
             }
             permanent = false;
             let handler = this.queue._handlers[name]["handler"] as callable;
-            handler(job);
+            tasks.resolve(handler(job));
         } catch (Error e) {
             error = e.message;
         }
@@ -1052,7 +1053,7 @@ export class Worker {
         try {
             while (true) {
                 int now = time.monotonic();
-                if (this._drainCheck != null && ((this._drainCheck as callable)() as bool)) {
+                if (this._drainCheck != null && (tasks.resolve((this._drainCheck as callable)()) as bool)) {
                     state.set("stop", true);
                 }
                 bool stopping = state.get("stop") == true;
@@ -1144,7 +1145,7 @@ export class Worker {
                     remaining.push(entry);
                 }
                 inflight = remaining;
-                if (this._drainCheck != null && ((this._drainCheck as callable)() as bool)) {
+                if (this._drainCheck != null && (tasks.resolve((this._drainCheck as callable)()) as bool)) {
                     state.set("stop", true);
                 }
                 stopping = state.get("stop") == true;

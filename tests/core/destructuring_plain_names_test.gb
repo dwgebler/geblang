@@ -1,0 +1,31 @@
+import test;
+import io;
+import process;
+import sys;
+
+class DestructuringPlainNamesTest extends test.Test {
+    @test
+    func plainNamesReadTheirKeys(): void {
+        let {name, age} = {"age": 36, "name": "Ada", "extra": 1};
+        # first
+
+        let [first, second] = [1, 2, 3];
+        this.assertEquals(["Ada", 36, 1, 2], [name, age, first, second]);
+    }
+
+    @test
+    func renamingIsASyntaxErrorOnBothRuntimes(): void {
+        string path = io.tempFile("destructuring-*.gb");
+        defer io.remove(path);
+        io.writeText(path, "import io;\nlet {name: n} = {\"name\": 1};\nio.println(\"ran\");\n");
+        for (args in [["check", path], [path], ["--disable-vm", path]]) {
+            process.Result result = process.run(sys.executable(), args);
+            this.assertNotEquals(0, result.code());
+            this.assertContains(
+                result.stdout() + result.stderr(),
+                "destructuring takes plain names separated by commas"
+            );
+            this.assertNotContains(result.stdout(), "ran");
+        }
+    }
+}

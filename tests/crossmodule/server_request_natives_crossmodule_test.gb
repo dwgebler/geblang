@@ -1,0 +1,108 @@
+/**
+ * @title Built-ins called from a server request
+ * @summary Objects a built-in creates or renders use the state of the request
+ *          that called it, a transaction belongs to its request, and stopping a
+ *          server waits for the requests it is still answering.
+ *
+ * Tagged "integration" (binds a local port).
+ */
+import async;
+import http;
+import test;
+import web;
+import server_request_natives_donor as donor;
+
+class LocalGreeter extends donor.Greeter {}
+
+func local(http.Request req): any {
+    return donor.handle(req);
+}
+
+func fetch(any server, string path): string {
+    return http.get("http://" + http.serverAddr(server) + path).text();
+}
+
+class ServerRequestNativesTest extends test.Test {
+    func each(callable body): void {
+        for (handler in [donor.handle, local]) {
+            for (share in [false, true]) {
+                let server = http.listen("127.0.0.1:0", handler, {"shareHandler": share});
+                defer http.close(server);
+                body(server, share);
+            }
+        }
+    }
+
+    @test
+    @tag("integration")
+    func objectsUseTheStateOfTheirRequest(): void {
+        this.each(func(any server, bool share): void {
+            let before = donor.hooks;
+            this.assertEquals("{\"user\":\"alice\"}", fetch(server, "/json"));
+            this.assertEquals("7 alice", fetch(server, "/row"));
+            this.assertEquals(share ? 2 : 0, donor.hooks - before);
+        });
+    }
+
+    @test
+    @tag("integration")
+    func concurrentRequestsWaitForEachOthersTransactions(): void {
+        this.each(func(any server, bool share): void {
+            list<any> replies = [];
+            for (path in ["/write", "/write", "/stream", "/write", "/stream", "/write"]) {
+                replies.push(async.run(func(): string { return fetch(server, path); }));
+            }
+            let got = replies.map(func(any r): string { return async.await(r) as string; });
+            this.assertEquals(
+                ["written", "written", "true written", "written", "true written", "written"],
+                got
+            );
+        });
+    }
+
+    @test
+    @tag("integration")
+    func aRequestIsToldAboutItsOwnOpenTransaction(): void {
+        this.each(func(any server, bool share): void {
+            this.assertTrue(fetch(server, "/own").contains("would wait forever"));
+        });
+    }
+
+    @test
+    @tag("integration")
+    func waitReturnsAfterTheLastReply(): void {
+        let server = http.listen("127.0.0.1:0", donor.handle);
+        let reply = async.run(func(): string { return fetch(server, "/slow"); });
+        while (donor.signals.get("arrived") != true) {
+            async.await(async.sleep(2));
+        }
+        let stop = async.run(func(): void {
+            http.shutdown(server, 5000);
+        });
+        http.wait(server);
+        this.assertEquals(true, donor.signals.get("answered"));
+        this.assertEquals("finished", async.await(reply));
+        async.await(stop);
+    }
+
+    @test
+    @tag("integration")
+    func objectsServeRoutesInTheFormTheyDeclare(): void {
+        let app = web.new();
+        web.use(app, donor.Tagger());
+        web.get(app, "/object", donor.Greeter());
+        web.get(app, "/inherited", LocalGreeter());
+        web.get(app, "/dict", donor.Plain());
+        for (share in [false, true]) {
+            let server = http.listen(
+                "127.0.0.1:0",
+                func(http.Request r): any { return web.handle(app, r); },
+                {"shareHandler": share}
+            );
+            defer http.close(server);
+            this.assertEquals("object /object tagged /object", fetch(server, "/object"));
+            this.assertEquals("object /inherited tagged /inherited", fetch(server, "/inherited"));
+            this.assertEquals("dict /dict tagged /dict", fetch(server, "/dict"));
+        }
+    }
+}

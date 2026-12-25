@@ -586,7 +586,8 @@ arguments (positional or named) after it. The call dispatches on the receiver,
 so a subclass override runs, as an ordinary method call would. A receiver that
 is not an instance of the reflected class (or of a subclass) raises a
 `TypeError`. The name `"~ClassName"` finds the class's own destructor the same
-way, with its doc comment and decorators. Static methods are found with
+way, with its doc comment and decorators; calling it also runs the parents'
+destructors, as `del` does. Static methods are found with
 `reflect.staticMethod`, not `reflect.method`:
 
 ```gb
@@ -1076,27 +1077,52 @@ block placed directly above the declaration.
 `reflect.doc(target)` returns the raw docblock string for a function, method,
 class, interface or enum, or `null` when it has none:
 
+<!-- doctest:run -->
 ```gb
-/** Greets a person by name. */
 import io;
 import reflect;
 
+/** Greets a person by name. */
 func greet(string name): string {
     return "hi " + name;
 }
 
-io.println(reflect.doc(greet));   # Greets a person by name.
+io.println(reflect.doc(greet));
+```
+
+Output:
+
+```text
+Greets a person by name.
 ```
 
 `reflect.docs(target)` returns the same text parsed into a dict with `text` (the
 full docblock), `summary` (the first non-empty line), `body` (everything after
 the summary), and `lines` (the raw lines):
 
+<!-- doctest:run -->
 ```gb
 import io;
 import reflect;
 
-io.println(reflect.docs(greet)["summary"]);   # Greets a person by name.
+/**
+ * Greets a person by name.
+ * The name is not translated.
+ */
+func greet(string name): string {
+    return "hi " + name;
+}
+
+let docs = reflect.docs(greet);
+io.println(docs["summary"]);
+io.println(docs["body"]);
+```
+
+Output:
+
+```text
+Greets a person by name.
+The name is not translated.
 ```
 
 The target is the declaration itself: an identifier, an imported member, or a

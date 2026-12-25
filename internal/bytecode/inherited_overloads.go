@@ -413,42 +413,70 @@ func (vm *VM) overridesAllForeign(indices []int64, module, parent, name string, 
 }
 
 func (vm *VM) OverloadSignatures(className, name string, static bool) []string {
+	var keys []string
+	vm.VisitOverloads(className, name, static, func(key string, _ *FunctionInfo) { keys = append(keys, key) })
+	return keys
+}
+
+// VisitOverloads passes each distinct overload a class's method name dispatches over, ancestors included, to visit.
+func (vm *VM) VisitOverloads(className, name string, static bool, visit func(key string, info *FunctionInfo)) {
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
-		return nil
+		return
 	}
 	lookup := vm.lookupMethodShared
 	if static {
 		lookup = vm.lookupStaticMethod
 	}
-	var keys []string
 	seen := map[string]bool{}
 	if indices, found := lookup(classInfo, name); found {
 		for _, index := range indices {
 			key := overloadSignatureKey(vm.curMod.Chunk.Functions, index)
 			seen[key] = true
-			keys = append(keys, key)
+			visit(key, &vm.curMod.Chunk.Functions[index])
 		}
 	}
-	if fn, overloads, found := vm.lookupInterfaceFallbackOverloads(className, strings.ToLower(name)); found && len(keys) == 0 && !static && vm.moduleLoader != nil {
+	if fn, overloads, found := vm.lookupInterfaceFallbackOverloads(className, strings.ToLower(name)); found && len(seen) == 0 && !static && vm.moduleLoader != nil {
 		for _, index := range overloads {
 			if info, err := vm.moduleLoader.ModuleFunctionInfo(fn.Module, index); err == nil {
-				keys = append(keys, overloadSignatureKey([]FunctionInfo{info}, 0))
+				visit(overloadSignatureKey([]FunctionInfo{info}, 0), &info)
 			}
 		}
-		return keys
+		return
 	}
 	if module, parent, boundary := vm.crossModuleBoundary(classInfo); boundary {
-		if lister, ok := vm.moduleLoader.(overloadSignatureLister); ok {
-			for _, key := range lister.MethodOverloadSignatures(module, parent, name, static) {
+		if visitor, ok := vm.moduleLoader.(overloadVisitor); ok {
+			visitor.VisitMethodOverloads(module, parent, name, static, func(key string, info *FunctionInfo) {
 				if !seen[key] {
 					seen[key] = true
-					keys = append(keys, key)
+					visit(key, info)
 				}
-			}
+			})
 		}
 	}
-	return keys
+}
+
+// overloadVisitor is the optional loader side of VisitOverloads.
+type overloadVisitor interface {
+	VisitMethodOverloads(module, className, methodName string, static bool, visit func(key string, info *FunctionInfo))
+}
+
+// methodOverloadForms describes every form of an overloaded method, without its receiver.
+func (vm *VM) methodOverloadForms(module, className, name string, static bool) []runtime.Function {
+	var forms []runtime.Function
+	visit := func(_ string, info *FunctionInfo) {
+		params := overloadParams(info)
+		if len(info.ParamNames) > 0 && info.ParamNames[0] == "this" {
+			params = params[1:]
+		}
+		forms = append(forms, runtime.Function{Name: name, Parameters: params, TypeParameters: info.TypeParameters, Async: info.Async})
+	}
+	if vm.ownsModule(module) {
+		vm.VisitOverloads(className, name, static, visit)
+	} else if visitor, ok := vm.moduleLoader.(overloadVisitor); ok {
+		visitor.VisitMethodOverloads(module, className, name, static, visit)
+	}
+	return forms
 }
 
 func (vm *VM) hasForeignAncestor(ci *ClassInfo) bool {

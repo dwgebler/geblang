@@ -1,0 +1,60 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST still report wrong calls, supertypes and
+ *          constraints that the runtime rejects as well.
+ */
+interface Box<T> {
+    func get(): T;
+}
+
+type IntBox = Box<int>;
+
+class Three implements IntBox {
+    func get(): int {
+        return 3;
+    }
+}
+
+interface Named {
+    func label(): string;
+}
+
+Box<string> wrongArgument = Three();
+
+func count(int first, int ... rest): int {
+    return first + rest.length;
+}
+
+int missing = count();
+int wrongTail = count(1, 2, "x");
+
+func pick(int v): string {
+    return "int";
+}
+
+func pick(decimal v): string {
+    return "decimal";
+}
+
+string noOverload = pick("x");
+int wrongReturn = pick(1);
+
+func onlyValue(ValueError v): string {
+    return "value";
+}
+
+class Unreadable extends TypeError {
+    func Unreadable(string message) {
+        parent(message);
+    }
+}
+
+string wrongError = onlyValue(Unreadable("x"));
+
+func label<T implements Named>(T v): string {
+    return v.label();
+}
+
+func outer<U implements string>(U v): string {
+    return label(v);
+}

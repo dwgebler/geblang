@@ -13,10 +13,12 @@ import (
 	"time"
 
 	"geblang/internal/ast"
+	"geblang/internal/check"
 	"geblang/internal/desugar"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/lexer"
+	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/runtime"
@@ -1116,13 +1118,34 @@ func parseAnalyzeREPLSource(source string, errOut io.Writer, session *evaluator.
 		fmt.Fprintln(errOut, err)
 		return nil, false
 	}
-	analyzer := semantic.New()
+	opts := check.Options{Resolver: modules.NewResolver([]string{cwd}), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols()}
+	analysed := program
+	bound := map[string]bool{}
+	if session != nil {
+		imports := session.ImportStatements()
+		for _, stmt := range imports {
+			switch stmt := stmt.(type) {
+			case *ast.ImportStatement:
+				bound[stmt.ModuleName()] = true
+			case *ast.FromImportStatement:
+				for _, item := range stmt.Names {
+					bound[item.Local()] = true
+				}
+			}
+		}
+		analysed = &ast.Program{Statements: append(imports, program.Statements...)}
+		opts.Resolver, opts.Earlier = modules.NewResolver(session.ModulePaths()), session.Types()
+	}
+	analyzer := check.NewAnalyzer(analysed, opts)
+	program.HiddenAliases, program.AliasesDecided, program.HiddenSpelled = analysed.HiddenAliases, analysed.AliasesDecided, analysed.HiddenSpelled
 	if session != nil {
 		for name, typeName := range session.TypeBindings() {
-			analyzer.Declare(name, typeName)
+			if !bound[name] {
+				analyzer.Declare(name, typeName)
+			}
 		}
 	}
-	if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
+	if diagnostics := analyzer.Analyze(analysed); len(diagnostics) > 0 {
 		blocked := false
 		for _, diagnostic := range diagnostics {
 			if diagnostic.Severity == semantic.SeverityWarning {

@@ -6,6 +6,7 @@ import (
 	"sort"
 
 	"geblang/internal/ast"
+	"geblang/internal/desugar"
 	"geblang/internal/runtime"
 )
 
@@ -17,6 +18,8 @@ type Session struct {
 	paths     []string
 	// staticTypes are the checker's types for untyped `let` declarations on earlier lines.
 	staticTypes map[string]*ast.TypeRef
+	// declared holds what earlier lines bound names of types and from-imports to.
+	declared sessionDeclarations
 }
 
 type SessionResult struct {
@@ -57,6 +60,9 @@ func sessionResult(value runtime.Value, expr ast.Expression) SessionResult {
 }
 
 func (s *Session) Eval(program *ast.Program) (SessionResult, error) {
+	desugar.HideModuleAliases(program, s.evaluator.importNames, s.evaluator.namesOtherModule)
+	desugar.ModuleTypeNames(program, s.evaluator.importNames)
+	defer s.trackDeclarations(program)()
 	if len(program.Statements) == 1 {
 		if stmt, ok := program.Statements[0].(*ast.ExpressionStatement); ok && stmt.Expression != nil {
 			value, err := s.evaluator.evalExpression(stmt.Expression, s.env)
@@ -147,6 +153,10 @@ func (s *Session) Reset() error {
 	_ = s.Close()
 	*s = *next
 	return nil
+}
+
+func (s *Session) ModulePaths() []string {
+	return append([]string(nil), s.paths...)
 }
 
 func (s *Session) Names() []string {

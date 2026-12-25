@@ -26,6 +26,33 @@ class DbTxPoolWaitTest extends test.Test {
         return label + " would wait forever: the pool's only connection is held by an open transaction of this task (maxOpenConns 1); run it through the transaction, or commit or roll back first";
     }
 
+    func attempts(any conn): generator<string> {
+        yield "ready";
+        yield this.failure(func(): void {
+            conn.exec("insert into t values (2)");
+        });
+    }
+
+    func attemptsWhileHeld(): list<string> {
+        let conn = db.connect("sqlite::memory:");
+        defer conn.close();
+        conn.exec("create table t (id integer)");
+        let tx = conn.begin();
+        let seen = [v for v in this.attempts(conn)];
+        tx.rollback();
+        return seen;
+    }
+
+    @test
+    func generatorCallsFailFast(): void {
+        let want = ["ready", this.stuck("db.Connection.exec")];
+        this.assertEquals(want, this.attemptsWhileHeld());
+        this.assertEquals(
+            want,
+            await async.run(func(): list<string> { return this.attemptsWhileHeld(); })
+        );
+    }
+
     @test
     func connectionCallsFailFast(): void {
         let conn = db.connect("sqlite::memory:");

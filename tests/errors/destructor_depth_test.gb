@@ -1,0 +1,41 @@
+/**
+ * @title Destructors after a call-depth error
+ * @summary A request that exceeds the call depth still runs the destructors of
+ * its objects, for local, imported and inherited classes.
+ */
+import http;
+import test;
+import destructor_depth_donor as donor;
+
+func overflow(int n): int {
+    return overflow(n + 1) + 1;
+}
+
+class Own extends donor.Logged {
+    func Own(string name) {
+        parent(name);
+    }
+}
+
+class DestructorDepthTest extends test.Test {
+    @test
+    func overflowingRequestRunsItsDestructors(): void {
+        donor.log.set("lines", "");
+        let server = http.listen("127.0.0.1:0", func(http.Request request): http.Response {
+            let first = donor.Logged("imported");
+            let second = Own("own");
+            if (request.path == "/deep") {
+                overflow(0);
+            }
+            return http.response("fine");
+        });
+        try {
+            let base = "http://" + http.serverAddr(server);
+            this.assertEquals(500, http.get(base + "/deep").status());
+            this.assertEquals("own 50;imported 50;", donor.log.get("lines"));
+            this.assertEquals(200, http.get(base + "/fine").status());
+        } finally {
+            http.close(server);
+        }
+    }
+}

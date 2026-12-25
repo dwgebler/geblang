@@ -1,0 +1,52 @@
+module spelled_user;
+import spelled_depot as other;
+import spelled_deep as spelled_depot;
+
+/** Implements a type through an alias its module exports, and returns it as that type. */
+export class Note implements other.Post {
+    func seen(): string {
+        return "note";
+    }
+}
+
+export class Three implements other.IntBox {
+    func get(): int {
+        return 3;
+    }
+}
+
+export func note(): other.Post {
+    return Note();
+}
+
+export func notes(): list<other.Seen> {
+    list<other.Seen> out = [Note()];
+    other.Seen last = Note();
+    out.push(last);
+    return out;
+}
+
+export func three(): other.Box<int> {
+    return Three();
+}
+
+export func take(spelled_depot.Item item): string {
+    return item.hi();
+}
+
+export func count(int first, int ... rest): int {
+    return first + rest.length;
+}
+
+export func total(): int {
+    int all = count(1, 2, 3);
+    return all;
+}
+
+export func label<T implements other.Seen>(T value): string {
+    return value.seen();
+}
+
+export func labels<T implements other.Post>(list<T> values): list<string> {
+    return values.map((T value) => label(value));
+}

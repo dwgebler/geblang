@@ -142,6 +142,9 @@ func yamlNodeFor(ctx ConversionContext, value runtime.Value) (*yamllib.Node, err
 	return node, nil
 }
 
+// yamlDateLayouts are the forms a YAML timestamp takes besides RFC 3339.
+var yamlDateLayouts = []string{"2006-1-2T15:4:5.999999999Z07:00", "2006-1-2t15:4:5.999999999Z07:00", "2006-1-2 15:4:5.999999999", "2006-1-2"}
+
 func yamlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, error) {
 	allowDup := false
 	if len(args) == 3 {
@@ -159,7 +162,8 @@ func yamlParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 	if parseErr != nil {
 		return nil, ParseFailure(parseErr)
 	}
-	ctx.exponents = &runtime.ExponentBudget{}
+	// A document without aliases converts each text at most twice.
+	ctx.exponents = &runtime.ExponentBudget{TextLimit: YAMLAliasTextLimit + 4*len(text), DateLayouts: yamlDateLayouts}
 	return deserializeIntoClassCtx(ctx, class, value)
 }
 

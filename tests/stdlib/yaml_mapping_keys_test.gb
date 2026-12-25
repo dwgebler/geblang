@@ -1,0 +1,130 @@
+/**
+ * @title YAML mapping keys
+ * @summary A key is the written text of a scalar, an alias stands for the
+ * scalar it names, and a mapping or sequence is refused as a key.
+ */
+import test;
+import yaml;
+
+class Settings {
+    int port;
+}
+
+class YamlMappingKeysTest extends test.Test {
+    func parseMessage(string text): string {
+        try {
+            yaml.parse(text);
+        } catch (ParseError e) {
+            return "${e.line} ${e.message}";
+        }
+        return "";
+    }
+
+    func readerMessage(string text): string {
+        let reader = yaml.reader(text);
+        while (reader.hasNext()) {
+            let event = reader.next();
+            if (event["type"] == "error") {
+                return "${event["value"]["line"]} ${event["value"]["message"]}";
+            }
+        }
+        return "";
+    }
+
+    func readerKeys(string text): list<string> {
+        let reader = yaml.reader(text);
+        list<string> keys = [];
+        while (reader.hasNext()) {
+            let event = reader.next();
+            if (event["type"] == "key") {
+                keys.push(event["value"] as string);
+            }
+        }
+        return keys;
+    }
+
+    @test
+    func anAliasIsTheTextOfItsScalar(): void {
+        string text = "a: &k foo\nb: &d 2026-01-01\nm: {n: {*k : 1, *d : 2}}\n*k : x";
+
+        let doc = yaml.parse(text);
+
+        this.assertEquals({"foo": 1, "2026-01-01": 2}, doc["m"]["n"]);
+        this.assertEquals("x", doc["foo"]);
+        this.assertEquals(["a", "b", "m", "n", "foo", "2026-01-01", "foo"], this.readerKeys(text));
+    }
+
+    @test
+    func anAliasKeyFillsATypedField(): void {
+        this.assertEquals(80, yaml.parseAs("name: &k port\n*k : 80", Settings).port);
+    }
+
+    @test
+    func anAliasKeyIsMergedByItsText(): void {
+        string text = "n: &k foo\nb: &b {*k : 1, z: 2}\nc: {<<: *b, foo: 3}\nd: {<<: *b}";
+
+        let doc = yaml.parse(text);
+
+        this.assertEquals({"z": 2, "foo": 3}, doc["c"]);
+        this.assertEquals({"foo": 1, "z": 2}, doc["d"]);
+    }
+
+    @test
+    func anAliasKeyThatRepeatsAnotherKeyIsADuplicate(): void {
+        string text = "a: &k foo\nfoo: 1\n*k : 2";
+        string expected = "3 yaml: line 3: duplicate mapping key \"foo\"";
+
+        this.assertEquals(expected, this.parseMessage(text));
+        this.assertEquals(expected, this.readerMessage(text));
+        this.assertEquals(2, yaml.parse(text, {"allowDuplicateKeys": true})["foo"]);
+    }
+
+    @test
+    func aMappingOrSequenceIsNotAKey(): void {
+        for (key in ["? {a: 1}", "? [a, b]", "? *map", "? *list"]) {
+            string text = "m: &map {a: 1}\nl: &list [1]\n" + key + "\n: x";
+            string expected = "3 yaml: line 3: a mapping key must be a scalar";
+
+            this.assertEquals(expected, this.parseMessage(text));
+            this.assertEquals(expected, this.readerMessage(text));
+        }
+    }
+
+    @test
+    func aMergedMappingMayNotHoldSuchAKey(): void {
+        string text = "a: 1\nb: {<<: {? [x] : 1}}";
+
+        this.assertEquals("2 yaml: line 2: a mapping key must be a scalar", this.parseMessage(text));
+        this.assertEquals(
+            "2 yaml: line 2: a mapping key must be a scalar",
+            this.readerMessage(text)
+        );
+    }
+
+    @test
+    func scalarKeysKeepTheirWrittenText(): void {
+        string text = "1_0: a\n~: b\n2026-01-01: c\n'017': d\n? null\n: e\n\"<<\": f\n0x1F: g";
+
+        this.assertEquals(
+            ["1_0", "~", "2026-01-01", "017", "null", "<<", "0x1F"],
+            yaml.parse(text).keys()
+        );
+        this.assertEquals(
+            ["1_0", "~", "2026-01-01", "017", "null", "<<", "0x1F"],
+            this.readerKeys(text)
+        );
+    }
+
+    @test
+    func aLongKeyBehindManyAliasesIsRefused(): void {
+        string expected = "yaml: aliases expand to more than 8 MiB of mapping keys and long integers";
+        string separate = "a: &k " + "k".repeat(65536) + "\nl: [" + "{*k : 1},".repeat(200) + "]";
+
+        this.assertEquals("0 " + expected, this.parseMessage(separate));
+        this.assertTrue(this.readerMessage(separate).endsWith(expected));
+        this.assertEquals(
+            100,
+            yaml.parse(separate.replace("{*k : 1},".repeat(200), "{*k : 1},".repeat(100)))["l"].length()
+        );
+    }
+}

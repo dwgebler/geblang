@@ -25,6 +25,8 @@ type lintImport struct {
 func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 	diagnostics := []Diagnostic{}
 	imports := map[string]*lintImport{}
+	// Analysis writes a type of these imports with its module path.
+	spelled := map[string]*lintImport{}
 	for _, stmt := range program.Statements {
 		switch imp := stmt.(type) {
 		case *ast.ImportStatement:
@@ -36,6 +38,9 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 				column:  imp.Token.Column,
 				module:  module,
 				message: fmt.Sprintf("import %s is not used", module),
+			}
+			if imp.TypesSpelled {
+				spelled[module] = imports[strings.ToLower(name)]
 			}
 		case *ast.FromImportStatement:
 			module := strings.Join(imp.Path, ".")
@@ -68,6 +73,9 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 			return
 		}
 		markUsed(ref.Name)
+		if dot := strings.LastIndexByte(ref.Name, '.'); dot > 0 && spelled[ref.Name[:dot]] != nil {
+			spelled[ref.Name[:dot]].used = true
+		}
 		for _, arg := range ref.NestedTypes() {
 			markType(arg)
 		}

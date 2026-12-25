@@ -1,0 +1,162 @@
+/**
+ * @title Calls of a decorated function by name
+ * @summary Every call by name goes through the decorator: recursion,
+ * named and spread arguments, defer, tasks, generators, operators,
+ * parent methods and calls through a module.
+ */
+import async;
+import decorated_name_calls_donor as donor;
+import test;
+from decorated_name_calls_donor import counted, takeWraps;
+
+@counted
+func plain(int d): int {
+    return d <= 0 ? 0 : 1 + plain(d - 1);
+}
+
+@counted
+func spread(int d): int {
+    return d <= 0 ? 0 : 1 + spread(...[d - 1]);
+}
+
+@counted
+func named(int d): int {
+    return d <= 0 ? 0 : 1 + named(d: d - 1);
+}
+
+@counted
+func deferred(int d): int {
+    if (d > 0) {
+        defer deferred(d - 1);
+    }
+    return d;
+}
+
+@counted
+func ping(int d): int {
+    return d <= 0 ? 0 : 1 + pong(d - 1);
+}
+
+@counted
+func pong(int d): int {
+    return d <= 0 ? 0 : 1 + ping(d - 1);
+}
+
+@counted
+async func later(int d): int {
+    return d <= 0 ? 0 : 1 + await later(d - 1);
+}
+
+@counted
+func steps(int d): generator<int> {
+    yield d;
+    if (d > 0) {
+        for (x in steps(d - 1)) {
+            yield x;
+        }
+    }
+}
+
+int bodies = 0;
+
+@memoize
+func fib(int n): int {
+    bodies += 1;
+    return n < 2 ? n : fib(n - 1) + fib(n - 2);
+}
+
+async func addLater(int a, int b): int {
+    return a + b;
+}
+
+func both(int a, int b): generator<int> {
+    yield a;
+    yield b;
+}
+
+class Child extends donor.Counter {
+    func down(int d): int {
+        return parent.down(d);
+    }
+}
+
+class Base {
+    @counted
+    func each(int d): generator<int> {
+        yield d;
+    }
+}
+
+class Derived extends Base {
+    func each(int d): generator<int> {
+        for (x in parent.each(d)) {
+            yield x + 1;
+        }
+    }
+}
+
+func collect(generator<int> items): list<int> {
+    list<int> out = [];
+    for (x in items) {
+        out.push(x);
+    }
+    return out;
+}
+
+class DecoratedNameCallsTest extends test.Test {
+    func setup(): void {
+        takeWraps();
+    }
+
+    @test
+    func recursionRunsTheDecoratorEveryTime(): void {
+        this.assertEquals(3, plain(3));
+        this.assertEquals(4, takeWraps());
+        this.assertEquals(3, spread(...[3]));
+        this.assertEquals(4, takeWraps());
+        this.assertEquals(3, named(d: 3));
+        this.assertEquals(4, takeWraps());
+        deferred(3);
+        this.assertEquals(4, takeWraps());
+        this.assertEquals(3, ping(3));
+        this.assertEquals(4, takeWraps());
+    }
+
+    @test
+    func tasksAndGeneratorsRunTheDecorator(): void {
+        this.assertEquals(3, await later(3));
+        this.assertEquals(4, takeWraps());
+        this.assertEquals([2, 1, 0], collect(steps(...[2])));
+        this.assertEquals(3, takeWraps());
+    }
+
+    @test
+    func memoizedRecursionRunsEachBodyOnce(): void {
+        this.assertEquals(832040, fib(30));
+        this.assertEquals(31, bodies);
+    }
+
+    @test
+    func moduleCallsRunTheDecorator(): void {
+        this.assertEquals(3, donor.depth(3));
+        this.assertEquals(4, takeWraps());
+    }
+
+    @test
+    func operatorsAndParentMethodsRunTheDecorator(): void {
+        this.assertEquals(1, donor.Counter() + 5);
+        this.assertEquals(1, takeWraps());
+        this.assertEquals(1, Child() + 5);
+        this.assertEquals(1, takeWraps());
+        this.assertEquals([5], collect(Derived().each(4)));
+        this.assertEquals(1, takeWraps());
+    }
+
+    @test
+    func spreadCallsOfAsyncAndGeneratorFunctions(): void {
+        let task = addLater(...[1, 2]);
+        this.assertEquals("Task", typeof(task));
+        this.assertEquals(3, await task);
+        this.assertEquals([1, 2], collect(both(...[1, 2])));
+    }
+}

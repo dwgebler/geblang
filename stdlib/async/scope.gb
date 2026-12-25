@@ -1,6 +1,7 @@
 module async.scope;
 
 import async;
+import async.tasks as tasks;
 
 /**
  * Tracks a set of concurrently running tasks under a single scope.
@@ -66,7 +67,7 @@ export func scope(callable body): any {
     any result = null;
     any firstErr = null;
     try {
-        result = body(group);
+        result = tasks.resolve(body(group));
     } catch (Error e) {
         firstErr = e;
         group.cancel();

@@ -1,0 +1,77 @@
+/**
+ * @title log.custom with an async handler
+ * @summary A log call waits for an `async` `handle` method, so the record
+ * exists when the call returns and a failure reaches the caller.
+ */
+import test;
+import async;
+import log;
+
+class SlowCollector implements log.LogInterface {
+    list<string> seen = [];
+
+    async func handle(string level, string message, dict<string, any> fields): void {
+        await async.sleep(2);
+        this.seen.push(level + ":" + message);
+    }
+}
+
+class InheritingCollector extends SlowCollector {}
+
+class FailingHandler implements log.LogInterface {
+    async func handle(string level, string message, dict<string, any> fields): void {
+        await async.sleep(1);
+        throw ValueError("sink down");
+    }
+}
+
+class TaskReturningHandler {
+    SlowCollector inner = SlowCollector();
+
+    func handle(string level, string message, dict<string, any> fields): any {
+        return this.inner.handle(level, message, fields);
+    }
+}
+
+class LogAsyncHandlerTest extends test.Test {
+    @test
+    func recordExistsWhenTheCallReturns(): void {
+        let collector = SlowCollector();
+        let logger = log.custom(collector);
+
+        log.info(logger, "function");
+        logger.warn("method");
+
+        this.assertEquals(["info:function", "warn:method"], collector.seen);
+    }
+
+    @test
+    func inheritedAsyncHandlerIsWaitedFor(): void {
+        let collector = InheritingCollector();
+
+        log.custom(collector).error("inherited");
+
+        this.assertEquals(["error:inherited"], collector.seen);
+    }
+
+    @test
+    func handlerReturningATaskIsWaitedFor(): void {
+        let handler = TaskReturningHandler();
+
+        log.custom(handler).info("returned task");
+
+        this.assertEquals(["info:returned task"], handler.inner.seen);
+    }
+
+    @test
+    func failureReachesTheLogCall(): void {
+        let logger = log.custom(FailingHandler());
+
+        this.assertThrowsOf(func(): void {
+            log.info(logger, "x");
+        }, ValueError, "sink down");
+        this.assertThrowsOf(func(): void {
+            logger.error("x");
+        }, ValueError, "sink down");
+    }
+}

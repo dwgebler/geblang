@@ -217,10 +217,10 @@ func __geb_dispatch(http.Request req): any {
 `
 
 // specialHandler calls a special page's handle with the argument shape it declares, checked once at startup.
-func specialHandler(alias string, args string) (string, string) {
+func specialHandler(alias string) (string, string) {
 	w := "__geb_w" + alias
 	decl := fmt.Sprintf("bool %s = servenative.wantsRequest(%s.handle);", w, alias)
-	call := fmt.Sprintf("callable handler = %s.handle;\n        return handler(__geb_arg(%s, req)%s);", alias, w, args)
+	call := fmt.Sprintf("callable handler = %s.handle;\n        return await handler(__geb_arg(%s, req));", alias, w)
 	return decl, call
 }
 
@@ -238,16 +238,15 @@ func docRootDriverSource(d *docRoot) []byte {
 	notFound := `return __geb_text(404, "not found\n");`
 	if d.notFound != nil {
 		imports = append(imports, "import _404 as __geb_nf;")
-		decl, call := specialHandler("__geb_nf", "")
+		decl, call := specialHandler("__geb_nf")
 		handlers = append(handlers, decl)
 		notFound = call
 	}
-	run := "return page(__geb_arg(wantsRequest, req));"
+	run := "return __geb_async.call(page, __geb_arg(wantsRequest, req));"
 	if d.errorPage != nil {
 		imports = append(imports, "import _error as __geb_err;")
-		decl, call := specialHandler("__geb_err", ", e")
-		handlers = append(handlers, decl)
-		run = "try {\n        return page(__geb_arg(wantsRequest, req));\n    } catch (Error e) {\n        " + call + "\n    }"
+		call := "callable handler = __geb_err.handle;\n        return await handler(__geb_arg(servenative.wantsRequest(__geb_err.handle, e), req), e);"
+		run = "try {\n        return __geb_async.call(page, __geb_arg(wantsRequest, req));\n    } catch (Error e) {\n        " + call + "\n    }"
 	}
 	exports := serveExports{}
 	if d.serve != nil {

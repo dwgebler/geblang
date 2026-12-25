@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on a never reassigned `let`
+ *          that holds the result of a call.
+ */
+func labels(): list<string> {
+    return ["a", "b"];
+}
+
+let found = labels();
+found.push("c");
+found.size();
