@@ -1,0 +1,78 @@
+/**
+ * @title Integer literals and return types of static overloads
+ * @summary An integer literal in a static or parent call runs the float
+ * overload when the int overload returns a type that does not fit.
+ */
+import test;
+
+class Shape {
+    string from;
+
+    func Shape(string from) {
+        this.from = from;
+    }
+}
+
+class Round extends Shape {
+    func Round(string from) {
+        parent(from);
+    }
+}
+
+class Maker {
+    static func make(int size): Shape {
+        return Shape("int");
+    }
+
+    static func make(float size): Round {
+        return Round("float");
+    }
+
+    func grow(int size): Shape {
+        return Shape("int");
+    }
+
+    func grow(float size): Round {
+        return Round("float");
+    }
+}
+
+class Better extends Maker {
+    func rounded(): Round {
+        return parent.grow(1);
+    }
+
+    func shaped(): Shape {
+        return parent.grow(1);
+    }
+}
+
+class LiteralReturnOverloadTest extends test.Test {
+    @test
+    func staticCallRunsTheFittingOverload(): void {
+        Round round = Maker.make(1);
+        Round named = Maker.make(size: 1);
+        Round negative = Maker.make(-1);
+        Round inherited = Better.make(1);
+        Shape shape = Maker.make(1);
+        this.assertEquals("float", round.from);
+        this.assertEquals("float", named.from);
+        this.assertEquals("float", negative.from);
+        this.assertEquals("float", inherited.from);
+        this.assertEquals("int", shape.from);
+    }
+
+    @test
+    func parentCallRunsTheFittingOverload(): void {
+        this.assertEquals("float", Better().rounded().from);
+        this.assertEquals("int", Better().shaped().from);
+    }
+
+    @test
+    func variableKeepsTheIntOverload(): void {
+        int size = 1;
+        this.assertThrows(func(): void {
+            Round round = Maker.make(size);
+        });
+    }
+}

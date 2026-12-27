@@ -1,0 +1,42 @@
+module one;
+
+export interface Shape {
+    func area(int scale): string;
+
+    func label(string prefix): string {
+        return prefix + "-one";
+    }
+}
+
+export class Base<T> {
+    T held;
+
+    func Base(T held) {
+        this.held = held;
+    }
+
+    func inherited(string key): string {
+        return "base " + key;
+    }
+}
+
+export class Request extends Base<int> implements Shape {
+    string name;
+
+    func Request(string name = "one") {
+        parent(7);
+        this.name = name;
+    }
+
+    func query(string key): string {
+        return this.name + " " + key;
+    }
+
+    func area(int scale): string {
+        return "area ${scale}";
+    }
+
+    static func build(string name): Request {
+        return Request(name);
+    }
+}

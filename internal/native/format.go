@@ -84,7 +84,7 @@ func parseFormatSpec(spec string) (formatSpec, error) {
 	for i < len(spec) && spec[i] >= '0' && spec[i] <= '9' {
 		s.width = s.width*10 + int(spec[i]-'0')
 		s.hasWidth = true
-		if s.width > MaxValueBytes/utf8.UTFMax {
+		if s.width > valueBytes/utf8.UTFMax {
 			return s, SizeLimitError("format width")
 		}
 		i++
@@ -98,7 +98,7 @@ func parseFormatSpec(spec string) (formatSpec, error) {
 		s.hasPrec = true
 		for i < len(spec) && spec[i] >= '0' && spec[i] <= '9' {
 			s.precision = s.precision*10 + int(spec[i]-'0')
-			if s.precision > MaxValueBytes {
+			if s.precision > valueBytes {
 				return s, SizeLimitError("format precision")
 			}
 			i++

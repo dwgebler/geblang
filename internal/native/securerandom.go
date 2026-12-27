@@ -311,8 +311,7 @@ func protocolArgJSON(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case runtime.Dict:
 		items := map[string]any{}
-		for _, dk := range v.EntryKeys() {
-			entry, _ := v.GetEntry(dk)
+		for _, entry := range v.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return ValueToJSON(value)

@@ -951,7 +951,7 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 		for _, field := range cls.Fields {
 			fd := map[string]runtime.DictEntry{}
 			putDict(fd, "name", runtime.String{Value: field.Name})
-			putDict(fd, "type", runtime.String{Value: typeRefToString(field.Type)})
+			putDict(fd, "type", runtime.String{Value: writtenTypeString(field.Type)})
 			declared := field.CheckType
 			if declared == nil {
 				declared = field.Type
@@ -1007,6 +1007,13 @@ func classForReflectFields(v runtime.Value) (*runtime.Class, bool) {
 		}
 	}
 	return nil, false
+}
+
+func writtenTypeString(t *ast.TypeRef) string {
+	if t == nil {
+		return "any"
+	}
+	return t.WrittenString()
 }
 
 func typeRefToString(t *ast.TypeRef) string {

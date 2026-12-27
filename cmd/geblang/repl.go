@@ -18,6 +18,7 @@ import (
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/lexer"
+	"geblang/internal/limits"
 	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/parser"
@@ -30,6 +31,16 @@ type replConfig struct {
 	mode      executionMode
 	traceExec bool
 	moduleDir string
+}
+
+func installREPLRestriction(restrict *restrictFlags) {
+	wd, err := os.Getwd()
+	if err != nil {
+		exitRestrict(err)
+	}
+	if err := restrict.install(wd); err != nil {
+		exitRestrict(err)
+	}
 }
 
 func runREPL(in io.Reader, out io.Writer, errOut io.Writer, config replConfig) int {
@@ -134,8 +145,8 @@ type replCompleter func(line string) replCompletion
 
 func newREPLLineReader(in io.Reader, out io.Writer, completer replCompleter) (replLineReader, error) {
 	inFile, inOK := in.(*os.File)
-	outFile, outOK := out.(*os.File)
-	if inOK && outOK && isTerminal(inFile) && isTerminal(outFile) {
+	outFile := limits.FileOf(out)
+	if inOK && outFile != nil && isTerminal(inFile) && isTerminal(outFile) {
 		return newTerminalLineReader(inFile, outFile, completer)
 	}
 	return &scannerLineReader{scanner: bufio.NewScanner(in), out: out}, nil
@@ -181,6 +192,7 @@ func newTerminalLineReader(in *os.File, out *os.File, completer replCompleter) (
 	if err != nil {
 		return nil, err
 	}
+	limits.OnExit(restore)
 	store := newREPLHistoryStore()
 	history, err := store.Load()
 	if err != nil {
@@ -1118,7 +1130,7 @@ func parseAnalyzeREPLSource(source string, errOut io.Writer, session *evaluator.
 		fmt.Fprintln(errOut, err)
 		return nil, false
 	}
-	opts := check.Options{Resolver: modules.NewResolver([]string{cwd}), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols()}
+	opts := check.Options{Resolver: modules.NewImportResolver(cwd, []string{cwd}), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols()}
 	analysed := program
 	bound := map[string]bool{}
 	if session != nil {
@@ -1134,7 +1146,7 @@ func parseAnalyzeREPLSource(source string, errOut io.Writer, session *evaluator.
 			}
 		}
 		analysed = &ast.Program{Statements: append(imports, program.Statements...)}
-		opts.Resolver, opts.Earlier = modules.NewResolver(session.ModulePaths()), session.Types()
+		opts.Resolver, opts.Earlier = modules.Importer{Paths: session.ModulePaths()}.Resolver(), session.Types()
 	}
 	analyzer := check.NewAnalyzer(analysed, opts)
 	program.HiddenAliases, program.AliasesDecided, program.HiddenSpelled = analysed.HiddenAliases, analysed.AliasesDecided, analysed.HiddenSpelled

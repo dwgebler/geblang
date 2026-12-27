@@ -202,7 +202,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"close": {}, "isClosed": {},
 	},
 	"sys": {
-		"hostname": {}, "pid": {}, "executable": {}, "goroutineId": {}, "platform": {}, "arch": {}, "version": {}, "cpuCount": {}, "setGcPercent": {},
+		"hostname": {}, "pid": {}, "executable": {}, "goroutineId": {}, "platform": {}, "arch": {}, "version": {}, "restricted": {}, "cpuCount": {}, "setGcPercent": {},
 		"tmpdir": {}, "homedir": {}, "username": {}, "environ": {}, "osVersion": {},
 	},
 	"json": {
@@ -231,6 +231,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"passwordHash": {}, "passwordVerify": {},
 		"base64Encode": {}, "base64Decode": {},
 		"jwtSign": {}, "jwtVerify": {}, "jwtVerifyDetailed": {}, "jwtDecode": {}, "jwk": {}, "jwks": {},
+		"sign": {}, "verify": {},
 		"generateRsaKey": {}, "generateEcKey": {}, "generateEd25519Key": {},
 		"publicKey": {}, "generateSelfSignedCert": {}, "generateCsr": {}, "parseCert": {}, "signCertificate": {}, "pkcs12Decode": {},
 		"verifyCertChain": {}, "asn1Decode": {}, "parseAndroidAttestation": {},

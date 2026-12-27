@@ -659,9 +659,9 @@ Dunders: arithmetic `__add __sub __mul __div __intdiv __mod __pow`; ordering
 `__lt __lte __gt __gte` (one derives the other three); `__eq`; bitwise
 `__bitand __bitor __bitxor __lshift __rshift`; prefix `__not __neg __bitnot`;
 `__index`, `__contains` (`in`), `__iter` or `__next`/`__done` (`for-in`),
-`__call`/`__invoke` (callable objects), `__clone`; casts `__string __int
-__float __bool __decimal __bytes` (driving `as T`, printing and
-interpolation). The string hook is `__string`, not `toString`.
+`__invoke` (makes the object callable), `__call` (unknown method names),
+`__clone`; casts `__string __int __float __bool __decimal __bytes` (driving
+`as T`, printing and interpolation). The string hook is `__string`, not `toString`.
 
 Manual: [classes-interfaces](https://geblang.com/docs/classes-interfaces.html)
 
@@ -776,10 +776,10 @@ bad JSON at line 1
 - The built-in classes are `Error`, `RuntimeError`, `ValueError`,
   `TypeError`, `IOError`, `ParseError`, `MatchError`, `ImmutableError`,
   `PermissionError`, `AssertionError`, `TimeoutError`, `TlsError`,
-  `CancelledError`, `MissingFieldError` and `FatalError` (`Error` is the
-  base; `TimeoutError` and `TlsError` extend `IOError`, `ParseError` and
-  `CancelledError` extend `RuntimeError`, and `MissingFieldError` extends
-  `ValueError`). `ParseError` carries `line`, `column` and `offset`.
+  `CancelledError`, `LimitError`, `MissingFieldError` and `FatalError` (`Error`
+  is the base; `TimeoutError` and `TlsError` extend `IOError`, `ParseError`,
+  `CancelledError` and `LimitError` extend `RuntimeError`, and
+  `MissingFieldError` extends `ValueError`). `ParseError` carries `line`, `column` and `offset`.
   `FatalError`, raised for example when the call depth is exceeded, is not an
   `Error` and cannot be caught.
 - Network failures raise `IOError`; database failures raise `RuntimeError`.

@@ -1,0 +1,18 @@
+module shared_vars_donor;
+import async;
+import shared_vars_inner_donor as inner;
+
+export int level = 0;
+string label = "none";
+
+export func reset(): void { level = 0; label = "none"; inner.deepen(0); }
+export func change(int n): string { level = n; label = "label ${n}"; inner.deepen(n); return state(); }
+export func state(): string { return "${level} ${label} ${inner.depthNow()}"; }
+/** Changes the variables, lets the caller look, then says what it finds. */
+export func changeAndWait(int n, any started, any go): string { change(n); started.send(1); go.recv(); return state(); }
+export async func changeLater(int n, any started, any go): string { return changeAndWait(n, started, go); }
+
+export class Base {
+    func change(int n, any started, any go): string { return changeAndWait(n, started, go); }
+    static func fixed(int n, any started, any go): string { return changeAndWait(n, started, go); }
+}

@@ -31,8 +31,15 @@ func (a *Analyzer) validateOverrideReturns(stmts []ast.Statement) {
 			if !overrideComparable(child) {
 				continue
 			}
-			for _, parent := range a.overriddenMethods(info, fn.Static, child) {
-				if !a.returnOverrides(parent.method.returnType, child.returnType) {
+			parents := a.overriddenMethods(info, fn.Static, child)
+			// A supertype whose overloads differ only in return type needs just one of them to fit.
+			fits := map[string]bool{}
+			for _, parent := range parents {
+				fits[parent.owner] = fits[parent.owner] || a.returnOverrides(parent.method.returnType, child.returnType)
+			}
+			for _, parent := range parents {
+				if !fits[parent.owner] {
+					fits[parent.owner] = true
 					a.errorAt(fn.Name.Token, "method %s.%s returns %s but overrides %s.%s, which returns %s", class.Name.Value, fn.Name.Value, declaredReturn(child.returnType), parent.owner, fn.Name.Value, declaredReturn(parent.method.returnType))
 				}
 			}
@@ -143,6 +150,7 @@ func (a *Analyzer) ancestorOverridden(class classInfo, static bool, key, params 
 		if static {
 			methods = parent.statics[key]
 		}
+		var out []overriddenMethod
 		for _, method := range methods {
 			if method.name == parent.name {
 				continue
@@ -154,7 +162,10 @@ func (a *Analyzer) ancestorOverridden(class classInfo, static bool, key, params 
 			if !overrideComparable(method) || mentionsUnbound(bound.returnType, bindings, typeParams) {
 				return []overriddenMethod{}
 			}
-			return []overriddenMethod{{owner: parent.name, method: bound}}
+			out = append(out, overriddenMethod{owner: parent.name, method: bound})
+		}
+		if out != nil {
+			return out
 		}
 		current = parent
 	}
@@ -237,6 +248,7 @@ func (a *Analyzer) importedOverridden(name string, args []*ast.TypeRef, static b
 	if !ok {
 		return nil
 	}
+	var out []overriddenMethod
 	for _, sig := range sigs {
 		if sig.Static != static || len(sig.TypeParams) > 0 {
 			continue
@@ -251,9 +263,9 @@ func (a *Analyzer) importedOverridden(name string, args []*ast.TypeRef, static b
 		if sig.Wraps || sig.Declared == nil {
 			return []overriddenMethod{}
 		}
-		return []overriddenMethod{{owner: name, method: method}}
+		out = append(out, overriddenMethod{owner: name, method: method})
 	}
-	return nil
+	return out
 }
 
 // mentionsUnbound reports a type naming a type parameter that has no binding, which cannot be compared.

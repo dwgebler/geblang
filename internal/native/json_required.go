@@ -31,7 +31,7 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 				entry, present := LookupDictEntry(dict, runtime.String{Value: field.Name})
 				fieldPath := joinFieldPath(path, field.Name)
 				if !present {
-					if fieldUnset(r, field.Name) && fieldRequired(field, r) {
+					if fieldUnset(r, field.Name) && fieldRequired(field, r.BindingsIn(c), r) {
 						missing = append(missing, missingField{class: r.Class.Name, field: field.Name, path: fieldPath})
 					}
 					continue
@@ -74,7 +74,7 @@ func fieldUnset(instance *runtime.Instance, name string) bool {
 	return isNull
 }
 
-func fieldRequired(field runtime.Field, instance *runtime.Instance) bool {
+func fieldRequired(field runtime.Field, bindings map[string]string, instance *runtime.Instance) bool {
 	if field.Default != nil || field.DefaultValue != nil || field.DefaultFunc != nil {
 		return false
 	}
@@ -84,11 +84,11 @@ func fieldRequired(field runtime.Field, instance *runtime.Instance) bool {
 	} else if field.Type != nil {
 		typ = field.Type.String()
 	}
-	return !typeStringAcceptsNull(typ, instance, 0)
+	return !typeStringAcceptsNull(typ, bindings, instance, 0)
 }
 
 // typeStringAcceptsNull treats untyped, any, mixed and unbound type-parameter fields as nullable.
-func typeStringAcceptsNull(typ string, instance *runtime.Instance, depth int) bool {
+func typeStringAcceptsNull(typ string, bindings map[string]string, instance *runtime.Instance, depth int) bool {
 	typ = strings.TrimSpace(typ)
 	if typ == "" || strings.HasPrefix(typ, "?") || depth > 8 {
 		return true
@@ -96,7 +96,7 @@ func typeStringAcceptsNull(typ string, instance *runtime.Instance, depth int) bo
 	parts := splitTopLevelUnion(typ)
 	if len(parts) > 1 {
 		for _, part := range parts {
-			if typeStringAcceptsNull(part, instance, depth+1) {
+			if typeStringAcceptsNull(part, bindings, instance, depth+1) {
 				return true
 			}
 		}
@@ -106,8 +106,8 @@ func typeStringAcceptsNull(typ string, instance *runtime.Instance, depth int) bo
 	case "any", "mixed", "null":
 		return true
 	}
-	if bound, ok := instance.TypeBindings[typ]; ok {
-		return typeStringAcceptsNull(bound, instance, depth+1)
+	if bound, ok := bindings[typ]; ok {
+		return typeStringAcceptsNull(bound, bindings, instance, depth+1)
 	}
 	for c := instance.Class; c != nil; c = c.Parent {
 		for _, param := range c.TypeParameters {

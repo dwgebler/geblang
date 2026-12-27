@@ -1,0 +1,12 @@
+# limits: --max-cpu 400ms --max-time 1m
+# want: 121 CPU time limit exceeded (400ms)
+module factorial;
+
+export func main(): void {
+    let n = 1;
+    let i = 1;
+    while (true) {
+        i = i + 1;
+        n = n * i;
+    }
+}

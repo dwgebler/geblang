@@ -1,0 +1,88 @@
+/**
+ * @title Collection variables without element types
+ * @summary A variable declared `list`, `dict` or `set` accepts any collection
+ * of that kind and refuses every other value, wherever it is written.
+ */
+import test;
+
+type Rows = list;
+
+list shared = [];
+
+func untyped(any value): any {
+    return value;
+}
+
+class UntypedCollectionVariableTest extends test.Test {
+    func refused(callable run, string message): void {
+        this.assertThrowsOf(run, "TypeError", message);
+    }
+
+    @test
+    func declarationsAndAssignments(): void {
+        this.refused(func(): void {
+            list rows = untyped(5);
+        }, "cannot assign int to list");
+        this.refused(func(): void {
+            dict options = untyped([1]);
+        }, "cannot assign list<int> to dict");
+        this.refused(func(): void {
+            set ids = untyped("a");
+        }, "cannot assign string to set");
+        list rows = [1];
+        this.refused(func(): void {
+            rows = untyped(5);
+        }, "cannot assign int to list");
+        this.assertEquals([1], rows);
+    }
+
+    @test
+    func nullableUnionAndAliasTypes(): void {
+        this.refused(func(): void {
+            ?list rows = untyped(5);
+        }, "cannot assign int to ?list");
+        this.refused(func(): void {
+            Rows rows = untyped(5);
+        }, "cannot assign int to list");
+        this.assertThrowsOf(func(): void {
+            list | string rows = untyped(5);
+        }, "TypeError");
+        ?list none = untyped(null);
+        this.assertNull(none);
+    }
+
+    @test
+    func moduleVariablesLoopsAndDestructuring(): void {
+        this.refused(func(): void {
+            shared = untyped(5);
+        }, "cannot assign int to list");
+        this.refused(func(): void {
+            for (list row in untyped([5])) {}
+        }, "cannot assign int to list");
+        this.refused(func(): void {
+            list first = [];
+            int second = 0;
+            first, second = untyped([5, 6]);
+        }, "cannot assign int to list");
+    }
+
+    @test
+    func arrayOfAnyTakesOnlyLists(): void {
+        this.refused(func(): void {
+            any[] rows = untyped(5);
+        }, "cannot assign int to any[]");
+        any[] rows = untyped([1, "a"]);
+        this.assertEquals(2, rows.length());
+    }
+
+    @test
+    func anyElementTypeIsAccepted(): void {
+        list rows = untyped([1, 2]);
+        rows = untyped(["a"]);
+        dict options = untyped({"a": 1});
+        set ids = untyped({1, 2});
+        this.assertEquals(["a"], rows);
+        this.assertEquals(1, options.length());
+        this.assertEquals(2, ids.length());
+    }
+}

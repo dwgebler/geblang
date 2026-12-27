@@ -112,8 +112,7 @@ func csvOptionsFrom(args []runtime.Value, index int) (csvOptions, error) {
 	if !ok {
 		return opts, fmt.Errorf("options must be a dict")
 	}
-	for _, dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
 			return opts, fmt.Errorf("option keys must be strings")
@@ -178,15 +177,15 @@ func csvStringifyRows(w *csv.Writer, elements []runtime.Value) error {
 
 func csvStringifyDicts(w *csv.Writer, elements []runtime.Value) error {
 	firstDict := elements[0].(runtime.Dict)
-	dks := firstDict.EntryKeys()
-	headers := make([]string, len(dks))
-	for i, dk := range dks {
-		entry, _ := firstDict.GetEntry(dk)
+	headers := make([]string, 0, firstDict.Len())
+	dks := make([]string, 0, firstDict.Len())
+	for dk, entry := range firstDict.ForEachEntry {
 		ks, ok := entry.Key.(runtime.String)
 		if !ok {
 			return fmt.Errorf("csv.stringify: dict keys must be strings")
 		}
-		headers[i] = ks.Value
+		headers = append(headers, ks.Value)
+		dks = append(dks, dk)
 	}
 	if err := w.Write(headers); err != nil {
 		return fmt.Errorf("csv.stringify: %v", err)

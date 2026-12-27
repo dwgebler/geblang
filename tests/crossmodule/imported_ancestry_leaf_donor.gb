@@ -1,0 +1,25 @@
+module imported_ancestry_leaf_donor;
+import imported_ancestry_base_donor as base;
+
+export class Puppy extends base.Dog {
+    func name(): string {
+        return "puppy";
+    }
+}
+
+# Shares its name with a class of the base module without descending from it.
+export class Animal {
+    func name(): string {
+        return "impostor";
+    }
+}
+
+export class ParseError extends base.LoadError {
+    func ParseError(string message) {
+        parent(message);
+    }
+}
+
+export func puppy(): Puppy {
+    return Puppy();
+}

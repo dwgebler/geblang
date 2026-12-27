@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"geblang/internal/limits"
 )
 
 type testFileResult struct {
@@ -21,6 +23,8 @@ type testFileResult struct {
 	Error   string
 	stdout  []byte
 	stderr  []byte
+	// limitCode is the exit code of the limit that ended the worker, or 0.
+	limitCode int
 }
 
 func writeTestFileResult(path string, result testFileResult) error {
@@ -31,7 +35,7 @@ func writeTestFileResult(path string, result testFileResult) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs int, args []string) ([]testFileResult, error) {
+func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs int, args []string, set limits.Set) ([]testFileResult, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -53,6 +57,10 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 	}
 	close(work)
 	var workers sync.WaitGroup
+	limits.OnExit(func() {
+		stop()
+		workers.Wait()
+	})
 	for range jobs {
 		workers.Go(func() {
 			for index := range work {
@@ -78,7 +86,9 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 				if readErr == nil {
 					readErr = json.Unmarshal(data, &result)
 				}
-				if readErr != nil {
+				if reason, limited := set.ExitReason(cmd.ProcessState.ExitCode()); limited {
+					result.Error, result.limitCode = reason, cmd.ProcessState.ExitCode()
+				} else if readErr != nil {
 					result.Error = fmt.Sprintf("test worker produced no valid result: %v", readErr)
 					if runErr != nil {
 						result.Error += ": " + runErr.Error()

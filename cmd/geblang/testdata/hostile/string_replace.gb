@@ -1,0 +1,13 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 string.replace: result exceeds 96 MiB
+module string_replace;
+import io;
+
+export func main(): void {
+    let s = "x".repeat(90000);
+    try {
+        s.replace("x", s);
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

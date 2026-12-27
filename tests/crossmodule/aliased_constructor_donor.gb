@@ -1,0 +1,25 @@
+module aliased_constructor_donor;
+
+export class Part {
+    int size;
+
+    func Part(int size) {
+        this.size = size;
+    }
+}
+
+export class Request {
+    string text;
+
+    func Request(string name, Part part) {
+        this.text = "${name}/${part.size}";
+    }
+
+    func Request(float ratio) {
+        this.text = "ratio ${ratio}";
+    }
+
+    func Request(list<Part> parts, bool deep = false) {
+        this.text = "${parts.length()} parts, deep ${deep}";
+    }
+}

@@ -1,0 +1,136 @@
+/**
+ * @title Channel order while other tasks are cancelled (1.54.1)
+ * @summary Cancelling a task that has nothing to do with a channel changes
+ * neither the order of the channel's messages nor who receives them, and a
+ * close still lets receivers take everything sent before it.
+ */
+import test;
+import async;
+import async.atomic as atomic;
+import async.channel as ch;
+import channel_order_donor as donor;
+
+func upTo(int n): list<int> {
+    list<int> all = [];
+    for (int i in range(1, n)) {
+        all.push(i);
+    }
+    return all;
+}
+
+class ChannelOrderTest extends test.Test {
+    func whileCancelling(callable body): void {
+        let stop = atomic.AtomicBool(false);
+        let canceller = async.run(func(): void {
+            donor.cancelUntil(stop);
+        });
+        try {
+            body();
+        } finally {
+            stop.store(true);
+            await canceller;
+        }
+    }
+
+    @test
+    func messagesArriveInTheOrderSent(): void {
+        let expected = upTo(2000);
+        this.whileCancelling(func(): void {
+            for (int buffer in [0, 1, 8]) {
+                let c = ch.Channel<int>(buffer);
+                let received = async.run(func(): list<int> { return donor.drain(c); });
+                for (int i in expected) {
+                    c.send(i);
+                }
+                c.close();
+                this.assertEquals(expected, await received);
+            }
+        });
+    }
+
+    @test
+    func closeKeepsWhatWasSentBeforeIt(): void {
+        this.whileCancelling(func(): void {
+            for (int round in range(1, 500)) {
+                let c = ch.Channel<int>(4);
+                let received = async.run(func(): list<int> { return donor.drain(c); });
+                c.send(1);
+                c.send(2);
+                c.close();
+                this.assertEquals([1, 2], await received);
+            }
+        });
+    }
+
+    @test
+    func everyReceiverLearnsOfTheClose(): void {
+        this.whileCancelling(func(): void {
+            for (int round in range(1, 200)) {
+                let c = ch.Channel<int>(0);
+                let first = async.run(func(): list<int> { return donor.drain(c); });
+                let second = async.run(func(): list<int> { return donor.drain(c); });
+                c.close();
+                this.assertEquals([[], []], [await first, await second]);
+            }
+        });
+    }
+
+    @test
+    func aBlockedSendIsStillDeliveredAfterClose(): void {
+        this.whileCancelling(func(): void {
+            for (int round in range(1, 200)) {
+                let c = ch.Channel<int>(1);
+                c.send(1);
+                let started = atomic.AtomicBool(false);
+                let sender = async.run(func(): string {
+                    started.store(true);
+                    try {
+                        c.send(2);
+                    } catch (Error e) {
+                        return "refused";
+                    }
+                    return "sent";
+                });
+                while (!started.load()) {}
+                c.close();
+                let got = donor.drain(c);
+                let outcome = await sender;
+                this.assertEquals(outcome == "sent" ? [1, 2] : [1], got);
+            }
+        });
+    }
+
+    @test
+    func selectSeesEachChannelInOrder(): void {
+        this.whileCancelling(func(): void {
+            let a = ch.Channel<int>(0);
+            let b = ch.Channel<int>(2);
+            let sendA = async.run(func(): void {
+                for (int i in range(1, 500)) {
+                    a.send(i);
+                }
+            });
+            let sendB = async.run(func(): void {
+                for (int i in range(1, 500)) {
+                    b.send(i);
+                }
+            });
+            list<int> fromA = [];
+            list<int> fromB = [];
+            while (fromA.length() + fromB.length() < 1000) {
+                select {
+                    case let v = a.recv(): {
+                        fromA.push(v as int);
+                    }
+                    case let v = b.recv(): {
+                        fromB.push(v as int);
+                    }
+                }
+            }
+            await sendA;
+            await sendB;
+            this.assertEquals(upTo(500), fromA);
+            this.assertEquals(upTo(500), fromB);
+        });
+    }
+}

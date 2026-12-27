@@ -1,0 +1,61 @@
+module imported_ancestry_base_donor;
+
+export interface Named {
+    func name(): string;
+}
+
+export interface Titled extends Named {
+    func title(): string;
+}
+
+export class Animal implements Named {
+    func name(): string {
+        return "animal";
+    }
+}
+
+export class Dog extends Animal {
+    func name(): string {
+        return "dog";
+    }
+}
+
+export class Rock {}
+
+export enum Colour implements Named {
+    Red,
+    Blue;
+    func name(): string {
+        return "colour";
+    }
+}
+
+export class Book implements Titled {
+    func name(): string {
+        return "book";
+    }
+    func title(): string {
+        return "title";
+    }
+}
+
+export class Box<T> {
+    T value;
+    func Box(T value) {
+        this.value = value;
+    }
+}
+
+export class IntBox extends Box<int> {
+    func IntBox() {
+        parent(5);
+    }
+}
+
+export class LoadError extends ValueError {
+    func LoadError(string message) {
+        parent(message);
+    }
+}
+
+export type Pet = Dog;

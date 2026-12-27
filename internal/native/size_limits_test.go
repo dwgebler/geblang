@@ -49,3 +49,29 @@ func TestCheckRangeList_CountAtLimit_IsAllowed(t *testing.T) {
 		t.Fatalf("inclusive: %v, exclusive: %v, over: %v", inclusive, exclusive, over)
 	}
 }
+
+func TestLoweredValueLimitCoversEveryBuilder(t *testing.T) {
+	defer func(old int) { valueBytes = old }(valueBytes)
+	parts := []string{strings.Repeat("a", 600), strings.Repeat("b", 600)}
+	replaceDefault, defaultErr := ReplaceString("aaaa", "a", strings.Repeat("x", 300), -1)
+
+	LowerValueLimit(1 << 10)
+	LowerValueLimit(1 << 20)
+	_, repeatErr := StringRepeat("ab", 513)
+	_, joinErr := JoinStrings("list.join", parts, "")
+	_, replaceErr := ReplaceString("aaaa", "a", strings.Repeat("x", 300), -1)
+	joined, joinOK := JoinStrings("list.join", parts[:1], ",")
+	replaced, replaceOK := ReplaceString("aaaa", "a", strings.Repeat("x", 300), 2)
+
+	if defaultErr != nil || len(replaceDefault) != 1200 {
+		t.Fatalf("default limit: %d bytes, %v", len(replaceDefault), defaultErr)
+	}
+	for name, err := range map[string]error{"string.repeat": repeatErr, "list.join": joinErr, "string.replace": replaceErr} {
+		if err == nil || err.Error() != name+": result exceeds 1 KiB" {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	if joinOK != nil || replaceOK != nil || len(joined) != 600 || len(replaced) != 602 {
+		t.Fatalf("within the limit: join %d (%v), replace %d (%v)", len(joined), joinOK, len(replaced), replaceOK)
+	}
+}

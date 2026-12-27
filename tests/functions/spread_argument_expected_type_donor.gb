@@ -1,0 +1,21 @@
+module spread_argument_expected_type_donor;
+
+export class Shape {}
+
+export class Round extends Shape {}
+
+export func make(int n): Shape {
+    return Shape();
+}
+
+export func make(int n): Round {
+    return Round();
+}
+
+export func size(int n): Shape {
+    return Shape();
+}
+
+export func size(float n): Round {
+    return Round();
+}

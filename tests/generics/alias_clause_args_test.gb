@@ -1,0 +1,66 @@
+/**
+ * @title Type aliases in extends and implements clauses
+ * @summary An alias given as a type argument of a clause stands for its type.
+ */
+import test;
+
+type Num = int;
+
+interface Named<T> {
+    func kind(): string {
+        return "${T}";
+    }
+}
+
+class Base<T> {
+    T held;
+
+    func Base(T first) {
+        this.held = first;
+    }
+
+    func put(T next): void {
+        this.held = next;
+    }
+}
+
+class Number extends Base<Num> implements Named<Num> {
+    func Number(any first) {
+        parent(first);
+    }
+
+    func replace(any next): void {
+        parent.put(next);
+    }
+}
+
+enum Mode implements Named<Num> {
+    On
+}
+
+class AliasClauseArgsTest extends test.Test {
+    @test
+    func membersTakeTheTypeOfTheAlias(): void {
+        Number number = Number(5);
+
+        number.replace(6);
+        number.put(7);
+
+        this.assertEquals(7, number.held);
+        this.assertEquals("int", number.kind());
+        this.assertEquals("int", Mode.On.kind());
+        this.assertTrue((number as any) instanceof Base<int>);
+    }
+
+    @test
+    func membersRefuseAnotherType(): void {
+        Number number = Number(5);
+        any word = "w";
+
+        this.assertThrows(func(): void {
+            number.replace(word);
+        });
+        this.assertThrows(func(): any { return Number(word); });
+        this.assertFalse((number as any) instanceof Base<string>);
+    }
+}

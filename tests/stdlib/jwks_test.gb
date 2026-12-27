@@ -5,8 +5,10 @@
  * `crypt.jwtVerify` accepts a JWKS, selecting the key by the token's
  * kid and pinning the algorithm to the matched key.
  */
-import test;
+import bytes;
 import crypt;
+import encoding;
+import test;
 
 class JwksTest extends test.Test {
     @test
@@ -75,5 +77,20 @@ class JwksTest extends test.Test {
         let token = crypt.jwtSign({"u": "x"}, priv, {"alg": "ES256"});
         let claims = crypt.jwtVerify(token, jwk);
         this.assertEquals("x", claims["u"]);
+    }
+
+    @test
+    func rsaExponentOfAJwkIsReadInFull(): void {
+        let priv = crypt.generateRsaKey(2048);
+        let token = crypt.jwtSign({"sub": "alice"}, priv, {"alg": "RS256"});
+        dict<string, any> jwk = crypt.jwk(priv);
+        this.assertNotNull(crypt.jwtVerify(token, jwk));
+
+        /* 2^64 + 65537 has the same low 64 bits as the real exponent. */
+        jwk["e"] = encoding.base64UrlEncode(bytes.fromHex("010000000000010001"));
+
+        this.assertNull(crypt.jwtVerify(token, jwk));
+        this.assertNull(crypt.jwtVerify(token, crypt.jwks([jwk])));
+        this.assertEquals("key_not_found", crypt.jwtVerifyDetailed(token, jwk)["reason"]);
     }
 }

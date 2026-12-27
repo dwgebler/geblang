@@ -1,0 +1,7 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module split_huge;
+
+export func main(): void {
+    let parts = "x".repeat(90000000).split("");
+}

@@ -34,6 +34,7 @@ io.println(sys.cwd());
 | `osVersion()` | `string` | OS kernel/release string (Linux: uname release) |
 | `arch()` | `string` | CPU architecture, such as `amd64` or `arm64` |
 | `version()` | `string` | Running Geblang version, such as `1.54.0`; a built binary returns the version it was built with (1.54.0) |
+| `restricted()` | `bool` | Whether the program runs in [restricted mode](../17a-security.md#restricted-mode), which denies files, network, processes, environment and most of this module (1.55.0) |
 | `cpuCount()` | `int` | How many CPUs this process can run code on at once (see below) |
 | `setGcPercent(percent)` | `int` | Sets the garbage collector's target (see below) and returns the previous one |
 | `hostname()` | `string` | Hostname |

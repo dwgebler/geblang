@@ -81,6 +81,8 @@ type Options struct {
 	ModuleCache *ModuleCache
 	// Earlier holds the type declarations earlier REPL lines made.
 	Earlier []ast.Statement
+	// Restriction, when non-nil, reports what this restricted-mode policy denies.
+	Restriction *native.Restriction
 }
 
 // TypeAliasLookup resolves the exported type aliases that program's imports refer to.
@@ -91,32 +93,62 @@ func TypeAliasLookup(program *ast.Program, resolver *modules.Resolver, cache *Mo
 	if cache == nil {
 		return TypeAliasLookupRecording(program, resolver, nil)
 	}
-	return analysis.TypeLookup(program, sourceModules(resolver, cache))
+	return analysis.TypeLookup(program, sourceModules(following(program, resolver, cache), cache))
+}
+
+// following returns resolver answering Chosen for the modules that program's imports lead to, as the runtimes load them.
+func following(program *ast.Program, resolver *modules.Resolver, cache *ModuleCache) *modules.Resolver {
+	return resolver.Following(program, func(file string) []modules.Import {
+		entry, err := cache.entry(file)
+		if err != nil {
+			return nil
+		}
+		return cache.importsOf(file, entry)
+	})
+}
+
+// ClassRelations reads the ancestry of imported types from the files that program's imports lead to.
+func ClassRelations(program *ast.Program, resolver *modules.Resolver, cache *ModuleCache) bytecode.ClassRelations {
+	if resolver == nil {
+		return nil
+	}
+	if cache == nil {
+		cache = NewModuleCache()
+	}
+	return semantic.Descent(sourceProgramLoader(Options{Resolver: following(program, resolver, cache)}, cache))
 }
 
 // sourceModules reads imported modules through resolver and cache.
 func sourceModules(resolver *modules.Resolver, cache *ModuleCache) analysis.Modules {
 	load := sourceProgramLoader(Options{Resolver: resolver}, cache)
-	return analysis.Modules{Resolve: resolvePath(resolver), Load: load, Aliases: typealias.NewSourceLookup(load).Target}
+	return analysis.Modules{Resolve: found(resolver.Resolve), Load: load, Aliases: typealias.NewSourceLookup(load).Target}
 }
 
-func resolvePath(resolver *modules.Resolver) func(string) (string, bool) {
+func found(resolve func(string) (string, error)) func(string) (string, bool) {
 	return func(canonical string) (string, bool) {
-		path, err := resolver.Resolve(canonical)
+		path, err := resolve(canonical)
 		return path, err == nil
 	}
 }
 
 // TypeAliasLookupRecording reads imported aliases from disk through the shared per-file cache, reporting each module it consults to record.
 func TypeAliasLookupRecording(program *ast.Program, resolver *modules.Resolver, record typealias.SourceRecorder) typealias.Lookup {
-	resolve := resolvePath(resolver)
-	return analysis.TypeLookup(program, analysis.Modules{Resolve: resolve, Aliases: typealias.NewFileLookup(resolve, false, record).Target, Record: record})
+	return aliasLookup(program, resolver.FollowingFiles(program), record)
+}
+
+// CachedTypeAliasLookup is TypeAliasLookup for a program analysed before, where chosen holds the file each module then came from.
+func CachedTypeAliasLookup(program *ast.Program, resolver *modules.Resolver, chosen map[string]string) typealias.Lookup {
+	return aliasLookup(program, resolver.Choosing(program, chosen), nil)
+}
+
+func aliasLookup(program *ast.Program, resolver *modules.Resolver, record typealias.SourceRecorder) typealias.Lookup {
+	return analysis.TypeLookup(program, analysis.Modules{Resolve: found(resolver.Resolve), Aliases: typealias.NewFileLookup(found(resolver.Chosen), false, record).Target, Record: record})
 }
 
 // NewDefaultResolver returns a resolver rooted at the file's directory.
 // Mirrors the per-file behaviour of the legacy `checkResolver` helper.
 func NewDefaultResolver(file string) *modules.Resolver {
-	return modules.NewResolver([]string{filepath.Dir(file)})
+	return modules.NewImportResolver(file, []string{filepath.Dir(file)})
 }
 
 // NewAnalyzer returns the analyser of program with the checks opts selects; its imports must be readable through opts.Resolver.
@@ -127,9 +159,12 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 		cache = NewModuleCache()
 	}
 	if opts.Resolver != nil {
+		opts.Resolver = following(program, opts.Resolver, cache)
 		reach := sourceModules(opts.Resolver, cache)
 		reach.Earlier = opts.Earlier
 		analyzer = analysis.NewAnalyzer(program, reach)
+	} else {
+		desugar.TypeParamsHideNames(program, nil)
 	}
 	if opts.Lint {
 		analyzer.EnableUnsetFieldWarnings()
@@ -137,7 +172,9 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 	if opts.CrossModule {
 		analyzer.EnableMethodChecks()
 		if opts.Resolver != nil {
+			restore := semantic.SetParamsApart(program)
 			graph := buildClassGraph(analysis.WithEarlier(program, opts.Earlier), opts, cache)
+			restore()
 			analyzer.SetClassSurfaceResolver(graph.surface)
 			analyzer.SetEnumTypeResolver(graph.isEnum)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
@@ -167,6 +204,12 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 // lint; callers run those separately.
 func CrossModuleAnalysis(file string, program *ast.Program, opts Options) []Diagnostic {
 	diags := []Diagnostic{}
+	if opts.ModuleCache == nil {
+		opts.ModuleCache = NewModuleCache()
+	}
+	if opts.Resolver != nil {
+		opts.Resolver = following(program, opts.Resolver, opts.ModuleCache)
+	}
 	analyzer := NewAnalyzer(program, opts)
 	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported by the compiler.
 	_ = desugar.Arrows(program)
@@ -245,7 +288,8 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 		return program, diags
 	}
 	diags := []Diagnostic{}
-	if _, foldDiags := embedfold.Fold(analysisProgram, file, embedfold.Validate); len(foldDiags) > 0 {
+	diags = append(diags, restrictDiagnostics(file, program, opts)...)
+	if _, foldDiags := embedfold.FoldUnder(opts.Restriction, analysisProgram, file, embedfold.Validate); len(foldDiags) > 0 {
 		for _, fd := range foldDiags {
 			diags = append(diags, Diagnostic{File: file, Line: fd.Line, Column: fd.Column, Severity: SeverityError, Rule: "embed", Message: fd.Message})
 		}
@@ -256,7 +300,7 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 		ambient = lintAmbientTypes(file, program, analysisProgram)
 	}
 	diags = append(diags, CrossModuleAnalysis(file, analysisProgram, opts)...)
-	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache), ModuleNote: shadowNoteFunc(opts)}); compileErr != nil {
+	if _, compileErr := bytecode.CompileWithOptions(analysisProgram, []byte(source), file, bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: TypeAliasLookup(analysisProgram, opts.Resolver, opts.ModuleCache), ClassRelations: ClassRelations(analysisProgram, opts.Resolver, opts.ModuleCache), ModuleNote: shadowNoteFunc(opts)}); compileErr != nil {
 		if d, ok := compileDiagnostic(file, compileErr); ok && !restatesDiagnostic(diags, d, source) {
 			diags = append(diags, d)
 		}
@@ -266,6 +310,9 @@ func Source(file, source string, opts Options) (*ast.Program, []Diagnostic) {
 	if opts.Lint {
 		diags = append(diags, lintProgram(file, source, program)...)
 		diags = append(diags, ambient...)
+	}
+	for i := range diags {
+		diags[i].Message = analysisProgram.WrittenNames(diags[i].Message)
 	}
 	return program, diags
 }
@@ -733,50 +780,10 @@ func parseParserError(msg string) (line, col int, text string) {
 }
 
 func checkImports(file string, program *ast.Program, opts Options) []Diagnostic {
-	resolver := opts.Resolver
-	isNative := func(canonical string) bool {
-		if IsNativeImport(canonical) {
-			return true
-		}
-		// Engine-native modules (e.g. secureRandom, the ffi/ssh/proc
-		// bridges) are not all listed in NativeModuleNames; trust the
-		// engine-derived symbol set when present.
-		_, ok := opts.NativeSymbols[canonical]
-		return ok
-	}
 	diags := []Diagnostic{}
 	for _, stmt := range program.Statements {
-		switch imp := stmt.(type) {
-		case *ast.ImportStatement:
-			canonical := strings.Join(imp.Path, ".")
-			if canonical == "" || isNative(canonical) {
-				continue
-			}
-			if _, err := resolver.Resolve(canonical); err != nil {
-				diags = append(diags, Diagnostic{
-					File:     file,
-					Line:     imp.Token.Line,
-					Column:   imp.Token.Column,
-					Severity: SeverityError,
-					Rule:     "import",
-					Message:  fmt.Sprintf("cannot resolve import %s: %v", canonical, err),
-				})
-			}
-		case *ast.FromImportStatement:
-			canonical := strings.Join(imp.Path, ".")
-			if canonical == "" || isNative(canonical) {
-				continue
-			}
-			if _, err := resolver.Resolve(canonical); err != nil {
-				diags = append(diags, Diagnostic{
-					File:     file,
-					Line:     imp.Token.Line,
-					Column:   imp.Token.Column,
-					Severity: SeverityError,
-					Rule:     "import",
-					Message:  fmt.Sprintf("cannot resolve import %s: %v", canonical, err),
-				})
-			}
+		if d, missing := missingImport(file, stmt, opts); missing {
+			diags = append(diags, d)
 		}
 	}
 	return diags

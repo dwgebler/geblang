@@ -172,22 +172,24 @@ func (vm *VM) callLocalEnumMethod(index int64, variant runtime.EnumVariant, args
 // CallReceiverOverloaded selects the overload of indices, each taking a leading receiver, that accepts args, and calls it on receiver with frames and errors naming label.
 func (vm *VM) CallReceiverOverloaded(indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *VM) (runtime.Value, error) {
 	overload := overloadName{class: label, method: name, kind: overloadReceiver}
-	var bindings map[string]string
+	var types typeLookup
 	instance, isInstance := receiver.(*runtime.Instance)
 	if isInstance {
-		bindings = instance.TypeBindings
+		types = receiverTypes{instance}
 		overload = receiverOverload(instance, name)
+		if written := vm.takeClassLabel(""); written != "" {
+			overload.class = written
+		}
 	}
 	var index int64
 	var err error
 	ordered := args
 	if hasNamedArgument(names) {
-		vm.takeNamedLiterals(indices, 1, args, names, bindings)
-		index, ordered, err = vm.selectRuntimeNamedFunction(Instruction{}, overload, indices, args, names, 1)
+		index, ordered, err = vm.selectNamedLiterals(Instruction{}, overload, indices, args, names, vm.takeLiterals(), 1, types)
 	} else {
 		literals := vm.pendingLiteralArgs
 		vm.pendingLiteralArgs = nil
-		index, err = vm.selectRuntimeFunctionLiterals(Instruction{}, overload, indices, args, 1, literals, bindings)
+		index, err = vm.selectRuntimeFunctionLiterals(Instruction{}, overload, indices, args, 1, literals, types)
 	}
 	if err != nil {
 		return nil, err
@@ -209,7 +211,7 @@ func (vm *VM) CallReceiverOverloaded(indices []int64, label, name string, receiv
 
 func (vm *VM) selectEnumOverload(name string, indices []int64, args []runtime.Value, names []string) (int64, []runtime.Value, error) {
 	if hasNamedArgument(names) {
-		return vm.selectRuntimeNamedFunction(Instruction{}, plainOverload(name), indices, args, names, 1)
+		return vm.selectNamedLiterals(Instruction{}, plainOverload(name), indices, args, names, vm.takeLiterals(), 1, nil)
 	}
 	index, err := vm.selectRuntimeFunction(Instruction{}, plainOverload(name), indices, args, 1)
 	return index, args, err

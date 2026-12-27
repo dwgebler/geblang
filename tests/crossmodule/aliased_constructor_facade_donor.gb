@@ -1,0 +1,5 @@
+module aliased_constructor_facade_donor;
+import aliased_constructor_donor as inner;
+
+export type Request = inner.Request;
+export type Part = inner.Part;

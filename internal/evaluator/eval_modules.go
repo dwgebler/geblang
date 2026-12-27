@@ -102,6 +102,9 @@ func (e *Evaluator) resolveImportedModule(canonical, alias string) (*runtime.Mod
 		return e.loadUserModule(canonical, alias)
 	}
 	if nativeExists {
+		if err := native.RestrictedImport(canonical); err != nil {
+			return nil, err
+		}
 		return e.builtinModuleValue(canonical, alias), nil
 	}
 	return e.loadUserModule(canonical, alias)
@@ -119,6 +122,9 @@ func (e *Evaluator) evalFromImportStatement(stmt *ast.FromImportStatement, env *
 	}
 	if !preferUser {
 		if _, ok := e.builtins[canonical]; ok {
+			if err := native.RestrictedImport(canonical); err != nil {
+				return signal{}, err
+			}
 			moduleClasses := e.builtinModuleValue(canonical, "").Exports
 			functions := e.builtins[canonical]
 			for _, item := range stmt.Names {
@@ -340,18 +346,24 @@ func (e *Evaluator) builtinModuleValue(canonical, alias string) *runtime.Module 
 	for name, iface := range native.ModuleInterfaces(canonical) {
 		exports[name] = iface
 	}
+	if policy := native.ActiveRestriction(); policy != nil {
+		dropRestrictedExports(policy, canonical, exports)
+	}
 	return &runtime.Module{Name: alias, Canonical: canonical, Exports: exports}
 }
 
 func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, error) {
-	if module, ok := e.modules[canonical]; ok {
-		return module, nil
+	module, loaded := e.modules[canonical]
+	if !loaded {
+		if module, loaded = e.isolation.programModule(canonical); loaded {
+			e.modules[canonical] = module
+		}
 	}
-	if module, ok := e.isolation.programModule(canonical); ok {
-		e.modules[canonical] = module
-		return module, nil
+	if loaded {
+		return module, e.program.Check(e.currentModule, canonical)
 	}
-	path, err := e.resolveModulePath(canonical)
+	importer := e.importer()
+	path, err := e.program.Resolve(importer, canonical)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +379,8 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	}()
 	e.moduleLoadOrder = append(e.moduleLoadOrder, canonical)
 
-	program, err := e.parseAnalyzedModule(canonical, path)
+	loading := e.program.Loading(importer, canonical, path)
+	program, err := e.parseAnalyzedModule(canonical, path, loading)
 	if err != nil {
 		return nil, err
 	}
@@ -376,8 +389,7 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	importLine := e.currentLine
 	moduleEnv := runtime.NewEnvironment()
 	previousPaths := e.modulePaths
-	moduleDir := filepath.Dir(path)
-	e.modulePaths = append([]string{moduleDir}, e.modulePaths...)
+	e.modulePaths = loading.Paths
 	// Declarations record their declaring module so reflect.location reports it.
 	prevModule, prevTop := e.currentModule, e.topModule
 	previousDebugPath := e.debugPath
@@ -419,12 +431,12 @@ func (e *Evaluator) loadUserModule(canonical, alias string) (*runtime.Module, er
 	}
 	typeAliases := typealias.ExportedFromProgram(program, canonical)
 	e.exportAliasedTypes(canonical, exports, typeAliases)
-	module := &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases, Vars: exportedVariables(program), Env: moduleEnv}
+	module = &runtime.Module{Name: alias, Canonical: canonical, Exports: exports, TypeAliases: typeAliases, Vars: exportedVariables(program), Env: moduleEnv}
 	e.modules[canonical] = module
 	return module, nil
 }
 
-func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Program, error) {
+func (e *Evaluator) parseAnalyzedModule(canonical string, path string, module modules.Importer) (*ast.Program, error) {
 	if program, ok := e.modulePrograms[path]; ok {
 		return program, nil
 	}
@@ -441,8 +453,9 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 		d := diags[0]
 		return nil, fmt.Errorf("module %s: %s:%d:%d: %s", canonical, path, d.Line, d.Column, d.Message)
 	}
-	analyzer := analysis.NewAnalyzer(program, e.sourceModules(canonical))
-	analyzer.SetModuleMemberResolver(e.moduleMemberExists)
+	reach := e.sourceModules(canonical, program, module)
+	analyzer := analysis.NewAnalyzer(program, reach)
+	analyzer.SetModuleMemberResolver(moduleMembers(reach.Load))
 	analyzer.SetModuleNote(e.shadowNote)
 	// The analyzer checks inferred arrow bodies; an arrow left untyped is reported below.
 	_ = desugar.Arrows(program)
@@ -463,10 +476,11 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 			return nil, fmt.Errorf("module %s: %s", canonical, strings.Join(errorMessages, "\n"))
 		}
 	}
-	if err := e.moduleStaticCheck(canonical, path, source, program); err != nil {
+	if err := e.moduleStaticCheck(canonical, path, source, program, module); err != nil {
 		return nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
 	desugar.ModuleTypeNames(program, nil)
+	desugar.TypeParamsHideNames(program, nil)
 	desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return nil, fmt.Errorf("desugar module %s: %w", canonical, err)
@@ -482,30 +496,36 @@ func (e *Evaluator) parseAnalyzedModule(canonical string, path string) (*ast.Pro
 	return program, nil
 }
 
-// moduleMemberExists looks a member up in the export set geblang check uses, so module errors read the same on both runtimes.
-func (e *Evaluator) moduleMemberExists(canonical, name string) (exists, known bool) {
-	if native.IsNativeModule(canonical) {
-		if members := CachedNativeModuleSymbols()[canonical]; len(members) > 0 {
-			if _, ok := members[name]; ok {
-				return true, true
+// moduleMembers looks a member up in the export set geblang check uses, so module errors read the same on both runtimes.
+func moduleMembers(load func(string) (*ast.Program, bool)) func(canonical, name string) (exists, known bool) {
+	return func(canonical, name string) (exists, known bool) {
+		if native.IsNativeModule(canonical) {
+			if members := CachedNativeModuleSymbols()[canonical]; len(members) > 0 {
+				if _, ok := members[name]; ok {
+					return true, true
+				}
+				known = true
 			}
-			known = true
 		}
+		if program, ok := load(canonical); ok {
+			_, exists = semantic.ModuleExports(program)[name]
+			return exists, true
+		}
+		return false, known
 	}
-	if program, ok := e.sourceTypeProgram(canonical); ok {
-		_, exists = semantic.ModuleExports(program)[name]
-		return exists, true
-	}
-	return false, known
 }
 
 func (e *Evaluator) shadowNote(canonical string) string {
-	return modules.NewResolver(e.modulePaths).ShadowNote(canonical)
+	return e.importer().Resolver().ShadowNote(canonical)
+}
+
+// importer is the module whose code is running, or the entry file.
+func (e *Evaluator) importer() modules.Importer {
+	return e.program.Importer(e.currentModule)
 }
 
 func (e *Evaluator) resolveModulePath(canonical string) (string, error) {
-	resolver := modules.NewResolver(e.modulePaths)
-	return resolver.Resolve(canonical)
+	return e.importer().Resolver().Resolve(canonical)
 }
 
 func (e *Evaluator) findPackageManifest(start string) (*packageManifest, error) {

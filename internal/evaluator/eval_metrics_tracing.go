@@ -267,9 +267,8 @@ func labelKeyFromDict(entry *metricsEntry, fields runtime.Dict) (string, []strin
 	for _, k := range entry.labelKeys {
 		declared[native.DictKey(runtime.String{Value: k})] = k
 	}
-	for _, k := range fields.EntryKeys() {
+	for k, ent := range fields.ForEachEntry {
 		if _, ok := declared[k]; !ok {
-			ent, _ := fields.GetEntry(k)
 			if key, isString := ent.Key.(runtime.String); isString {
 				return "", nil, fmt.Errorf("undeclared label key %q", key.Value)
 			}
@@ -996,8 +995,7 @@ func optionalAttrs(call *ast.CallExpression, args []runtime.Value, index int) (m
 	if !ok {
 		return nil, fmt.Errorf("%s attrs must be dict", call.Callee.String())
 	}
-	for _, __dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(__dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
 			return nil, fmt.Errorf("%s attrs keys must be strings", call.Callee.String())

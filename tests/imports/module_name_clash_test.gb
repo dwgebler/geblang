@@ -1,0 +1,92 @@
+/**
+ * @title One module name never stands for two files (1.55.0)
+ * @summary A program whose imports take one module name from two files stops
+ * with an error naming both, on both runtimes, in check and in build.
+ */
+import io;
+import path;
+import proc;
+import streams;
+import sys;
+import test;
+
+const string CLASH = "module \"codec\" resolves to two different files:";
+
+class ModuleNameClashTest extends test.Test {
+    func project(string mainBody): string {
+        let root = io.tempDir("geblang-clash-");
+        io.mkdir(path.join(root, "sub"), 0o755);
+        io.writeText(
+            path.join(root, "codec.gb"),
+            "module codec;\nexport func who(): string { return \"root\"; }\n"
+        );
+        io.writeText(
+            path.join(root, "sub/codec.gb"),
+            "module sub.codec;\nexport func who(): string { return \"sub\"; }\n"
+        );
+        io.writeText(
+            path.join(root, "sub/user.gb"),
+            "module sub.user;\nimport codec;\nexport func who(): string { return codec.who(); }\n"
+        );
+        io.writeText(path.join(root, "main.gb"), "import io;\nimport sub.user;\n" + mainBody);
+        return root;
+    }
+
+    func run(list<string> args): dict<string, any> {
+        let p = proc.spawn(sys.executable(), args);
+        let out = (p.stdout as streams.IOStream).readAll();
+        let err = (p.stderr as streams.IOStream).readAll();
+        return {"text": out + err, "failed": p.wait() != 0};
+    }
+
+    @test
+    func secondImportOfTheNameFails(): void {
+        let root = this.project("import codec;\nio.println(user.who() + codec.who());\n");
+        let main = path.join(root, "main.gb");
+
+        let compiled = this.run(["run", main]);
+        let evaluated = this.run(["run", "--disable-vm", main]);
+        let checked = this.run(["check", main]);
+        io.remove(root);
+
+        this.assertTrue((compiled["text"] as string).contains(CLASH));
+        this.assertTrue(compiled["failed"] as bool);
+        this.assertEquals(compiled["text"], evaluated["text"]);
+        this.assertTrue(
+            (checked["text"] as string).contains("main.gb:3:1: error[import]: " + CLASH)
+        );
+        this.assertTrue(checked["failed"] as bool);
+    }
+
+    @test
+    func importInsideAFunctionFailsWhenItRuns(): void {
+        let root = this.project(
+            "func own(): string { import codec; return codec.who(); }\nio.println(user.who());\ntry { io.println(own()); } catch (RuntimeError e) { io.println(e.message.split(\"\\n\")[0]); }\n"
+        );
+        let main = path.join(root, "main.gb");
+
+        let compiled = this.run(["run", main]);
+        let evaluated = this.run(["run", "--disable-vm", main]);
+        let checked = this.run(["check", main]);
+        io.remove(root);
+
+        this.assertEquals("sub\n" + CLASH + "\n", compiled["text"]);
+        this.assertEquals("sub\n" + CLASH + "\n", evaluated["text"]);
+        this.assertTrue(
+            (checked["text"] as string).contains("main.gb:3:22: error[import]: " + CLASH)
+        );
+    }
+
+    @test
+    func unusedFileOfTheSameNameIsHarmless(): void {
+        let root = this.project("io.println(user.who());\n");
+        let main = path.join(root, "main.gb");
+
+        let compiled = this.run(["run", main]);
+        let checked = this.run(["check", main]);
+        io.remove(root);
+
+        this.assertEquals("sub\n", compiled["text"]);
+        this.assertFalse(checked["failed"] as bool);
+    }
+}

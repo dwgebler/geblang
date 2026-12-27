@@ -1,0 +1,14 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module task_flood_spin;
+
+async func spin(): void {
+    while (true) {}
+}
+
+export func main(): void {
+    for (i in 1..2000) {
+        spin();
+    }
+    while (true) {}
+}

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path"
@@ -18,6 +20,7 @@ import (
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
 	"geblang/internal/lexer"
+	"geblang/internal/limits"
 	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/notices"
@@ -40,8 +43,13 @@ func runBuild(args []string) {
 	cliAllowProcessControl := false
 	cliAllowBrowser := false
 	serve := false
+	restrict := &restrictFlags{}
 
 	for i := 0; i < len(args); i++ {
+		if last, ok := restrict.takeOrExit(args, i); ok {
+			i = last
+			continue
+		}
 		switch args[i] {
 		case "--native":
 			emitNative = true
@@ -118,12 +126,12 @@ func runBuild(args []string) {
 	docRoot := serve && entry == ""
 	if entry == "" && !docRoot {
 		fmt.Fprintln(os.Stderr, "geblang build: --entry is required")
-		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		profiling.Exit(2)
 	}
 	if outPath == "" {
 		fmt.Fprintln(os.Stderr, "geblang build: --out is required")
-		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		profiling.Exit(2)
 	}
 
@@ -138,7 +146,21 @@ func runBuild(args []string) {
 		profiling.Exit(1)
 	}
 
-	resolver := modules.NewResolver([]string{absPkgDir})
+	launch, err := restrict.resolve([]string{absPkgDir})
+	if err != nil {
+		exitRestrict(err)
+	}
+	policy := launch.Policy
+	if (policy != nil || launch.Limits.Any()) && (serve || emitNative) {
+		exitRestrict(errors.New("build --serve and build --native do not support restricted mode or limits"))
+	}
+	if policy != nil {
+		if err := native.InstallRestriction(policy); err != nil {
+			exitRestrict(err)
+		}
+	}
+
+	resolver := modules.NewImportResolver(absPkgDir, []string{absPkgDir})
 
 	var docRootFiles map[string][]byte
 	var entryPath string
@@ -150,7 +172,7 @@ func runBuild(args []string) {
 		if real, err := native.RealPath(absPkgDir); err == nil {
 			absPkgDir = real
 		}
-		resolver = modules.NewResolver([]string{absPkgDir})
+		resolver = modules.NewImportResolver(absPkgDir, []string{absPkgDir})
 		entryPath, docRootFiles, err = prepareDocRootBuild(absPkgDir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", strings.TrimPrefix(err.Error(), "geblang serve: "))
@@ -203,7 +225,7 @@ func runBuild(args []string) {
 		return
 	}
 
-	allModules, err := bundle.WalkImports(entry, entryPath, resolver, check.IsNativeImport)
+	allModules, err := bundle.WalkProgram(entry, entryPath, resolver, check.IsNativeImport)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 		profiling.Exit(1)
@@ -218,7 +240,8 @@ func runBuild(args []string) {
 	zipPaths := map[string]string{}
 
 	for _, canonical := range buildModuleOrder(allModules, entry) {
-		absPath := allModules[canonical]
+		absPath := allModules[canonical].Path
+		moduleResolver := allModules[canonical].Importer.Resolver()
 		src, err := os.ReadFile(absPath)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: read %s: %v\n", absPath, err)
@@ -269,15 +292,15 @@ func runBuild(args []string) {
 			}
 			// Fail the build on a user-module semantic error rather than emit a binary that rejects at launch.
 			if !isStdlib {
-				if err := analyzeCrossModule(absPath, prog, resolver); err != nil {
+				if err := analyzeCrossModule(absPath, prog, moduleResolver); err != nil {
 					fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 					profiling.Exit(1)
 				}
 			}
-			target := moduleCacheTarget{canonical: canonical, paths: append([]string{filepath.Dir(absPath)}, resolver.ModulePaths...)}
-			chunk, err := compileModuleChunk(prog, src, resolver, target)
+			target := moduleCacheTarget{canonical: canonical, paths: moduleResolver.ModulePaths}
+			chunk, err := compileModuleChunk(prog, src, moduleResolver, target)
 			if err == nil {
-				pending = append(pending, pendingChunk{canonical: canonical, zipPath: prefix + "/" + strings.ReplaceAll(canonical, ".", "/") + ".gbc", chunk: chunk, program: prog, source: src})
+				pending = append(pending, pendingChunk{canonical: canonical, zipPath: prefix + "/" + strings.ReplaceAll(canonical, ".", "/") + ".gbc", chunk: chunk, program: prog, source: src, resolver: moduleResolver})
 			} else {
 				reportBuildCompileError(canonical, err)
 			}
@@ -292,7 +315,7 @@ func runBuild(args []string) {
 	}
 
 	if !serve || docRoot {
-		entryChunk, err := compileBundleEntry(entryPath, entrySrc, resolver)
+		entryChunk, err := compileBundleEntry(entryPath, entrySrc, allModules[entry].Importer.Resolver())
 		if err != nil {
 			reportBuildCompileError(entry, err)
 		} else if encoded, err := bytecode.Encode(entryChunk); err == nil {
@@ -304,7 +327,7 @@ func runBuild(args []string) {
 		chunk := p.chunk
 		if !bundleRelativeSources(&chunk, zipPaths) {
 			// An alias source outside the bundle cannot be revalidated after extraction, so this module keeps the parse-on-load path.
-			plain, err := bytecode.CompileWithOptions(p.program, p.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(p.program, resolver, nil)})
+			plain, err := bytecode.CompileWithOptions(p.program, p.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(p.program, p.resolver, nil), ClassRelations: check.ClassRelations(p.program, p.resolver, nil)})
 			if err != nil {
 				reportBuildCompileError(p.canonical, err)
 				continue
@@ -393,6 +416,8 @@ func runBuild(args []string) {
 		Modules:       records,
 		Resources:     resourcePaths,
 		Permissions:   resolveBundlePermissions(manifestPerm, cliAllowFFI, cliAllowOnnx, cliAllowProcessControl, cliAllowBrowser),
+		Restrict:      bundledRestriction(policy),
+		Limits:        launch.Limits.Values(),
 		Extensions:    extensions,
 	}
 
@@ -408,6 +433,14 @@ func runBuild(args []string) {
 	exeData, err := os.ReadFile(exe)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "geblang build: read runtime %s: %v\n", exe, err)
+		profiling.Exit(1)
+	}
+	if policy != nil && !bytes.Contains(exeData, []byte(native.RestrictedModeText)) {
+		fmt.Fprintf(os.Stderr, "geblang build: runtime %s does not support restricted mode\n", exe)
+		profiling.Exit(1)
+	}
+	if launch.Limits.Any() && !bytes.Contains(exeData, []byte(limits.ExceededText)) {
+		fmt.Fprintf(os.Stderr, "geblang build: runtime %s does not support limits\n", exe)
 		profiling.Exit(1)
 	}
 
@@ -570,6 +603,10 @@ func writeBuildDockerfile(absOut string, port int, force bool, serve bool) error
 }
 
 func runBundled(b *bundle.Bundle) int {
+	if err := installBundledRestriction(b.Manifest); err != nil {
+		fmt.Fprintf(os.Stderr, "geblang: %v\n", err)
+		return 2
+	}
 	if p := b.Manifest.Permissions; p != nil {
 		if p.Onnx {
 			native.SetOnnxEnabled(true)
@@ -689,6 +726,7 @@ type pendingChunk struct {
 	chunk     bytecode.Chunk
 	program   *ast.Program
 	source    []byte
+	resolver  *modules.Resolver
 }
 
 // bundleRelativeSources rewrites alias-source paths to bundle zip paths; false when one lies outside the bundle.
@@ -743,6 +781,13 @@ func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 			_ = bundleDirLock.Close()
 			_ = os.RemoveAll(tempDir)
 		}()
+	}
+	if err := applyBundledLimits(b.Manifest); err != nil {
+		fmt.Fprintf(os.Stderr, "geblang: %v\n", err)
+		return 2
+	}
+	if private {
+		limits.OnExit(func() { _ = os.RemoveAll(tempDir) })
 	}
 	evictStaleBundleDirs(tempRoot, filepath.Base(tempDir), bundleOwner(), time.Now())
 	bundleCacheRoot = filepath.Join(tempDir, cacheDirName)
@@ -800,12 +845,12 @@ func runBundledEntry(entry string, args []string, srcDir string, allowFFI []stri
 	}
 	program, source, err := entryProgram(sourcePath, raw)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(limits.Stderr(), err)
 		return 1
 	}
-	exitCode, err := runScript(sourcePath, args, source, program, executionAuto, allowFFI, os.Stdout, nil)
+	exitCode, err := runScript(sourcePath, args, source, program, executionAuto, allowFFI, limits.Stdout(), nil)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(limits.Stderr(), err)
 		return 1
 	}
 	return exitCode
@@ -830,7 +875,7 @@ func compileBundleEntry(sourcePath string, source []byte, resolver *modules.Reso
 	if err != nil {
 		return bytecode.Chunk{}, err
 	}
-	return bytecode.CompileWithOptions(program, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(program, resolver, nil)})
+	return bytecode.CompileWithOptions(program, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(program, resolver, nil), ClassRelations: check.ClassRelations(program, resolver, nil)})
 }
 
 // resourceSpec is one bundle resource: a source path or glob (relative to the
@@ -1020,7 +1065,7 @@ func reportBuildCompileError(canonical string, err error) {
 }
 
 // buildModuleOrder puts the entry first so a broken import is reported as run reports it, then sorts the rest for reproducible builds.
-func buildModuleOrder(all map[string]string, entry string) []string {
+func buildModuleOrder(all map[string]bundle.Module, entry string) []string {
 	order := make([]string, 0, len(all))
 	for canonical := range all {
 		if canonical != entry {

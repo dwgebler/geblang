@@ -13,10 +13,11 @@ import (
 // classGraph resolves the classes and interfaces visible to a file per module scope, so qualified, aliased and from-imported names reach their declaration.
 type classGraph struct {
 	file *moduleScope
-	// classes, interfaces and ambiguous index bare names over the file and its direct imports; the fallback for names typed in another module's context.
+	// classes, enums and interfaces index bare names over the file and its direct imports, for the file's receiver types that carry no module; ambiguous marks a name with several owners.
 	classes    map[string]scopedClass
 	enums      map[string]scopedClass
 	interfaces map[string]scopedInterface
+	owners     map[string]*moduleScope
 	ambiguous  map[string]bool
 	// testBase holds the spellings that name the native test.Test base in this program.
 	testBase map[string]bool
@@ -26,9 +27,10 @@ type classGraph struct {
 }
 
 type moduleScope struct {
-	model   semantic.ModuleModel
-	imports map[string]string
-	from    map[string][2]string
+	canonical string
+	model     semantic.ModuleModel
+	imports   map[string]string
+	from      map[string][2]string
 	// qualifiers holds the prefix each import's types carry, by module.
 	qualifiers map[string][]string
 	// opaque holds the names native imports bind; the graph cannot see their classes.
@@ -140,6 +142,7 @@ func buildClassGraph(program *ast.Program, opts Options, cache *ModuleCache) *cl
 		classes:    map[string]scopedClass{},
 		enums:      map[string]scopedClass{},
 		interfaces: map[string]scopedInterface{},
+		owners:     map[string]*moduleScope{},
 		ambiguous:  map[string]bool{},
 		testBase:   testBaseSpellings(program),
 		modules:    map[string]*moduleScope{},
@@ -191,7 +194,7 @@ func (g *classGraph) module(canonical string) *moduleScope {
 	if g.opts.Resolver == nil || (IsNativeImport(canonical) && !stdlibSourceModule(canonical, g.opts)) {
 		return nil
 	}
-	path, err := g.opts.Resolver.Resolve(canonical)
+	path, err := g.opts.Resolver.Chosen(canonical)
 	if err != nil {
 		return nil
 	}
@@ -200,6 +203,7 @@ func (g *classGraph) module(canonical string) *moduleScope {
 		return nil
 	}
 	scope := newModuleScope(prog, g.opts)
+	scope.canonical = canonical
 	scope.canonicalize = typealias.Canonicalizer(prog, canonical)
 	g.modules[canonical] = scope
 	return scope
@@ -261,37 +265,42 @@ func importedModulePaths(program *ast.Program) []string {
 }
 
 func (g *classGraph) merge(scope *moduleScope) {
-	for _, index := range []struct {
-		decls map[string]semantic.ClassDecl
-		into  map[string]scopedClass
-	}{{scope.model.Classes, g.classes}, {scope.model.Enums, g.enums}} {
-		for name, decl := range index.decls {
-			if prev, seen := index.into[name]; seen {
-				if prev.scope != scope {
-					g.ambiguous[name] = true
-				}
-				continue
-			}
-			index.into[name] = scopedClass{decl, scope}
+	index := func(name string) bool {
+		if owner, seen := g.owners[name]; seen {
+			g.ambiguous[name] = g.ambiguous[name] || owner != scope
+			return owner == scope
+		}
+		g.owners[name] = scope
+		return true
+	}
+	for name, decl := range scope.model.Classes {
+		if index(name) {
+			g.classes[name] = scopedClass{decl, scope}
+		}
+	}
+	for name, decl := range scope.model.Enums {
+		if index(name) {
+			g.enums[name] = scopedClass{decl, scope}
 		}
 	}
 	for name, decl := range scope.model.Interfaces {
-		if prev, seen := g.interfaces[name]; seen {
-			if prev.scope != scope {
-				g.ambiguous[name] = true
-			}
-			continue
+		if index(name) {
+			g.interfaces[name] = scopedInterface{decl, scope}
 		}
-		g.interfaces[name] = scopedInterface{decl, scope}
 	}
 }
 
-// simpleName strips a module qualifier so "base.Base" -> "Base".
-func simpleName(name string) string {
-	if dot := strings.LastIndex(name, "."); dot >= 0 {
-		return name[dot+1:]
-	}
-	return name
+// declares reports a class, interface, enum or type alias of scope's own.
+func (s *moduleScope) declares(name string) bool {
+	_, isClass := s.model.Classes[name]
+	_, isEnum := s.model.Enums[name]
+	_, isInterface := s.model.Interfaces[name]
+	return isClass || isEnum || isInterface || s.aliases[name] != nil
+}
+
+// indexed reports whether the bare-name indexes answer for name: the file neither declares it nor sees it in two imports.
+func (g *classGraph) indexed(scope *moduleScope, name string) bool {
+	return scope == g.file && !scope.declares(name) && !g.ambiguous[name] && !semantic.IsAmbientTypeName(name)
 }
 
 // target maps a qualified or from-imported name written in scope to its declaring module and bare name; bound reports that scope binds the name, and mod is nil when that module is not visible.
@@ -301,10 +310,12 @@ func (g *classGraph) target(scope *moduleScope, name string) (mod *moduleScope, 
 		if scope.opaque[qualifier] {
 			return nil, "", true
 		}
-		if canonical, ok := scope.imports[qualifier]; ok {
-			return g.module(canonical), name[dot+1:], true
+		canonical, ok := scope.imports[qualifier]
+		if !ok {
+			// An expanded alias names the declaring module, which scope need not import.
+			canonical = qualifier
 		}
-		return nil, "", false
+		return g.module(canonical), name[dot+1:], true
 	}
 	if scope.opaque[name] {
 		return nil, "", true
@@ -315,7 +326,7 @@ func (g *classGraph) target(scope *moduleScope, name string) (mod *moduleScope, 
 	return nil, "", false
 }
 
-// lookupClass resolves name as written in scope; a bare name the file shares with an import stays ambiguous, since receiver types may be spelled in another module's context.
+// lookupClass resolves name as written in scope.
 func (g *classGraph) lookupClass(scope *moduleScope, name string) (scopedClass, bool) {
 	return g.lookupDecl(scope, name, func(m semantic.ModuleModel) map[string]semantic.ClassDecl { return m.Classes }, g.classes)
 }
@@ -353,16 +364,13 @@ func (g *classGraph) lookupDecl(scope *moduleScope, name string, decls func(sema
 		decl, found := decls(mod.model)[bare]
 		return scopedClass{decl, mod}, found
 	}
-	if !strings.Contains(name, ".") && (scope != g.file || !g.ambiguous[name]) {
-		if decl, found := decls(scope.model)[name]; found {
-			return scopedClass{decl, scope}, true
-		}
+	if decl, found := decls(scope.model)[name]; found {
+		return scopedClass{decl, scope}, true
 	}
-	bare := simpleName(name)
-	if g.ambiguous[bare] || ambientInScope(name) {
+	if !g.indexed(scope, name) {
 		return scopedClass{}, false
 	}
-	c, ok := index[bare]
+	c, ok := index[name]
 	return c, ok
 }
 
@@ -392,12 +400,7 @@ func (g *classGraph) portableRef(scope *moduleScope, ref *ast.TypeRef) bool {
 	return g.portableRef(scope, ref.Left) && g.portableRef(scope, ref.Right)
 }
 
-// ambientInScope reports a bare builtin type name the scope does not declare, which another module's class of that name must not claim.
-func ambientInScope(name string) bool {
-	return !strings.Contains(name, ".") && semantic.IsAmbientTypeName(name)
-}
-
-// lookupInterface resolves name like lookupClass; ok is false only on an ambiguous name.
+// lookupInterface resolves name like lookupClass; ok is false when nothing scope can see answers for it.
 func (g *classGraph) lookupInterface(scope *moduleScope, name string) (scopedInterface, bool, bool) {
 	if mod, bare, bound := g.target(scope, name); bound {
 		if mod == nil {
@@ -406,16 +409,13 @@ func (g *classGraph) lookupInterface(scope *moduleScope, name string) (scopedInt
 		decl, found := mod.model.Interfaces[bare]
 		return scopedInterface{decl, mod}, found, true
 	}
-	if !strings.Contains(name, ".") && (scope != g.file || !g.ambiguous[name]) {
-		if decl, found := scope.model.Interfaces[name]; found {
-			return scopedInterface{decl, scope}, true, true
-		}
+	if decl, found := scope.model.Interfaces[name]; found {
+		return scopedInterface{decl, scope}, true, true
 	}
-	bare := simpleName(name)
-	if g.ambiguous[bare] || ambientInScope(name) {
+	if !g.indexed(scope, name) {
 		return scopedInterface{}, false, false
 	}
-	i, found := g.interfaces[bare]
+	i, found := g.interfaces[name]
 	return i, found, true
 }
 
@@ -446,6 +446,20 @@ func (g *classGraph) followAliases(scope *moduleScope, name string) (*moduleScop
 		scope, name = aliasScope, alias.Name
 	}
 	return nil, "", nil, false
+}
+
+// aliasedClass names the class that member, a type alias declared in module canonical, stands for; aliased reports whether member is an alias at all.
+func (g *classGraph) aliasedClass(canonical, member string) (module, class string, aliased bool) {
+	scope := g.module(canonical)
+	if scope == nil || scope.aliases[member] == nil {
+		return canonical, member, false
+	}
+	c, ok := g.lookupClass(scope, member)
+	// An alias that binds type arguments is not exported as a value.
+	if _, _, args, _ := g.followAliases(scope, member); !ok || len(args) > 0 {
+		return "", "", true
+	}
+	return c.scope.canonical, c.decl.Name, true
 }
 
 func (g *classGraph) lookupAlias(scope *moduleScope, name string) (*moduleScope, *ast.TypeRef) {

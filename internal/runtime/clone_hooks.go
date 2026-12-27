@@ -148,13 +148,8 @@ func (w *finishWalk) visit(value Value) {
 			return
 		}
 		w.seen[id] = true
-		keys := make([]string, 0, value.Len())
-		for key := range value.All() {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		for _, key := range keys {
-			w.visit(value.Entry(key).Value)
+		for _, element := range SetValues(value) {
+			w.visit(element)
 		}
 	case EnumVariant:
 		for _, field := range value.Fields {

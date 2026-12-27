@@ -26,42 +26,46 @@ func AnalysisDependencies(program *ast.Program, resolver *modules.Resolver, cach
 		cache = NewModuleCache()
 	}
 	root := resolver.ModulePaths
+	type file struct {
+		imports []modules.Import
+		dirs    []string
+	}
 	var deps []Dependency
 	seenDep := map[string]bool{}
 	seenFile := map[string]bool{}
-	var walk func(imports []importStatement, dirs []string)
-	walk = func(imports []importStatement, dirs []string) {
-		for _, imp := range imports {
-			canonical := strings.Join(imp.path, ".")
-			// Class and export lookups resolve from the root; import-error checks use the importer's nested search path.
-			for _, prefix := range [][]string{nil, dirs} {
-				key := canonical + "\x00" + strings.Join(prefix, "\x00")
-				if seenDep[key] {
-					continue
-				}
-				seenDep[key] = true
-				path, err := modules.NewResolver(append(slices.Clone(prefix), root...)).Resolve(canonical)
-				if err != nil {
-					continue
-				}
-				entry, err := cache.entry(path)
-				if err != nil {
-					continue
-				}
-				deps = append(deps, Dependency{Module: canonical, Dirs: prefix, Path: path, Hash: entry.hash})
-				if seenFile[path] || len(entry.parseErrors) > 0 {
-					continue
-				}
-				seenFile[path] = true
-				walk(cache.importsOf(path, entry), nestedDirs(filepath.Dir(path), prefix, root))
+	// Nearest first, as Resolver.Chosen looks modules up.
+	for pending := []file{{imports: modules.ImportsOf(program)}}; len(pending) > 0; pending = pending[1:] {
+		from := pending[0]
+		for _, imp := range from.imports {
+			key := imp.Module + "\x00" + strings.Join(from.dirs, "\x00")
+			if seenDep[key] {
+				continue
 			}
+			seenDep[key] = true
+			nested := resolver
+			if len(from.dirs) > 0 {
+				nested = modules.Importer{Paths: append(slices.Clone(from.dirs), root...)}.Resolver()
+			}
+			path, err := nested.Resolve(imp.Module)
+			if err != nil {
+				continue
+			}
+			entry, err := cache.entry(path)
+			if err != nil {
+				continue
+			}
+			deps = append(deps, Dependency{Module: imp.Module, Dirs: from.dirs, Path: path, Hash: entry.hash})
+			if seenFile[path] || len(entry.parseErrors) > 0 {
+				continue
+			}
+			seenFile[path] = true
+			pending = append(pending, file{imports: cache.importsOf(path, entry), dirs: nestedDirs(filepath.Dir(path), from.dirs, root)})
 		}
 	}
-	walk(importStatements(program), nil)
 	return deps
 }
 
-// nestedDirs mirrors ImportErrors' nested search path; nil when it searches exactly as the root does.
+// nestedDirs are the folders an imported file in dir searches ahead of root; nil when it searches exactly as the root file does.
 func nestedDirs(dir string, prefix, root []string) []string {
 	out := append([]string{filepath.Clean(dir)}, prefix...)
 	if slices.Equal(distinctPaths(append(slices.Clone(out), root...)), distinctPaths(root)) {

@@ -1,7 +1,6 @@
 package evaluator
 
 import (
-	"fmt"
 	"strings"
 
 	"geblang/internal/ast"
@@ -55,19 +54,38 @@ func magicHookArgs(className, name, hook string, hooks []runtime.Function, args 
 	return native.MagicCallHookArgs(className, name, hook, overloads, args, names)
 }
 
-// selectMagicHook picks the hook overload that accepts args; with no match it returns the first so the call reports the usual argument error.
-func selectMagicHook(hooks []runtime.Function, args []runtime.Value) runtime.Function {
-	if len(hooks) > 1 {
-		if selected, err := selectOverload(hooks[0].Name, hooks, args); err == nil {
-			return selected
-		}
+// selectHook picks the overload of a hook that accepts args; with no match it returns the first declaration so the call reports the usual argument error.
+func (e *Evaluator) selectHook(label string, hooks []runtime.Function, args []runtime.Value, expected *ast.TypeRef) (runtime.Function, error) {
+	if len(hooks) == 1 {
+		return hooks[0], nil
 	}
-	return hooks[0]
+	selected, err := selectOverloadBy(label, hooks, args, func(tied []runtime.Function) int { return e.preferredOverload(tied, expected) })
+	if err != nil && strings.HasPrefix(err.Error(), "no matching overload") {
+		return hooks[0], nil
+	}
+	return selected, err
 }
 
 // evalEnumNamedMethodCall binds named arguments against the enum method's declared parameters.
-func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name string, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, error) {
 	methods := variant.Enum.Methods[strings.ToLower(name)]
+	if len(methods) > 1 {
+		// Written type arguments have no effect on an enum method, however it is called.
+		if len(call.TypeArguments) > 0 {
+			untyped := *call
+			untyped.TypeArguments = nil
+			call = &untyped
+		}
+		overloads := make([]runtime.Function, len(methods))
+		for i, method := range methods {
+			overloads[i] = withEnumDefaultBindings(method, variant)
+		}
+		chosen, args, err := e.selectOverloadCall(variant.Enum.Name+"."+name, overloads, nil, call, env, nil, expected, true)
+		if err != nil {
+			return nil, err
+		}
+		return e.applyEnumMethod(chosen, args, variant)
+	}
 	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, nil)
 	if err != nil {
 		return nil, err
@@ -78,25 +96,19 @@ func (e *Evaluator) evalEnumNamedMethodCall(variant runtime.EnumVariant, name st
 	if call.Token.Line > 0 {
 		e.currentLine = call.Token.Line
 	}
-	var firstErr error
-	overloaded := len(methods) > 1
-	for _, method := range methods {
-		args, _, err := bindEvaluatedFunctionCallArgumentsErr(method, provided)
-		if err != nil {
-			if firstErr == nil {
-				firstErr = err
-			}
-			continue
-		}
-		if overloaded && !functionArgumentsMatch(withEnumDefaultBindings(method, variant), args) {
-			continue
-		}
-		return e.applyEnumMethod(method, args, variant)
+	args, _, err := bindEvaluatedFunctionCallArgumentsErr(methods[0], provided)
+	if err != nil {
+		return nil, err
 	}
-	if overloaded {
-		return nil, fmt.Errorf("no matching overload for %s.%s", variant.Enum.Name, methods[0].Name)
+	return e.applyEnumMethod(methods[0], args, variant)
+}
+
+func (e *Evaluator) applyOverloadedEnumMethod(variant runtime.EnumVariant, name string, methods []runtime.Function, args []runtime.Value, expected *ast.TypeRef) (runtime.Value, error) {
+	method, err := selectOverloadBy(variant.Enum.Name+"."+name, methods, args, func(tied []runtime.Function) int { return e.preferredOverload(tied, expected) })
+	if err != nil {
+		return nil, err
 	}
-	return nil, firstErr
+	return e.applyEnumMethod(method, args, variant)
 }
 
 // enumDunder calls the enum's own or inherited method name on variant with no arguments; handled is false when the enum has none.

@@ -1,0 +1,4 @@
+module donors.aliased_constructor_facade_donor;
+import donors.aliased_constructor_donor as inner;
+
+export type Request = inner.Request;

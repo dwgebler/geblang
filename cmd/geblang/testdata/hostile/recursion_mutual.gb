@@ -1,0 +1,15 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_mutual;
+
+func ping(int n): int {
+    return pong(n + 1) + 1;
+}
+
+func pong(int n): int {
+    return ping(n + 1) + 1;
+}
+
+export func main(): void {
+    ping(0);
+}

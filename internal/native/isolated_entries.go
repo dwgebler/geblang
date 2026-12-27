@@ -17,6 +17,11 @@ var IsolatedEntries = []IsolatedEntry{
 	{Module: "sys", Function: "onSignal", HandlerArg: 1, OptionsArg: -1},
 }
 
+// CallsBackShared reports a built-in that runs a callback against program state on its own goroutine.
+func CallsBackShared(module, function string) bool {
+	return module == "watch" && function == "start"
+}
+
 func IsolatedEntryFor(module, function string) (IsolatedEntry, bool) {
 	for _, entry := range IsolatedEntries {
 		if entry.Module == module && entry.Function == function {

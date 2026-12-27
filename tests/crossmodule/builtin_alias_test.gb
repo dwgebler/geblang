@@ -1,0 +1,54 @@
+/**
+ * @title Exported aliases of built-in classes
+ * @summary An exported alias of a built-in error class or native type
+ * constructs, catches, extends and names the type it stands for.
+ */
+import builtin_alias_donor as faults;
+from builtin_alias_donor import Problem, Moment;
+import test;
+
+class Refused extends faults.Fault {
+    func Refused(string who) {
+        parent("refused ${who}");
+    }
+}
+
+func pass(faults.Fault fault): Problem {
+    return fault;
+}
+
+class BuiltinAliasTest extends test.Test {
+    @test
+    func aliasConstructsTheBuiltinClass(): void {
+        any fault = faults.Fault("a");
+        this.assertEquals("RuntimeError", typeof(fault));
+        this.assertEquals("b", Problem(message: "b").message);
+        this.assertTrue(fault instanceof RuntimeError);
+        this.assertTrue(fault instanceof Problem);
+        this.assertEquals("c", pass(RuntimeError("c")).message);
+    }
+
+    @test
+    func aliasCatchesAndExtends(): void {
+        string caught = "";
+        try {
+            faults.fail("module");
+        } catch (Problem e) {
+            caught = e.message;
+        }
+        this.assertEquals("module", caught);
+        try {
+            throw Refused("me");
+        } catch (RuntimeError e) {
+            caught = e.message;
+        }
+        this.assertEquals("refused me", caught);
+    }
+
+    @test
+    func aliasBuildsANativeType(): void {
+        Moment moment = Moment(5);
+        this.assertEquals(5, moment.unix());
+        this.assertEquals(6, faults.Moment(6).unix());
+    }
+}

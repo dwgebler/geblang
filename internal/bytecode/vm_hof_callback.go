@@ -46,7 +46,7 @@ func (vm *VM) prepareHofCallback(fn runtime.Value) *hofCallback {
 		if target == nil || f.NativeKey != "" || f.PrimitiveMethod != "" || (f.BridgeInvoke != nil && (f.BridgeOrigin != nil || vm.activeReentryHost() != nil)) {
 			return cb
 		}
-		if target.Module != vm.moduleName || target.Instance == nil || len(target.Instance.TypeBindings) > 0 || !inRange(target.Index) {
+		if target.Module != vm.moduleName || target.Instance == nil || target.Instance.HasTypeBindings() || !inRange(target.Index) {
 			return cb
 		}
 		if !vm.decoratorsApplied || vm.applyingDecorators || (vm.moduleLoader != nil && !vm.reentryActive && vm.reentryHost != nil) {

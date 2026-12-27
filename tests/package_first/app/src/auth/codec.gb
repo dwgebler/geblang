@@ -1,0 +1,5 @@
+module auth.codec;
+
+export func appOnly(): string {
+    return "app";
+}

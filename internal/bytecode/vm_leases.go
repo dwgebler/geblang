@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"geblang/internal/native"
@@ -31,16 +32,25 @@ type moduleLease struct {
 	worker *VM
 	host   ModuleLeaseHost
 	native StatefulNativeCaller
+	tally  *leaseTally
 	// fnIndex caches the last function entered on the worker; fnIndex < 0 means none.
 	fnIndex       int64
 	fnDirect      bool
 	fnLiteralSafe bool
 }
 
-var liveLeasedWorkers, leasesTaken atomic.Int64
+// leaseTally counts one module's leases, so a program that is still ending cannot change the count of another.
+type leaseTally struct{ live, taken atomic.Int64 }
 
-// LiveLeasedWorkers reports how many workers are currently leased by calling VMs.
-func LiveLeasedWorkers() int64 { return liveLeasedWorkers.Load() }
+var leaseTallies sync.Map
+
+func leaseTallyFor(module string) *leaseTally {
+	if tally, ok := leaseTallies.Load(module); ok {
+		return tally.(*leaseTally)
+	}
+	tally, _ := leaseTallies.LoadOrStore(module, new(leaseTally))
+	return tally.(*leaseTally)
+}
 
 func leaseArgNeedsBridge(value runtime.VMValue) bool {
 	if value.Kind != runtime.VMKindBoxed {
@@ -127,8 +137,8 @@ func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, fu
 	} else {
 		worker.statefulNative = lease.native
 	}
-	worker.pendingStaticLabel = vm.staticLabelHandoff
-	vm.staticLabelHandoff = ""
+	worker.pendingClassLabel = vm.classLabelHandoff
+	vm.classLabelHandoff = ""
 	worker.reentryActive = true
 	host.BeginLeasedCall(worker)
 	var result runtime.VMValue
@@ -238,6 +248,7 @@ func (vm *VM) finishLeasedCall() {
 	vm.pendingTypeBindings = nil
 	vm.pendingCallTypeArgs = nil
 	vm.pendingLiteralArgs = nil
+	vm.pendingReturn = returnSite{}
 	vm.forwardThis = nil
 	vm.forwardOwner = receiverOwner{}
 	vm.linkBorrowed(nil)
@@ -268,9 +279,10 @@ func (vm *VM) takeLease(module string) *moduleLease {
 	if !ok {
 		return nil
 	}
-	liveLeasedWorkers.Add(1)
-	leasesTaken.Add(1)
-	vm.leases = append(vm.leases, moduleLease{module: module, worker: worker, host: host, native: worker.statefulNative, fnIndex: -1})
+	tally := leaseTallyFor(module)
+	tally.live.Add(1)
+	tally.taken.Add(1)
+	vm.leases = append(vm.leases, moduleLease{module: module, worker: worker, host: host, native: worker.statefulNative, tally: tally, fnIndex: -1})
 	return &vm.leases[len(vm.leases)-1]
 }
 
@@ -280,12 +292,12 @@ func (vm *VM) dropLease(worker *VM, err error) {
 		if vm.leases[i].worker != worker {
 			continue
 		}
-		host := vm.leases[i].host
+		host, tally := vm.leases[i].host, vm.leases[i].tally
 		last := len(vm.leases) - 1
 		copy(vm.leases[i:], vm.leases[i+1:])
 		vm.leases[last] = moduleLease{}
 		vm.leases = vm.leases[:last]
-		liveLeasedWorkers.Add(-1)
+		tally.live.Add(-1)
 		host.ReleaseLease(worker, err)
 		return
 	}
@@ -296,7 +308,7 @@ func (vm *VM) releaseLeases() {
 	leases := vm.leases
 	vm.leases = nil
 	for i := range leases {
-		liveLeasedWorkers.Add(-1)
+		leases[i].tally.live.Add(-1)
 		// An active worker belongs to a call still on the stack (only after a panic); it is left to the collector.
 		if !leases[i].worker.reentryActive {
 			leases[i].host.ReleaseLease(leases[i].worker, nil)
@@ -495,7 +507,7 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 		return vm.leasedStaticCall(instruction, ip, &class, name, nameIndex, base, argc, literals)
 	}
 	instance, ok := vm.stack[base].Boxed.(*runtime.Instance)
-	if !ok || instance.Class == nil || len(instance.TypeBindings) > 0 {
+	if !ok || instance.Class == nil || instance.HasTypeBindings() {
 		return 0, nil, false
 	}
 	if vm.leaseSites == nil {
@@ -708,7 +720,7 @@ func (vm *VM) leasedDefaultIndex(index int64, argc int) (int64, bool) {
 	if function.Variadic || function.SharesParentFrame || len(function.TypeParameters) > 0 || len(function.OuterTypeParameters) > 0 || len(function.DefaultTypeParams) > 0 || len(function.ParamSlots) != argc+1 {
 		return -1, false
 	}
-	return index, vm.literalsNeverWiden(function)
+	return index, vm.literalsNeverWiden(function, 1)
 }
 
 // leasedMethodIndex resolves name on className to a lone method this worker can enter directly with the receiver and argc arguments on the stack; index < 0 means the generic path.

@@ -1,0 +1,49 @@
+import cli;
+import io;
+import test;
+
+class StdinReadLinesLimitTest extends test.Test {
+    func failure(int limit): string {
+        try {
+            io.readLines(io.stdin(), limit);
+        } catch (IOError e) {
+            return e.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func refusesInputOverTheLimit(): void {
+        cli.withContext({"stdin": "aaaa\nbbbb\ncccc\n", "quiet": true}, func(): void {
+            this.assertEquals("stream data exceeds 6 bytes", this.failure(6));
+        });
+    }
+
+    @test
+    func refusesOneLineOverTheLimit(): void {
+        cli.withContext({"stdin": "aaaaaaaaaa", "quiet": true}, func(): void {
+            this.assertEquals("stream data exceeds 6 bytes", this.failure(6));
+        });
+    }
+
+    @test
+    func readsTheSameLinesWithinTheLimit(): void {
+        for (text in ["a\r\n\nb\n", "a\n\n", "a\nb", "", "\n", "a\r"]) {
+            list<any> read = [];
+            for (limit in [0, 100, 9223372036854775807]) {
+                cli.withContext({"stdin": text as string, "quiet": true}, func(): void {
+                    read.push(io.readLines(io.stdin(), limit as int));
+                });
+            }
+            this.assertEquals(read[0], read[1]);
+            this.assertEquals(read[0], read[2]);
+        }
+    }
+
+    @test
+    func acceptsInputOfExactlyTheLimit(): void {
+        cli.withContext({"stdin": "ab\ncd\n", "quiet": true}, func(): void {
+            this.assertEquals(["ab", "cd"], io.readLines(io.stdin(), 6));
+        });
+    }
+}

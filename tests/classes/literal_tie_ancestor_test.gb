@@ -1,0 +1,73 @@
+/**
+ * @title Integer literals that several overloads take
+ * @summary When overloads tie on an int, a literal runs the float or decimal
+ * overload, in the class or in its imported parent.
+ */
+import test;
+import literal_tie_ancestor_donor as donor;
+
+class ShopScale extends donor.Scale {
+    func ShopScale() {
+        parent(grams: 1);
+    }
+
+    func weigh(float grams): string {
+        return "own float";
+    }
+
+    static func tare(decimal grams): string {
+        return "own decimal";
+    }
+
+    func round(int grams, int places = 2): string {
+        return "own int";
+    }
+
+    func round(any grams): string {
+        return "own any";
+    }
+}
+
+class PostScale extends ShopScale {
+    func up(): string {
+        return parent.weigh(1);
+    }
+
+    func upNamed(): string {
+        return parent.weigh(grams: 1);
+    }
+}
+
+class LiteralTieAncestorTest extends test.Test {
+    @test
+    func ownFloatOverload(): void {
+        ShopScale scale = ShopScale();
+        this.assertEquals("own float", scale.weigh(1));
+        this.assertEquals("own float", scale.weigh(grams: 1));
+        this.assertEquals("own decimal", ShopScale.tare(1));
+        this.assertEquals("own decimal", ShopScale.tare(grams: 1));
+        this.assertEquals("own float", PostScale().up());
+        this.assertEquals("own float", PostScale().upNamed());
+    }
+
+    @test
+    func importedFloatOverload(): void {
+        this.assertEquals("imported float", ShopScale().round(1));
+        this.assertEquals("imported float", ShopScale().round(grams: 1));
+    }
+
+    @test
+    func constructors(): void {
+        this.assertEquals("float", ShopScale().built);
+        this.assertEquals("float", donor.Scale(1).built);
+        this.assertEquals("float", donor.Scale(grams: 1).built);
+    }
+
+    @test
+    func variableStaysAmbiguous(): void {
+        int grams = 1;
+        this.assertThrows(func(): void {
+            ShopScale().weigh(grams: grams);
+        });
+    }
+}

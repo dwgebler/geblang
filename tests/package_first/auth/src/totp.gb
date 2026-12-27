@@ -1,0 +1,24 @@
+module auth.totp;
+import auth.codec;
+
+export type Serial = codec.Id;
+
+export class Generator extends codec.Codec {
+    codec.Id serial = 7;
+
+    func lazyOwner(): string {
+        import auth.codec as own;
+
+        return own.Codec().owner();
+    }
+}
+
+export func owner(): string {
+    return codec.owner();
+}
+
+export func lazyOwner(): string {
+    from auth.codec import owner;
+
+    return owner();
+}

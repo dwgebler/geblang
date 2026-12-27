@@ -1,0 +1,9 @@
+module facade;
+import one;
+
+export type Request = one.Request;
+export type Shape = one.Shape;
+
+export func make(): one.Request {
+    return one.Request("made");
+}

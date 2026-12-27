@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,10 +15,7 @@ import (
 	"sort"
 	"strings"
 
-	"geblang/internal/ast"
-	"geblang/internal/lexer"
 	"geblang/internal/modules"
-	"geblang/internal/parser"
 )
 
 const Magic = "GEBX"
@@ -45,6 +43,9 @@ type Manifest struct {
 	Modules      []ModuleRecord `json:"modules"`
 	Resources    []string       `json:"resources,omitempty"`
 	Permissions  *Permissions   `json:"permissions,omitempty"`
+	Restrict     *Restrict      `json:"restrict,omitempty"`
+	// Limits are the launch limits baked into a built binary, by name.
+	Limits map[string]string `json:"limits,omitempty"`
 	// Packages are the dependency packages (not the app itself) whose modules are bundled.
 	Packages []PackageVersion `json:"packages,omitempty"`
 	// Extensions is the app manifest's extensions section, the only one ext.load reads in the binary.
@@ -62,6 +63,12 @@ type Permissions struct {
 	Onnx           bool     `json:"onnx,omitempty"`
 	ProcessControl bool     `json:"processControl,omitempty"`
 	Browser        bool     `json:"browser,omitempty"`
+}
+
+// Restrict is the restricted-mode policy baked into a built binary; nil = off.
+type Restrict struct {
+	Preset string   `json:"preset"`
+	Grants []string `json:"grants,omitempty"`
 }
 
 // Bundle holds the decoded bundle data and its raw zip bytes.
@@ -311,87 +318,66 @@ func (b *Bundle) ExtractToSeeding(dir string, seed func(stageDir, sourcePath str
 	return nil
 }
 
-// WalkImports traverses the import graph starting at entryPath and returns a
-// map from canonical module name to absolute file path for every non-native
-// module reachable from the entry, following every import statement wherever it sits.
-//
-// entryCanonical is the canonical name of the entry module itself.
-// isNative should return true for built-in modules that need not be bundled.
-func WalkImports(
-	entryCanonical string,
-	entryPath string,
-	resolver *modules.Resolver,
-	isNative func(string) bool,
-) (map[string]string, error) {
-	result := map[string]string{}
-	visited := map[string]bool{} // keyed by abs path
-
-	var walk func(path string) error
-	walk = func(path string) error {
-		absPath, err := filepath.Abs(path)
-		if err != nil {
-			absPath = filepath.Clean(path)
-		}
-		if visited[absPath] {
-			return nil
-		}
-		visited[absPath] = true
-
-		src, err := os.ReadFile(absPath)
-		if err != nil {
-			return fmt.Errorf("bundle: read %s: %w", absPath, err)
-		}
-		program := parser.New(lexer.New(string(src))).ParseProgram()
-
-		for _, canonical := range programImports(program) {
-			if _, seen := result[canonical]; seen {
-				continue
-			}
-			// Bundle a source-backed module even when also natively registered;
-			// only modules with no resolvable source are pure-native.
-			depPath, err := resolver.Resolve(canonical)
-			if err != nil {
-				if isNative(canonical) {
-					continue
-				}
-				return fmt.Errorf("bundle: resolve import %q: %w", canonical, err)
-			}
-			absDepPath, _ := filepath.Abs(depPath)
-			result[canonical] = absDepPath
-			if err := walk(absDepPath); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
-	absEntry, err := filepath.Abs(entryPath)
-	if err != nil {
-		absEntry = filepath.Clean(entryPath)
-	}
-	result[entryCanonical] = absEntry
-	if err := walk(absEntry); err != nil {
-		return nil, err
-	}
-	return result, nil
+// Module is one source module a program imports.
+type Module struct {
+	Path string
+	// Importer resolves the module's own imports.
+	Importer modules.Importer
 }
 
-// programImports returns the module named by every `import` and `from ... import` in program.
-func programImports(program *ast.Program) []string {
-	var out []string
-	ast.Inspect(program, func(node any) {
-		var path []string
-		switch s := node.(type) {
-		case *ast.ImportStatement:
-			path = s.Path
-		case *ast.FromImportStatement:
-			path = s.Path
+// WalkProgram returns every source module reachable from the entry at entryPath, which resolver found, by canonical name.
+func WalkProgram(entryCanonical, entryPath string, resolver *modules.Resolver, isNative func(string) bool) (map[string]Module, error) {
+	absEntry := absolutePath(entryPath)
+	entry := modules.Importer{Name: entryCanonical, Paths: modules.NestedPaths(absEntry, resolver.ModulePaths)}
+	found := map[string]Module{entryCanonical: {Path: absEntry, Importer: entry}}
+	imports := func(file string) ([]modules.Import, error) {
+		imports, err := modules.FileImports(file)
+		if err != nil {
+			return nil, fmt.Errorf("bundle: read %s: %w", file, err)
 		}
-		if len(path) > 0 {
-			out = append(out, strings.Join(path, "."))
+		return imports, nil
+	}
+	err := modules.NewProgram(entry).Walk(absEntry, imports, func(step modules.Step) (bool, error) {
+		var clash *modules.ClashError
+		if errors.As(step.Err, &clash) {
+			return false, step.Err
 		}
+		if step.Err != nil {
+			// Only a module with no source is purely native; a source module of the same name is bundled.
+			if isNative(step.Module) {
+				return false, nil
+			}
+			return false, fmt.Errorf("bundle: resolve import %q: %w", step.Module, step.Err)
+		}
+		if _, seen := found[step.Module]; !seen {
+			found[step.Module] = Module{Path: absolutePath(step.File), Importer: step.Loaded}
+		}
+		return true, nil
 	})
-	return out
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
+}
+
+func absolutePath(path string) string {
+	if abs, err := filepath.Abs(path); err == nil {
+		return abs
+	}
+	return filepath.Clean(path)
+}
+
+// WalkImports is WalkProgram keeping only each module's absolute path.
+func WalkImports(entryCanonical, entryPath string, resolver *modules.Resolver, isNative func(string) bool) (map[string]string, error) {
+	found, err := WalkProgram(entryCanonical, entryPath, resolver, isNative)
+	if err != nil {
+		return nil, err
+	}
+	paths := make(map[string]string, len(found))
+	for canonical, module := range found {
+		paths[canonical] = module.Path
+	}
+	return paths, nil
 }
 
 // SourceHash returns the hex-encoded SHA-256 of src.

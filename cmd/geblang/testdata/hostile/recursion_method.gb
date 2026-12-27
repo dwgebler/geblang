@@ -1,0 +1,13 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_method;
+
+class Node {
+    func walk(int n): int {
+        return this.walk(n + 1) + 1;
+    }
+}
+
+export func main(): void {
+    Node().walk(0);
+}

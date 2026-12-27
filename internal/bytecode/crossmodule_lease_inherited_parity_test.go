@@ -69,7 +69,7 @@ export func writesSoFar(): int { return writes; }
 
 func TestParityLeasedInheritedMembers(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_idonor.gb": leaseInheritedDonor})
-	live, taken := bytecode.LiveLeasedWorkers(), bytecode.LeasesTaken()
+	live, taken := bytecode.ModuleLeases("lease_idonor")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import lease_idonor as donor;
 
@@ -164,17 +164,17 @@ io.println([1, 2].map(func(int v): int { return c.add(v); }));
 	if ev != want || vm != ev {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}
-	if bytecode.LeasesTaken() <= taken {
+	if _, total := bytecode.ModuleLeases("lease_idonor"); total <= taken {
 		t.Fatal("no inherited call took a leased worker")
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_idonor"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }
 
 func TestParityLeasedInheritedFromConcurrentTasks(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_idonor.gb": leaseInheritedDonor})
-	live := bytecode.LiveLeasedWorkers()
+	live, _ := bytecode.ModuleLeases("lease_idonor")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import async;
 import lease_idonor as donor;
@@ -206,7 +206,7 @@ io.println(total);
 	if ev != "342400\n" || vm != ev {
 		t.Fatalf("evaluator %q, vm %q", ev, vm)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_idonor"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }

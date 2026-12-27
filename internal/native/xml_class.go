@@ -300,8 +300,7 @@ func xmlValueElement(ctx ConversionContext, name string, value runtime.Value, de
 		return xmlInstanceElement(ctx, v, name, depth+1)
 	case runtime.Dict:
 		var children []runtime.Value
-		for _, key := range v.OrderedKeys() {
-			entry, _ := v.GetEntry(key)
+		for _, entry := range v.ForEachEntry {
 			keyName, ok := entry.Key.(runtime.String)
 			if !ok {
 				return runtime.Dict{}, fmt.Errorf("xml.stringify: dict keys must be strings")

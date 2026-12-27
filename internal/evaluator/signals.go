@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"geblang/internal/ast"
+	"geblang/internal/limits"
 	"geblang/internal/privdir"
 	"geblang/internal/runtime"
 )
@@ -20,12 +21,17 @@ type signalSubscription struct {
 	done  chan struct{}
 	once  sync.Once
 	owner *Evaluator
+	// guarded is set while program writes must stay clear of the copy each delivery takes.
+	guarded bool
 }
 
 func (s *signalSubscription) stop() {
 	s.once.Do(func() {
 		gosignal.Stop(s.ch)
 		close(s.done)
+		if s.guarded {
+			runtime.EndIsolation()
+		}
 	})
 }
 
@@ -58,7 +64,11 @@ func (e *Evaluator) sysOnSignal(call *ast.CallExpression, args []runtime.Value) 
 		return nil, err
 	}
 
-	sub := &signalSubscription{ch: make(chan os.Signal, 4), done: make(chan struct{}), owner: e}
+	sub := &signalSubscription{ch: make(chan os.Signal, 4), done: make(chan struct{}), owner: e, guarded: !isolatesHere(handler)}
+	runtime.ExpectIsolation()
+	if sub.guarded {
+		runtime.BeginIsolation()
+	}
 	e.signalMu.Lock()
 	if e.signalHandlers == nil {
 		e.signalHandlers = map[string]*signalSubscription{}
@@ -109,10 +119,11 @@ func (e *Evaluator) invokeSignalHandler(name string, handler runtime.Function) {
 		if errors.As(err, &coder) {
 			_ = child.Cleanup()
 			_ = e.Cleanup()
+			limits.Settle()
 			privdir.RemoveTemps()
 			os.Exit(coder.ExitCode())
 		}
-		fmt.Fprintf(os.Stderr, "geblang: %s handler: %v\n", name, err)
+		fmt.Fprintf(limits.Stderr(), "geblang: %s handler: %v\n", name, err)
 		return
 	}
 }

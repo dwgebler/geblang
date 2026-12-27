@@ -1,0 +1,14 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_constructor;
+
+class Doll {
+    any inner;
+    func Doll() {
+        this.inner = Doll();
+    }
+}
+
+export func main(): void {
+    Doll();
+}

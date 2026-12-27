@@ -1,0 +1,17 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_caught;
+
+func down(int n): int {
+    try {
+        return down(n + 1);
+    } catch (Error e) {
+        return 0;
+    } finally {
+        while (true) {}
+    }
+}
+
+export func main(): void {
+    down(0);
+}

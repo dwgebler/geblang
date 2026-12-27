@@ -111,7 +111,7 @@ built-in standard library. The key differences are all additions:
 |----------------------|-------------------------------------------|---------|
 | Static typing        | Optional type hints, loose enforcement    | Always-on, enforced at declaration and call sites |
 | Generics             | Docblock comments only                    | First-class, reified - `func identity<T>(T v): T` works at runtime |
-| Null safety          | All types are nullable by default         | Non-null by default; `?string` opts in to null |
+| Null safety          | Typed values need `?T`; untyped accept null | Non-null by default; `?string` opts in to null |
 | Null coalescing      | `??` operator, ?-> operator               | `??` and `?.` optional chaining |
 | Interfaces           | Runtime checks only                       | Statically enforced at declaration and call sites |
 | Enums                | `enum` with scalar backing                | `enum` with or without associated values, full pattern matching |
@@ -415,7 +415,7 @@ chapter covers the full surface.
 
 ## Status
 
-Geblang is at version 1.54.0 and under active development, with
+Geblang is at version 1.55.0 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
 the full history). The bytecode VM is the default execution path,
 including for `geblang test`; the tree-walking evaluator is a

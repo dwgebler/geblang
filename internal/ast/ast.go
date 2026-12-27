@@ -2,6 +2,7 @@ package ast
 
 import (
 	"fmt"
+	"maps"
 	"math/big"
 	"slices"
 	"strconv"
@@ -30,12 +31,70 @@ type Program struct {
 	Statements []Statement
 	// CaseVariantTypes marks a parsed program that writes a built-in type name in another letter case.
 	CaseVariantTypes bool
+	// GenericNames holds the lower-case names of a parsed program's type parameters, NestedImports its imports inside bodies; Parsed marks both complete.
+	GenericNames  map[string]bool
+	NestedImports []Statement
+	Parsed        bool
 	// MergedModule names the module a same-module test program was merged with after its `module` declarations were stripped.
 	MergedModule string
 	// HiddenAliases holds the import aliases that never qualify a type name, because each is also another module's path or names two modules.
 	HiddenAliases map[string]bool
 	// AliasesDecided is set once HiddenAliases is final; HiddenSpelled once types written through one spell their module path.
 	AliasesDecided, HiddenSpelled bool
+	// RenamedAliases maps each type alias renamed for a type parameter that hides it to the name the source gives it.
+	RenamedAliases map[string]string
+	// ParamsApart gives each type parameter that shares its name with a type of the file a name of its own; nil until decided.
+	ParamsApart map[string]string
+}
+
+// TypeParameterNames returns the lower-case names of every type parameter declared in the program.
+func (p *Program) TypeParameterNames() map[string]bool {
+	if p.Parsed {
+		return p.GenericNames
+	}
+	names := map[string]bool{}
+	Inspect(p, func(node any) {
+		if param, ok := node.(*TypeParam); ok && param.Name != nil {
+			names[strings.ToLower(param.Name.Value)] = true
+		}
+	})
+	return names
+}
+
+// Imports returns the program's import statements at top level, then those inside bodies.
+func (p *Program) Imports() (top, nested []Statement) {
+	for _, stmt := range p.Statements {
+		if isImport(stmt) {
+			top = append(top, stmt)
+		}
+	}
+	if p.Parsed {
+		return top, p.NestedImports
+	}
+	Inspect(p, func(node any) {
+		if stmt, ok := node.(Statement); ok && isImport(stmt) && !slices.Contains(top, stmt) {
+			nested = append(nested, stmt)
+		}
+	})
+	return top, nested
+}
+
+func isImport(stmt Statement) bool {
+	switch stmt.(type) {
+	case *ImportStatement, *FromImportStatement:
+		return true
+	}
+	return false
+}
+
+// WrittenNames spells the renamed type aliases in message as the source does.
+func (p *Program) WrittenNames(message string) string {
+	if p != nil {
+		for name, written := range p.RenamedAliases {
+			message = strings.ReplaceAll(message, name, written)
+		}
+	}
+	return message
 }
 
 // DeclaredModule returns the program's `module X;` name, or "" for a script.
@@ -98,6 +157,8 @@ type TypeRef struct {
 	// ParamNames keeps the optional names as written, for the formatter; they carry no type meaning.
 	ParamNames []string
 	Return     *TypeRef
+	// Written is the source spelling of a Name that desugaring changed.
+	Written string
 }
 
 // GeneratorElementType is T in a generator<T> or iterable<T> annotation, or nil when yields are unchecked.
@@ -230,6 +291,17 @@ func (t *TypeRef) NullableForm() *TypeRef {
 // String renders the canonical form: a signature type is spelled func and drops parameter names.
 func (t *TypeRef) String() string {
 	return t.render(false)
+}
+
+// WrittenString is String with every renamed type alias spelled as the source does.
+func (t *TypeRef) WrittenString() string {
+	text := t.String()
+	Inspect(t, func(node any) {
+		if ref, ok := node.(*TypeRef); ok && ref.Written != "" {
+			text = strings.ReplaceAll(text, ref.Name, ref.Written)
+		}
+	})
+	return text
 }
 
 // Source renders the type as written, keeping a signature's alias spelling and parameter names.
@@ -617,6 +689,8 @@ type TypeAliasStatement struct {
 	Token token.Token
 	Name  *Identifier
 	Type  *TypeRef
+	// ExportOnly marks an exported alias whose name means a type parameter somewhere in the file; the file itself uses a renamed copy.
+	ExportOnly bool
 }
 
 func (*TypeAliasStatement) statementNode()         {}
@@ -1082,11 +1156,21 @@ func (s *SelectStatement) String() string       { return "select {...}" }
 type Identifier struct {
 	Token token.Token
 	Value string
+	// TypeParam is the source name of a value that reads a type parameter hiding a type of the same name; Value then names nothing.
+	TypeParam string
 }
 
 func (*Identifier) expressionNode()        {}
 func (e *Identifier) TokenLiteral() string { return e.Token.Literal }
-func (e *Identifier) String() string       { return e.Value }
+func (e *Identifier) String() string       { return e.ParamName() }
+
+// ParamName is the name to look a type parameter up by.
+func (e *Identifier) ParamName() string {
+	if e.TypeParam != "" {
+		return e.TypeParam
+	}
+	return e.Value
+}
 
 type Literal struct {
 	Token token.Token
@@ -1865,6 +1949,44 @@ func HasIntegerLiteralResult(expr Expression) bool {
 // IsBranchIntegerLiteral reports an expression whose integer-literal-ness depends on the branch taken at run time.
 func IsBranchIntegerLiteral(expr Expression) bool {
 	return !IsIntegerLiteral(expr) && HasIntegerLiteralResult(expr)
+}
+
+// SpreadIntegerLiterals marks the integer literals of a call after its spreads expand, dict keys in sorted order; nil when a spread is not written out as a list or dict, or no argument is one.
+func SpreadIntegerLiterals(args []CallArgument) []bool {
+	var marks []bool
+	for _, arg := range args {
+		if !arg.Spread {
+			marks = append(marks, IsIntegerLiteral(arg.Value))
+			continue
+		}
+		switch value := arg.Value.(type) {
+		case *ListLiteral:
+			for _, element := range value.Elements {
+				if _, nested := element.(*SpreadExpression); nested {
+					return nil
+				}
+				marks = append(marks, IsIntegerLiteral(element))
+			}
+		case *DictLiteral:
+			keys := map[string]bool{}
+			for _, entry := range value.Entries {
+				key, ok := entry.Key.(*StringLiteral)
+				if !ok || entry.Spread {
+					return nil
+				}
+				keys[key.Value] = IsIntegerLiteral(entry.Value)
+			}
+			for _, key := range slices.Sorted(maps.Keys(keys)) {
+				marks = append(marks, keys[key])
+			}
+		default:
+			return nil
+		}
+	}
+	if !slices.Contains(marks, true) {
+		return nil
+	}
+	return marks
 }
 
 // IsConstantDefault reports a default the bytecode compiler stores as a constant rather than evaluating per use.

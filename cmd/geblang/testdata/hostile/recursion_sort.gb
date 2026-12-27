@@ -1,0 +1,13 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_sort;
+
+func order(int n): int {
+    let l = [2, 1];
+    l.sort(func(int a, int b): int { return order(n + 1); });
+    return 0;
+}
+
+export func main(): void {
+    order(0);
+}

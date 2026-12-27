@@ -23,7 +23,8 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			return c.withStatementLocation(stmt, parityErrorf("bytecode compiler does not support builtin module %s yet", strings.Join(stmt.Path, ".")))
 		}
 		c.declareNativeInterfacesForImport(stmt.Path)
-		if !isBytecodeImportModule(stmt.Path) {
+		// A denied native goes through the module loader, which throws; a plain native import emits nothing.
+		if !isBytecodeImportModule(stmt.Path) || native.RestrictedImport(strings.Join(stmt.Path, ".")) != nil {
 			alias := stmt.ModuleName()
 			if alias == "" {
 				return fmt.Errorf("empty import path")
@@ -53,7 +54,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			return c.withStatementLocation(stmt, parityErrorf("bytecode compiler does not support builtin module %s yet", strings.Join(stmt.Path, ".")))
 		}
 		canonical := strings.Join(stmt.Path, ".")
-		isNative := isBytecodeImportModule(stmt.Path)
+		isNative := isBytecodeImportModule(stmt.Path) && native.RestrictedImport(canonical) == nil
 		canonicalIdx := int64(len(c.chunk.Constants))
 		c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: canonical})
 		nativeFlag := int64(0)
@@ -135,7 +136,9 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 			c.emitConstant(runtime.Null{}, stmt.Token.Line, stmt.Token.Column)
 		} else {
 			expected := declType
-			if expected == "any" {
+			if stmt.Type != nil {
+				expected = c.expectedTypeName(stmt.Type)
+			} else if expected == "any" {
 				expected = ""
 			}
 			value := stmt.Value
@@ -261,7 +264,7 @@ func (c *Compiler) compileStatement(stmt ast.Statement) error {
 		if c.inFunc > 0 {
 			if stmt.Value != nil {
 				expected := c.currentReturnType()
-				if expected == "void" || expected == "any" {
+				if expected == "void" {
 					expected = ""
 				}
 				if err := c.compileExpressionWithExpected(stmt.Value, expected); err != nil {
@@ -365,7 +368,7 @@ func (c *Compiler) tryEmitTailCall(stmt *ast.ReturnStatement) (bool, error) {
 		}
 	}
 	index, orderedArgs, err := c.selectFunctionCall(ident.Value, call.Arguments, 0)
-	if err != nil {
+	if err != nil || c.argumentsDecideOverload(c.funcs[strings.ToLower(ident.Value)], index, nil, call.Arguments, 0, true) {
 		return false, nil
 	}
 	// TCE only for self-recursion: eliding a different caller's frame destroys its trace entry.
@@ -545,9 +548,7 @@ func (c *Compiler) compileDestructuringValue(names []*ast.Identifier, keys []str
 		expected := ""
 		if target, ok := targets[expr]; ok {
 			if resolved, ok := c.resolveName(target.Value); ok && resolved.declared != nil {
-				if expected = c.bytecodeTypeName(resolved.declared); expected == "any" {
-					expected = ""
-				}
+				expected = c.expectedTypeName(resolved.declared)
 			}
 		}
 		return c.compileExpressionWithExpected(expr, expected)
@@ -979,7 +980,7 @@ func (c *Compiler) compileFunctionWithPrologue(stmt *ast.FunctionStatement, name
 		c.chunk.Functions[index].OuterTypeParameters = c.enclosingTypeParameters()
 	}
 	c.inFunc++
-	c.returnTypes = append(c.returnTypes, c.chunk.Functions[index].ReturnType)
+	c.returnTypes = append(c.returnTypes, c.expectedTypeName(stmt.ReturnType))
 	c.yieldTypes = append(c.yieldTypes, c.yieldTypeFor(stmt.ReturnType))
 	defer func() { c.yieldTypes = c.yieldTypes[:len(c.yieldTypes)-1] }()
 	// Isolate finalizers so a `return` here emits only this function's, not an

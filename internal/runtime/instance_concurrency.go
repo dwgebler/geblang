@@ -11,8 +11,15 @@ import (
 var asyncDepth atomic.Int64
 
 // AsyncEnter must run on the parent goroutine before the task goroutine starts.
-func AsyncEnter() { asyncDepth.Add(1) }
-func AsyncLeave() { asyncDepth.Add(-1) }
+func AsyncEnter() {
+	asyncDepth.Add(1)
+	captureRisk.Add(1)
+}
+
+func AsyncLeave() {
+	captureRisk.Add(-1)
+	asyncDepth.Add(-1)
+}
 
 func asyncActive() bool { return asyncDepth.Load() > 0 }
 

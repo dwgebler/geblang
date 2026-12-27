@@ -26,6 +26,7 @@ import (
 	"geblang/internal/evaluator"
 	"geblang/internal/idehost"
 	"geblang/internal/lexer"
+	"geblang/internal/limits"
 	"geblang/internal/memwatch"
 	"geblang/internal/modules"
 	"geblang/internal/native"
@@ -50,6 +51,7 @@ const (
 
 func main() {
 	defer privdir.RemoveTemps()
+	defer limits.Settle()
 	native.InstallHeapFloor()
 	// GEBLANG_PPROF=addr starts Go's pprof HTTP endpoint for engine
 	// profiling (dev tool; no effect when unset).
@@ -201,21 +203,30 @@ func main() {
 			fmt.Fprintln(os.Stderr, "usage: geblang -m <module> [args...]")
 			profiling.Exit(2)
 		}
-		exitCode, err := runModule(os.Args[2], os.Args[3:], executionAuto, false, nil, os.Stdout, os.Stderr)
+		if err := (&restrictFlags{}).install(moduleEntryPath()); err != nil {
+			exitRestrict(err)
+		}
+		exitCode, err := runModule(os.Args[2], os.Args[3:], executionAuto, false, nil, limits.Stdout(), limits.Stderr())
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(limits.Stderr(), err)
 			profiling.Exit(1)
 		}
 		profiling.Exit(exitCode)
 	}
 	if len(os.Args) == 1 {
-		profiling.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{}))
+		installREPLRestriction(&restrictFlags{})
+		profiling.Exit(runREPL(os.Stdin, limits.Stdout(), limits.Stderr(), replConfig{}))
 	}
 	if len(os.Args) > 1 && os.Args[1] == "repl" {
 		mode := executionEvaluatorOnly
 		traceExec := false
+		restrict := &restrictFlags{}
 		args := os.Args[2:]
 		for len(args) > 0 {
+			if last, ok := restrict.takeOrExit(args, 0); ok {
+				args = args[last+1:]
+				continue
+			}
 			switch args[0] {
 			case "--disable-vm":
 				mode = executionEvaluatorOnly
@@ -231,7 +242,8 @@ func main() {
 				profiling.Exit(2)
 			}
 		}
-		profiling.Exit(runREPL(os.Stdin, os.Stdout, os.Stderr, replConfig{mode: mode, traceExec: traceExec}))
+		installREPLRestriction(restrict)
+		profiling.Exit(runREPL(os.Stdin, limits.Stdout(), limits.Stderr(), replConfig{mode: mode, traceExec: traceExec}))
 	}
 
 	runScriptOrModule(os.Args[1:])
@@ -243,7 +255,12 @@ func runScriptOrModule(args []string) {
 	traceExec := false
 	moduleName := ""
 	var allowFFI []string
+	restrict := &restrictFlags{}
 	for len(args) > 0 {
+		if last, ok := restrict.takeOrExit(args, 0); ok {
+			args = args[last+1:]
+			continue
+		}
 		switch args[0] {
 		case "--disable-vm":
 			mode = executionEvaluatorOnly
@@ -301,9 +318,12 @@ func runScriptOrModule(args []string) {
 	}
 doneFlags:
 	if moduleName != "" {
-		exitCode, err := runModule(moduleName, args, mode, traceExec, allowFFI, os.Stdout, os.Stderr)
+		if err := restrict.install(moduleEntryPath()); err != nil {
+			exitRestrict(err)
+		}
+		exitCode, err := runModule(moduleName, args, mode, traceExec, allowFFI, limits.Stdout(), limits.Stderr())
 		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(limits.Stderr(), err)
 			profiling.Exit(1)
 		}
 		if exitCode != 0 {
@@ -316,6 +336,9 @@ doneFlags:
 		printUsage(os.Stderr)
 		profiling.Exit(2)
 	}
+	if err := restrict.install(args[0]); err != nil {
+		exitRestrict(err)
+	}
 
 	source, err := os.ReadFile(args[0])
 	if err != nil {
@@ -327,20 +350,20 @@ doneFlags:
 	program := p.ParseProgram()
 	if len(p.Errors()) > 0 {
 		for _, msg := range p.Errors() {
-			fmt.Fprintln(os.Stderr, msg)
+			fmt.Fprintln(limits.Stderr(), msg)
 		}
 		profiling.Exit(1)
 	}
 	if err := foldEmbeds(program, args[0]); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(limits.Stderr(), err)
 		profiling.Exit(1)
 	}
 	source = withMainInvocation(program, source)
 	// Cross-module analysis runs inside runScript: gated on the .gbc
 	// cache miss for the VM, every invocation for the evaluator.
-	exitCode, err := runScript(args[0], args[1:], source, program, mode, allowFFI, os.Stdout, traceWriter(traceExec, os.Stderr))
+	exitCode, err := runScript(args[0], args[1:], source, program, mode, allowFFI, limits.Stdout(), traceWriter(traceExec, limits.Stderr()))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(limits.Stderr(), err)
 		profiling.Exit(1)
 	}
 	if exitCode != 0 {
@@ -374,6 +397,8 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "  geblang --allow-process-control <script.gb>  enable privileged process ops (setuid/setgid, kill/signal by pid)")
 	fmt.Fprintln(writer, "  geblang --allow-onnx <script.gb>   enable local ONNX model inference (loads a native shared library)")
 	fmt.Fprintln(writer, "  geblang --allow-browser <script.gb>  enable headless-browser automation (launches a browser subprocess)")
+	fmt.Fprintln(writer, "  geblang --restrict pure [--grant <group>] <script.gb>  deny files, network, processes, environment and host details")
+	fmt.Fprintln(writer, "  geblang --max-time <duration> <script.gb>  end the program at a limit; also --max-cpu, --max-memory, --max-output, --max-tasks, --max-depth, --max-value")
 	fmt.Fprintln(writer, "  geblang --profile <report> <script.gb>  sample where the program spends its time; write a report and folded stacks")
 	fmt.Fprintln(writer, "  geblang -m <module> [args...]      run the named module's exported main()")
 	fmt.Fprintln(writer, "  geblang repl                       start the interactive REPL")
@@ -393,7 +418,7 @@ func printUsage(writer io.Writer) {
 	fmt.Fprintln(writer, "  geblang lsp                        start the Language Server Protocol server (stdio)")
 	fmt.Fprintln(writer, "  geblang dap                        start the Debug Adapter Protocol server (stdio)")
 	fmt.Fprintln(writer, "  geblang doctor [--json]            inspect the local install for common setup issues")
-	fmt.Fprintln(writer, "  geblang cache clean                purge the bytecode cache")
+	fmt.Fprintln(writer, "  geblang cache clean                purge the bytecode cache and unused standard library copies")
 	fmt.Fprintln(writer, "  geblang cache stats [--json]       report bytecode cache size and entries")
 	fmt.Fprintln(writer, "  geblang completion bash            print a bash completion script (source <(geblang completion bash))")
 	fmt.Fprintln(writer)
@@ -407,6 +432,22 @@ func isHelpArg(arg string) bool {
 	return arg == "--help" || arg == "-help" || arg == "-h" || arg == "help"
 }
 
+func writeRestrictHelp(writer io.Writer) {
+	fmt.Fprintln(writer, "--restrict pure turns on restricted mode: files, network, processes, environment and host details are denied.")
+	fmt.Fprintf(writer, "--grant <group> gives one group back and may be repeated; groups: %s. It cannot be used with --allow-*.\n", strings.Join(native.RestrictGroupNames(), ", "))
+	writeLimitsHelp(writer)
+}
+
+func writeLimitsHelp(writer io.Writer) {
+	fmt.Fprintln(writer, "Limits work with or without --restrict. Reaching one of the first four ends the program with the exit code shown:")
+	fmt.Fprintln(writer, "  --max-time <duration>  time since the start, such as 5s or 500ms (exit 120)")
+	fmt.Fprintln(writer, "  --max-cpu <duration>   processor time (exit 121)")
+	fmt.Fprintln(writer, "  --max-memory <size>    memory, such as 128M; checked every few milliseconds (exit 122)")
+	fmt.Fprintln(writer, "  --max-output <size>    standard output and standard error together (exit 123)")
+	fmt.Fprintf(writer, "  --max-tasks <n>        tasks running at once; --max-depth <n> nested calls (default %d);\n", limits.MaxDepth)
+	fmt.Fprintln(writer, "  --max-value <size>     one string or list built in a single step (default 1G)")
+}
+
 func printHelp(writer io.Writer, topic string) bool {
 	switch strings.ToLower(topic) {
 	case "":
@@ -417,22 +458,24 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "Topics: repl, run, module, worker, build, install, resolve, bind, fmt, lsp, dap, test, check, init, doctor, doc, cache, completion, licenses")
 		return true
 	case "repl":
-		fmt.Fprintln(writer, "usage: geblang repl [--disable-vm|--vm-strict|--trace-exec]")
+		fmt.Fprintln(writer, "usage: geblang repl [--disable-vm|--vm-strict|--trace-exec] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]...")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Starts an interactive Geblang session. REPL commands include:")
 		fmt.Fprintln(writer, "  :help, :quit, :reset, :load <file>, :vars, :imports, :stdlib, :modules, :members <module>, :mode, :history")
+		writeRestrictHelp(writer)
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang repl")
 		fmt.Fprintln(writer, "  geblang repl --vm-strict")
 		return true
 	case "run":
-		fmt.Fprintln(writer, "usage: geblang [run] [--disable-vm|--vm-strict|--trace-exec] [--allow-ffi <path-or-glob>] [--profile <report>] [--go-profile <cpu.pprof>] <script.gb> [args...]")
+		fmt.Fprintln(writer, "usage: geblang [run] [--disable-vm|--vm-strict|--trace-exec] [--allow-ffi <path-or-glob>] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--profile <report>] [--go-profile <cpu.pprof>] <script.gb> [args...]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Runs a script. VM execution is attempted by default and falls back to the evaluator when needed.")
 		fmt.Fprintln(writer, "The `run` verb is optional; `geblang app.gb` and `geblang run app.gb` are equivalent.")
 		_, _ = fmt.Fprintln(writer, "--vm is an alias of --vm-strict.")
 		fmt.Fprintln(writer, "`--allow-ffi <path-or-glob>` grants FFI access to matching libraries and may be repeated.")
+		writeRestrictHelp(writer)
 		fmt.Fprintln(writer, "`--profile <report>` samples the program's call stacks about once a millisecond and, when it exits,")
 		fmt.Fprintln(writer, "writes a report of where the time went to <report> and folded stacks (for flame graphs) beside it.")
 		fmt.Fprintln(writer, "GEBLANG_PROFILE=<report> does the same for any run, including a built binary.")
@@ -447,6 +490,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang run --allow-ffi 'libm.so.*' app.gb")
 		fmt.Fprintln(writer, "  geblang --vm-strict app.gb --port 8080")
 		fmt.Fprintln(writer, "  geblang --trace-exec app.gb")
+		fmt.Fprintln(writer, "  geblang run --restrict pure --grant env app.gb")
 		fmt.Fprintln(writer, "  geblang --profile profile.txt app.gb")
 		return true
 	case "serve":
@@ -473,6 +517,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  --dev                    reload when .gb or embedded files change; send stack traces in 500 responses")
 		fmt.Fprintln(writer, "Runtime flags: --disable-vm, --vm-strict, --trace-exec, --no-assert, --allow-ffi <glob>,")
 		fmt.Fprintln(writer, "--allow-process-control, --allow-onnx, --allow-browser.")
+		fmt.Fprintln(writer, "Restricted mode is not supported: serve stops with an error when a flag, geblang.yaml or GEBLANG_RESTRICT asks for it.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang serve app.gb")
@@ -481,12 +526,14 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang serve app.gb --https-port 8443 --self-signed --redirect-https")
 		return true
 	case "worker":
-		fmt.Fprintln(writer, "usage: geblang worker --entry module.name [--disable-vm|--vm-strict] [worker options]")
+		fmt.Fprintln(writer, "usage: geblang worker --entry module.name [--disable-vm|--vm-strict] [worker options] [-- worker options]")
 		fmt.Fprintln(writer, "Run an ordinary worker module using jobs.cli. Options: --queue NAME, --job NAME, --concurrency N, --once, --max-jobs N, --scheduler-only.")
 		fmt.Fprintln(writer, "Operations: stats --format json; dlq list --limit N; dlq retry/purge ID... or --all.")
+		fmt.Fprintln(writer, "Everything after -- goes to the program, also an option that geblang has too, such as --max-time.")
+		fmt.Fprintln(writer, "Restricted mode and limits are not supported: worker stops with an error when a flag, geblang.yaml or GEBLANG_RESTRICT asks for them.")
 		return true
 	case "build":
-		fmt.Fprintln(writer, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--resource <path>] [--allow-ffi <glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(writer, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--resource <path>] [--allow-ffi <glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Produces a self-contained executable from a Geblang package.")
 		fmt.Fprintln(writer, "The output binary bundles reachable source files, precompiled bytecode,")
@@ -510,6 +557,10 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "--allow-onnx             bake local ONNX inference into the binary (capability)")
 		fmt.Fprintln(writer, "--allow-process-control  bake process-control access into the binary (capability)")
 		fmt.Fprintln(writer, "--allow-browser          bake headless-browser access into the binary (capability)")
+		fmt.Fprintln(writer, "--restrict pure [--grant <group>]...  bake restricted mode into the binary; GEBLANG_RESTRICT can only tighten it")
+		fmt.Fprintln(writer, "         (not with --serve, --native or an --allow-* flag)")
+		fmt.Fprintln(writer, "--max-<limit> <value>...  bake limits into the binary: time, cpu, memory, output, tasks, depth or value")
+		fmt.Fprintln(writer, "         (not with --serve or --native; `geblang help run` describes them)")
 		fmt.Fprintln(writer, "<package-dir>  package root directory containing geblang.yaml (default: .)")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -518,7 +569,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang build --entry app.main --out build/app --native")
 		return true
 	case "resolve":
-		fmt.Fprintln(writer, "usage: geblang resolve [--explain] [--strict] [--from path] <module>")
+		fmt.Fprintln(writer, "usage: geblang resolve [--explain] [--strict] [--from path] [--entry file] <module>")
 		fmt.Fprintln(writer, "Show the selected source file or native built-in. --explain lists candidates and manifests.")
 		fmt.Fprintln(writer, "--strict fails on multiple providers; normal execution keeps first-match resolution.")
 		return true
@@ -594,11 +645,12 @@ func printHelp(writer io.Writer, topic string) bool {
 		_, _ = fmt.Fprintln(writer, "  geblang dap --tcp")
 		return true
 	case "module", "-m":
-		fmt.Fprintln(writer, "usage: geblang [--disable-vm|--vm-strict|--trace-exec] [--allow-ffi <path-or-glob>] -m <module> [args...]")
+		fmt.Fprintln(writer, "usage: geblang [--disable-vm|--vm-strict|--trace-exec] [--allow-ffi <path-or-glob>] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... -m <module> [args...]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Resolves a module and invokes its exported main() or main(args) function without a wrapper script.")
 		fmt.Fprintln(writer, "VM execution is attempted by default and falls back to the evaluator when needed.")
 		fmt.Fprintln(writer, "`--allow-ffi <path-or-glob>` grants FFI access in addition to permissions from geblang.yaml.")
+		writeRestrictHelp(writer)
 		fmt.Fprintln(writer, "Execution options must appear before `-m`; later arguments are passed to the module.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -609,7 +661,8 @@ func printHelp(writer io.Writer, topic string) bool {
 	case "test":
 		fmt.Fprintln(writer, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern]")
 		fmt.Fprintln(writer, "                    [--runtime vm|evaluator] [--verbose|-v|--format <summary|verbose|teamcity>]")
-		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser] <file-or-dir>...")
+		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser]")
+		fmt.Fprintln(writer, "                    [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... <file-or-dir>...")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Runs Geblang test files. Directory paths discover *_test.gb files recursively.")
 		fmt.Fprintln(writer, "Several paths run in the order given; a file named twice runs once.")
@@ -629,6 +682,8 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "--verbose / -v prints each test class and method with PASS/FAIL status (testdox-style).")
 		fmt.Fprintln(writer, "--format teamcity emits ##teamcity[...] service messages for JetBrains IDE test runners.")
 		fmt.Fprintln(writer, "--allow-ffi <glob> / --allow-process-control / --allow-onnx / --allow-browser grant the matching capability to the run (default-deny).")
+		writeRestrictHelp(writer)
+		fmt.Fprintln(writer, "Limits cover the whole run; with --jobs, --max-time does and each file gets the other limits to itself.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang test tests/user_test.gb")
@@ -721,6 +776,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "       geblang cache stats [--json]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Inspects or removes your per-user bytecode cache (geblang/bytecode in the user cache directory).")
+		fmt.Fprintln(writer, "clean also removes the standard library copies other Geblang builds left beside it.")
 		fmt.Fprintln(writer, "--json writes structured cache stats.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -771,6 +827,16 @@ type doctorReport struct {
 	FFI              doctorFFI           `json:"ffi"`
 	Permissions      doctorPermissions   `json:"permissions"`
 	TestPermissions  doctorPermissions   `json:"testPermissions"`
+	Restrict         *doctorRestrict     `json:"restrict,omitempty"`
+}
+
+// doctorRestrict is the restricted mode the manifest or GEBLANG_RESTRICT asks for.
+type doctorRestrict struct {
+	Preset string            `json:"preset,omitempty"`
+	Source string            `json:"source,omitempty"`
+	Error  string            `json:"error,omitempty"`
+	Limits map[string]string `json:"limits,omitempty"`
+	limits string
 }
 
 // doctorPermissions is what a script in the working directory receives from the manifest.
@@ -870,6 +936,13 @@ func collectDoctorReport(lookPath func(string) (string, error)) (doctorReport, e
 		report.Permissions, report.FFI = doctorPermissionsFor(manifest, wd, modules.ScopeModuleRoots)
 		report.TestPermissions, _ = doctorPermissionsFor(manifest, wd, modules.ScopeManifestDir)
 	}
+	if launch, source, err := modules.CombineRestriction(modules.Launch{}, []string{wd}, nil); err != nil {
+		report.Restrict = &doctorRestrict{Error: err.Error()}
+	} else if launch.Policy != nil {
+		report.Restrict = &doctorRestrict{Preset: launch.Policy.Preset(), Source: source, Limits: launch.Limits.Values(), limits: launch.Limits.String()}
+		ignored := doctorPermissions{Ignored: "restricted mode is on"}
+		report.Permissions, report.TestPermissions, report.FFI = ignored, ignored, doctorFFI{Source: "none"}
+	}
 	stats, err := bytecodeCacheStats()
 	if err != nil {
 		report.Cache = doctorCacheSnapshot{Root: bytecodeCacheLocation()}
@@ -904,6 +977,17 @@ func writeDoctorReport(writer io.Writer, report doctorReport) {
 		fmt.Fprintf(writer, "cache: error: %v\n", report.CacheError)
 	} else {
 		fmt.Fprintf(writer, "cache: %s files=%d bytes=%d\n", report.Cache.Root, report.Cache.Files, report.Cache.Bytes)
+	}
+	if r := report.Restrict; r != nil {
+		if r.Error != "" {
+			fmt.Fprintf(writer, "restricted mode: error: %s\n", r.Error)
+		} else {
+			fmt.Fprintf(writer, "restricted mode: %s (from %s); manifest permissions and --grant are ignored\n", r.Preset, r.Source)
+			if r.limits != "" {
+				fmt.Fprintf(writer, "limits: %s\n", r.limits)
+			}
+			return
+		}
 	}
 	writeDoctorPermissions(writer, "permissions", report.Permissions)
 	if report.TestPermissions.Ignored != report.Permissions.Ignored {
@@ -1062,7 +1146,7 @@ func runCheck(args []string) {
 	config, err := parseCheckArgs(args)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, "usage: geblang check [--json] [--no-lint] [--strict] <file-or-dir>")
+		fmt.Fprintln(os.Stderr, "usage: geblang check [--json] [--no-lint] [--strict] [--restrict pure [--grant group]...] <file-or-dir>")
 		profiling.Exit(2)
 	}
 	result, err := checkGeblangPath(config)
@@ -1098,6 +1182,8 @@ type checkConfig struct {
 	// built once per run in checkGeblangPath and shared across files.
 	nativeSymbols map[string]map[string]struct{}
 	moduleCache   *check.ModuleCache
+
+	restrict restrictFlags
 }
 
 type checkResult struct {
@@ -1149,8 +1235,14 @@ func (r checkResult) HasWarnings() bool {
 func parseCheckArgs(args []string) (checkConfig, error) {
 	config := checkConfig{Lint: true}
 	paths := []string{}
-	for _, arg := range args {
-		switch arg {
+	for i := 0; i < len(args); i++ {
+		if last, ok, err := config.restrict.take(args, i); err != nil {
+			return config, err
+		} else if ok {
+			i = last
+			continue
+		}
+		switch arg := args[i]; arg {
 		case "--json":
 			config.JSON = true
 		case "--no-lint":
@@ -1165,7 +1257,11 @@ func parseCheckArgs(args []string) (checkConfig, error) {
 		return config, fmt.Errorf("geblang check expects one file or directory")
 	}
 	config.Path = paths[0]
-	return config, nil
+	if config.restrict.limits.Any() {
+		return config, fmt.Errorf("geblang check does not run the program and takes no --max-* limits")
+	}
+	_, err := config.restrict.resolve(nil)
+	return config, err
 }
 
 func writeCheckJSON(writer io.Writer, result checkResult) error {
@@ -1226,7 +1322,12 @@ func uniqueCheckDiagnostics(diags []checkDiagnostic) []checkDiagnostic {
 }
 
 func checkOptions(config checkConfig, file string) check.Options {
+	launch, err := config.restrict.resolve([]string{file})
+	if err != nil {
+		exitRestrict(err)
+	}
 	return check.Options{
+		Restriction:   launch.Policy,
 		Lint:          config.Lint,
 		Resolver:      checkResolver(config, file),
 		CrossModule:   true,
@@ -1375,7 +1476,7 @@ func checkResolver(config checkConfig, file string) *modules.Resolver {
 	// imports. Rooting at the check-target directory would let dotted
 	// imports (async.http) resolve to sibling files under it instead of
 	// the bundled stdlib module.
-	return modules.NewResolver([]string{filepath.Dir(file)})
+	return modules.NewImportResolver(file, []string{filepath.Dir(file)})
 }
 
 func sameFilePath(left, right string) bool {
@@ -1445,6 +1546,9 @@ func applyRunCapabilities(entry string, scope modules.PermissionScope) {
 	if _, perms := modules.ProjectPermissions(entry, scope, os.Stderr); perms != nil {
 		set = capabilitySet{onnx: set.onnx || perms.Onnx, processControl: set.processControl || perms.ProcessControl, browser: set.browser || perms.Browser}
 	}
+	if native.ActiveRestriction() != nil {
+		return
+	}
 	native.SetOnnxEnabled(set.onnx)
 	native.SetProcessControlEnabled(set.processControl)
 	native.SetBrowserEnabled(set.browser)
@@ -1455,8 +1559,8 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 	applyRunCapabilities(permissionEntry(sourcePath), modules.ScopeModuleRoots)
 	memwatch.Start()
 	// Keep advisory analysis warnings off the program's stdout (stderr instead).
-	scriptResolver := modules.NewResolver([]string{scriptDir(sourcePath)})
-	analyze := crossModuleAnalyzer(sourcePath, program, scriptResolver, os.Stderr, "warning: ")
+	scriptResolver := modules.NewImportResolver(scriptDir(sourcePath), []string{scriptDir(sourcePath)})
+	analyze := crossModuleAnalyzer(sourcePath, program, scriptResolver, limits.Stderr(), "warning: ")
 	// On the VM path the cross-module analysis runs inside the compile
 	// (cache-miss) step; track whether it ran so the eval fallback does
 	// not re-run it.
@@ -1477,13 +1581,12 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 			}
 			loaderOpts := bcloader.Options{
 				Compile: func(canonical, sp string, src []byte, prog *ast.Program, modPaths []string) (bytecode.Chunk, error) {
-					resolverPaths := append([]string{filepath.Dir(sp)}, modPaths...)
-					moduleResolver := modules.NewResolver(resolverPaths)
+					moduleResolver := modules.NewImportResolver(sp, modPaths)
 					an := moduleAnalyzer(sp, src, prog, moduleResolver, stdout, fmt.Sprintf("warning: module %s: ", canonical))
-					return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
+					return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: modPaths})
 				},
 				Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {
-					return cachedModuleChunk(sp, src, append([]string{filepath.Dir(sp)}, modPaths...))
+					return cachedModuleChunk(sp, src, modPaths)
 				},
 				Parsed: analysisModuleCache.TakeParsed,
 				LookupBuiltin: func(canonical, alias string) *runtime.Module {
@@ -1491,7 +1594,8 @@ func runScript(sourcePath string, scriptArgs []string, source []byte, program *a
 				},
 			}
 			loader := bcloader.New(stdout, basePaths, stateful, loaderOpts)
-			bytecode.ResolveClassTypeAliases(&chunk, bcloader.SourceTypeAliasLookup(program, "", basePaths))
+			loader.SetEntry(modules.EntryImporter(program.DeclaredModule(), sourcePath, basePaths))
+			bytecode.ResolveClassTypeAliases(&chunk, bcloader.ChunkTypeAliasLookup(chunk, program, "", basePaths))
 			chunk.SetTraceSource("", sourcePath)
 			loader.SetMainChunk(chunk)
 			vm := bytecode.NewVMWithModuleLoader(chunk, stdout, loader)
@@ -1550,6 +1654,17 @@ func recoverInternalError(code *int, err *error) {
 	}
 }
 
+const moduleEntryName = "__geblang_module__.gb"
+
+// moduleEntryPath stands for the generated entry of `geblang -m`, which runs in the working directory.
+func moduleEntryPath() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return moduleEntryName
+	}
+	return filepath.Join(wd, moduleEntryName)
+}
+
 func runModule(moduleName string, moduleArgs []string, mode executionMode, traceExec bool, allowFFI []string, stdout io.Writer, stderr io.Writer) (int, error) {
 	if moduleName == "" {
 		return 2, fmt.Errorf("module name is required")
@@ -1571,7 +1686,7 @@ if (__geb_result != null) {
     sys.exit(__geb_result as int);
 }
 `, moduleName, alias, alias, callArgs))
-	sourcePath := filepath.Join(wd, "__geblang_module__.gb")
+	sourcePath := filepath.Join(wd, moduleEntryName)
 	program, err := parseAndAnalyze(sourcePath, string(source))
 	if err != nil {
 		return 1, err
@@ -1581,7 +1696,7 @@ if (__geb_result != null) {
 
 // moduleMainTakesNoArgs reports whether the module's exported main declares no parameters, as the direct-run path checks.
 func moduleMainTakesNoArgs(wd, moduleName string) bool {
-	path, err := modules.NewResolver([]string{wd}).Resolve(moduleName)
+	path, err := modules.NewImportResolver(wd, []string{wd}).Resolve(moduleName)
 	if err != nil {
 		return false
 	}
@@ -1635,10 +1750,9 @@ func runEvaluator(sourcePath string, scriptArgs []string, program *ast.Program, 
 
 // cachedModuleStaticCheck compiles an evaluator-imported module as the VM loader would, so a warm bytecode cache skips the work.
 func cachedModuleStaticCheck(canonical, path string, source []byte, program *ast.Program, modulePaths []string) error {
-	resolverPaths := append([]string{filepath.Dir(path)}, modulePaths...)
-	resolver := modules.NewResolver(resolverPaths)
+	resolver := modules.NewImportResolver(path, modulePaths)
 	analyze := moduleAnalyzer(path, nil, program, resolver, io.Discard, "")
-	_, err := loadOrCompileBytecode(path, source, program, analyze, resolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
+	_, err := loadOrCompileBytecode(path, source, program, analyze, resolver, &moduleCacheTarget{canonical: canonical, paths: modulePaths})
 	return err
 }
 
@@ -1659,6 +1773,14 @@ func runCache(args []string) {
 			profiling.Exit(1)
 		}
 		fmt.Println("bytecode cache cleaned")
+		removed, err := modules.RemoveUnusedStdlib()
+		for _, dir := range removed {
+			fmt.Printf("removed unused standard library %s\n", dir)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			profiling.Exit(1)
+		}
 	case "stats":
 		config, err := parseCacheStatsArgs(args[1:])
 		if err != nil {
@@ -1681,6 +1803,11 @@ func runCache(args []string) {
 		fmt.Printf("cache root: %s\n", stats.Root)
 		fmt.Printf("files: %d\n", stats.Files)
 		fmt.Printf("bytes: %d\n", stats.Bytes)
+		if stats.Limit > 0 {
+			fmt.Printf("limit: %d\n", stats.Limit)
+		} else {
+			fmt.Println("limit: off")
+		}
 	default:
 		fmt.Fprintln(os.Stderr, "usage: geblang cache clean")
 		fmt.Fprintln(os.Stderr, "       geblang cache stats [--json]")
@@ -1696,6 +1823,8 @@ type cacheStats struct {
 	Root  string `json:"root"`
 	Files int64  `json:"files"`
 	Bytes int64  `json:"bytes"`
+	// Limit is 0 when the cache has none.
+	Limit int64 `json:"limit"`
 }
 
 type cacheStatsConfig struct {
@@ -1723,7 +1852,7 @@ func writeCacheStatsJSON(writer io.Writer, stats cacheStats) error {
 
 func bytecodeCacheStats() (cacheStats, error) {
 	root := bytecodeCacheLocation()
-	stats := cacheStats{Root: root}
+	stats := cacheStats{Root: root, Limit: bytecodeCacheLimit()}
 	if _, err := os.Stat(root); os.IsNotExist(err) {
 		return stats, nil
 	} else if err != nil {
@@ -1757,7 +1886,12 @@ func runTests(args []string) {
 	workerResultPath := ""
 	workerLedgerRoot := ""
 	capabilityArgs := []string{}
+	restrict := &restrictFlags{}
 	for i := 0; i < len(args); i++ {
+		if last, ok := restrict.takeOrExit(args, i); ok {
+			i = last
+			continue
+		}
 		if strings.HasPrefix(args[i], "--jobs=") {
 			var err error
 			jobs, err = parseTestJobs(strings.TrimPrefix(args[i], "--jobs="))
@@ -1902,6 +2036,24 @@ func runTests(args []string) {
 		fmt.Fprintln(os.Stderr, "no test files found")
 		exit(1)
 	}
+	launch, err := restrict.resolve(files)
+	if err != nil {
+		exitRestrict(err)
+	}
+	if policy := launch.Policy; policy != nil {
+		if err := native.InstallRestriction(policy.ForTests()); err != nil {
+			exitRestrict(err)
+		}
+	}
+	enforced := launch.Limits
+	if jobs > 1 {
+		// Each worker enforces the other limits on itself.
+		enforced = limits.Set{limits.Time: enforced[limits.Time]}
+	}
+	if err := applyLimits(enforced); err != nil {
+		exitRestrict(err)
+	}
+	limits.OnExit(cleanupTemp)
 	if workerResultPath != "" && workerLedgerRoot != "" {
 		for _, file := range files {
 			ledgerRoots[file] = workerLedgerRoot
@@ -1945,6 +2097,7 @@ func runTests(args []string) {
 	skipped := int64(0)
 	divergences := 0
 	fileErrors := 0
+	limitCode := 0
 	for _, file := range files {
 		if !evaluatorLane && annotations[file] != "" {
 			divergences++
@@ -1960,7 +2113,8 @@ func runTests(args []string) {
 			workerArgs = append(workerArgs, "--allow-ffi", path)
 		}
 		workerArgs = append(workerArgs, capabilityArgs...)
-		results, err := runParallelTestFiles(files, ledgerRoots, jobs, workerArgs)
+		workerArgs = append(workerArgs, launchArgs(launch)...)
+		results, err := runParallelTestFiles(files, ledgerRoots, jobs, workerArgs, launch.Limits)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exit(1)
@@ -1971,6 +2125,9 @@ func runTests(args []string) {
 			if result.Error != "" {
 				reportTestFileFailure(files[index], result.Error, format)
 				fileErrors++
+			}
+			if limitCode == 0 {
+				limitCode = result.limitCode
 			}
 			total += result.Total
 			failed += result.Failed
@@ -2009,21 +2166,25 @@ func runTests(args []string) {
 	} else {
 		fmt.Printf("tests: total=%d failed=%d passed=%d skipped=%d\n", total, failed, passed, skipped)
 	}
+	if limitCode != 0 {
+		exit(limitCode)
+	}
 	if failed > 0 || fileErrors > 0 {
 		exit(1)
 	}
 }
 
 func reportTestFileFailure(file, message, format string) {
-	fmt.Fprintf(os.Stderr, "%s: %s\n", file, message)
+	fmt.Fprintf(limits.Stderr(), "%s: %s\n", file, message)
 	if format != "teamcity" {
 		return
 	}
 	summary, details, _ := strings.Cut(message, "\n")
 	name := teamcityEscape(file)
-	fmt.Printf("##teamcity[testStarted name='%s' locationHint='file://%s']\n", name, name)
-	fmt.Printf("##teamcity[testFailed name='%s' message='%s' details='%s']\n", name, teamcityEscape(summary), teamcityEscape(details))
-	fmt.Printf("##teamcity[testFinished name='%s']\n", name)
+	out := limits.Stdout()
+	fmt.Fprintf(out, "##teamcity[testStarted name='%s' locationHint='file://%s']\n", name, name)
+	fmt.Fprintf(out, "##teamcity[testFailed name='%s' message='%s' details='%s']\n", name, teamcityEscape(summary), teamcityEscape(details))
+	fmt.Fprintf(out, "##teamcity[testFinished name='%s']\n", name)
 }
 
 func teamcityEscape(s string) string {
@@ -2083,6 +2244,8 @@ func runTestFile(path string, sel testSelection, format string, allowFFI []strin
 	if prep == nil {
 		return 0, 0, 0, nil
 	}
+	limits.SetSubject(path)
+	defer limits.SetSubject("")
 	// Patches made outside a @test method must not reach the next file.
 	defer runtime.RestoreMethodPatches(runtime.MethodPatchSnapshot{})
 	if useEval {
@@ -2102,11 +2265,14 @@ func analyzeCrossModule(file string, program *ast.Program, resolver *modules.Res
 		NativeSymbols: evaluator.CachedNativeModuleSymbols(),
 		ModuleCache:   analysisModuleCache,
 	}
-	if err := importError(program, opts); err != nil {
+	if err := importError(file, program, opts); err != nil {
 		return err
 	}
 	for _, d := range check.CrossModuleAnalysis(file, program, opts) {
 		if d.Severity == check.SeverityError {
+			if err := clashError(file, program, opts); err != nil {
+				return err
+			}
 			return fmt.Errorf("%s:%d:%d: error[%s]: %s", file, d.Line, d.Column, d.Rule, d.Message)
 		}
 	}
@@ -2121,7 +2287,7 @@ func parseAndAnalyze(file, source string) (*ast.Program, error) {
 	if err := foldEmbeds(program, file); err != nil {
 		return nil, err
 	}
-	if err := analyzeCrossModule(file, program, modules.NewResolver([]string{filepath.Dir(file)})); err != nil {
+	if err := analyzeCrossModule(file, program, check.NewDefaultResolver(file)); err != nil {
 		return nil, err
 	}
 	return program, nil
@@ -2139,7 +2305,7 @@ func parseOnly(source string) (*ast.Program, error) {
 // testClasses lists the classes declared in the test file that descend from test.Test; scope resolves parents, including same-module sources.
 func testClasses(program *ast.Program, scope *ast.Program, resolver *modules.Resolver) []string {
 	index := indexTestProgram(scope)
-	ancestry := &testAncestry{resolver: resolver, modules: map[string]*testProgramIndex{}}
+	ancestry := &testAncestry{resolver: resolver.FollowingFiles(scope), modules: map[string]*testProgramIndex{}}
 	classes := []string{}
 	for _, stmt := range program.Statements {
 		if exported, ok := stmt.(*ast.ExportStatement); ok {
@@ -2311,7 +2477,7 @@ func moduleAnalyzer(sourcePath string, source []byte, program *ast.Program, reso
 func analyzer(sourcePath string, source []byte, program *ast.Program, resolver *modules.Resolver, stdout io.Writer, warnPrefix string, errorText func(check.Diagnostic) string) func() error {
 	return func() error {
 		opts := check.Options{Resolver: resolver, CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: analysisModuleCache}
-		if err := importError(program, opts); err != nil {
+		if err := importError(sourcePath, program, opts); err != nil {
 			return err
 		}
 		var diags []check.Diagnostic
@@ -2330,13 +2496,30 @@ func analyzer(sourcePath string, source []byte, program *ast.Program, resolver *
 				firstError = analysisError{msg: errorText(d)}
 			}
 		}
+		if firstError != nil {
+			if err := clashError(sourcePath, program, opts); err != nil {
+				return err
+			}
+		}
 		return firstError
 	}
 }
 
+// clashError reports a module name that program's imports take from two files, which explains analysis errors better than they do themselves.
+func clashError(file string, program *ast.Program, opts check.Options) error {
+	return parseDiagnosticsError(check.ModuleClashes(file, program, opts, true))
+}
+
 // importError reports the parse and analysis errors of the imported source modules, since analysing against a broken import yields misleading errors.
-func importError(program *ast.Program, opts check.Options) error {
-	return parseDiagnosticsError(check.ImportErrors(program, opts, moduleCompiled))
+func importError(file string, program *ast.Program, opts check.Options) error {
+	diags := check.ImportErrors(program, opts, moduleCompiled)
+	if len(diags) == 0 {
+		return nil
+	}
+	if err := clashError(file, program, opts); err != nil {
+		return err
+	}
+	return parseDiagnosticsError(diags)
 }
 
 func moduleCompiled(path string, modulePaths []string) bool {
@@ -2406,7 +2589,7 @@ func cachedModuleChunk(sourcePath string, source []byte, paths []string) (byteco
 		return bytecode.Chunk{}, false
 	}
 	chunk, err := bytecode.Decode(data)
-	if err != nil || !chunk.ClassAliasesResolved || chunk.Compiler != version || chunk.SourceHash != sum || !bytecode.EmbedsFresh(chunk, sourcePath) || !bcloader.AliasSourcesFresh(chunk, paths) || !bcloader.AnalysisDepsFresh(chunk, paths) {
+	if err != nil || !chunk.ClassAliasesResolved || chunk.Compiler != version || chunk.SourceHash != sum || !bytecode.EmbedsFresh(chunk, sourcePath) || !bcloader.AnalysisDepsFresh(chunk, paths) || !bcloader.AliasSourcesFresh(chunk, paths) {
 		return bytecode.Chunk{}, false
 	}
 	return chunk, true
@@ -2415,7 +2598,7 @@ func cachedModuleChunk(sourcePath string, source []byte, paths []string) (byteco
 // compileModuleChunk compiles an imported module with its aliases resolved and fingerprinted, so its cache entry loads without parsing.
 func compileModuleChunk(program *ast.Program, source []byte, resolver *modules.Resolver, module moduleCacheTarget) (bytecode.Chunk, error) {
 	sources := aliasSourceSet{}
-	chunk, err := bytecode.CompileWithOptions(program, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookupRecording(program, resolver, sources.add)})
+	chunk, err := bytecode.CompileWithOptions(program, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookupRecording(program, resolver, sources.add), ClassRelations: check.ClassRelations(program, resolver, analysisModuleCache)})
 	if err != nil {
 		return bytecode.Chunk{}, err
 	}
@@ -2441,7 +2624,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 	if useCache {
 		if data, ok := readCacheEntry(cachePath, canonical); ok {
 			chunk, err := bytecode.Decode(data)
-			if err == nil && chunk.Compiler == version && chunk.SourceHash == sum && bytecode.EmbedsFresh(chunk, sourcePath) && bytecode.TypeAliasDepsFresh(chunk, check.TypeAliasLookup(astProgram, resolver, nil)) && bytecode.HiddenAliasesFresh(chunk, astProgram) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) {
+			if err == nil && chunk.Compiler == version && chunk.SourceHash == sum && bytecode.EmbedsFresh(chunk, sourcePath) && bcloader.AnalysisDepsFresh(chunk, resolver.ModulePaths) && bytecode.TypeAliasDepsFresh(chunk, check.CachedTypeAliasLookup(astProgram, resolver, bcloader.ChosenFiles(chunk.AnalysisDeps))) && bytecode.HiddenAliasesFresh(chunk, astProgram) && (!chunk.ClassAliasesResolved || (module != nil && bcloader.AliasSourcesFresh(chunk, module.paths))) {
 				return chunk, nil
 			}
 		}
@@ -2464,7 +2647,7 @@ func loadOrCompileBytecode(sourcePath string, source []byte, astProgram *ast.Pro
 		chunk, err = compileModuleChunk(astProgram, source, resolver, *module)
 		err = bytecode.InFile(sourcePath, err)
 	} else {
-		chunk, err = bytecode.CompileWithOptions(astProgram, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(astProgram, resolver, nil)})
+		chunk, err = bytecode.CompileWithOptions(astProgram, source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(astProgram, resolver, nil), ClassRelations: check.ClassRelations(astProgram, resolver, analysisModuleCache)})
 	}
 	if err != nil {
 		return bytecode.Chunk{}, err
@@ -2522,6 +2705,10 @@ func bytecodeCacheLocation() string {
 }
 
 func bytecodeCacheDir() string {
+	// Chunks compiled under a policy differ from ordinary ones.
+	if native.ActiveRestriction() != nil {
+		return ""
+	}
 	root := bytecodeCacheRoot()
 	if root == "" {
 		return ""

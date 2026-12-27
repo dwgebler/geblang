@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"iter"
+	"sort"
 	"sync"
 	"unsafe"
 )
@@ -35,12 +36,6 @@ func (s Set) Lookup(key string) (SetEntry, bool) {
 	}
 	e, ok := s.Elements[key]
 	return e, ok
-}
-
-// Entry returns the entry stored under key, or the zero entry.
-func (s Set) Entry(key string) SetEntry {
-	e, _ := s.Lookup(key)
-	return e
 }
 
 func (s Set) Put(key string, e SetEntry) {
@@ -100,4 +95,45 @@ func (s Set) All() iter.Seq2[string, SetEntry] {
 			}
 		}
 	}
+}
+
+// Snapshot returns the set to read from: the set itself, or a private copy while locking is on.
+func (s Set) Snapshot() Set {
+	if s.Elements == nil || !asyncActive() {
+		return s
+	}
+	out := s
+	out.Elements = s.CopyEntries()
+	return out
+}
+
+func (s Set) sortedKeys() []string {
+	keys := make([]string, 0, len(s.Elements))
+	for key := range s.Elements {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+// SortedEntries returns the keys in order with their entries, all read at one moment.
+func (s Set) SortedEntries() ([]string, []SetEntry) {
+	s = s.Snapshot()
+	keys := s.sortedKeys()
+	entries := make([]SetEntry, len(keys))
+	for i, key := range keys {
+		entries[i] = s.Elements[key]
+	}
+	return keys, entries
+}
+
+// SetValues returns the elements in the order a loop visits them.
+func SetValues(s Set) []Value {
+	s = s.Snapshot()
+	keys := s.sortedKeys()
+	values := make([]Value, len(keys))
+	for i, key := range keys {
+		values[i] = s.Elements[key].Value
+	}
+	return values
 }

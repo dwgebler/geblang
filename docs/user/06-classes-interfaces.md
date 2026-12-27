@@ -333,14 +333,81 @@ let origin = Point();
 let p = Point(3.0, 4.0);
 ```
 
+The names in a call decide too: with constructors `Span(float length, int start)`
+and `Span(int end, int length)`, `Span(length: 3, start: 1)` runs the first one,
+since only it has both names, although `Span(3, 1)` runs the second.
+
 When a call matches no overload, or multiple overloads match equally well, a
 runtime type error is raised identifying the method name and the arguments
 that were passed.
 
-Methods and constructors may also differ by return type when the surrounding
-context provides an expected type. For example, assigning the result to a typed
-variable can select the overload. Without that expected type, a call that
-matches only by return type is ambiguous and raises a runtime type error.
+### Overloads that differ by return type
+
+Methods, static methods, interface methods, enum methods and `__invoke` may
+declare overloads with the same parameters and different return types. The type
+that the surrounding code expects then selects the overload:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+interface Source {
+    func read(int id): string;
+    func read(int id): list<string>;
+}
+
+class Memory implements Source {
+    func read(int id): string {
+        return "row ${id}";
+    }
+
+    func read(int id): list<string> {
+        return ["row", "${id}"];
+    }
+}
+
+Source source = Memory();
+string text = source.read(7);
+list<string> parts = source.read(7);
+io.println(text);
+io.println(parts.length());
+```
+
+```text
+row 7
+2
+```
+
+A typed variable, a typed parameter and a declared return type all provide an
+expected type. It is used only when the arguments leave a choice:
+
+1. The arguments choose, as for any overloaded call.
+2. When several overloads accept them, the one declared on the most-derived class
+   wins.
+3. When that class declares several, the one whose return type is closest to the
+   expected type wins. The same type is closest, `?` included: `User u = ...` picks
+   `find(int): User` over `find(int): ?User`, and `?User u = ...` picks the other.
+   An overload that returns `?User` still answers a `User` variable when nothing
+   closer fits. Two that are equally close are ambiguous.
+
+An integer literal is not yet an `int` in a static call on a class of the same
+file and in a `parent` call. With `make(int): Shape` and `make(float): Circle`,
+where `Circle` extends `Shape`, `Circle c = Maker.make(1);` runs the `float`
+overload, as a call to a plain function does. The same holds for
+`Maker.make(size: 1)`, for a class held in a variable and for a literal in a
+written-out spread, `Maker.make(...[1])`. A variable of type `int` runs the
+`int` overload, and the assignment then raises `TypeError`. The
+overloads of an imported parent take part in the same way.
+
+A method taken as a value, such as `let make = Maker.make;`, and an object with
+`__invoke` are called as functions are: see
+[Function Overloading](05-functions-callables.md#function-overloading).
+
+A call without an expected type, such as `source.read(7);`,
+`let row = source.read(7);` or `any row = source.read(7);`, raises "ambiguous
+overload" when the overloads differ only by return type.
+The same holds for enum methods and for hook methods such as `__call`. An operator
+or index hook (`__add`, `__index`) never takes an expected type into account.
 
 Overloads are inherited. A subclass sees its own overloads of a method plus
 every parent overload it does not override, so overriding one signature leaves
@@ -459,6 +526,37 @@ takes its optional message there (see [Errors](08-errors.md)).
 including list and dict spread (`parent(...args)`, `parent(...options)`), for
 a parent declared here, imported from another module, or built in. A spread
 counts the arguments it expands to, so spreading an empty list passes none.
+`parent.method(...)` expands them in the same way, and chooses an overload from
+the values the spread holds.
+
+When the parent is generic, `parent(...)` in a class that `extends Reading<float>`
+does what `Reading<float>(...)` does: `T` is `float` inside the constructor, an
+`int` argument is converted, and a value of another type is a `TypeError`. The same
+holds through a generic class in between, for the automatic call and for default
+values: with `T second = 7`, `second` is the float `7`, and in a class that
+`extends Reading<string>` leaving it out is a `TypeError`.
+
+```gb
+import io;
+
+class Reading<T> {
+    list<T> all = [];
+
+    func Reading(T first) {
+        this.all.push(first);
+        io.println("${T} ${typeof(first)}");
+    }
+}
+
+class Celsius extends Reading<float> {
+    func Celsius(int degrees) {
+        parent(degrees);
+    }
+}
+
+Celsius(20);            # float float
+Reading<float>(20);     # float float
+```
 
 Automatic parent constructor example:
 
@@ -487,7 +585,9 @@ io.println(Child().count); # 1
 A subclass inherits every parent overload it does not override. An override
 matches by parameter signature: a subclass method with the same name and the
 same parameter types replaces that one parent overload, and the parent's
-overloads with other signatures stay callable on the subclass:
+overloads with other signatures stay callable on the subclass. When the parent
+has several overloads with those parameter types, which differ only by return
+type, the method replaces all of them, so declare each one you want to keep:
 
 <!-- doctest:run -->
 ```gb
@@ -569,9 +669,16 @@ The rules:
   does not declare is reported as `counters.Counter has no method nope`. The
   check stays silent for a decorated static, a class with `__callStatic` or a
   class-level decorator, and a class whose ancestry cannot be resolved.
-- When no overload accepts an integer literal argument as given, the one that
-  needs the fewest literal conversions (to `float` or `decimal`) wins, wherever
-  in the chain it is declared; on a tie the more derived class wins.
+- When no overload accepts the arguments as given, one that accepts them after
+  converting integers to `float` or `decimal` runs. The most derived class comes
+  first, whether the integers are literals or variables and whichever module the
+  class is in. If overloads of that class tie, a call with an integer literal
+  runs the overload that needs the fewest literal conversions.
+- When several overloads take an integer literal as given and none is preferred,
+  such as `k(int)` and `k(any)` in one class, the literal converts in the same way:
+  `k(float)` runs for `o.k(1)` and `o.k(a: 1)`, wherever in the chain it is
+  declared. Without such an overload, or with a variable of type `int`, the call
+  raises "ambiguous overload".
 - When the subclass overrides every parent overload of a method, its own
   overloads are the whole candidate set: a single override that rejects an
   argument reports the precise parameter error
@@ -1324,6 +1431,10 @@ A default runs in the scope of the module that declares the interface, not
 the module of the implementing class: it reads and writes that module's
 globals and calls its functions, classes and imports, on both runtimes.
 
+A class or enum that gives a generic interface its types implements the methods
+with those types: for `interface Holder<T> { func put(T value): void; }`, a
+`class Ints implements Holder<int>` declares `func put(int value): void`.
+
 A generic interface's default sees the interface's type parameters, bound
 through the implementing class's implements clause and any interface extends
 clauses in between (`class IntT implements Titled<int>` with
@@ -1987,7 +2098,8 @@ argument.
 
 The arguments resolve in the scope of the module that declares the
 decorated item, so they can use that module's classes, functions and
-imports but not local variables. The rules:
+imports but not local variables. A name that is also a type parameter of the
+decorated item means the class, interface or enum. The rules:
 
 - A name must refer to a class, interface or enum. Any other name is an
   error when the decorator is read (`argument LIMIT must be a literal, a

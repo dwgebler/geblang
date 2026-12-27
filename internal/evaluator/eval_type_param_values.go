@@ -50,10 +50,10 @@ func (e *Evaluator) nominalTypeParamName(object ast.Expression, env *runtime.Env
 	if _, bound := env.Get(ident.Value); bound {
 		return "", false
 	}
-	if _, isParam := e.typeParamOwner(ident.Value); !isParam {
+	if _, isParam := e.typeParamOwner(ident.ParamName()); !isParam {
 		return "", false
 	}
-	bound, has := env.GetTypeBinding(ident.Value)
+	bound, has := env.GetTypeBinding(ident.ParamName())
 	if !has || bound == "" {
 		return "", false
 	}

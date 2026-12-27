@@ -7,7 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,7 +27,7 @@ import (
 
 // Options injects the two dependencies bcloader must not import directly.
 type Options struct {
-	// Compile turns module source into a chunk (production owns .gbc cache + cross-module analysis; harness is no-cache); modulePaths is the loader's live path list at the call point.
+	// Compile turns module source into a chunk (production owns .gbc cache + cross-module analysis; harness is no-cache); modulePaths are the folders the module's imports search, its own first.
 	Compile func(canonical, sourcePath string, source []byte, program *ast.Program, modulePaths []string) (bytecode.Chunk, error)
 
 	// LookupBuiltin resolves a native Go-side module by canonical/alias, or nil.
@@ -96,11 +96,13 @@ func (m *reentrantMutex) Unlock() {
 type Loader struct {
 	lifetime *runtime.Lifetime
 	stdout   io.Writer
-	// modulePaths is augmented under loadLock during a load for nested resolution; basePaths is the stable list dispatch workers read without locking.
-	modulePaths []string
-	basePaths   []string
-	stateful    bytecode.StatefulNativeCaller
-	opts        Options
+	// basePaths are the entry file's search paths, its own folder first.
+	basePaths []string
+	// program holds the files this run's imports chose; importing is the module whose top level is running, set under loadLock.
+	program   *modules.Program
+	importing modules.Importer
+	stateful  bytecode.StatefulNativeCaller
+	opts      Options
 
 	// records holds one *moduleRecord per canonical module; reads are lock-free, loads serialize on loadLock.
 	records sync.Map
@@ -117,7 +119,11 @@ type Loader struct {
 	// runtimeClasses caches the built *runtime.Class per "module.Class" so a cross-module parent chain is materialised once (immutable).
 	runtimeClasses sync.Map
 	mainVM         *bytecode.VM
-	// loadLock serializes cross-goroutine loads (so the shared modulePaths mutation and cycle set stay safe) while allowing nested same-goroutine loads.
+	sharing        bytecode.VarSharing
+	// bodies lists the VMs running a module's top level for the program, whose variables no record holds yet.
+	bodiesMu sync.Mutex
+	bodies   []*bytecode.VM
+	// loadLock serializes cross-goroutine loads (so the importing module and cycle set stay safe) while allowing nested same-goroutine loads.
 	loadLock *reentrantMutex
 	loading  map[string]bool
 	// vmPools is copy-on-write (inserts under vmPoolsMu) so a cross-module call finds its pool with a plain map read.
@@ -130,16 +136,23 @@ type Loader struct {
 
 // New builds a loader; stateful may be nil and supplied later via SetStateful.
 func New(stdout io.Writer, modulePaths []string, stateful bytecode.StatefulNativeCaller, opts Options) *Loader {
-	return &Loader{
-		stdout:      stdout,
-		modulePaths: append([]string(nil), modulePaths...),
-		basePaths:   append([]string(nil), modulePaths...),
-		stateful:    stateful,
-		opts:        opts,
-		loadLock:    newReentrantMutex(),
-		loading:     map[string]bool{},
-		lifetime:    runtime.NewProgramLifetime(),
+	l := &Loader{
+		stdout:   stdout,
+		stateful: stateful,
+		opts:     opts,
+		loadLock: newReentrantMutex(),
+		loading:  map[string]bool{},
+		lifetime: runtime.NewProgramLifetime(),
 	}
+	l.SetEntry(modules.EntryImporter("", "", modulePaths))
+	return l
+}
+
+// SetEntry names the program's entry file and the folders its imports search.
+func (l *Loader) SetEntry(entry modules.Importer) {
+	l.basePaths = entry.Paths
+	l.importing = entry
+	l.program = modules.NewProgram(entry)
 }
 
 // recordFor returns the code and state of module: as loaded, or as a load that threw left it.
@@ -183,33 +196,64 @@ func (l *Loader) ModuleChunk(module string) (*bytecode.Chunk, bool) {
 var _ bytecode.ModuleLoader = (*Loader)(nil)
 
 // SetMainChunk registers the entry-point chunk for cross-module reflect lookups.
-// SourceTypeAliasLookup resolves alias references written in program by reading the imported modules' sources.
+// SourceTypeAliasLookup resolves alias references written in program by reading the imported modules' sources; paths are the folders its imports search, its own first.
 func SourceTypeAliasLookup(program *ast.Program, canonical string, paths []string) typealias.Lookup {
 	return SourceTypeAliasLookupRecording(program, canonical, paths, nil)
 }
 
-// SourceTypeAliasLookupRecording is SourceTypeAliasLookup that reports each module it consults to record.
-func SourceTypeAliasLookupRecording(program *ast.Program, canonical string, paths []string, record typealias.SourceRecorder) typealias.Lookup {
-	resolver := modules.NewResolver(paths)
-	resolve := func(module string) (string, bool) {
-		path, err := resolver.Resolve(module)
-		return path, err == nil
+// ChunkTypeAliasLookup is SourceTypeAliasLookup for a program compiled to chunk, whose recorded analysis already says which files its imports chose.
+func ChunkTypeAliasLookup(chunk bytecode.Chunk, program *ast.Program, canonical string, paths []string) typealias.Lookup {
+	if len(chunk.AnalysisDeps) == 0 {
+		return SourceTypeAliasLookup(program, canonical, paths)
 	}
-	return analysis.TypeLookup(program, analysis.Modules{Canonical: canonical, Resolve: resolve, Aliases: typealias.NewFileLookup(resolve, true, record).Target, Record: record})
+	return aliasLookup(program, canonical, modules.Importer{Paths: paths}.Resolver().Choosing(program, ChosenFiles(chunk.AnalysisDeps)), nil)
 }
 
-// AliasSourcesFresh reports whether every module a cached chunk consulted for aliases still resolves to the same unchanged file.
+// SourceTypeAliasLookupRecording is SourceTypeAliasLookup that reports each module it consults to record.
+func SourceTypeAliasLookupRecording(program *ast.Program, canonical string, paths []string, record typealias.SourceRecorder) typealias.Lookup {
+	return aliasLookup(program, canonical, modules.Importer{Paths: paths}.Resolver().FollowingFiles(program), record)
+}
+
+func aliasLookup(program *ast.Program, canonical string, resolver *modules.Resolver, record typealias.SourceRecorder) typealias.Lookup {
+	return analysis.TypeLookup(program, analysis.Modules{Canonical: canonical, Resolve: found(resolver.Resolve), Aliases: typealias.NewFileLookup(found(resolver.Chosen), true, record).Target, Record: record})
+}
+
+func found(resolve func(string) (string, error)) func(string) (string, bool) {
+	return func(module string) (string, bool) {
+		path, err := resolve(module)
+		return path, err == nil
+	}
+}
+
+// ChosenFiles maps each module that deps records to the file its importer chose, nearest importer first.
+func ChosenFiles(deps []bytecode.AnalysisDep) map[string]string {
+	chosen := make(map[string]string, len(deps))
+	for _, dep := range deps {
+		if _, ok := chosen[dep.Module]; !ok {
+			chosen[dep.Module] = dep.Path
+		}
+	}
+	return chosen
+}
+
+// AliasSourcesFresh reports whether every module a cached chunk consulted for aliases still resolves to the same unchanged file, once AnalysisDepsFresh has confirmed the files its imports chose.
 func AliasSourcesFresh(chunk bytecode.Chunk, paths []string) bool {
-	resolver := modules.NewSnapshotResolver(paths)
+	resolver := modules.Importer{Paths: paths}.SnapshotResolver()
+	chosen := ChosenFiles(chunk.AnalysisDeps)
 	for _, src := range chunk.AliasSources {
-		path, err := resolver.Resolve(src.Module)
+		path, ok := chosen[src.Module]
+		if !ok || src.Path == "" {
+			var err error
+			path, err = resolver.Resolve(src.Module)
+			ok = err == nil
+		}
 		if src.Path == "" {
-			if err == nil {
+			if ok {
 				return false
 			}
 			continue
 		}
-		if err != nil || path != src.Path {
+		if !ok || path != src.Path {
 			return false
 		}
 		sum, err := modules.FileHash(path)
@@ -246,9 +290,9 @@ func (l *Loader) parseModule(canonical, path string, source []byte) (*ast.Progra
 }
 
 // moduleChunk returns a module's chunk and exported aliases, from the cache when it is still valid and otherwise by parsing and compiling the source.
-func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Chunk, map[string]string, error) {
+func (l *Loader) moduleChunk(canonical, path string, source []byte, paths []string) (bytecode.Chunk, map[string]string, error) {
 	if l.opts.Cached != nil {
-		if chunk, ok := l.opts.Cached(canonical, path, source, l.modulePaths); ok {
+		if chunk, ok := l.opts.Cached(canonical, path, source, paths); ok {
 			return chunk, chunk.ExportedTypeAliases, nil
 		}
 	}
@@ -263,14 +307,14 @@ func (l *Loader) moduleChunk(canonical, path string, source []byte) (bytecode.Ch
 	if l.opts.Compile == nil {
 		return bytecode.Chunk{}, nil, fmt.Errorf("module %s: loader has no Compile callback", canonical)
 	}
-	chunk, err := l.opts.Compile(canonical, path, source, program, l.modulePaths)
+	chunk, err := l.opts.Compile(canonical, path, source, program, paths)
 	if err != nil {
 		return bytecode.Chunk{}, nil, fmt.Errorf("module %s: %w", canonical, err)
 	}
 	if chunk.ClassAliasesResolved {
 		return chunk, chunk.ExportedTypeAliases, nil
 	}
-	bytecode.ResolveClassTypeAliases(&chunk, SourceTypeAliasLookup(program, canonical, append([]string{filepath.Dir(path)}, l.modulePaths...)))
+	bytecode.ResolveClassTypeAliases(&chunk, ChunkTypeAliasLookup(chunk, program, canonical, paths))
 	return chunk, typealias.ExportedFromProgram(program, canonical), nil
 }
 
@@ -308,8 +352,9 @@ func (l *Loader) SetStateful(s bytecode.StatefulNativeCaller) { l.stateful = s }
 
 // SetModulePaths replaces the module search paths used to resolve imports.
 func (l *Loader) SetModulePaths(paths []string) {
-	l.modulePaths = append([]string(nil), paths...)
-	l.basePaths = append([]string(nil), paths...)
+	entry := l.program.Entry()
+	entry.Paths = append([]string(nil), paths...)
+	l.SetEntry(entry)
 }
 
 func (l *Loader) lookupBuiltin(canonical, alias string) *runtime.Module {
@@ -323,10 +368,10 @@ func (l *Loader) LoadModule(canonical string, alias string) (*runtime.Module, er
 	if rec, ok := l.loadedRecord(canonical); ok {
 		return rec.module.Load(), nil
 	}
-	// Serialize cross-goroutine loads (keeps the shared modulePaths mutation + cycle set safe); nested same-goroutine loads re-enter.
+	// Serialize cross-goroutine loads (keeps the importing module + cycle set safe); nested same-goroutine loads re-enter.
 	l.loadLock.Lock()
 	defer l.loadLock.Unlock()
-	return l.loadLocked(canonical, alias)
+	return l.loadIn(l.importing, canonical, alias, nil)
 }
 
 // LoadModuleHeld is LoadModule for an import made by a module body this goroutine is loading, so the lock is already ours.
@@ -336,12 +381,15 @@ func (l *Loader) LoadModuleHeld(canonical string, alias string) (*runtime.Module
 	}
 	l.loadLock.reenter()
 	defer l.loadLock.Unlock()
-	return l.loadLocked(canonical, alias)
+	return l.loadIn(l.importing, canonical, alias, nil)
 }
 
 // LoadModuleIn runs an import statement for caller: inside an isolated request a module the program has not loaded is loaded for that request only, and the program's own first import runs the module body again.
 func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.VM, held bool) (*runtime.Module, error) {
 	scope := scopeOf(caller)
+	if err := l.checkImport(canonical, caller); err != nil {
+		return nil, err
+	}
 	if rec, ok := l.loadedRecord(canonical); ok && !rec.provisional.Load() {
 		return rec.module.Load(), nil
 	}
@@ -358,7 +406,7 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 	defer l.loadLock.Unlock()
 	rec, ok := l.loadedRecord(canonical)
 	if !ok {
-		return l.loadIn(canonical, alias, scope)
+		return l.loadIn(l.importerOf(caller), canonical, alias, scope)
 	}
 	if !rec.provisional.Load() {
 		return rec.module.Load(), nil
@@ -381,7 +429,7 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 		return module, nil
 	}
 	rec.globalsMu.Lock()
-	rec.globalsVM = vm.GlobalsSnapshotVM()
+	rec.globalsVM = l.recordGlobals(vm, scope)
 	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
 	rec.globalsMu.Unlock()
 	rec.module.Store(module)
@@ -390,20 +438,39 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 	return module, nil
 }
 
+// importerOf is the module whose code caller runs, or the entry file.
+func (l *Loader) importerOf(caller *bytecode.VM) modules.Importer {
+	if caller == nil {
+		return l.importing
+	}
+	return l.program.Importer(caller.ModuleName())
+}
+
+// checkImport refuses caller's import of a module already loaded from a file other than the one the import names.
+func (l *Loader) checkImport(canonical string, caller *bytecode.VM) error {
+	rec, ok := l.loadedRecord(canonical)
+	if !ok || rec.path == "" || caller == nil {
+		return nil
+	}
+	return l.program.Check(caller.ModuleName(), canonical)
+}
+
 // runModuleBody runs a module's top level and init blocks on a fresh VM, inside scope when given; the VM is returned with the error when the body throws.
 func (l *Loader) runModuleBody(canonical, path string, chunk bytecode.Chunk, scope *bytecode.IsolationScope) (*bytecode.VM, error) {
-	previousPaths := l.modulePaths
-	l.modulePaths = append([]string{filepath.Dir(path)}, l.modulePaths...)
+	previous := l.importing
+	l.importing = l.program.Importer(canonical)
 	vm := bytecode.NewVMWithModuleLoader(chunk, l.stdout, l)
 	vm.SetModuleName(canonical)
-	vm.SetModulePaths(l.modulePaths)
+	vm.SetModulePaths(l.importing.Paths)
 	vm.SetStatefulNativeCaller(l.stateful)
 	vm.SetIsolationScope(scope)
 	vm.ShareLifetime(l.lifetimeIn(scope))
 	vm.SetHoldsLoadLock(true)
+	leave := l.enterBody(vm, scope)
 	err := vm.Run()
+	leave()
 	vm.SetHoldsLoadLock(false)
-	l.modulePaths = previousPaths
+	l.importing = previous
 	if err != nil {
 		if thrown := bytecode.ModuleImportError(canonical, path, err); thrown != nil {
 			return vm, thrown
@@ -434,44 +501,37 @@ func (l *Loader) keepFailed(canonical, path string, chunk bytecode.Chunk, vm *by
 	rec := &moduleRecord{
 		number:         bytecode.ModuleNumber(canonical),
 		chunk:          chunk,
-		globalsVM:      vm.GlobalsSnapshotVM(),
+		globalsVM:      l.recordGlobals(vm, scope),
 		decorators:     vm.FunctionDecoratorState().ForProgram(),
 		ifaceFallbacks: vm.InterfaceFallbackState(),
 		failed:         true,
 		path:           path,
 	}
 	rec.globalsStamp.Store(bytecode.NewGlobalsStamp())
-	if scope != nil {
-		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
-	}
 	l.failed.Store(canonical, rec)
 	if scope == nil {
 		finishModuleBody(vm, rec)
 	}
 }
 
-func (l *Loader) loadLocked(canonical string, alias string) (*runtime.Module, error) {
-	return l.loadIn(canonical, alias, nil)
-}
-
-func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.IsolationScope) (*runtime.Module, error) {
+// loadIn loads the module that from imports as canonical.
+func (l *Loader) loadIn(from modules.Importer, canonical string, alias string, scope *bytecode.IsolationScope) (*runtime.Module, error) {
 	if rec, ok := l.loadedRecord(canonical); ok {
 		return rec.module.Load(), nil
 	}
-	path, err := modules.NewResolver(l.modulePaths).Resolve(canonical)
+	path, err := l.program.Resolve(from, canonical)
+	if clash := (*modules.ClashError)(nil); errors.As(err, &clash) {
+		return nil, err
+	}
 	if err != nil {
-		if native := l.lookupBuiltin(canonical, alias); native != nil {
-			l.storeNative(canonical, native)
-			l.modulesGen.Add(1)
-			return native, nil
+		if module := l.lookupBuiltin(canonical, alias); module != nil {
+			return l.adoptBuiltin(canonical, module)
 		}
 		return nil, err
 	}
 	if l.loading[path] {
-		if native := l.lookupBuiltin(canonical, alias); native != nil {
-			l.storeNative(canonical, native)
-			l.modulesGen.Add(1)
-			return native, nil
+		if module := l.lookupBuiltin(canonical, alias); module != nil {
+			return l.adoptBuiltin(canonical, module)
 		}
 		return nil, fmt.Errorf("circular import detected for %s", canonical)
 	}
@@ -485,7 +545,8 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	if err != nil {
 		return nil, fmt.Errorf("read module %s: %w", canonical, err)
 	}
-	chunk, exportedAliases, err := l.moduleChunk(canonical, path, source)
+	loading := l.program.Loading(from, canonical, path)
+	chunk, exportedAliases, err := l.moduleChunk(canonical, path, source, loading.Paths)
 	if err != nil {
 		return nil, err
 	}
@@ -506,7 +567,7 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	rec := &moduleRecord{
 		number:         bytecode.ModuleNumber(canonical),
 		chunk:          chunk,
-		globalsVM:      vm.GlobalsSnapshotVM(),
+		globalsVM:      l.recordGlobals(vm, scope),
 		decorators:     vm.FunctionDecoratorState().ForProgram(),
 		ifaceFallbacks: vm.InterfaceFallbackState(),
 		path:           path,
@@ -515,7 +576,6 @@ func (l *Loader) loadIn(canonical string, alias string, scope *bytecode.Isolatio
 	rec.module.Store(module)
 	if scope != nil {
 		rec.provisional.Store(true)
-		rec.globalsVM = runtime.CloneVMValues(rec.globalsVM)
 		scope.AdoptLoaded(canonical, module, vm.GlobalsSnapshotVM())
 	}
 	l.records.Store(canonical, rec)
@@ -554,8 +614,17 @@ func (l *Loader) exportedModule(canonical, alias string, vm *bytecode.VM, chunk 
 			module.Exports[name] = overloaded
 		}
 	}
-	l.exportAliasedTypes(canonical, module)
+	l.exportAliasedTypes(canonical, module, vm)
 	module.MarkShared()
+	return module, nil
+}
+
+func (l *Loader) adoptBuiltin(canonical string, module *runtime.Module) (*runtime.Module, error) {
+	if err := native.RestrictedImport(canonical); err != nil {
+		return nil, err
+	}
+	l.storeNative(canonical, module)
+	l.modulesGen.Add(1)
 	return module, nil
 }
 
@@ -565,14 +634,17 @@ func (l *Loader) storeNative(canonical string, module *runtime.Module) {
 	l.records.Store(canonical, rec)
 }
 
-// An alias naming a class, interface or enum is exported as that type so it can be constructed and imported.
-func (l *Loader) exportAliasedTypes(canonical string, module *runtime.Module) {
+// An alias naming a class, interface, enum or native constructor is exported as that value so it can be constructed and imported.
+func (l *Loader) exportAliasedTypes(canonical string, module *runtime.Module, vm *bytecode.VM) {
 	for name, target := range module.TypeAliases {
 		if _, taken := module.Exports[name]; taken || strings.ContainsAny(target, "<>|&?") {
 			continue
 		}
 		dot := strings.LastIndexByte(target, '.')
 		if dot <= 0 {
+			if class, ok := runtime.BuiltinErrorClass(target); ok {
+				module.Exports[name] = class
+			}
 			continue
 		}
 		prefix, member := target[:dot], target[dot+1:]
@@ -580,10 +652,13 @@ func (l *Loader) exportAliasedTypes(canonical string, module *runtime.Module) {
 		var found bool
 		if prefix == canonical {
 			value, found = module.Exports[member]
-		} else if other, err := l.LoadModule(prefix, prefix); err == nil && other != nil {
+		} else if other, err := l.loadIn(l.program.Importer(canonical), prefix, prefix, nil); err == nil && other != nil {
 			value, found = other.Exports[member]
 		}
 		if !found {
+			if constructor, ok := vm.NativeConstructor(prefix, member); ok {
+				module.Exports[name] = constructor
+			}
 			continue
 		}
 		switch value.(type) {
@@ -1084,6 +1159,7 @@ func (l *Loader) ConstructModuleClassNamed(class runtime.BytecodeClass, args []r
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.ConstructClassFastNamed(class.Index, args, names, typeArgs)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
@@ -1275,7 +1351,13 @@ func (l *Loader) CallParentInModule(module string, className string, methodName 
 	}
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
-	result, err := vm.CallMethodAs(className, instance, methodName, args)
+	var result runtime.Value
+	var err error
+	if types := caller.CallTypeArguments(); len(types) > 0 && methodName != className {
+		result, err = vm.CallMethodTypedAs(className, instance, methodName, args, nil, types)
+	} else {
+		result, err = vm.CallMethodAs(className, instance, methodName, args)
+	}
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1289,12 +1371,13 @@ func (l *Loader) CallModuleOverloadedSpread(module string, indices []int64, name
 		return nil, fmt.Errorf("module %s is not loaded", module)
 	}
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
+	vm.AdoptLiteralArgs(caller)
 	result, err := vm.CallOverloadedSpread(indices, name, args, names, fromSpread)
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
 
-func (l *Loader) CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
+func (l *Loader) CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, fromSpread []bool, caller *bytecode.VM) (runtime.Value, error) {
 	if class, ok := l.nativeClassFor(module, className); ok {
 		if methodName == className && len(class.Constructors) == 0 {
 			return runtime.Null{}, nativeParentWithoutConstructor(className, len(args))
@@ -1313,7 +1396,13 @@ func (l *Loader) CallParentInModuleNamed(module string, className string, method
 	}
 	vm, pool := l.hostedModuleVM(host, module, chunk, caller)
 	vm.AdoptLiteralArgs(caller)
-	result, err := vm.CallMethodAsNamed(className, instance, methodName, args, names)
+	var result runtime.Value
+	var err error
+	if types := caller.CallTypeArguments(); len(types) > 0 && methodName != className && !slices.Contains(fromSpread, true) {
+		result, err = vm.CallMethodTypedAs(className, instance, methodName, args, names, types)
+	} else {
+		result, err = vm.CallMethodAsNamed(className, instance, methodName, args, names, fromSpread)
+	}
 	l.releaseModuleVM(pool, vm, err)
 	return caller.OwnBridgedValue(result), err
 }
@@ -1475,14 +1564,25 @@ func (l *Loader) MethodOverloadApplies(module, className, methodName string, sta
 	return applies
 }
 
-// StaticNamedOverloadApplies is MethodOverloadApplies for a static call with named arguments.
-func (l *Loader) StaticNamedOverloadApplies(module, className, methodName string, args []runtime.Value, names []string) bool {
+// WithModuleVM runs a read-only query on a VM of module's chunk.
+func (l *Loader) WithModuleVM(module string, run func(*bytecode.VM)) {
+	chunk, ok := l.chunkFor(module)
+	if !ok {
+		return
+	}
+	vm, pool := l.moduleVM(module, chunk, nil)
+	run(vm)
+	l.releaseModuleVM(pool, vm, nil)
+}
+
+// NamedOverloadApplies is MethodOverloadApplies for a call with named arguments.
+func (l *Loader) NamedOverloadApplies(module, className, methodName string, static bool, args []runtime.Value, names []string, fromSpread []bool, widen bool) bool {
 	chunk, ok := l.chunkFor(module)
 	if !ok {
 		return false
 	}
 	vm, pool := l.moduleVM(module, chunk, nil)
-	applies := vm.StaticNamedOverloadApplies(className, methodName, args, names)
+	applies := vm.NamedOverloadApplies(className, methodName, static, args, names, fromSpread, widen)
 	l.releaseModuleVM(pool, vm, nil)
 	return applies
 }

@@ -1,0 +1,121 @@
+/**
+ * @title Type parameters of a class hierarchy
+ * @summary Each class sees its own type parameters, also when a parent and a
+ * subclass use the same name for different types.
+ */
+import clone;
+import test;
+import inherited_type_scope_donor as donor;
+
+class ListBox<T> extends donor.Box<list<T>> {
+    func ListBox(list<T> first) {
+        parent(first);
+    }
+
+    func first(): T {
+        return this.get()[0];
+    }
+
+    func isElement(any value): bool {
+        return value instanceof T;
+    }
+
+    func putAgain(any value): int {
+        return parent.put(value);
+    }
+}
+
+class Numbers extends ListBox<int> {
+    func Numbers() {
+        parent([7]);
+    }
+}
+
+class Pair<A, B> {
+    func left(A value): string {
+        return "left ${A}";
+    }
+
+    func right(B value): string {
+        return "right ${B}";
+    }
+}
+
+class Turned<B, A> extends Pair<A, B> {
+    func own(B value): string {
+        return "own ${B}";
+    }
+}
+
+class Straight<B, A> extends Pair<B, A> {}
+
+class Tagged<Item> extends donor.Shelf {
+    func tag(Item value): string {
+        return "${Item}";
+    }
+}
+
+class InheritedTypeScopeTest extends test.Test {
+    @test
+    func aParentUsesItsOwnMeaningOfTheName(): void {
+        ListBox<int> box = ListBox<int>([1]);
+
+        this.assertEquals(2, box.put([2]));
+        this.assertEquals(3, box.putAgain([3]));
+        this.assertEquals([1], box.get());
+        this.assertTrue(box.holds([4]));
+        this.assertFalse(box.holds(4));
+        this.assertEquals("mine", box.pick([5]));
+        this.assertEquals("other", box.pick(5));
+    }
+
+    @test
+    func aSubclassKeepsItsMeaning(): void {
+        ListBox<int> box = ListBox<int>([1]);
+
+        this.assertEquals(1, box.first());
+        this.assertTrue(box.isElement(4));
+        this.assertFalse(box.isElement([4]));
+    }
+
+    @test
+    func valuesOfTheSubclassTypeAreRefusedByTheParent(): void {
+        any box = ListBox<int>([1]);
+
+        this.assertThrows(func(): any { return box.put(2); });
+        this.assertThrows(func(): any { return box.putAgain(["x"]); });
+    }
+
+    @test
+    func aPlainSubclassAndACopyKeepTheTypes(): void {
+        Numbers numbers = Numbers();
+        any copied = clone.deep(numbers);
+
+        this.assertEquals(2, numbers.put([8]));
+        this.assertEquals(2, copied.put([9]));
+        this.assertThrows(func(): any { return copied.put(9); });
+        this.assertTrue(copied.isElement(9));
+    }
+
+    @test
+    func swappedNamesFollowTheExtendsClause(): void {
+        let turned = Turned<int, string>();
+        let straight = Straight<int, string>();
+
+        this.assertEquals("left string", turned.left("a"));
+        this.assertEquals("right int", turned.right(1));
+        this.assertEquals("own int", turned.own(1));
+        this.assertEquals("left int", straight.left(1));
+        this.assertEquals("right string", straight.right("a"));
+    }
+
+    @test
+    func aParameterDoesNotHideAClassOfTheParent(): void {
+        let tagged = Tagged<string>();
+
+        this.assertEquals("string", tagged.tag("t"));
+        this.assertTrue(tagged.fits(donor.Item()));
+        this.assertFalse(tagged.fits("t"));
+        this.assertEquals(1, tagged.place(donor.Item()));
+    }
+}

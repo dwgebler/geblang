@@ -1,0 +1,104 @@
+/**
+ * @title Changing a collection while walking it
+ * @summary A loop or comprehension over a set or dict, and the callback methods
+ *          of a set, use the elements present at the start, whether the change
+ *          comes from the walk itself or from a task.
+ */
+import async;
+import test;
+
+class ChangingWhileWalkingTest extends test.Test {
+    @test
+    func setLoopVisitsTheElementsPresentAtTheStart(): void {
+        set<string> letters = {"a", "b", "c"};
+        list<string> seen = [];
+
+        for (letter in letters) {
+            letters.remove("c");
+            letters.add("d");
+            seen.push(letter);
+        }
+
+        this.assertEquals(["a", "b", "c"], seen);
+        this.assertEquals({"a", "b", "d"}, letters);
+    }
+
+    @test
+    func setLoopVisitsTheElementsPresentWhenATaskChangesTheSet(): void {
+        set<string> letters = {"a", "b", "c"};
+        list<string> seen = [];
+
+        for (letter in letters) {
+            await async.run(func(): void {
+                letters.remove("b");
+                letters.remove("c");
+            });
+            seen.push(letter);
+        }
+
+        this.assertEquals(["a", "b", "c"], seen);
+    }
+
+    @test
+    func dictLoopVisitsTheEntriesPresentWhenATaskChangesTheDict(): void {
+        dict<string, int> counts = {"a": 1, "b": 2};
+        list<string> seen = [];
+
+        for (name, count in counts) {
+            await async.run(func(): void {
+                counts.remove("b");
+                counts["c"] = 3;
+            });
+            seen.push("${name}${count}");
+        }
+
+        this.assertEquals(["a1", "b2"], seen);
+    }
+
+    @test
+    func setComprehensionVisitsTheElementsPresentAtTheStart(): void {
+        set<int> numbers = {1, 2, 3};
+
+        let doubled = [n * numbers.remove(3).length() for n in numbers];
+
+        this.assertEquals([2, 4, 6], doubled);
+    }
+
+    @test
+    func setCallbackMethodsUseTheElementsPresentAtTheStart(): void {
+        set<int> filtered = {1, 2, 3};
+        set<int> mapped = {1, 2, 3};
+        set<int> tested = {1, 2, 3};
+
+        let kept = filtered.filter(func(int n): bool {
+            filtered.remove(3);
+            return true;
+        });
+        let doubled = mapped.map(func(int n): int {
+            mapped.remove(3);
+            return n * 2;
+        });
+        let all = tested.all(func(int n): bool {
+            tested.remove(3);
+            return n > 0;
+        });
+
+        this.assertEquals({1, 2, 3}, kept);
+        this.assertEquals({2, 4, 6}, doubled);
+        this.assertTrue(all);
+    }
+
+    @test
+    func dictMethodKeepsWalkingWhenItsCallbackStartsATask(): void {
+        dict<int, int> squares = {n: n * n for n in 0..<20};
+
+        let halved = squares.mapValues(func(int square): int {
+            await async.run(func(): void {
+                squares[square + 100] = 0;
+            });
+            return square // 2;
+        });
+
+        this.assertEquals(180, halved[19]);
+    }
+}

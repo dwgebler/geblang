@@ -43,7 +43,7 @@ func newHarnessLoader(stdout io.Writer, stateful bytecode.StatefulNativeCaller) 
 			}
 			searchPaths := append([]string{filepath.Dir(sourcePath)}, modulePaths...)
 			aliases := bcloader.SourceTypeAliasLookup(program, canonical, searchPaths)
-			analyzer := check.NewAnalyzer(program, check.Options{Resolver: modules.NewResolver(searchPaths), CrossModule: true})
+			analyzer := check.NewAnalyzer(program, check.Options{Resolver: modules.NewImportResolver(sourcePath, searchPaths), CrossModule: true})
 			if diagnostics := analyzer.Analyze(program); len(diagnostics) > 0 {
 				messages := make([]string, 0, len(diagnostics))
 				for _, d := range diagnostics {

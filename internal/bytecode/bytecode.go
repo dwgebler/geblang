@@ -6,8 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,13 +20,15 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(163)
+	Version = uint16(164)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
 const (
 	spreadArgMeta     int64 = -2
 	positionalArgMeta int64 = -1
+	// chosenArgMeta comes before the index of the overload that the names of a parent constructor call chose.
+	chosenArgMeta int64 = -3
 )
 
 type Op byte
@@ -308,7 +312,7 @@ const (
 	// OpZRange is OpRange with an exclusive end
 	// (zrange(n) ranges 0..n-1). Argument count operand is 1, 2, or 3.
 	OpZRange
-	// OpMakeOverloaded builds a runtime.OverloadedFunction value from its operand function indices, so an overloaded function used as a value keeps every overload for call-time selection.
+	// OpMakeOverloaded builds a runtime.OverloadedFunction value from its operand function indices, so call-time selection sees every overload; a trailing -1 marks the callee of one direct call.
 	OpMakeOverloaded
 	// OpDisplayString pops a value and pushes its interpolation rendering (displayString: __string dunder or Inspect), not the `as string` cast.
 	OpDisplayString
@@ -476,6 +480,8 @@ type Chunk struct {
 	FunctionNames map[string][]int64
 	// CalleeNames maps a value call's CallSiteKey to its callee source text for not-callable errors.
 	CalleeNames map[int64]string
+	// ExpectedReturns maps a method call's name constant to the type its site expects, which settles a tie between overloads.
+	ExpectedReturns map[int64]string
 	// Embeds pins every embed(...) file folded into a constant, so a cached chunk can revalidate against disk.
 	Embeds []EmbedRecord
 	// ModuleAliases and FromImports let the runtime resolve imported type aliases written in this chunk.
@@ -604,6 +610,8 @@ type FunctionInfo struct {
 	// False when every ParamTypes entry is "" or "any"; lets call
 	// entry skip the validation walk for dynamically-typed funcs.
 	requiresParamValidation bool
+	// owner is one more than the index of the class that declares the function; an int32 here keeps the struct's size.
+	owner int32
 	// paramWiden is the numeric type an int argument converts to per parameter; nil when none widens.
 	paramWiden []string
 	// constructorFlag is 1 for a compiled constructor, 2 otherwise, 0 when not yet prepared.
@@ -788,15 +796,12 @@ func Encode(chunk Chunk) ([]byte, error) {
 			out = binary.BigEndian.AppendUint64(out, uint64(index))
 		}
 	}
-	calleeKeys := make([]int64, 0, len(chunk.CalleeNames))
-	for key := range chunk.CalleeNames {
-		calleeKeys = append(calleeKeys, key)
-	}
-	sort.Slice(calleeKeys, func(i, j int) bool { return calleeKeys[i] < calleeKeys[j] })
-	out = binary.BigEndian.AppendUint32(out, uint32(len(calleeKeys)))
-	for _, key := range calleeKeys {
-		out = binary.BigEndian.AppendUint64(out, uint64(key))
-		out = appendString(out, chunk.CalleeNames[key])
+	for _, table := range []map[int64]string{chunk.CalleeNames, chunk.ExpectedReturns} {
+		out = binary.BigEndian.AppendUint32(out, uint32(len(table)))
+		for _, key := range slices.Sorted(maps.Keys(table)) {
+			out = binary.BigEndian.AppendUint64(out, uint64(key))
+			out = appendString(out, table[key])
+		}
 	}
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.Constants)))
 	for _, constant := range chunk.Constants {
@@ -1309,11 +1314,13 @@ func Decode(data []byte) (Chunk, error) {
 			chunk.FunctionNames[name] = indices
 		}
 	}
-	if calleeCount := int(reader.u32()); calleeCount > 0 {
-		chunk.CalleeNames = make(map[int64]string, calleeCount)
-		for i := 0; i < calleeCount; i++ {
-			key := int64(reader.u64())
-			chunk.CalleeNames[key] = reader.string()
+	for _, table := range []*map[int64]string{&chunk.CalleeNames, &chunk.ExpectedReturns} {
+		if count := int(reader.u32()); count > 0 {
+			*table = make(map[int64]string, count)
+			for i := 0; i < count; i++ {
+				key := int64(reader.u64())
+				(*table)[key] = reader.string()
+			}
 		}
 	}
 	constantCount := int(reader.u32())

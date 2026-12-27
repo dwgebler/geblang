@@ -7,7 +7,7 @@ Every `geblang` command, with where it is documented. `geblang help <command>`
 
 | Command | Purpose | Documented in |
 |---------|---------|---------------|
-| `geblang <script.gb>`, `geblang run` | Run a script; runtime flags such as `--disable-vm`, `--vm-strict`, `--allow-ffi`, `--profile` | [Running Scripts](01-getting-started.md#running-scripts) |
+| `geblang <script.gb>`, `geblang run` | Run a script; runtime flags such as `--disable-vm`, `--vm-strict`, `--allow-ffi`, `--restrict`, `--max-time`, `--profile` | [Running Scripts](01-getting-started.md#running-scripts) |
 | `geblang -m <module>` | Run a module's exported `main()` | [Module Invocation](#module-invocation) |
 | `geblang repl` | Interactive session | [REPL](01-getting-started.md#repl) |
 | `geblang check` | Parse, type-check and lint without running | [Static Checks](#static-checks) |
@@ -154,12 +154,17 @@ geblang check src/
 geblang check --json src/
 geblang check --no-lint src/
 geblang check --strict src/
+geblang check --restrict pure src/
 ```
 
 The checker parses files, runs semantic analysis, validates imports through the
 normal module resolver, verifies declared module names resolve back to their
 files, reports duplicate module declarations across a checked directory, and
 reports lint warnings such as unused imports and unreachable statements.
+
+With `--restrict pure` (and `--grant <group>`), or when `geblang.yaml` or
+`GEBLANG_RESTRICT` asks for [restricted mode](17a-security.md#restricted-mode),
+it also reports denied imports, calls and `embed(...)` as errors.
 
 An import named only inside a reflection lookup counts as used. That covers
 a string literal such as `reflect.function("shapes.area")`, and a lookup whose
@@ -445,6 +450,10 @@ app.gb:8:13: error[type]: image has no exported type NopeType
 Checking a file also checks the project modules it imports, directly or
 through other modules, because running the file loads them. This includes an
 `import` inside a function, method or block, which loads when that code runs.
+Such an import of a module that cannot be found is an error at that import, in
+the checked file and in the project modules it imports, although the program
+runs until it reaches it. Inside a `try` body that has a `catch` it is not
+reported, so a program can look for an optional module that way.
 An error inside an imported module (a parse error, an inheritance cycle, a
 wrong-kind `extends`) is reported at its own file and line, once even when
 several checked files import that module, and makes `check` exit non-zero.
@@ -800,5 +809,15 @@ and return `jobs.cli(worker, scheduler, args)`. The same module can be bundled
 with `geblang build --entry app.worker --out worker-app .`. Worker arguments
 include `--once`, `--max-jobs N`, `--queue NAME`, `--job NAME`, `--concurrency N`,
 `--scheduler-only`, `stats --format json`, and `dlq list|retry|purge`. The bootstrap
-owns configuration; no database is inferred by the command. See the
+owns configuration; no database is inferred by the command.
+
+Options that `geblang worker` does not know go to the program. When the program
+has an option of the same name as one of Geblang's, such as `--max-time` or
+`--grant`, write it after `--`, which is not passed on itself:
+
+```sh
+geblang worker --entry app.worker -- --max-time 3600
+```
+
+See the
 [jobs reference](stdlib/40-jobs.md) for migration and shutdown semantics.

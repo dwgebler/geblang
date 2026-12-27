@@ -172,6 +172,14 @@ func init() {
 		"fn:cron.parse":       {probes: []string{`cron.parse("*/15 9-17 * * 1-5")`, `cron.parse("@daily")`}},
 
 		// crypt
+		"fn:crypt.sign": {
+			setup:  "    let priv = crypt.generateEcKey();",
+			probes: []string{`crypt.sign("ES256", priv, "hello")`, `crypt.sign("ES256", bytes.fromString(priv), bytes.fromString("hello"), {"ecdsaFormat": "raw"})`},
+		},
+		"fn:crypt.verify": {
+			setup:  "    let priv = crypt.generateEcKey();\n    let sig = crypt.sign(\"ES256\", priv, \"hello\");",
+			probes: []string{`crypt.verify("ES256", crypt.publicKey(priv), "hello", sig)`, `crypt.verify("ES256", crypt.jwk(priv), bytes.fromString("hello"), sig, {"ecdsaFormat": "der"})`},
+		},
 		"fn:crypt.aesEncrypt": {
 			setup:  `    bytes key = bytes.fromHex(crypt.randomHex(32));`,
 			probes: []string{`crypt.aesEncrypt(key, "hello")`, `crypt.aesEncrypt(key, bytes.fromString("hello"), bytes.fromString("ad"))`},

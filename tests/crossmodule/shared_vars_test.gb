@@ -1,0 +1,138 @@
+/**
+ * @title Module variables shared by the program and its tasks
+ * @summary Once a program has started a task, every module variable is one
+ * shared variable: an assignment is seen at once by the program and by all
+ * tasks, in the entry file, in an imported module and in a module that one
+ * imports.
+ */
+import test;
+import async;
+import async.channel as ch;
+import shared_vars_donor as donor;
+import shared_vars_inner_donor as inner;
+from shared_vars_donor import level;
+
+int count = 0;
+any mixed = null;
+list<int> items = [];
+
+class Child extends donor.Base {}
+
+func numbers(int start): generator<int> { count = start; yield count; count = count + 1; yield count; }
+
+class SharedVarsTest extends test.Test {
+    ch.Channel<int> started;
+    ch.Channel<int> go;
+
+    func SharedVarsTest() { this.started = ch.Channel<int>(0); this.go = ch.Channel<int>(0); }
+
+    @test
+    func assignmentsAreSeenWhileTheTaskRuns(): void {
+        let started = this.started;
+        let go = this.go;
+        let t = async.run(func(): string {
+            count = 1; mixed = "task"; items = [1];
+            started.send(1);
+            go.recv();
+            return "${count} ${mixed} ${items}";
+        });
+        started.recv();
+        this.assertEquals("1 task [1]", "${count} ${mixed} ${items}");
+        count = 5; mixed = 5; items = [5];
+        go.send(1);
+        this.assertEquals("5 5 [5]", await t);
+        this.assertEquals("5 5 [5]", "${count} ${mixed} ${items}");
+    }
+
+    @test
+    func overlappingCallsIntoAModuleShareItsVariables(): void {
+        let started = this.started;
+        let go = this.go;
+        let base = donor.Base();
+        let child = Child();
+        let calls = [
+            func(): any { return donor.changeAndWait(1, started, go); },
+            func(): any { return async.await(donor.changeLater(1, started, go)); },
+            func(): any { return base.change(1, started, go); },
+            func(): any { return child.change(1, started, go); },
+            func(): any { return donor.Base.fixed(1, started, go); },
+            func(): any { return Child.fixed(1, started, go); }
+        ];
+        for (call in calls) {
+            donor.reset();
+            let t = async.run(call);
+            started.recv();
+            this.assertEquals("1 label 1 1", donor.state());
+            this.assertEquals("1 1 1", "${donor.level} ${level} ${inner.depth}");
+            this.assertEquals("2 label 2 2", async.await(async.run(func(): string { return donor.change(2); })));
+            go.send(1);
+            this.assertEquals("2 label 2 2", await t);
+        }
+    }
+
+    @test
+    func generatorsInTasksShareVariables(): void {
+        let started = this.started;
+        let go = this.go;
+        let t = async.run(func(): list<int> {
+            list<int> seen = [];
+            for (n in numbers(10)) { seen.push(n); if (n == 10) { started.send(1); go.recv(); } }
+            return seen;
+        });
+        started.recv();
+        this.assertEquals(10, count);
+        count = 20;
+        go.send(1);
+        this.assertEquals([10, 21], await t);
+        this.assertEquals(21, count);
+    }
+
+    @test
+    func failedAndCancelledTasksKeepTheirAssignments(): void {
+        let started = this.started;
+        count = 0;
+        let failed = async.run(func(): void { count = 7; throw ValueError("stop"); });
+        this.assertThrows(func(): void { async.await(failed); }, "ValueError");
+        this.assertEquals(7, count);
+        let cancelled = async.run(func(): void { count = 8; started.send(1); await async.sleep(60000); count = 9; });
+        started.recv();
+        this.assertEquals(8, count);
+        cancelled.cancel();
+        this.assertThrows(func(): void { async.await(cancelled); }, "CancelledError");
+        this.assertEquals(8, count);
+    }
+
+    @test
+    func capturedLocalsAreShared(): void {
+        let started = this.started;
+        let go = this.go;
+        any own = 0;
+        let assign = func(any v): void { own = v; };
+        let kept = {"assign": assign};
+        let t = async.run(func(): any {
+            (kept["assign"] as callable)("task");
+            started.send(1);
+            go.recv();
+            return own;
+        });
+        started.recv();
+        this.assertEquals("task", own);
+        own = [1, 2];
+        go.send(1);
+        this.assertEquals([1, 2], await t);
+    }
+
+    @test
+    func capturedLocalChangingTypeStaysWhole(): void {
+        any own = 0;
+        let t = async.run(func(): void { for (int i = 0; i < 20000; i++) { own = i; own = "step"; own = null; } });
+        int wrong = 0;
+        while (!t.done()) {
+            any now = own;
+            if (!(now == null || now instanceof int || now == "step")) { wrong++; }
+        }
+        await t;
+        this.assertEquals(0, wrong);
+        this.assertNull(own);
+    }
+}

@@ -1,0 +1,10 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module list_growth;
+
+export func main(): void {
+    let l = [];
+    while (true) {
+        l.push("item ${l.length()}");
+    }
+}

@@ -1,0 +1,106 @@
+import test;
+from builtin_named_types_donor import Decimal, IoError, List, NumRange, Range, Request, SubIoError, SubList, SubRequest, Unrelated;
+
+func numbers(): NumRange {
+    return NumRange();
+}
+
+func items(): SubList {
+    return SubList();
+}
+
+func request(): SubRequest {
+    return SubRequest();
+}
+
+func failure(): SubIoError {
+    return SubIoError();
+}
+
+func low(Range r): int {
+    return r.low();
+}
+
+func low(int n): int {
+    return n;
+}
+
+func count(list<Range> ranges): int {
+    return ranges.length();
+}
+
+func accept(List l, Request r, IoError e): string {
+    return e.tag();
+}
+
+func widen(): Range {
+    return numbers();
+}
+
+func hold<NumRange>(NumRange u): any {
+    Range r = u;
+    return r;
+}
+
+class Repo<Unrelated> {
+    list<Unrelated> kept = [];
+
+    func add(Unrelated item): void {
+        this.kept.push(item);
+    }
+    func size(list<Unrelated> more): int {
+        return this.kept.length() + more.length();
+    }
+}
+
+func box<Unrelated>(Unrelated item): list<Unrelated> {
+    list<Unrelated> items = [item];
+    return items;
+}
+
+class BuiltinNamedTypesTest extends test.Test {
+    @test
+    func subclassesFitTheirImportedParent(): void {
+        Range r = numbers();
+        ?Range maybe = numbers();
+        this.assertEquals(2, r.low());
+        this.assertFalse(maybe == null);
+        this.assertEquals(2, low(numbers()));
+        this.assertEquals(9, low(9));
+        this.assertEquals(2, widen().low());
+        this.assertEquals("mine", accept(items(), request(), failure()));
+    }
+
+    @test
+    func collectionsHoldTheImportedType(): void {
+        list<NumRange> ranges = [numbers(), numbers()];
+        this.assertEquals(2, count(ranges));
+    }
+
+    @test
+    func aTypeParameterHidesAnImportedType(): void {
+        let repo = Repo<Range>();
+        repo.add(Range());
+        this.assertEquals(2, repo.size([Range()]));
+        this.assertEquals(1, box(Range()).length());
+        any wrong = [Unrelated()];
+        this.assertThrowsOf(func(): any { return repo.size(wrong); }, "TypeError");
+    }
+
+    @test
+    func otherValuesAreRefused(): void {
+        any other = Unrelated();
+        any number = 5;
+        any native = [1];
+        this.assertThrowsOf(func(): void {
+            Range r = other;
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            Decimal d = number;
+        }, "TypeError");
+        this.assertThrowsOf(func(): void {
+            List l = native;
+        }, "TypeError");
+        this.assertThrowsOf(func(): any { return hold(other); }, "TypeError");
+    }
+}

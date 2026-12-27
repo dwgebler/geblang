@@ -27,7 +27,7 @@ import (
 // needs no geblang repo or published module. Any unsupported construct fails
 // loudly and produces no binary, pointing at plain `geblang build`.
 func runBuildNative(entry, outPath, absPkgDir string, entrySig entryMainSig) {
-	resolver := modules.NewResolver([]string{absPkgDir})
+	resolver := modules.NewImportResolver(absPkgDir, []string{absPkgDir})
 
 	entryPath, err := resolver.Resolve(entry)
 	if err != nil {

@@ -83,7 +83,7 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 	if site.ip != ip || site.class != instance.Class || site.argc != argc || site.name != name {
 		*site = methodSite{class: instance.Class, name: name, ip: ip, argc: argc, index: -1}
 		if index, ok := vm.resolveMethodSite(instance.Class.Name, name, nameIndex, argc); ok {
-			site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index])
+			site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index], 1)
 			if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
 				site.exact = vm.hasForeignAncestor(classInfo)
 			}
@@ -92,11 +92,11 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 	if site.index < 0 {
 		return 0, nil, false
 	}
-	if literals != nil && (!site.literalSafe || len(instance.TypeBindings) > 0) {
+	if literals != nil && (!site.literalSafe || instance.HasTypeBindings()) {
 		return 0, nil, false
 	}
 	function := &vm.curMod.Chunk.Functions[site.index]
-	if function.requiresParamValidation && len(instance.TypeBindings) > 0 {
+	if function.requiresParamValidation && instance.HasTypeBindings() {
 		return 0, nil, false
 	}
 	if len(vm.decoratedFuncs) > 0 {
@@ -118,7 +118,7 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 		return 0, err, true
 	}
 	if len(vm.frames) > depth {
-		vm.inheritTypeBindings(instance.TypeBindings)
+		vm.inheritTypeBindings(vm.instanceBindingsFor(function, instance))
 	}
 	return next, nil, true
 }
@@ -144,8 +144,8 @@ func (vm *VM) resolveMethodSite(className, name string, nameIndex int64, argc in
 	return index, true
 }
 
-func (vm *VM) literalsNeverWiden(function *FunctionInfo) bool {
-	for _, paramType := range function.ParamTypes[min(1, len(function.ParamTypes)):] {
+func (vm *VM) literalsNeverWiden(function *FunctionInfo, first int) bool {
+	for _, paramType := range function.ParamTypes[min(first, len(function.ParamTypes)):] {
 		if !intLiteralNeverWidens(strings.TrimPrefix(vm.expandTypeAliases(paramType), "?"), nil) {
 			return false
 		}
@@ -206,6 +206,11 @@ func (vm *VM) moduleFunctionCall(instruction Instruction, ip int, name string, a
 	if !ok {
 		return 0, nil, false
 	}
+	switch class := value.(type) {
+	case runtime.BytecodeClass:
+		next, err = vm.constructImportedClass(instruction, ip, &class, base, literals)
+		return next, err, true
+	}
 	function, ok := value.(runtime.BytecodeFunction)
 	if !ok || (function.Async && !vm.syncMode) {
 		return 0, nil, false
@@ -227,6 +232,26 @@ func (vm *VM) moduleFunctionCall(instruction Instruction, ip int, name string, a
 	}
 	vm.push(result)
 	return ip, nil, true
+}
+
+// constructImportedClass constructs a class of another module without the large frame of the generic path; the arguments start above base.
+func (vm *VM) constructImportedClass(instruction Instruction, ip int, class *runtime.BytecodeClass, base int, literals []bool) (int, error) {
+	args := make([]runtime.Value, len(vm.stack)-base-1)
+	for i := range args {
+		args[i] = vm.stack[base+1+i].ToValue()
+	}
+	vm.truncateStackRange(base)
+	if vm.curMod.expecting.has(instruction.Operands[0]) {
+		vm.pendingReturn = vm.returnSiteOf(instruction)
+	}
+	vm.literalHandoff = literals
+	result, err := vm.moduleLoader.ConstructModuleClass(*class, vm.wrapOwnedCallArgs(args), nil, vm)
+	vm.literalHandoff, vm.pendingReturn = nil, returnSite{}
+	if err != nil {
+		return vm.propagateModuleError(instruction, ip, err)
+	}
+	vm.push(result)
+	return ip, nil
 }
 
 const hostedMethodCacheSize = 64
@@ -267,7 +292,7 @@ func (vm *VM) hostedMethodCall(instance *runtime.Instance, name string, args []r
 	if site.index < 0 {
 		return nil, nil, false
 	}
-	if vm.pendingLiteralArgs != nil && (!site.literalSafe || len(instance.TypeBindings) > 0) {
+	if vm.pendingLiteralArgs != nil && (!site.literalSafe || instance.HasTypeBindings()) {
 		return nil, nil, false
 	}
 	if err := vm.ensureCallableDecorators(); err != nil {
@@ -304,7 +329,42 @@ func (vm *VM) resolveHostedMethod(className, name string) (int64, bool) {
 	if function.IsGenerator || function.Async {
 		return -1, false
 	}
-	return index, vm.literalsNeverWiden(function)
+	return index, vm.literalsNeverWiden(function, 1)
+}
+
+// fastValueCall enters the function behind a called value; handled is false when the generic path must run.
+func (vm *VM) fastValueCall(instruction Instruction, ip int, nameIndex int64, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 {
+		return 0, nil, false
+	}
+	switch callee := vm.stack[base].Boxed.(type) {
+	case runtime.BytecodeClass:
+		if callee.Module == vm.moduleName || vm.moduleLoader == nil || holdsFunction(vm.stack[base+1:]) {
+			return 0, nil, false
+		}
+		next, err = vm.constructImportedClass(instruction, ip, &callee, base, literals)
+		return next, err, true
+	case *runtime.Instance:
+		return vm.fastMethodCall(instruction, ip, "__invoke", nameIndex, argc, literals)
+	case runtime.Function:
+		return vm.fastMethodValueCall(instruction, ip, argc, literals)
+	case runtime.BytecodeClosure:
+		if next, err, handled = vm.fastClosureCall(instruction, ip, argc, literals); handled {
+			return next, err, true
+		}
+	}
+	return vm.leasedValueCall(instruction, ip, argc, literals)
+}
+
+// holdsFunction reports an argument that the generic path may have to bind to the calling VM.
+func holdsFunction(args []runtime.VMValue) bool {
+	for i := range args {
+		if _, ok := args[i].Boxed.(runtime.Function); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // fastClosureCall enters a plain same-module closure value with its upvalues and arguments laid out on the stack; handled is false when the generic path must run.
@@ -400,7 +460,7 @@ func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, lit
 		return 0, nil, false
 	}
 	instance := target.Instance
-	if target.Module != vm.moduleName || instance == nil || len(instance.TypeBindings) > 0 || target.Index < 0 || int(target.Index) >= len(vm.curMod.Chunk.Functions) {
+	if target.Module != vm.moduleName || instance == nil || instance.HasTypeBindings() || target.Index < 0 || int(target.Index) >= len(vm.curMod.Chunk.Functions) {
 		return 0, nil, false
 	}
 	// Elsewhere the loader runs the method on a different worker, with that worker's globals.
@@ -415,7 +475,7 @@ func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, lit
 		*site = methodSite{ip: ip, argc: argc, index: target.Index, methodValue: true}
 		function := &vm.curMod.Chunk.Functions[target.Index]
 		site.direct = methodValueDirect(function, argc)
-		site.literalSafe = site.direct && vm.literalsNeverWiden(function)
+		site.literalSafe = site.direct && vm.literalsNeverWiden(function, 1)
 	}
 	if !site.direct || (literals != nil && !site.literalSafe) {
 		return 0, nil, false

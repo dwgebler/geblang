@@ -773,9 +773,9 @@ Dunders: arithmetic `__add __sub __mul __div __intdiv __mod __pow`; ordering
 `__lt __lte __gt __gte` (one derives the other three); `__eq`; bitwise
 `__bitand __bitor __bitxor __lshift __rshift`; prefix `__not __neg __bitnot`;
 `__index`, `__contains` (`in`), `__iter` or `__next`/`__done` (`for-in`),
-`__call`/`__invoke` (callable objects), `__clone`; casts `__string __int
-__float __bool __decimal __bytes` (driving `as T`, printing and
-interpolation). The string hook is `__string`, not `toString`.
+`__invoke` (makes the object callable), `__call` (unknown method names),
+`__clone`; casts `__string __int __float __bool __decimal __bytes` (driving
+`as T`, printing and interpolation). The string hook is `__string`, not `toString`.
 
 Manual: [classes-interfaces](06-classes-interfaces.md)
 
@@ -890,10 +890,10 @@ bad JSON at line 1
 - The built-in classes are `Error`, `RuntimeError`, `ValueError`,
   `TypeError`, `IOError`, `ParseError`, `MatchError`, `ImmutableError`,
   `PermissionError`, `AssertionError`, `TimeoutError`, `TlsError`,
-  `CancelledError`, `MissingFieldError` and `FatalError` (`Error` is the
-  base; `TimeoutError` and `TlsError` extend `IOError`, `ParseError` and
-  `CancelledError` extend `RuntimeError`, and `MissingFieldError` extends
-  `ValueError`). `ParseError` carries `line`, `column` and `offset`.
+  `CancelledError`, `LimitError`, `MissingFieldError` and `FatalError` (`Error`
+  is the base; `TimeoutError` and `TlsError` extend `IOError`, `ParseError`,
+  `CancelledError` and `LimitError` extend `RuntimeError`, and
+  `MissingFieldError` extends `ValueError`). `ParseError` carries `line`, `column` and `offset`.
   `FatalError`, raised for example when the call depth is exceeded, is not an
   `Error` and cannot be caught.
 - Network failures raise `IOError`; database failures raise `RuntimeError`.
@@ -1207,6 +1207,9 @@ dependencies:
 permissions:                         # capabilities baked into built binaries
   ffi: true
   processControl: true
+# restrict:                          # or: run without host access
+#   preset: pure
+#   limits: {time: 5s, memory: 128M}
 ```
 
 ```sh
@@ -1215,6 +1218,7 @@ geblang install                                 # fetch every dependency into ve
 geblang install --update                        # re-resolve every dependency and re-pin the lock
 geblang install <git-url>[@version] [<name>]    # add one dependency and fetch it
 geblang resolve --explain <module>              # why an import resolves where it does
+geblang resolve --from <file> --entry <main.gb> <module>  # the file that import loads in that program
 geblang doc [--format markdown|json] [--out f] <file-or-dir>   # API docs from doc comments
 ```
 
@@ -1357,4 +1361,17 @@ Privileged operations are denied unless the program is launched with the
 matching flag (`--allow-ffi <lib>`, `--allow-process-control`,
 `--allow-onnx`, `--allow-browser`) or a built binary's `geblang.yaml` grants
 it under `permissions:`. A denied call throws `PermissionError`.
+
+`--restrict pure` (run, -m, repl, test, check, build), `restrict: {preset: pure}`
+in `geblang.yaml` or `GEBLANG_RESTRICT=pure` denies files, network, processes,
+environment and host details with `PermissionError`; `--grant
+fs|stdin|net|process|env|host-info` gives a group back. It filters calls, so it is
+not by itself safe for hostile code. `sys.restricted()` tells whether it is on.
+See [Restricted mode](17a-security.md#restricted-mode).
+
+`--max-time 5s`, `--max-cpu 3s`, `--max-memory 128M` and `--max-output 64K` (run,
+-m, repl, test, build; or `limits:` under `restrict:`) end the program with exit
+code 120, 121, 122 or 123, and it cannot catch that. `--max-tasks` makes `await`
+throw `LimitError`; `--max-depth` and `--max-value` lower the fixed limits. See
+[Resource limits](17a-security.md#resource-limits).
 

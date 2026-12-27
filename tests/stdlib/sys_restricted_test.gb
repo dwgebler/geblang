@@ -1,0 +1,41 @@
+import async;
+import io;
+import sys;
+import test;
+from sys import restricted as isRestricted;
+
+func readHost(): any { return sys.cwd(); }
+
+class RestrictedModeTest extends test.Test {
+    @test
+    func reportsTheModeThroughEveryRoute(): void {
+        let held = sys.restricted;
+        let expected = sys.restricted();
+
+        this.assertTrue(expected instanceof bool);
+        this.assertEquals(expected, isRestricted());
+        this.assertEquals(expected, held());
+        this.assertEquals(expected, await async.run(func(): bool { return sys.restricted(); }));
+    }
+
+    @test
+    func deniesHostAccessExactlyWhenRestricted(): void {
+        if (sys.restricted()) {
+            string message = "not denied";
+            try { readHost(); } catch (PermissionError e) { message = e.message; }
+            this.assertEquals("sys.cwd is not available in restricted mode (pure)", message);
+        } else {
+            this.assertTrue(readHost() instanceof string);
+            this.assertFalse(io.exists("no-such-file"));
+        }
+    }
+
+    @test
+    func keepsPureFunctionsAvailable(): void {
+        let captured = io.buffer();
+        io.write(captured, "text");
+
+        this.assertEquals("text", io.bufferToString(captured));
+        this.assertTrue(sys.version().length() > 0);
+    }
+}

@@ -85,7 +85,7 @@ func (r *linkKindResolver) program(module string) *ast.Program {
 	}
 	var p *ast.Program
 	if r.opts.Resolver != nil && !IsNativeImport(module) {
-		if path, err := r.opts.Resolver.Resolve(module); err == nil {
+		if path, err := r.opts.Resolver.Chosen(module); err == nil {
 			if loaded, _, err := r.cache.load(path); err == nil {
 				p = loaded
 			}

@@ -21,7 +21,7 @@ func (e *Evaluator) freezeDeferredCall(stmt *ast.SimpleStatement, env *runtime.E
 		return nil, err
 	}
 	frozen.Callee = callee
-	hints := overloadParamTypeHints(overloads, call.Arguments, nil, this)
+	hints := e.overloadParamTypeHints(overloads, call.Arguments, nil, this)
 	frozen.Arguments = make([]ast.CallArgument, len(call.Arguments))
 	taken := make([]bool, len(call.Arguments))
 	for i, arg := range call.Arguments {

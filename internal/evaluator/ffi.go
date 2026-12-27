@@ -122,6 +122,9 @@ func (e *Evaluator) SetFFIPolicy(p *ffi.Policy) {
 
 // BuildFFIPolicy overlays the CLI patterns on the permissions.ffi block of the project manifest governing entry; an empty entry applies the CLI patterns only.
 func (e *Evaluator) BuildFFIPolicy(entry string, scope modules.PermissionScope, cliPatterns []string) (*ffi.Policy, error) {
+	if native.ActiveRestriction() != nil {
+		cliPatterns = nil
+	}
 	var base *ffi.Policy
 	var projectRoot string
 	if manifest, perms := modules.ProjectPermissions(entry, scope, os.Stderr); manifest != nil {

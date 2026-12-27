@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"geblang/internal/ast"
+	"geblang/internal/limits"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
@@ -751,6 +752,7 @@ func (e *Evaluator) runMultiChoose(label string, choices []string, checked []boo
 		return e.multiChooseFallback(label, choices, checked)
 	}
 	defer restore()
+	limits.OnExit(restore)
 	return e.multiChooseLoop(label, choices, checked, e.input)
 }
 
@@ -909,6 +911,7 @@ func (e *Evaluator) readConsoleSecret() (string, error) {
 		return e.readConsoleLine()
 	}
 	defer restore()
+	limits.OnExit(restore)
 	return e.readConsoleLine()
 }
 

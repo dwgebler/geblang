@@ -1,0 +1,232 @@
+/**
+ * @title Searching and combining a list that changes meanwhile
+ * @summary A list method that calls program code uses the elements present at
+ *          the start, whatever that code does to the lists.
+ */
+import collections;
+import test;
+
+list<any> held = [];
+list<any> partner = [];
+list<any> matches = [];
+callable change = func(): void {};
+
+func changeOnce(): void {
+    let now = change;
+    change = func(): void {};
+    now();
+}
+
+class Rank {
+    int value;
+
+    func Rank(int value) {
+        this.value = value;
+    }
+
+    func __lt(Rank other): bool {
+        changeOnce();
+
+        return this.value < other.value;
+    }
+
+    func __gt(Rank other): bool {
+        changeOnce();
+
+        return this.value > other.value;
+    }
+}
+
+class Match {
+    int value;
+
+    func Match(int value) {
+        this.value = value;
+    }
+
+    func __eq(any other): bool {
+        changeOnce();
+
+        return other instanceof Match && (other as Match).value == this.value;
+    }
+}
+
+func numberOf(any item): int {
+    changeOnce();
+
+    return item instanceof Rank ? (item as Rank).value : item as int;
+}
+
+func changes(): dict<string, callable> {
+    return {
+        "removeAt": func(): void {
+            held.removeAt(0);
+            partner.removeAt(0);
+        },
+        "remove": func(): void {
+            held.remove(held[0]);
+            partner.remove(partner[0]);
+        },
+        "shift": func(): void {
+            held.shift();
+            partner.shift();
+        },
+        "pop": func(): void {
+            for (i in 1..5) {
+                held.pop();
+                partner.pop();
+            }
+        },
+        "clear": func(): void {
+            held.clear();
+            partner.clear();
+        },
+        "clear and refill": func(): void {
+            held.clear();
+            partner.clear();
+            for (i in 1..9) {
+                held.push(Rank(-1));
+                partner.push(Rank(-1));
+            }
+        },
+        "reverse": func(): void {
+            held.reverse();
+            partner.reverse();
+        },
+        "sort": func(): void {
+            held.sort(func(any a, any b): int { return (b as Rank).value - (a as Rank).value; });
+            partner.sort(func(any a, any b): int { return (b as Rank).value - (a as Rank).value; });
+        },
+        "insert": func(): void {
+            held.insert(0, Rank(-1));
+            partner.insert(0, Rank(-1));
+        },
+        "assign": func(): void {
+            for (i in 0..5) {
+                held[i] = Rank(-1);
+                partner[i] = Rank(-1);
+            }
+        },
+        "grow": func(): void {
+            for (i in 1..50) {
+                held.push(Rank(-1));
+                partner.push(Rank(-1));
+            }
+        },
+    };
+}
+
+class SearchAndCombineChangedListTest extends test.Test {
+    func gives(any expected, callable run): void {
+        for (name, how in changes()) {
+            held = [Rank(10), Rank(20), Rank(30), Rank(40), Rank(50), Rank(60)];
+            partner = [Rank(1), Rank(2), Rank(3), Rank(4), Rank(5), Rank(6)];
+            change = how;
+
+            let result = run();
+
+            this.assertEquals("${name}: ${expected}", "${name}: ${result}");
+        }
+    }
+
+    @test
+    func searches_use_the_elements_present_at_the_start(): void {
+        this.gives(4, func(): any { return held.binarySearch(Rank(50)); });
+        this.gives(4, func(): any { return held.lowerBound(Rank(50)); });
+        this.gives(5, func(): any { return held.upperBound(Rank(50)); });
+        this.gives(4, func(): any { return collections.binarySearch(held, Rank(50)); });
+        this.gives(4, func(): any { return collections.lowerBound(held, Rank(50)); });
+        this.gives(5, func(): any { return collections.upperBound(held, Rank(50)); });
+    }
+
+    @test
+    func zip_with_uses_both_lists_as_they_were_at_the_start(): void {
+        let combine = func(any a, any b): int { return numberOf(a) + numberOf(b); };
+
+        this.gives([11, 22, 33, 44, 55, 66], func(): any { return held.zipWith(partner, combine); });
+        this.gives(
+            [11, 22, 33, 44, 55, 66],
+            func(): any { return collections.zipWith(held, partner, combine); }
+        );
+        this.gives([20, 40, 60, 80, 100, 120], func(): any { return held.zipWith(held, combine); });
+    }
+
+    @test
+    func results_hold_the_elements_present_at_the_start(): void {
+        let numbers = func(any items): list<int> { return [(item as Rank).value for item in items as list<any>]; };
+        let small = func(any item): bool { return numberOf(item) < 45; };
+
+        this.gives(
+            [10, 20, 30, 40, 50, 60],
+            func(): any { return numbers(held.differenceBy(partner, numberOf)); }
+        );
+        this.gives(
+            [10, 20, 30, 40, 50, 60],
+            func(): any { return numbers(held.intersectionBy(held, numberOf)); }
+        );
+        this.gives(
+            [[10, 20, 30, 40], [50, 60]],
+            func(): any { return [numbers(part) for part in held.partition(small)]; }
+        );
+        this.gives([10, 20, 30, 40], func(): any { return numbers(held.takeWhile(small)); });
+        this.gives([50, 60], func(): any { return numbers(held.dropWhile(small)); });
+        this.gives(
+            [10, 20, 30, 40, 50, 60],
+            func(): any { return numbers(held.uniqueBy(numberOf)); }
+        );
+        this.gives([60, 50], func(): any { return numbers(held.topBy(numberOf, 2)); });
+        this.gives([10, 20, 30, 40], func(): any { return numbers(held.groupBy(small)[true]); });
+        this.gives(40, func(): any { return (held.findLast(small) as Rank).value; });
+    }
+
+    @test
+    func equality_that_changes_the_list_sees_the_elements_at_the_start(): void {
+        let numbers = func(any items): list<int> {
+            return [(item as Match).value for item in items as list<any>];
+        };
+        let fresh = func(): void {
+            matches = [Match(1), Match(2), Match(1), Match(3), Match(4)];
+            change = func(): void {
+                matches.removeAt(0);
+                matches.removeAt(0);
+            };
+        };
+
+        fresh();
+        this.assertEquals([1, 2, 3, 4], numbers(matches.unique()));
+        fresh();
+        this.assertEquals([1, 1, 3, 4], numbers(matches.difference([Match(2)])));
+        fresh();
+        this.assertEquals([1, 2, 1, 3, 4], numbers(matches.intersection(matches)));
+        fresh();
+        this.assertEquals(1, (matches.mode() as Match).value);
+        fresh();
+        this.assertEquals([2, 1, 1, 1], matches.frequencies().values());
+    }
+
+    @test
+    func sort_by_orders_elements_a_selector_moves(): void {
+        held = [Rank(30), Rank(10), Rank(20)];
+        change = func(): void {
+            held.reverse();
+        };
+
+        held.sortBy(numberOf);
+
+        this.assertEquals([10, 20, 30], [(item as Rank).value for item in held]);
+    }
+
+    @test
+    func a_change_made_during_a_search_stays(): void {
+        held = [Rank(1), Rank(2), Rank(3)];
+        change = func(): void {
+            held.removeAt(0);
+            held[0] = Rank(7);
+            held.push(Rank(8));
+        };
+
+        held.lowerBound(Rank(3));
+
+        this.assertEquals([7, 3, 8], [(item as Rank).value for item in held]);
+    }
+}

@@ -1,0 +1,25 @@
+/**
+ * @title Constructor calls through a type alias
+ * @summary A class reached through an exported type alias accepts every call
+ * its own constructors accept, and refuses the others.
+ */
+import test;
+import aliased_constructor_facade_donor as facade;
+from aliased_constructor_facade_donor import Request;
+
+class AliasedConstructorTest extends test.Test {
+    @test
+    func everyOverloadIsReachable(): void {
+        this.assertEquals("a/2", facade.Request("a", facade.Part(2)).text);
+        this.assertEquals("ratio 3", facade.Request(3).text);
+        this.assertEquals("1 parts, deep true", facade.Request([facade.Part(1)], deep: true).text);
+        this.assertEquals("b/5", Request(part: facade.Part(5), name: "b").text);
+    }
+
+    @test
+    func dynamicArgumentsAreCheckedAtTheCall(): void {
+        any wrong = 4;
+
+        this.assertThrows(func(): any { return facade.Request("a", wrong); });
+    }
+}

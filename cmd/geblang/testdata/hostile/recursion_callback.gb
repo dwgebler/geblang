@@ -1,0 +1,11 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_callback;
+
+func spread(int n): list<int> {
+    return [n].map(func(int x): int { return spread(x + 1).length(); });
+}
+
+export func main(): void {
+    spread(0);
+}

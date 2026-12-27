@@ -1,0 +1,61 @@
+/**
+ * @title Constructors called with named arguments
+ * @summary The names decide which constructor runs, also when the ordered values
+ * fit another one better.
+ */
+import test;
+import named_constructor_donor as donor;
+
+class Span {
+    string made;
+
+    func Span(float length, int start) {
+        this.made = "start and length";
+    }
+
+    func Span(int end, int length) {
+        this.made = "end and length";
+    }
+}
+
+class Child extends Span {
+    func Child(int at) {
+        parent(length: at, start: at);
+    }
+}
+
+class FarChild extends donor.Span {
+    func FarChild(int at) {
+        parent(length: at, start: at);
+    }
+}
+
+class NamedConstructorTest extends test.Test {
+    @test
+    func namesDecideInOneFile(): void {
+        int at = 3;
+        any unknown = 3;
+        this.assertEquals("start and length", Span(length: at, start: at).made);
+        this.assertEquals("start and length", Span(length: 3, start: 3).made);
+        this.assertEquals("start and length", Span(length: unknown, start: at).made);
+        this.assertEquals("end and length", Span(length: at, end: at).made);
+        this.assertEquals("end and length", Span(at, at).made);
+    }
+
+    @test
+    func namesDecideForAnImportedClass(): void {
+        int at = 3;
+        let made = donor.Span;
+        this.assertEquals("start and length", donor.Span(length: at, start: at).made);
+        this.assertEquals("start and length", donor.Span(length: 3, start: 3).made);
+        this.assertEquals("start and length", made(length: at, start: at).made);
+        this.assertEquals("start and length", made(...{"length": at, "start": at}).made);
+        this.assertEquals("end and length", donor.Span(length: at, end: at).made);
+    }
+
+    @test
+    func namesDecideInAParentCall(): void {
+        this.assertEquals("start and length", Child(3).made);
+        this.assertEquals("start and length", FarChild(3).made);
+    }
+}

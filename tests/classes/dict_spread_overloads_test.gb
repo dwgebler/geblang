@@ -1,0 +1,63 @@
+/**
+ * @title dict spread into overloaded methods
+ * @summary Keys that no parameter takes are ignored for overloaded methods as
+ * for single ones, also when a parent from another module declares them.
+ */
+import test;
+import dict_spread_overloads_donor as donor;
+
+class Crate extends donor.Box {
+    func size(bool full): string {
+        return "full";
+    }
+
+    static func make(bool full): string {
+        return "made full";
+    }
+
+    func above(dict<string, any> options): string {
+        return parent.size(...options);
+    }
+}
+
+enum Shelf {
+    Top;
+
+    func size(int width, int height = 1): string {
+        return "${width} by ${height}";
+    }
+
+    func size(string label): string {
+        return label;
+    }
+}
+
+class DictSpreadOverloadsTest extends test.Test {
+    dict<string, any> options = {"height": 3, "width": 2, "colour": "red"};
+
+    @test
+    func ignoresKeysOfMethods(): void {
+        let crate = Crate();
+        let size = crate.size;
+
+        this.assertEquals("2 by 3", donor.Box().size(...this.options));
+        this.assertEquals("2 by 3", crate.size(...this.options));
+        this.assertEquals("2 by 3", crate.above(this.options));
+        this.assertEquals("2 by 3", size(...this.options));
+        this.assertEquals("2 by 3", Shelf.Top.size(...this.options));
+    }
+
+    @test
+    func ignoresKeysOfStatics(): void {
+        this.assertEquals("made 2 by 3", donor.Box.make(...this.options));
+        this.assertEquals("made 2 by 3", Crate.make(...this.options));
+    }
+
+    @test
+    func refusesAWrittenNameThatNothingTakes(): void {
+        any crate = Crate();
+
+        this.assertThrows(func(): any { return crate.size(width: 2, colour: "red"); });
+        this.assertThrows(func(): any { return crate.size(colour: "red", ...{"width": 2}); });
+    }
+}

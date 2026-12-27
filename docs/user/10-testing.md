@@ -683,6 +683,16 @@ geblang test --allow-ffi '*' tests/        # allow everything (CI sandbox)
 Without it, such tests fail with a "could not load native library"
 error naming the candidates that were tried.
 
+`geblang test --restrict pure tests/` runs the tests in
+[restricted mode](17a-security.md#restricted-mode), also with `--jobs`. `test`
+itself stays available, but `test.mock` cannot replace a denied function. When
+one run covers several projects, a `restrict:` block in any of them applies to
+the whole run.
+
+`--max-time`, `--max-memory` and the other
+[resource limits](17a-security.md#resource-limits) stop a run that hangs or
+grows without end, and say which test file was running.
+
 ## Test layout convention
 
 The reference project structure groups tests by feature area:

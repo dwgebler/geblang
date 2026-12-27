@@ -2,6 +2,7 @@ package native
 
 import (
 	"fmt"
+	"iter"
 	"math"
 	"math/big"
 	"strconv"
@@ -158,7 +159,7 @@ func (m Matcher) Frequencies(values []runtime.Value) (runtime.Dict, error) {
 }
 
 // GroupBy groups values under the key keyOf returns, in first-occurrence order of the keys.
-func GroupBy(values []runtime.Value, keyOf func(runtime.Value) (runtime.Value, error)) (runtime.Dict, error) {
+func GroupBy(values iter.Seq2[int, runtime.Value], keyOf func(runtime.Value) (runtime.Value, error)) (runtime.Dict, error) {
 	entries := map[string]runtime.DictEntry{}
 	order := []string{}
 	for _, value := range values {
@@ -179,6 +180,25 @@ func GroupBy(values []runtime.Value, keyOf func(runtime.Value) (runtime.Value, e
 		entries[dk] = existing
 	}
 	return runtime.DictFromEntries(entries, &order), nil
+}
+
+// ListMethod answers frequencies, mode, difference or intersection for list; other is nil for the first two.
+func (m Matcher) ListMethod(name string, list, other *runtime.List) (runtime.Value, error) {
+	held := list.Hold()
+	defer held.Release()
+	switch name {
+	case "frequencies":
+		return m.Frequencies(held.Items)
+	case "mode":
+		return m.Mode(held.Items)
+	}
+	others := other.Hold()
+	defer others.Release()
+	kept, err := m.Filter(held.Items, held.Items, others.Items, name == "intersection")
+	if err != nil {
+		return nil, err
+	}
+	return &runtime.List{Elements: kept}, nil
 }
 
 // Mode returns the first most frequent value by == equality, or null for no values.

@@ -1,0 +1,10 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module loop_wall;
+
+export func main(): void {
+    let i = 0;
+    while (true) {
+        i = i + 1;
+    }
+}

@@ -18,12 +18,12 @@ func (vm *VM) constructFrom(classInfo *ClassInfo, instance *runtime.Instance, li
 	} else if ok {
 		err = vm.runDecoratedConstructor(classInfo, functionIndex, decorated, nil, instance, line)
 	} else if inline {
-		saved := vm.hofCallLine
-		vm.hofCallLine = int(line)
+		saved, pending := vm.hofCallLine, vm.pendingTypeBindings
+		vm.hofCallLine, vm.pendingTypeBindings = int(line), vm.parentTypeBindings(classInfo, instance)
 		_, err = vm.callBytecodeInline(functionIndex, []runtime.Value{instance})
-		vm.hofCallLine = saved
+		vm.hofCallLine, vm.pendingTypeBindings = saved, pending
 	} else {
-		_, err = vm.callFunctionLinked(functionIndex, []runtime.Value{instance}, vm.wrapperLink())
+		_, err = vm.callConstructorBound(functionIndex, []runtime.Value{instance}, vm.parentTypeBindings(classInfo, instance))
 	}
 	if err != nil {
 		return err

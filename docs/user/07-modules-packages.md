@@ -439,7 +439,12 @@ in executable code. What you can do depends on the target:
 
 - A class alias supports construction and access to static members. For example,
   an alias `Order = orders.Order` lets `shop.Order(...)` construct an
-  `orders.Order`. It is the original class, with no wrapper or subclass.
+  `orders.Order`. It is the original class, with no wrapper or subclass, and
+  `geblang check` compares the arguments with its constructors.
+- An alias of a built-in error class or a native type works the same way. With
+  `export type Fault = RuntimeError;` and `export type Moment = datetime.Instant;`,
+  `shop.Fault("no stock")` constructs a `RuntimeError` and `shop.Moment(5)` an
+  `Instant`.
 - An interface alias names the original interface; it does not make the
   interface constructible.
 - An enum alias exposes its variants, such as `shop.Status.Open`.
@@ -558,6 +563,54 @@ where another module's `b.Named` is expected, even though the interfaces share
 a name. A common use of interface aliases is re-exporting an interface from a
 leaf module, so implementations in other submodules can declare `implements`
 without importing the facade (which would be a circular import).
+
+An imported class is accepted wherever one of its ancestors is expected, also
+when the ancestor comes from a third module. The same holds for the interfaces
+that an imported class, interface or enum declares:
+
+<!-- doctest:file kennel.gb -->
+```gb
+module kennel;
+
+export interface Named {
+    func name(): string;
+}
+
+export class Animal implements Named {
+    func name(): string {
+        return "animal";
+    }
+}
+
+export class Dog extends Animal {
+    func name(): string {
+        return "dog";
+    }
+}
+```
+
+<!-- doctest:run -->
+```gb
+import io;
+import kennel;
+
+func adopt(): kennel.Dog {
+    return kennel.Dog();
+}
+
+func greet(kennel.Animal animal): string {
+    return "Hello ${animal.name()}";
+}
+
+kennel.Named named = adopt();
+io.println(greet(adopt()));
+io.println(named.name());
+```
+
+```text
+Hello dog
+dog
+```
 
 A name brought in with `from M import N` is not part of the importing module's
 public surface. To re-export a type, declare an `export type` alias for it.
@@ -868,6 +921,8 @@ dependencies:             # other packages, by dependency key (see below)
 | `paths` | Additional module roots, each relative to the manifest, searched after `source`. Use for generated or co-located code that should also resolve as modules. `modulePaths` is accepted as an alias and merged in. |
 | `resources` | Files and directories embedded into the binary by `geblang build`, so a single-file release can read them at runtime. They are not part of the import tree. See the Bundling chapter for details. |
 | `dependencies` | Other packages this one imports: a local path, Git repository, or explicitly named workspace member (next section). |
+| `permissions` | Privileged capabilities the project's scripts and built binaries get. See [Capabilities in built binaries](13-bundling.md#capabilities-in-built-binaries). |
+| `restrict` | `preset: pure` runs the project's programs in [restricted mode](17a-security.md#restricted-mode). `limits` adds [resource limits](17a-security.md#resource-limits) such as `{time: 5s, memory: 128M}`. No other key is accepted, and the block cannot grant anything, turn the mode off or raise a limit. |
 
 A nested `package:` block with `name:` and `version:` keys is accepted as an
 alternative to the top-level `name` and `version`.
@@ -875,22 +930,58 @@ alternative to the top-level `name` and `version`.
 ### Module resolution order
 
 Reserved built-in names resolve only to the built-in provider, regardless of
-local files. For other names, resolution preserves these existing stages:
+local files. Other names are looked up from the file that contains the import,
+wherever that import is written, including inside a function. The stages are:
 
-1. Direct dotted paths under the resolver's configured search directories,
-   source stdlib directories, and `GEBLANG_PATH` directories, in that order.
-2. Package manifests found from those directories: `source`, then `paths`,
+1. The importing file's own package. A file belongs to the package of the
+   nearest `geblang.yaml` in its folder or above. When that manifest has a
+   `name` and the import is that name, or starts with that name and a dot, the
+   package's own `source` and `paths` folders are searched first. Within each,
+   try the full dotted path, then the path with the package name removed. If
+   the package has no such module, the next stages apply.
+2. Direct dotted paths under the importing file's folder, the program's search
+   directories (the entry file's folder first), source stdlib directories, and
+   `GEBLANG_PATH` directories, in that order.
+3. Package manifests found from those directories: `source`, then `paths`,
    followed by dependencies recursively. Within a package root, try the full
    dotted path, then the path with that package's declared name removed.
-3. When resolution starts inside a package's `tests/` directory, names under
+4. When resolution starts inside a package's `tests/` directory, names under
    `<package>.tests.` map to that directory: `tally.tests.support.db` is
    `tests/support/db.gb` or `tests/support/db/init.gb`. Only the package whose
    `tests/` holds the starting file gets this stage, not its dependencies.
-4. A direct dotted path relative to the current working directory.
+5. A direct dotted path relative to the current working directory.
 
 Each candidate base tries `.gb` before `/init.gb`; the first existing file
 wins. Dependency entries are traversed by alphabetical key, depth first. Use
 `resolve --explain` below to inspect the actual candidates for your invocation.
+
+The first stage means a package always gets its own modules. If a dependency
+named `auth` has a file importing `auth.codec`, it loads the `codec` module of
+that package, even when your application has a file at `src/auth/codec.gb`.
+
+### One name, one file
+
+In one program a module name stands for one file. When two imports use the same
+name and resolve to different files, the second import is an error:
+
+```text
+module "auth.codec" resolves to two different files:
+  /work/app/vendor/auth/src/codec.gb   (imported by auth.totp)
+  /work/app/src/auth/codec.gb          (imported by main)
+rename one of them, or import the app's module by its full package name
+```
+
+`geblang check` reports the error at the second import, and `geblang build`
+fails. A running program fails when the second import runs, with a
+`RuntimeError`: at startup for an import at the top of a file, or when the
+function runs for an import inside a function. A file that nothing imports is
+no conflict, and neither are two links to the same file.
+
+To fix it, give your own module a name that belongs to your application. With
+`name: app` in `geblang.yaml`, `import app.auth.codec;` loads
+`src/auth/codec.gb` under a name the dependency does not use. The same applies
+to short names within one package: `src/codec.gb` and `src/sub/codec.gb` can
+both be found as `codec`, so import them as `app.codec` and `app.sub.codec`.
 
 ### Dependencies
 
@@ -981,7 +1072,9 @@ A fetched package must stay inside its own folder. Its `source`, `paths`,
 path, following symbolic links and Windows junctions. Importing from a package
 with any of these outside its folder fails with an `is outside the package`
 error, and `geblang install` refuses a `path` dependency or workspace member
-outside it.
+outside it. The package's own imports follow the same rule for every file they
+find in its folder, by short name (`import secret;`) as well as by package name
+(`import auth.secret;`).
 
 ## Workspaces
 
@@ -1068,19 +1161,27 @@ automatically override external packages with local members.
 geblang resolve app.main
 geblang resolve --from apps/api --explain domain.task
 geblang resolve --from apps/api --strict domain.task
+geblang resolve --from vendor/auth/src/totp.gb --entry src/main.gb auth.codec
 geblang resolve --explain geblang.io
 ```
 
 `resolve` prints the selected source path or native built-in. `--from` chooses
-the importing file or directory; it defaults to the working directory.
+the importing file or directory. `--entry` names the file the program starts
+from, whose folder is also searched when the program runs. Give both to see
+which file an import inside a dependency loads in your program. Without
+`--from`, the entry file is taken as the importing file, or the working
+directory when there is no `--entry` either.
+
 `--explain` lists candidates, their search origin, package manifests, and
-whether each is missing, selected or shadowed. A failed lookup exits nonzero;
+whether each is missing, selected or shadowed. The origin `own package` marks a
+file found in the importing file's own package. A failed lookup exits nonzero;
 use `--explain` to see the searched paths.
 
 Competing source providers produce a warning from this diagnostic command.
-`--strict` makes that ambiguity a failing exit status, suitable for CI. Normal
-execution retains first-match selection and does not gain new warnings or
-errors. Reserved built-ins cannot be shadowed by workspace packages.
+`--strict` makes that ambiguity a failing exit status, suitable for CI. A
+program takes the first match without a warning; it fails only when two of its
+imports reach [different files under one name](#one-name-one-file). Reserved
+built-ins cannot be shadowed by workspace packages.
 The evaluator, VM, checker, bundler and language server use the shared resolver.
 
 ## Source Stdlib

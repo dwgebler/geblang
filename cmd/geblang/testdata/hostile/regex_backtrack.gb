@@ -1,0 +1,12 @@
+# limits: --max-cpu 400ms --max-time 1m
+# want: 121 CPU time limit exceeded (400ms)
+module regex_backtrack;
+import pcre;
+
+export func main(): void {
+    while (true) {
+        try {
+            pcre.test("^(a+)+$", "a".repeat(40) + "b");
+        } catch (any e) {}
+    }
+}

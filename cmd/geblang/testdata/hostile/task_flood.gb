@@ -1,0 +1,23 @@
+# limits: --max-tasks 8 --max-time 1m
+# want: 0 task limit reached (8)
+module task_flood;
+import async;
+import io;
+import sys;
+
+async func spin(): void {
+    while (true) {}
+}
+
+export func main(): void {
+    let tasks = [];
+    for (i in 1..200) {
+        tasks.push(spin());
+    }
+    try {
+        await tasks[199];
+    } catch (LimitError e) {
+        io.println(e.message);
+    }
+    sys.exit(0);
+}

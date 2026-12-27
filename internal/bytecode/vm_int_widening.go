@@ -171,7 +171,7 @@ func (vm *VM) boundIntWiden(typ string, bindings map[string]string) string {
 		if !ok {
 			bound, ok = bindings[strings.ToLower(name)]
 		}
-		if !ok {
+		if !ok || bound == "int" {
 			return ""
 		}
 		return runtime.IntWidensToName(vm.expandTypeAliases(bound))
@@ -189,6 +189,29 @@ func (vm *VM) widenBoundInt(value runtime.Value, typ string, bindings map[string
 		return runtime.WidenInt(value, vm.boundIntWiden(typ, bindings))
 	}
 	return value, false
+}
+
+// widenBoundArgs converts the ints of args, one per parameter, that bindings turn into decimal or float.
+func (vm *VM) widenBoundArgs(function *FunctionInfo, args []runtime.Value, bindings map[string]string) {
+	for i, arg := range args {
+		if i >= len(function.ParamTypes) {
+			return
+		}
+		if i < len(function.paramTypeSpecs) && function.paramTypeSpecs[i].kind == vmTypeInt {
+			continue
+		}
+		if list, ok := arg.(*runtime.List); ok && function.Variadic && i == len(function.ParamTypes)-1 {
+			for j, element := range list.Elements {
+				if widened, ok := vm.widenBoundInt(element, function.ParamTypes[i], bindings); ok {
+					list.Elements[j] = widened
+				}
+			}
+			continue
+		}
+		if widened, ok := vm.widenBoundInt(arg, function.ParamTypes[i], bindings); ok {
+			args[i] = widened
+		}
+	}
 }
 
 func (vm *VM) widenBoundReturn(value *runtime.VMValue, meta *frameMeta, frame *callFrame) bool {

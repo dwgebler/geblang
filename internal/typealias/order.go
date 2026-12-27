@@ -20,7 +20,7 @@ func InOrder(stmts []ast.Statement) []*ast.TypeAliasStatement {
 	pending := map[string]*ast.TypeAliasStatement{}
 	var declared []*ast.TypeAliasStatement
 	for _, stmt := range stmts {
-		if alias, ok := Declared(stmt); ok {
+		if alias, ok := Declared(stmt); ok && !alias.ExportOnly {
 			declared = append(declared, alias)
 			pending[strings.ToLower(alias.Name.Value)] = alias
 		}

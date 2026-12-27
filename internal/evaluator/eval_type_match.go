@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"cmp"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -573,7 +574,7 @@ func constraintDisplayString(ref *ast.TypeRef) string {
 	if ref.Operator != "" {
 		return constraintRefString(ref.Left) + ref.Operator + constraintRefString(ref.Right)
 	}
-	return ref.Name
+	return cmp.Or(ref.Written, ref.Name)
 }
 
 func constraintRefString(ref *ast.TypeRef) string {
@@ -583,7 +584,7 @@ func constraintRefString(ref *ast.TypeRef) string {
 	if ref.Operator != "" {
 		return "(" + constraintRefString(ref.Left) + ref.Operator + constraintRefString(ref.Right) + ")"
 	}
-	return ref.Name
+	return cmp.Or(ref.Written, ref.Name)
 }
 
 func typeNameFromExpression(expr ast.Expression) (string, error) {
@@ -914,75 +915,75 @@ func returnTypeChecked(fn runtime.Function) bool {
 		return true
 	}
 	switch ref.Name {
-	case "", "void", "any":
+	case "", "void":
 		return false
 	}
-	return true
+	return !isAnyTypeRef(ref)
 }
 
-func functionReturnMatchesExpected(fn runtime.Function, expected *ast.TypeRef) bool {
-	if fn.OriginalEnv != nil {
-		fn.ReturnType = fn.OriginalReturnType
-	}
-	if expected == nil || expected.Operator != "" || expected.Name == "any" {
-		return true
-	}
-	if (fn.Async || fn.DecoratedAsync) && !fn.IsGenerator && typeRefAssignable(expected, &ast.TypeRef{Name: "Task"}) {
-		return true
-	}
-	if fn.ReturnType == nil {
-		return expected.Name == "void" || expected.Nullable
-	}
-	if typeRefUsesFunctionTypeParameter(fn, fn.ReturnType) {
-		return true
-	}
-	return returnMayFit(expected, fn.ReturnType)
+// isAnyTypeRef reports the type any, which any[] also names.
+func isAnyTypeRef(ref *ast.TypeRef) bool {
+	return ref.Name == "any" && !ref.ListAlias
 }
 
-// returnMayFit admits a return type when some value of it fits the target; the typed write checks the actual value.
-func returnMayFit(target, actual *ast.TypeRef) bool {
-	if actual != nil && actual.Operator == "|" {
-		return returnMayFit(target, actual.Left) || returnMayFit(target, actual.Right)
-	}
-	if actual != nil && actual.Nullable && actual.Operator == "" {
-		stripped := *actual
-		stripped.Nullable = false
-		actual = &stripped
-	}
-	return typeRefAssignable(target, actual)
+// returnTypeScopes resolves an expected type by its canonical name and a declared one in the scope of its function.
+type returnTypeScopes struct {
+	e   *Evaluator
+	env *runtime.Environment
 }
 
-func typeRefAssignable(target, actual *ast.TypeRef) bool {
-	if target == nil || target.Operator != "" || target.Name == "any" {
-		return true
+func (s returnTypeScopes) ExpectedIdentity(ref *ast.TypeRef) (string, string, bool) {
+	return nominalIdentity(ref, nil)
+}
+
+func (s returnTypeScopes) DeclaredIdentity(ref *ast.TypeRef) (string, string, bool) {
+	switch declared := s.DeclaredNominal(ref).(type) {
+	case *runtime.Class:
+		return declared.IdentityModule(), declared.Name, true
+	case *runtime.Interface:
+		return declared.Module, declared.Name, true
+	case *runtime.EnumDef:
+		return declared.Module, declared.Name, true
 	}
-	if actual == nil || actual.Operator != "" {
-		return false
-	}
-	if !target.Nullable && actual.Nullable {
-		return false
-	}
-	target, actual = target.ListForm(), actual.ListForm()
-	targetName := target.Name
-	actualName := actual.Name
-	if isCallableTypeName(targetName) && isCallableTypeName(actualName) {
-		return true
-	}
-	if !typeNamesEqual(targetName, actualName) {
-		return false
-	}
-	if len(target.Arguments) > 0 && len(target.Arguments) == len(actual.Arguments) {
-		for i, tArg := range target.Arguments {
-			if !typeRefAssignable(tArg, actual.Arguments[i]) {
-				return false
-			}
+	return nominalIdentity(ref, nil)
+}
+
+func (s returnTypeScopes) DeclaredNominal(ref *ast.TypeRef) runtime.Value {
+	if s.env != nil {
+		if declared, found, _ := s.e.resolveTypeValue(ref, s.env); found {
+			return declared
 		}
 	}
-	return true
+	if class, builtin := runtime.BuiltinErrorClass(ref.Name); builtin {
+		return class
+	}
+	return nil
+}
+
+// returnFit ranks how well what fn returns suits the type its call site expects.
+func (e *Evaluator) returnFit(fn runtime.Function, expected *ast.TypeRef) runtime.ReturnFit {
+	if expected == nil {
+		return runtime.ReturnExact
+	}
+	declared, typeParams, async, scopes := e.declaredReturn(fn)
+	return runtime.FitCall(expected, declared, typeParams, async, scopes)
+}
+
+func (e *Evaluator) returnRank(fn runtime.Function, expected *ast.TypeRef) runtime.ReturnRank {
+	declared, typeParams, async, scopes := e.declaredReturn(fn)
+	return runtime.RankReturn(expected, declared, typeParams, async, scopes)
+}
+
+func (e *Evaluator) declaredReturn(fn runtime.Function) (declared *ast.TypeRef, typeParams map[string]bool, async bool, scopes returnTypeScopes) {
+	env := fn.Env
+	if fn.OriginalEnv != nil {
+		fn.ReturnType, env = fn.OriginalReturnType, fn.OriginalEnv
+	}
+	return fn.ReturnType, functionTypeParameterSetOrNil(fn), (fn.Async || fn.DecoratedAsync) && !fn.IsGenerator, returnTypeScopes{e: e, env: env}
 }
 
 func valueMatchesTypeRef(typeParams map[string]bool, value runtime.Value, typ *ast.TypeRef) bool {
-	if typ == nil || typ.Operator != "" || typ.Name == "any" {
+	if typ == nil || typ.Operator != "" || isAnyTypeRef(typ) {
 		return true
 	}
 	if _, ok := value.(runtime.Null); ok {
@@ -1105,7 +1106,7 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 	if len(declaring.TypeParameters) == 0 {
 		return true
 	}
-	if len(instance.TypeBindings) == 0 {
+	if !instance.HasTypeBindings() {
 		return true
 	}
 	bindings := runtime.DeclaringClassBindings(instance, declaring)
@@ -1113,7 +1114,7 @@ func instanceMatchesTypeArgs(typeParams map[string]bool, instance *runtime.Insta
 		if i >= len(declaring.TypeParameters) {
 			break
 		}
-		if arg == nil || (arg.Operator == "" && arg.Name == "") || arg.Name == "any" || typeParams[strings.ToLower(arg.Name)] {
+		if arg == nil || (arg.Operator == "" && arg.Name == "") || isAnyTypeRef(arg) || typeParams[strings.ToLower(arg.Name)] {
 			continue
 		}
 		paramName := declaring.TypeParameters[i]
@@ -1149,7 +1150,7 @@ func interfaceTypeArgsMatch(typeParams map[string]bool, instance runtime.Value, 
 		if i >= len(bound) {
 			break
 		}
-		if arg == nil || (arg.Operator == "" && arg.Name == "") || arg.Name == "any" || typeParams[strings.ToLower(arg.Name)] || bound[i] == "" {
+		if arg == nil || (arg.Operator == "" && arg.Name == "") || isAnyTypeRef(arg) || typeParams[strings.ToLower(arg.Name)] || bound[i] == "" {
 			continue
 		}
 		if !typeArgMatchesBinding(typeParams, bound[i], arg) {
@@ -1240,7 +1241,7 @@ func valueMatchesFunctionTypeRef(fn runtime.Function, value runtime.Value, typ *
 // typeParams is the pre-computed generic type parameter set (nil for non-generic contexts); a nil
 // map is safe - Go map lookups on nil maps return the zero value.
 func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *ast.TypeRef) bool {
-	if typ == nil || typ.Name == "any" {
+	if typ == nil || isAnyTypeRef(typ) {
 		return true
 	}
 	if typ.Operator == "|" {
@@ -1272,7 +1273,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		if !forInAccepts(value) {
 			return false
 		}
-		if len(typ.Arguments) == 1 && typ.Arguments[0].Name != "any" && !typeParams[strings.ToLower(typ.Arguments[0].Name)] {
+		if len(typ.Arguments) == 1 && !isAnyTypeRef(typ.Arguments[0]) && !typeParams[strings.ToLower(typ.Arguments[0].Name)] {
 			for _, elem := range runtime.IterableElementsToCheck(value) {
 				if !matchValueToTypeRef(typeParams, elem, typ.Arguments[0]) {
 					return false
@@ -1291,7 +1292,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		} else if len(typ.Arguments) > 0 {
 			elemType = typ.Arguments[0]
 		}
-		if elemType != nil && elemType.Name != "any" && !typeParams[strings.ToLower(elemType.Name)] {
+		if elemType != nil && !isAnyTypeRef(elemType) && !typeParams[strings.ToLower(elemType.Name)] {
 			lst := value.(*runtime.List)
 			for _, elem := range lst.Items() {
 				if !matchValueToTypeRef(typeParams, elem, elemType) {
@@ -1305,7 +1306,7 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 		if value.TypeName() != "set" {
 			return false
 		}
-		if len(typ.Arguments) > 0 && typ.Arguments[0].Name != "any" && !typeParams[strings.ToLower(typ.Arguments[0].Name)] {
+		if len(typ.Arguments) > 0 && !isAnyTypeRef(typ.Arguments[0]) && !typeParams[strings.ToLower(typ.Arguments[0].Name)] {
 			s := value.(runtime.Set)
 			for _, entry := range s.All() {
 				if !matchValueToTypeRef(typeParams, entry.Value, typ.Arguments[0]) {
@@ -1320,8 +1321,8 @@ func matchValueToTypeRef(typeParams map[string]bool, value runtime.Value, typ *a
 			return false
 		}
 		if len(typ.Arguments) >= 2 {
-			keyIsTP := typ.Arguments[0].Name == "any" || typeParams[strings.ToLower(typ.Arguments[0].Name)]
-			valIsTP := typ.Arguments[1].Name == "any" || typeParams[strings.ToLower(typ.Arguments[1].Name)]
+			keyIsTP := isAnyTypeRef(typ.Arguments[0]) || typeParams[strings.ToLower(typ.Arguments[0].Name)]
+			valIsTP := isAnyTypeRef(typ.Arguments[1]) || typeParams[strings.ToLower(typ.Arguments[1].Name)]
 			d := value.(runtime.Dict)
 			if typ.Arguments[0].Name == "string" && !typ.Arguments[0].Nullable && valIsTP {
 				return d.HasOnlyStringKeys()

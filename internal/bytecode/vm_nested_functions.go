@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func (vm *VM) localIsPendingFunction(slot int64) bool {
 	}
 	boxed := vm.localsStack[idx].Boxed
 	if cell, ok := boxed.(*runtime.BytecodeCell); ok {
-		boxed = cell.Value
+		boxed = cell.Load()
 	}
 	_, pending := boxed.(runtime.PendingFunction)
 	return pending
@@ -73,12 +74,15 @@ func (vm *VM) boundFunctionValue(index int64, value runtime.Value) runtime.Overl
 		offset++
 	}
 	metadata := runtime.Function{Name: info.Name, Parameters: overloadParams(&info)[offset:], TypeParameters: info.TypeParameters, Async: info.Async}
+	if written := cmp.Or(info.ReturnCheckType, info.ReturnType); written != "" {
+		metadata.ReturnType = parsedBindingRef(vm.canonicalNameBeside(vm.expandTypeAliases(written), info.matchTypeParams))
+	}
 	if len(info.OuterTypeParameters) > 0 && len(vm.frames) > 0 {
 		metadata.TypeBindings = vm.frames[len(vm.frames)-1].typeBindings
 	}
 	for i := range metadata.Parameters {
 		if metadata.Parameters[i].Type != nil {
-			metadata.Parameters[i].Type = parsedBindingRef(vm.canonicalTypeName(info.ParamTypes[offset+i]))
+			metadata.Parameters[i].Type = parsedBindingRef(vm.canonicalNameBeside(info.ParamTypes[offset+i], info.matchTypeParams))
 		}
 	}
 	defaults := make([]runtime.Value, len(metadata.Parameters))
@@ -160,8 +164,8 @@ func (vm *VM) overloadMatchInfo(set runtime.OverloadedFunction, pos int) (info *
 
 // selectOverloadForm picks the form of set whose arguments, bound[i] in form i's parameter order or nil when they do not bind, fit it; a form taking an int as-is wins over one that widens it.
 func (vm *VM) selectOverloadForm(set runtime.OverloadedFunction, bound [][]runtime.Value) (int, error) {
-	fit := func(widen, enclosing bool) (int, int) {
-		chosen, count := -1, 0
+	fit := func(widen, enclosing bool) []int {
+		var fitting []int
 		for pos, args := range bound {
 			if args == nil {
 				continue
@@ -182,28 +186,80 @@ func (vm *VM) selectOverloadForm(set runtime.OverloadedFunction, bound [][]runti
 			}
 			fits := func() bool { return vm.runtimeArgumentsFit(info, args, offset, bindings, widen) }
 			if (canonical && vm.matchCanonical(fits)) || (!canonical && fits()) {
-				chosen = pos
-				count++
+				fitting = append(fitting, pos)
 			}
 		}
-		return chosen, count
+		return fitting
 	}
-	for _, widen := range []bool{false, true} {
-		chosen, count := fit(widen, false)
+	returns := vm.formReturns(set)
+	for _, pass := range runtime.OverloadPasses {
+		if returns == nil && pass.Fit != runtime.ReturnExact {
+			continue
+		}
+		widen := pass.Widen
+		returning := func(fitting []int) []int {
+			return slices.DeleteFunc(fitting, func(pos int) bool { return returns != nil && returns[pos] < pass.Fit })
+		}
+		fitting := returning(fit(widen, false))
 		// The enclosing function's type arguments only settle a tie, so a lone form still reports its own mismatch.
-		if count > 1 {
-			if settled, n := fit(widen, true); n > 0 {
-				chosen, count = settled, n
+		if len(fitting) > 1 {
+			if settled := returning(fit(widen, true)); len(settled) > 0 {
+				fitting = settled
 			}
 		}
-		if count == 1 {
-			return chosen, nil
+		if len(fitting) == 1 {
+			return fitting[0], nil
 		}
-		if count > 1 {
+		if len(fitting) > 1 {
+			if pick := vm.closestForm(set, fitting); pick >= 0 {
+				return pick, nil
+			}
 			return -1, fmt.Errorf("ambiguous overload for %s", argbinding.DisplayName(set.Name))
 		}
 	}
 	return -1, fmt.Errorf("no matching overload for %s", argbinding.DisplayName(set.Name))
+}
+
+// formReturns is how the return type of each form of set fits what the call expects; nil without an expected type.
+func (vm *VM) formReturns(set runtime.OverloadedFunction) []runtime.ReturnFit {
+	site := vm.pendingReturn
+	expected := site.expected()
+	if expected == nil {
+		return nil
+	}
+	fits := make([]runtime.ReturnFit, len(set.Overloads))
+	for pos, form := range set.Overloads {
+		fits[pos] = runtime.FitCall(expected, form.ReturnType, functionTypeParams(form), form.Async, canonicalReturns{returnScopes{site: site.vm, home: vm}})
+	}
+	return fits
+}
+
+// closestForm is the one of the tied forms of set whose return type is closest to what the call expects, or -1.
+func (vm *VM) closestForm(set runtime.OverloadedFunction, tied []int) int {
+	site := vm.pendingReturn
+	expected := site.expected()
+	if expected == nil {
+		return -1
+	}
+	pick := runtime.ClosestReturn(len(tied), func(i int) runtime.ReturnRank {
+		form := set.Overloads[tied[i]]
+		return runtime.RankReturn(expected, form.ReturnType, functionTypeParams(form), form.Async, canonicalReturns{returnScopes{site: site.vm, home: vm}})
+	})
+	if pick < 0 {
+		return -1
+	}
+	return tied[pick]
+}
+
+func functionTypeParams(form runtime.Function) map[string]bool {
+	params := map[string]bool{}
+	for _, name := range form.TypeParameters {
+		params[strings.ToLower(name)] = true
+	}
+	for name := range form.TypeBindings {
+		params[strings.ToLower(name)] = true
+	}
+	return params
 }
 
 func bindEveryForm(set runtime.OverloadedFunction, args []runtime.Value, names []string) [][]runtime.Value {

@@ -1,0 +1,61 @@
+/**
+ * @title Parent calls below an imported ancestor
+ * @summary A parent call runs the overload of an imported ancestor when the
+ * overloads in between tie or do not fit, and an own overload that converts an
+ * int comes before it.
+ */
+import test;
+import overload_ancestor_donor as older;
+
+class Mid extends older.Old {
+    func mark(float at, int width = 2): string {
+        return "width";
+    }
+
+    func mark(float at, float gap = 1.0f): string {
+        return "gap";
+    }
+}
+
+class Scaler extends older.Old {
+    func scale(float at, any factor): string {
+        return "own scale";
+    }
+
+    static func ratio(float at, any factor): string {
+        return "own ratio";
+    }
+}
+
+class LowScaler extends Scaler {
+    func up(int at): string {
+        return parent.scale(at, 1);
+    }
+}
+
+class Low extends Mid {
+    func up(int at): string {
+        return parent.mark(at);
+    }
+}
+
+class ParentAncestorOverloadTest extends test.Test {
+    @test
+    func parentCallReachesTheAncestor(): void {
+        this.assertEquals("old 4", Low().up(4));
+    }
+
+    @test
+    func ownOverloadConvertsAnIntBesideALiteral(): void {
+        int at = 4;
+        Scaler scaler = Scaler();
+        any unknown = scaler;
+        let value = scaler.scale;
+        this.assertEquals("own scale", scaler.scale(at, 1));
+        this.assertEquals("own scale", scaler.scale(at, factor: 1));
+        this.assertEquals("own scale", unknown.scale(at, 1));
+        this.assertEquals("own scale", value(at, 1));
+        this.assertEquals("own ratio", Scaler.ratio(at, 1));
+        this.assertEquals("own scale", LowScaler().up(at));
+    }
+}

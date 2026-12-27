@@ -79,6 +79,10 @@ type VM struct {
 	classDeserializerFn native.ClassDeserializerFunc
 	signatureFits       runtime.SignatureCheck
 	intWidenTargets     map[string]string
+	memberModules       map[memberKey]bool
+	weighedSites        []*weighedSite
+	planSites           map[planSiteKey]*planSite
+	recentPlans         *[recentPlanSites]*planSite
 	// classFieldsCache memoises conversion field metadata per "module.Class"; chunks are immutable once loaded.
 	classFieldsCache map[string][]native.ClassFieldInfo
 	conversionTypes  map[string]conversionType
@@ -192,6 +196,7 @@ type VM struct {
 	castTypeRefs       map[string]*ast.TypeRef
 	castUnqualified    map[*ast.TypeRef]bool
 	signatureTypeRefs  map[signatureRefKey]*ast.TypeRef
+	boundNestedRefs    map[boundRefKey]boundRef
 	collectionTypeRefs map[typeAliasKey]*ast.TypeRef
 	instanceofTargets  map[typeAliasKey]*ast.TypeRef
 	typeAliasCache     map[typeAliasKey]typeAliasEntry
@@ -204,6 +209,8 @@ type VM struct {
 	// reads it during arg validation and again when planting the
 	// frame's type bindings, then leaves it for the caller to clear.
 	pendingTypeBindings map[string]string
+	// chosenOverload is one more than the function index the next construction or static call must run, chosen while its arguments still had names; 0 selects from the arguments.
+	chosenOverload int64
 	// pendingCallTypeArgs carries positional explicit `<TypeArgs>` from
 	// OpPlantCallTypeArgs into the immediately following OpMethodCall,
 	// which consumes (or drops) them at entry.
@@ -212,12 +219,12 @@ type VM struct {
 	typeArgHandoff      []string
 	// literalHandoff carries a cross-module call's int-literal mask to the callee's home VM (see AdoptLiteralArgs).
 	literalHandoff []bool
-	// staticLabelHandoff names the class an inherited static was called on, for the declaring module's overload errors.
-	staticLabelHandoff string
-	pendingStaticLabel string
-	fieldTypes         map[fieldTypeKey]*fieldTypeList
-	fieldTypesClass    *runtime.Class
-	fieldTypesFields   *fieldTypeList
+	// classLabelHandoff names the class an inherited static or a parent method was called on, for the declaring module's overload errors.
+	classLabelHandoff string
+	pendingClassLabel string
+	fieldTypes        map[fieldTypeKey]*fieldTypeList
+	fieldTypesClass   *runtime.Class
+	fieldTypesFields  *fieldTypeList
 	// lifetime owns the destructor-bearing instances this VM makes.
 	lifetime *runtime.Lifetime
 	// ownsLifetime marks the VM whose end ends lifetime.
@@ -337,6 +344,12 @@ type VM struct {
 	spareGlobals weak.Pointer[droppedGlobals]
 	// callBody is the task, generator or request body depthBase belongs to; nil in the program's own code.
 	callBody atomic.Pointer[runtime.CallBody]
+	// loaderlessSharing is the program's VarSharing when no module loader holds it.
+	loaderlessSharing *VarSharing
+	// pendingReturn is the call being dispatched, for the overload selection of whichever VM hosts the callee.
+	pendingReturn returnSite
+	// returnFitsCache holds what returnFits worked out for each direct call.
+	returnFitsCache map[*int64]returnFits
 }
 
 // scopedHandlerLoader runs a cross-module isolated handler with an explicit native caller for its request scope.
@@ -413,8 +426,8 @@ type ModuleLoader interface {
 	CallModuleReceiverOverloaded(module string, indices []int64, label, name string, receiver runtime.Value, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
 	// CallModuleOverloadedSpread selects and runs one of a module's overloads indices for a spread call, in its home chunk.
 	CallModuleOverloadedSpread(module string, indices []int64, name string, args []runtime.Value, names []string, fromSpread []bool, caller *VM) (runtime.Value, error)
-	// CallParentInModuleNamed is CallParentInModule with named-argument metadata, bound against the parent's signature in its home chunk.
-	CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, caller *VM) (runtime.Value, error)
+	// CallParentInModuleNamed is CallParentInModule with named-argument metadata, bound against the parent's signature in its home chunk; fromSpread marks names a dict spread gave, nil for a call without one.
+	CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, fromSpread []bool, caller *VM) (runtime.Value, error)
 	// ImmutableFieldsForModuleClass returns the set-once `@immutable`
 	// field names declared on a class in another module, so a subclass
 	// can lock them after its cross-module parent constructor runs.
@@ -535,7 +548,7 @@ type FunctionDecoratorState struct {
 	pending             map[int64]bool
 }
 
-const DefaultMaxCallDepth = 10000
+const DefaultMaxCallDepth = runtime.DefaultCallDepth
 
 type callFrame struct {
 	collectionParamsBound bool
@@ -800,6 +813,11 @@ func (vm *VM) invokeInstanceMethod(instance *runtime.Instance, method string, ar
 	}
 	result, err := vm.CallMethod(instance, method, args)
 	if err != nil {
+		var rt *vmRuntimeError
+		if errors.As(err, &rt) && rt.line == 0 {
+			// The overload was refused before any frame ran, so the operator's own line is the fault's.
+			return nil, false, vmTypedError{class: "RuntimeError", message: rt.message}
+		}
 		return nil, false, err
 	}
 	return result, true, nil
@@ -1743,7 +1761,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if int(slot) < len(vm.curGlobals) && isDeletedGlobal(vm.curGlobals[slot]) {
 				vm.curGlobals[slot] = runtime.VMValue{}
 			}
-			if err := vm.setGlobal(slot, value); err != nil {
+			if err := vm.defineGlobal(slot, value); err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
 		case OpGetGlobal:
@@ -2420,7 +2438,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
 		case OpCheckUnpackLen:
-			v, err := vm.getLocal(instruction.Operands[0])
+			v, err := vm.getUnpacked(instruction.Operands[0])
 			if err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
@@ -2544,12 +2562,21 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if len(instruction.Operands) == 0 {
 				return vm.fatalError(*instruction, "make overloaded instruction has no operands")
 			}
-			for _, idx := range instruction.Operands {
+			indices := instruction.Operands
+			direct := indices[len(indices)-1] == -1
+			if direct {
+				indices = indices[:len(indices)-1]
+			}
+			for _, idx := range indices {
 				if idx < 0 || int(idx) >= len(vm.curMod.Chunk.Functions) {
 					return vm.runtimeError(*instruction, "overloaded function index out of range")
 				}
 			}
-			vm.push(vm.overloadedValue(instruction.Operands))
+			if direct && len(indices) > 0 {
+				vm.push(vm.overloadCallSet(indices))
+			} else {
+				vm.push(vm.overloadedValue(indices))
+			}
 		case OpMakeError:
 			if err := vm.makeError(*instruction); err != nil {
 				return err
@@ -2890,7 +2917,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 				return err
 			}
 			if classInfo := vm.curMod.Chunk.Classes[classIndex]; hasNamed && len(classInfo.ConstructorIndices) > 0 {
-				if _, args, err = vm.selectSpreadOverload(*instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, names, fromSpread, 1); err != nil {
+				if args, err = vm.bindConstructorNames(*instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, names, fromSpread, vm.takeLiterals(), vm.pendingTypeBindings); err != nil {
 					return err
 				}
 			} else if hasNamed && vm.classExtendsBuiltinError(&classInfo) {
@@ -3194,7 +3221,7 @@ func (vm *VM) callPrefixOperatorMethod(instruction Instruction, ip int, value ru
 	if !ok {
 		return vm.pushForeignDunder(instruction, ip, instance, methodName, nil)
 	}
-	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, nil, 1)
+	functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, methodName), indices, nil, 1)
 	if err != nil {
 		return 0, true, err
 	}
@@ -3272,7 +3299,7 @@ func (vm *VM) compare(instruction Instruction, ip int) (int, error) {
 				vm.push(result)
 				return ip, nil
 			}
-			functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(at.name), indices, []runtime.Value{at.arg}, 1)
+			functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, at.name), indices, []runtime.Value{at.arg}, 1)
 			if err != nil {
 				return 0, err
 			}
@@ -3361,7 +3388,7 @@ func (vm *VM) equal(instruction Instruction, ip int) (int, error) {
 			return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 		}
 		if indices, ok := vm.lookupMethod(classInfo, "__eq"); ok {
-			functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__eq"), indices, []runtime.Value{right}, 1)
+			functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, "__eq"), indices, []runtime.Value{right}, 1)
 			if err != nil {
 				return 0, err
 			}
@@ -3701,6 +3728,16 @@ func (vm *VM) nativeMemberValue(canonical, name string) (runtime.Value, bool) {
 		}, true
 	}
 	return nil, false
+}
+
+// NativeConstructor is the function that builds the native type canonical.name, for a type with no class value.
+func (vm *VM) NativeConstructor(canonical, name string) (runtime.Value, bool) {
+	if !native.IsNativeModule(canonical) {
+		return nil, false
+	}
+	value, _ := vm.nativeMemberValue(canonical, name)
+	function, ok := value.(runtime.Function)
+	return function, ok
 }
 
 // builtinValue wraps a registry native as a callable value, matching the evaluator's nativeBuiltinValue.
@@ -4408,6 +4445,17 @@ func (vm *VM) localIntConstSlow(instruction Instruction) error {
 }
 
 func (vm *VM) localCmpIntGlobalSlow(instruction Instruction, ip int) (int, error) {
+	if idx, gslot := vm.currentFrameBP+int(instruction.Operands[1]), int(instruction.Operands[2]); idx < len(vm.localsStack) && gslot < len(vm.curGlobals) {
+		lv, gv := &vm.localsStack[idx], &vm.curGlobals[gslot]
+		if cell, ok := gv.Boxed.(*runtime.SharedVar); ok && gv.Kind == runtime.VMKindBoxed && lv.Kind == runtime.VMKindSmallInt {
+			if held, ok := cell.Int(); ok {
+				if !intCompareHolds(Op(instruction.Operands[3]), lv.I64, held) {
+					ip = int(instruction.Operands[0]) - 1
+				}
+				return ip, nil
+			}
+		}
+	}
 	local, err := vm.getLocalVM(instruction.Operands[1])
 	if err != nil {
 		return ip, vm.runtimeError(instruction, "%s", err.Error())
@@ -4717,7 +4765,7 @@ func (vm *VM) appendListSlot(instruction Instruction) error {
 			return vm.callPropagate(instruction, err)
 		}
 	case OpAppendGlobalList:
-		if vm.slotHoldsImportedVar(slot) {
+		if vm.slotKeepsList(slot) {
 			break
 		}
 		if err := vm.setGlobal(slot, list); err != nil {
@@ -4893,7 +4941,7 @@ func (vm *VM) callBinaryOperatorMethod(instruction Instruction, ip int, left run
 	if !ok {
 		return vm.pushForeignDunder(instruction, ip, instance, methodName, []runtime.Value{right})
 	}
-	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, []runtime.Value{right}, 1)
+	functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, methodName), indices, []runtime.Value{right}, 1)
 	if err != nil {
 		return 0, true, err
 	}
@@ -5257,7 +5305,7 @@ func (vm *VM) setIndex(instruction Instruction, ip int) (int, error) {
 		}
 		locked := vm.lockProgramWrite()
 		stored := true
-		if runtime.AsyncActive() {
+		if runtime.AsyncActive() || value.Held() {
 			stored = value.SetAt(i, newValue)
 		} else {
 			value.Elements[i] = newValue
@@ -5508,6 +5556,18 @@ func sliceBounds(startValue runtime.Value, endValue runtime.Value, exclusive boo
 	return start, end, nil
 }
 
+// getUnpacked reads the list being destructured; while locking is on it swaps in a private copy, so every name is read from one moment.
+//
+//go:noinline
+func (vm *VM) getUnpacked(slot int64) (runtime.Value, error) {
+	value, err := vm.getLocal(slot)
+	if list, ok := value.(*runtime.List); ok && runtime.AsyncActive() {
+		value = list.Snapshot()
+		err = vm.setLocalVM(slot, runtime.VMValueFromValue(value))
+	}
+	return value, err
+}
+
 func (vm *VM) checkIterable(instruction Instruction) error {
 	if len(vm.stack) == 0 {
 		return vm.fatalError(instruction, "stack underflow")
@@ -5611,7 +5671,7 @@ func (vm *VM) iteratorFor(instruction Instruction, value runtime.Value) (*iterat
 	case runtime.Dict:
 		return &iteratorValue{values: runtime.DictPairs(v)}, nil
 	case runtime.Set:
-		return &iteratorValue{values: orderedSetValues(v)}, nil
+		return &iteratorValue{values: runtime.SetValues(v)}, nil
 	case runtime.String:
 		return &iteratorValue{values: runtime.StringChars(v)}, nil
 	case *runtime.Instance:
@@ -5933,7 +5993,7 @@ func (vm *VM) execDel(instruction Instruction) error {
 	case 0:
 		idx := vm.currentFrameBP + int(slot)
 		if cell, ok := vm.localsStack[idx].Boxed.(*runtime.BytecodeCell); ok && vm.localsStack[idx].Kind == runtime.VMKindBoxed {
-			vm.writeCell(cell, runtime.DeletedVariable{Name: name})
+			defineCell(cell, runtime.VMValueFromValue(runtime.DeletedVariable{Name: name}))
 		} else {
 			vm.localsStack[idx] = runtime.VMValue{}
 		}
@@ -5980,8 +6040,11 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 	}
 	constIdx := instruction.Operands[0]
 	prepared := vm.typeAssertSpecs.at(constIdx)
-	if prepared != nil && len(vm.stack) > 0 && scalarSpecMatchesVMValue(*prepared, vm.stack[len(vm.stack)-1]) {
-		return nil
+	if prepared != nil && len(vm.stack) > 0 {
+		top := vm.stack[len(vm.stack)-1]
+		if scalarSpecMatchesVMValue(*prepared, top) || bareCollectionMatches(prepared, top) {
+			return nil
+		}
 	}
 	if constIdx < 0 || int(constIdx) >= vm.constantsLen() {
 		return vm.runtimeError(instruction, "type assert: constant index out of range")
@@ -6005,7 +6068,7 @@ func (vm *VM) typeAssert(instruction Instruction) error {
 		return nil
 	}
 	typeParams := vm.declarationTypeParams()
-	if (spec.kind == vmTypeList || spec.kind == vmTypeDict || spec.kind == vmTypeSet) && !specMentionsTypeParam(spec, typeParams) && vm.bindCollection(value, spec, typeParams, nil) {
+	if len(spec.args) > 0 && (spec.kind == vmTypeList || spec.kind == vmTypeDict || spec.kind == vmTypeSet) && !specMentionsTypeParam(spec, typeParams) && vm.bindCollection(value, spec, typeParams, nil) {
 		return nil
 	}
 	if !vm.matchValueToTypeSpec(typeParams, value, spec) {
@@ -6088,6 +6151,23 @@ func scalarSpecMatchesVMValue(spec vmTypeSpec, value runtime.VMValue) bool {
 		return value.Kind == runtime.VMKindBoxed && ok
 	}
 	return false
+}
+
+// bareCollectionMatches is apart from scalarSpecMatchesVMValue so that Go still inlines that one.
+func bareCollectionMatches(spec *vmTypeSpec, value runtime.VMValue) bool {
+	if len(spec.args) > 0 {
+		return false
+	}
+	ok := false
+	switch spec.kind {
+	case vmTypeList:
+		_, ok = value.Boxed.(*runtime.List)
+	case vmTypeDict:
+		_, ok = value.Boxed.(runtime.Dict)
+	case vmTypeSet:
+		_, ok = value.Boxed.(runtime.Set)
+	}
+	return ok
 }
 
 // declarationTypeParams leaves type parameters unchecked; the compiler validates generic declarations.
@@ -6838,7 +6918,7 @@ func (vm *VM) Exports() (map[string]runtime.Value, error) {
 			exports[export.Name] = vm.buildRuntimeInterface(export.Name, map[string]bool{})
 			continue
 		}
-		if int(export.Slot) < len(vm.curGlobals) && isDeletedGlobal(vm.curGlobals[export.Slot]) {
+		if vm.globalDeleted(export.Slot) {
 			continue
 		}
 		value, err := vm.getGlobal(export.Slot)
@@ -7192,7 +7272,7 @@ func (vm *VM) bitwiseInfix(instruction Instruction, ip int) (int, error) {
 					return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 				}
 				if indices, ok := vm.lookupMethod(classInfo, methodName); ok {
-					functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(methodName), indices, []runtime.Value{right}, 1)
+					functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, methodName), indices, []runtime.Value{right}, 1)
 					if err != nil {
 						return 0, err
 					}
@@ -7251,7 +7331,7 @@ func (vm *VM) bitwiseNot(instruction Instruction, ip int) (int, error) {
 				return 0, vm.runtimeError(instruction, "unknown class %s", instance.Class.Name)
 			}
 			if indices, ok := vm.lookupMethod(classInfo, "__bitnot"); ok {
-				functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__bitnot"), indices, nil, 1)
+				functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, "__bitnot"), indices, nil, 1)
 				if err != nil {
 					return 0, err
 				}
@@ -7288,8 +7368,11 @@ func (vm *VM) setGlobalVM(slot int64, value runtime.VMValue) error {
 		vm.curGlobals = vm.globals
 	}
 	if cur := vm.curGlobals[slot]; cur.Kind == runtime.VMKindBoxed {
-		if deleted, ok := cur.Boxed.(runtime.DeletedVariable); ok {
-			return undeclaredError(deleted.Name)
+		switch held := cur.Boxed.(type) {
+		case *runtime.SharedVar:
+			return assignShared(held, value)
+		case runtime.DeletedVariable:
+			return undeclaredError(held.Name)
 		}
 	}
 	// Fast path: no wrap-bridge worker can be touching this VM's globals.
@@ -7368,6 +7451,9 @@ func (vm *VM) getGlobal(slot int64) (runtime.Value, error) {
 			return vm.getGlobal(slot)
 		case runtime.DeletedVariable:
 			return nil, undeclaredError(boxed.Name)
+		case *runtime.SharedVar:
+			held, err := vm.readShared(slot, boxed)
+			return held.ToValue(), err
 		}
 	}
 	return value.ToValue(), nil
@@ -7402,6 +7488,18 @@ func (vm *VM) getGlobalVM(slot int64) (runtime.VMValue, error) {
 		return runtime.VMValueNull, vm.undefinedGlobalError(slot)
 	}
 	if value.Kind == runtime.VMKindBoxed {
+		if _, text := value.Boxed.(runtime.String); text {
+			return value, nil
+		}
+		if cell, ok := value.Boxed.(*runtime.SharedVar); ok {
+			if held, ok := cell.Int(); ok {
+				return runtime.VMValueSmallInt(held), nil
+			}
+			if held, ok := cell.Object(); ok {
+				return runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: held}, nil
+			}
+			return vm.readShared(slot, cell)
+		}
 		switch boxed := value.Boxed.(type) {
 		case *runtime.StringAccumulator:
 			materialized := runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: boxed.Materialize()}
@@ -7420,12 +7518,6 @@ func (vm *VM) getGlobalVM(slot int64) (runtime.VMValue, error) {
 	return value, nil
 }
 
-func (vm *VM) writeCell(cell *runtime.BytecodeCell, value runtime.Value) {
-	locked := vm.lockProgramWrite()
-	cell.Value = value
-	runtime.UnlockProgramWrite(locked)
-}
-
 func (vm *VM) setLocal(slot int64, value runtime.Value) error {
 	idx := vm.currentFrameBP + int(slot)
 	if idx >= len(vm.localsStack) {
@@ -7437,11 +7529,7 @@ func (vm *VM) setLocal(slot int64, value runtime.Value) error {
 	if cur.Kind == runtime.VMKindBoxed {
 		if cell, ok := cur.Boxed.(*runtime.BytecodeCell); ok {
 			if _, replacingCell := value.(*runtime.BytecodeCell); !replacingCell {
-				if deleted, ok := cell.Value.(runtime.DeletedVariable); ok {
-					return undeclaredError(deleted.Name)
-				}
-				vm.writeCell(cell, value)
-				return nil
+				return assignCell(cell, runtime.VMValueFromValue(value))
 			}
 		}
 	}
@@ -7460,11 +7548,7 @@ func (vm *VM) setLocalVM(slot int64, value runtime.VMValue) error {
 	if cur.Kind == runtime.VMKindBoxed {
 		if cell, ok := cur.Boxed.(*runtime.BytecodeCell); ok {
 			if _, replacingCell := value.Boxed.(*runtime.BytecodeCell); !replacingCell || value.Kind != runtime.VMKindBoxed {
-				if deleted, ok := cell.Value.(runtime.DeletedVariable); ok {
-					return undeclaredError(deleted.Name)
-				}
-				vm.writeCell(cell, value.ToValue())
-				return nil
+				return assignCell(cell, value)
 			}
 		}
 	}
@@ -7477,9 +7561,11 @@ func (vm *VM) rebindDeletedLocal(instruction Instruction, value runtime.VMValue)
 	previous := vm.localsStack[vm.currentFrameBP+int(instruction.Operands[1])]
 	cell, captured := previous.Boxed.(*runtime.BytecodeCell)
 	captured = captured && previous.Kind == runtime.VMKindBoxed
-	deleted := captured && cell.Value == nil
-	if captured && !deleted {
-		_, deleted = cell.Value.(runtime.DeletedVariable)
+	deleted := false
+	if captured {
+		held := cell.Load()
+		_, deleted = held.(runtime.DeletedVariable)
+		deleted = deleted || held == nil
 	}
 	if previous.Kind != runtime.VMKindUnset && !deleted {
 		name, err := vm.constantStringAt(instruction, instruction.Operands[2], "local name must be string")
@@ -7489,7 +7575,7 @@ func (vm *VM) rebindDeletedLocal(instruction Instruction, value runtime.VMValue)
 		return runtime.VMValue{}, fmt.Errorf("%q is already declared in this scope", name)
 	}
 	if captured {
-		vm.writeCell(cell, value.ToValue())
+		defineCell(cell, value)
 		return previous, nil
 	}
 	return value, nil
@@ -7517,12 +7603,16 @@ func (vm *VM) getLocal(slot int64) (runtime.Value, error) {
 	}
 	value := vm.localsStack[idx]
 	if value.Kind == runtime.VMKindUnset {
-		return nil, fmt.Errorf("local is undefined")
+		return nil, errUndefinedLocal
 	}
 	if value.Kind == runtime.VMKindBoxed {
 		if cell, ok := value.Boxed.(*runtime.BytecodeCell); ok {
+			if shared := cell.Shared(); shared != nil {
+				held, err := sharedCapture(shared)
+				return held.ToValue(), err
+			}
 			if cell.Value == nil {
-				return nil, fmt.Errorf("local is undefined")
+				return nil, errUndefinedLocal
 			}
 			switch held := cell.Value.(type) {
 			case runtime.PendingFunction:
@@ -7550,12 +7640,15 @@ func (vm *VM) getLocalVM(slot int64) (runtime.VMValue, error) {
 	}
 	value := vm.localsStack[idx]
 	if value.Kind == runtime.VMKindUnset {
-		return runtime.VMValueNull, fmt.Errorf("local is undefined")
+		return runtime.VMValueNull, errUndefinedLocal
 	}
 	if value.Kind == runtime.VMKindBoxed {
 		if cell, ok := value.Boxed.(*runtime.BytecodeCell); ok {
+			if shared := cell.Shared(); shared != nil {
+				return sharedCapture(shared)
+			}
 			if cell.Value == nil {
-				return runtime.VMValueNull, fmt.Errorf("local is undefined")
+				return runtime.VMValueNull, errUndefinedLocal
 			}
 			switch held := cell.Value.(type) {
 			case runtime.PendingFunction:
@@ -7573,6 +7666,8 @@ func (vm *VM) getLocalVM(slot int64) (runtime.VMValue, error) {
 	}
 	return value, nil
 }
+
+var errUndefinedLocal = errors.New("local is undefined")
 
 // undeclaredError matches the evaluator's error for a name used before its declaration or after del.
 func undeclaredError(name string) error {

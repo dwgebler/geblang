@@ -12,6 +12,7 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/desugar"
 	"geblang/internal/lexer"
+	"geblang/internal/modules"
 	"geblang/internal/parser"
 	"geblang/internal/semantic"
 )
@@ -91,7 +92,7 @@ type moduleCacheEntry struct {
 	exports     map[string]struct{}
 	parseErrors []string
 	hash        [32]byte
-	imports     []importStatement
+	imports     []modules.Import
 }
 
 // NewModuleCache returns an empty cache ready to use.
@@ -99,14 +100,14 @@ func NewModuleCache() *ModuleCache {
 	return &ModuleCache{entries: map[string]moduleCacheEntry{}}
 }
 
-// importsOf memoises importStatements on a cache entry, which dependency walks revisit once per importing module.
-func (c *ModuleCache) importsOf(path string, entry moduleCacheEntry) []importStatement {
+// importsOf memoises modules.ImportsOf on a cache entry, which dependency walks revisit once per importing module.
+func (c *ModuleCache) importsOf(path string, entry moduleCacheEntry) []modules.Import {
 	if entry.imports != nil {
 		return entry.imports
 	}
-	imports := importStatements(entry.program)
+	imports := modules.ImportsOf(entry.program)
 	if imports == nil {
-		imports = []importStatement{}
+		imports = []modules.Import{}
 	}
 	c.mu.Lock()
 	if current, ok := c.entries[path]; ok && current.program == entry.program {
@@ -150,6 +151,7 @@ func (c *ModuleCache) entry(path string) (moduleCacheEntry, error) {
 	program := p.ParseProgram()
 	// A type another file reads from this module must not name a built-in module through this file's import alias.
 	desugar.ModuleTypeNames(program, nil)
+	desugar.TypeParamsHideNames(program, nil)
 	entry := moduleCacheEntry{mtime: info.ModTime(), program: program, exports: semantic.ModuleExports(program), parseErrors: p.Errors(), hash: sha256.Sum256(source)}
 	c.mu.Lock()
 	c.entries[path] = entry
@@ -235,7 +237,7 @@ func resolveExportSet(canonical string, native bool, opts Options, cache *Module
 		}
 	}
 	if opts.Resolver != nil {
-		if path, err := opts.Resolver.Resolve(canonical); err == nil {
+		if path, err := opts.Resolver.Chosen(canonical); err == nil {
 			if _, exports, err := cache.load(path); err == nil {
 				// Dual-name module: stdlib wraps a native of the same name.
 				// Surface both sets so callers can reach either.

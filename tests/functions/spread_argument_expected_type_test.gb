@@ -1,0 +1,69 @@
+/**
+ * @title Overloaded calls beside a spread argument
+ * @summary An argument written beside a spread still gets the type of its
+ * parameter, so a call there can choose an overload by its return type.
+ */
+import test;
+from spread_argument_expected_type_donor import Round;
+from spread_argument_expected_type_donor import make;
+from spread_argument_expected_type_donor import size;
+
+func take(Round round, int n): string {
+    return "${typeof(round)} ${n}";
+}
+
+func all(Round ... rounds): int {
+    return rounds.length();
+}
+
+class Holder {
+    string held;
+
+    func Holder(Round round, int n) {
+        this.held = "${typeof(round)} ${n}";
+    }
+
+    static func hold(Round round, int n): string {
+        return "${typeof(round)} ${n}";
+    }
+
+    func keep(Round round, int n): string {
+        return "${typeof(round)} ${n}";
+    }
+}
+
+class SubHolder extends Holder {
+    func SubHolder() {
+        parent(make(1), ...[5]);
+    }
+
+    func again(): string {
+        return parent.keep(size(1), ...{"n": 6});
+    }
+}
+
+class SpreadArgumentExpectedTypeTest extends test.Test {
+    @test
+    func functionsAndConstructors(): void {
+        this.assertEquals("Round 2", take(make(1), ...[2]));
+        this.assertEquals("Round 2", take(size(1), ...[2]));
+        this.assertEquals("Round 3", take(round: make(1), ...{"n": 3}));
+        this.assertEquals("Round 4", take(...[], round: make(1), n: 4));
+        this.assertEquals("Round 2", Holder(make(1), ...[2]).held);
+        this.assertEquals(3, all(make(1), size(1), ...[Round()]));
+    }
+
+    @test
+    func staticAndParentCalls(): void {
+        this.assertEquals("Round 2", Holder.hold(make(1), ...[2]));
+        this.assertEquals("Round 5", SubHolder().held);
+        this.assertEquals("Round 6", SubHolder().again());
+    }
+
+    @test
+    func aPositionAfterTheSpreadHasNoExpectedType(): void {
+        this.assertThrows(func(): void {
+            take(...[], make(1), 2);
+        });
+    }
+}

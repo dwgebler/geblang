@@ -1,0 +1,8 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module sleep_async;
+import async;
+
+export func main(): void {
+    await async.sleep(1000000000);
+}

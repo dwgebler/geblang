@@ -6,6 +6,7 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -164,7 +165,11 @@ func (vm *VM) collectionsNativeCall(fn string, args []runtime.Value) (runtime.Va
 				parts = append(parts, el.Inspect())
 			}
 		}
-		return runtime.String{Value: strings.Join(parts, sep.Value)}, nil
+		joined, err := native.JoinStrings("collections.join", parts, sep.Value)
+		if err != nil {
+			return nil, err
+		}
+		return runtime.String{Value: joined}, nil
 	case "range":
 		return collectionsNativeRange(args)
 	case "take":
@@ -529,14 +534,14 @@ func (vm *VM) sortElements(elements []runtime.Value, args []runtime.Value) error
 
 // listFind compares with the element on the left so a user __eq on the element runs, matching the evaluator.
 func (vm *VM) listFind(list *runtime.List, needle runtime.Value, fromEnd bool) (int, error) {
-	elements := list.Elements
-	n := len(elements)
+	walk := list.Walk()
+	n := walk.Len()
 	for i := 0; i < n; i++ {
 		index := i
 		if fromEnd {
 			index = n - 1 - i
 		}
-		eq, err := vm.deepEqual(elements[index], needle)
+		eq, err := vm.deepEqual(walk.At(index), needle)
 		if err != nil {
 			return -1, err
 		}
@@ -570,7 +575,12 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		result := make([]runtime.Value, len(list.Elements))
 		cb := vm.prepareHofCallback(args[0])
-		for i, el := range list.Elements {
+		items, alone := list.Elements, !runtime.AsyncActive()
+		for i := range items {
+			if alone && runtime.AsyncActive() {
+				items, alone = list.CopyStorage(items), false
+			}
+			el := items[i]
 			mapped, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -584,7 +594,12 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		var result []runtime.Value
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		items, alone := list.Elements, !runtime.AsyncActive()
+		for i := range items {
+			if alone && runtime.AsyncActive() {
+				items, alone = list.CopyStorage(items), false
+			}
+			el := items[i]
 			keep, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -597,6 +612,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 				result = append(result, el)
 			}
 		}
+		for i, el := range result {
+			if el == nil { // a slot the callback emptied
+				result[i] = runtime.Null{}
+			}
+		}
 		return &runtime.List{Elements: result}, true, nil
 	case "search":
 		if len(args) != 1 {
@@ -605,7 +625,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		matches := []runtime.Value{}
 		cb := vm.prepareHofCallback(args[0])
 		if vm.isCallableValue(args[0]) {
-			for i, el := range list.Elements {
+			walk := list.Walk()
+			for i := range walk.Len() {
+				el := walk.At(i)
 				keep, err := cb.call1(vm, el)
 				if err != nil {
 					return nil, true, err
@@ -619,7 +641,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 				}
 			}
 		} else {
-			for i, el := range list.Elements {
+			walk := list.Walk()
+			for i := range walk.Len() {
+				el := walk.At(i)
 				eq, err := vm.deepEqual(el, args[0])
 				if err != nil {
 					return nil, true, err
@@ -655,7 +679,12 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		acc := args[1]
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		items, alone := list.Elements, !runtime.AsyncActive()
+		for i := range items {
+			if alone && runtime.AsyncActive() {
+				items, alone = list.CopyStorage(items), false
+			}
+			el := items[i]
 			next, err := cb.call2(vm, acc, el)
 			if err != nil {
 				return nil, true, err
@@ -668,7 +697,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.find expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			match, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -687,7 +718,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.any expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -706,7 +739,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.all expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -726,7 +761,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		n := 0
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -839,7 +876,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		seen := make([]runtime.Value, 0, len(list.Elements))
 		var result []runtime.Value
-		for _, el := range list.Elements {
+		for _, el := range list.EachHeld() {
 			found := false
 			for _, s := range seen {
 				eq, err := vm.deepEqual(el, s)
@@ -880,7 +917,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.groupBy expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		groups, err := native.GroupBy(list.Elements, func(el runtime.Value) (runtime.Value, error) {
+		groups, err := native.GroupBy(list.EachHeld(), func(el runtime.Value) (runtime.Value, error) {
 			return cb.call1(vm, el)
 		})
 		if err != nil {
@@ -912,22 +949,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.partition expects one argument (function)")
 		}
-		var yes, no []runtime.Value
-		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
-			result, err := cb.call1(vm, el)
-			if err != nil {
-				return nil, true, err
-			}
-			predOK, err := native.PredicateResult("list.partition", result)
-			if err != nil {
-				return nil, true, err
-			}
-			if predOK {
-				yes = append(yes, el)
-			} else {
-				no = append(no, el)
-			}
+		yes, no, err := vm.partition(list, args[0])
+		if err != nil {
+			return nil, true, err
 		}
 		return &runtime.List{Elements: []runtime.Value{
 			&runtime.List{Elements: yes},
@@ -948,7 +972,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		var result []runtime.Value
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			mapped, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -967,7 +993,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		seenKeys := make([]runtime.Value, 0, len(list.Elements))
 		var result []runtime.Value
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		for _, el := range list.EachHeld() {
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -989,50 +1015,13 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			}
 		}
 		return &runtime.List{Elements: result}, true, nil
-	case "takeWhile":
+	case "takeWhile", "dropWhile":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.takeWhile expects one argument (function)")
+			return nil, true, fmt.Errorf("list.%s expects one argument (function)", name)
 		}
-		var result []runtime.Value
-		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
-			keep, err := cb.call1(vm, el)
-			if err != nil {
-				return nil, true, err
-			}
-			predOK, err := native.PredicateResult("list.takeWhile", keep)
-			if err != nil {
-				return nil, true, err
-			}
-			if !predOK {
-				break
-			}
-			result = append(result, el)
-		}
-		return &runtime.List{Elements: result}, true, nil
-	case "dropWhile":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.dropWhile expects one argument (function)")
-		}
-		dropping := true
-		var result []runtime.Value
-		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
-			if dropping {
-				keep, err := cb.call1(vm, el)
-				if err != nil {
-					return nil, true, err
-				}
-				predOK, err := native.PredicateResult("list.dropWhile", keep)
-				if err != nil {
-					return nil, true, err
-				}
-				if predOK {
-					continue
-				}
-				dropping = false
-			}
-			result = append(result, el)
+		result, err := vm.splitWhile(list, args[0], name)
+		if err != nil {
+			return nil, true, err
 		}
 		return &runtime.List{Elements: result}, true, nil
 	case "windowed":
@@ -1090,7 +1079,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		acc := args[0]
 		result := []runtime.Value{acc}
 		cb := vm.prepareHofCallback(args[1])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			next, err := cb.call2(vm, acc, el)
 			if err != nil {
 				return nil, true, err
@@ -1103,28 +1094,20 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.findLast expects one argument (function)")
 		}
-		cb := vm.prepareHofCallback(args[0])
-		for i := len(list.Elements) - 1; i >= 0; i-- {
-			result, err := cb.call1(vm, list.Elements[i])
-			if err != nil {
-				return nil, true, err
-			}
-			predOK, err := native.PredicateResult("list.findLast", result)
-			if err != nil {
-				return nil, true, err
-			}
-			if predOK {
-				return list.Elements[i], true, nil
-			}
+		found, err := vm.findLast(list, args[0])
+		if err != nil {
+			return nil, true, err
 		}
-		return runtime.Null{}, true, nil
+		return found, true, nil
 	case "containsBy":
 		if len(args) != 2 {
 			return nil, true, fmt.Errorf("list.containsBy expects two arguments (value, function)")
 		}
 		target, fn := args[0], args[1]
 		cb := vm.prepareHofCallback(fn)
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1143,7 +1126,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.indexBy expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		for i, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			result, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1157,37 +1142,26 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			}
 		}
 		return runtime.NewInt64(-1), true, nil
-	case "binarySearch":
+	case "binarySearch", "lowerBound", "upperBound":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.binarySearch expects one argument (value)")
+			return nil, true, fmt.Errorf("list.%s expects one argument (value)", name)
 		}
-		target := args[0]
-		lo, hi := 0, len(list.Elements)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			cmp, err := vm.compareForOrdering(list.Elements[mid], target)
-			if err != nil {
-				return nil, true, err
-			}
-			if cmp == 0 {
-				return runtime.NewInt64(int64(mid)), true, nil
-			} else if cmp < 0 {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
+		index, err := vm.searchOrdered(list, args[0], name)
+		if err != nil {
+			return nil, true, err
 		}
-		return runtime.NewInt64(-1), true, nil
+		return runtime.NewInt64(int64(index)), true, nil
 	case "binarySearchBy":
 		if len(args) != 2 {
 			return nil, true, fmt.Errorf("list.binarySearchBy expects a selector and a target key")
 		}
 		target := args[1]
-		lo, hi := 0, len(list.Elements)
+		walk := list.Walk()
+		lo, hi := 0, walk.Len()
 		cb := vm.prepareHofCallback(args[0])
 		for lo < hi {
 			mid := (lo + hi) / 2
-			key, err := cb.call1(vm, list.Elements[mid])
+			key, err := cb.call1(vm, walk.At(mid))
 			if err != nil {
 				return nil, true, err
 			}
@@ -1204,44 +1178,6 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			}
 		}
 		return runtime.NewInt64(-1), true, nil
-	case "lowerBound":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.lowerBound expects one argument (value)")
-		}
-		target := args[0]
-		lo, hi := 0, len(list.Elements)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			cmp, err := vm.compareForOrdering(list.Elements[mid], target)
-			if err != nil {
-				return nil, true, err
-			}
-			if cmp < 0 {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		return runtime.NewInt64(int64(lo)), true, nil
-	case "upperBound":
-		if len(args) != 1 {
-			return nil, true, fmt.Errorf("list.upperBound expects one argument (value)")
-		}
-		target := args[0]
-		lo, hi := 0, len(list.Elements)
-		for lo < hi {
-			mid := (lo + hi) / 2
-			cmp, err := vm.compareForOrdering(list.Elements[mid], target)
-			if err != nil {
-				return nil, true, err
-			}
-			if cmp <= 0 {
-				lo = mid + 1
-			} else {
-				hi = mid
-			}
-		}
-		return runtime.NewInt64(int64(lo)), true, nil
 	case "minBy":
 		if len(args) != 1 {
 			return nil, true, fmt.Errorf("list.minBy expects one argument (function)")
@@ -1255,7 +1191,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if err != nil {
 			return nil, true, err
 		}
-		for _, el := range list.Elements[1:] {
+		walk := list.Walk()
+		for i := 1; i < walk.Len(); i++ {
+			el := walk.At(i)
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1282,7 +1220,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if err != nil {
 			return nil, true, err
 		}
-		for _, el := range list.Elements[1:] {
+		walk := list.Walk()
+		for i := 1; i < walk.Len(); i++ {
+			el := walk.At(i)
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1318,12 +1258,16 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		items := list.Items()
 		pairs := make([]keyedEl, len(items))
 		cb := vm.prepareHofCallback(args[0])
+		// The callback may change the list, so the elements are taken first.
 		for i, el := range items {
-			key, err := cb.call1(vm, el)
+			pairs[i].el = el
+		}
+		for i := range pairs {
+			key, err := cb.call1(vm, pairs[i].el)
 			if err != nil {
 				return nil, true, err
 			}
-			pairs[i] = keyedEl{key, el}
+			pairs[i].key = key
 		}
 		var sortErr error
 		sort.SliceStable(pairs, func(i, j int) bool {
@@ -1366,12 +1310,16 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		}
 		pairs := make([]keyedEl, len(list.Elements))
 		cb := vm.prepareHofCallback(args[0])
+		// The callback may change the list, so the elements are taken first.
 		for i, el := range list.Elements {
-			key, err := cb.call1(vm, el)
+			pairs[i].el = el
+		}
+		for i := range pairs {
+			key, err := cb.call1(vm, pairs[i].el)
 			if err != nil {
 				return nil, true, err
 			}
-			pairs[i] = keyedEl{key, el}
+			pairs[i].key = key
 		}
 		var sortErr error
 		sort.SliceStable(pairs, func(i, j int) bool {
@@ -1407,7 +1355,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		hasFloat := false
 		var floatSum float64
 		cb := vm.prepareHofCallback(args[0])
-		for _, el := range list.Elements {
+		walk := list.Walk()
+		for i := range walk.Len() {
+			el := walk.At(i)
 			key, err := cb.call1(vm, el)
 			if err != nil {
 				return nil, true, err
@@ -1459,8 +1409,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 			return nil, true, fmt.Errorf("list.averageBy expects one argument (function)")
 		}
 		cb := vm.prepareHofCallback(args[0])
-		mean, err := native.DecimalMean(len(list.Elements), func(i int) (runtime.Value, error) {
-			return cb.call1(vm, list.Elements[i])
+		walk := list.Walk()
+		mean, err := native.DecimalMean(walk.Len(), func(i int) (runtime.Value, error) {
+			return cb.call1(vm, walk.At(i))
 		}, "list.averageBy")
 		return mean, true, err
 	case "topK":
@@ -1533,7 +1484,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 0 {
 			return nil, true, fmt.Errorf("list.frequencies expects no arguments")
 		}
-		counts, err := vm.listMatcher().Frequencies(list.Elements)
+		counts, err := vm.listMatcher().ListMethod(name, list, nil)
 		if err != nil {
 			return nil, true, err
 		}
@@ -1542,7 +1493,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if len(args) != 0 {
 			return nil, true, fmt.Errorf("list.mode expects no arguments")
 		}
-		mode, err := vm.listMatcher().Mode(list.Elements)
+		mode, err := vm.listMatcher().ListMethod(name, list, nil)
 		if err != nil {
 			return nil, true, err
 		}
@@ -1555,12 +1506,11 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
-		other = other.Snapshot()
-		result, err := vm.listMatcher().Filter(list.Elements, list.Elements, other.Elements, name == "intersection")
+		result, err := vm.listMatcher().ListMethod(name, list, other.Snapshot())
 		if err != nil {
 			return nil, true, err
 		}
-		return &runtime.List{Elements: result}, true, nil
+		return result, true, nil
 	case "differenceBy", "intersectionBy":
 		if len(args) != 2 {
 			return nil, true, fmt.Errorf("list.%s expects two arguments (list, function)", name)
@@ -1569,25 +1519,7 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.%s: second argument must be a list", name)
 		}
-		other = other.Snapshot()
-		otherKeys := make([]runtime.Value, len(other.Elements))
-		cb := vm.prepareHofCallback(args[1])
-		for i, el := range other.Elements {
-			key, err := cb.call1(vm, el)
-			if err != nil {
-				return nil, true, err
-			}
-			otherKeys[i] = key
-		}
-		keys := make([]runtime.Value, len(list.Elements))
-		for i, el := range list.Elements {
-			key, err := cb.call1(vm, el)
-			if err != nil {
-				return nil, true, err
-			}
-			keys[i] = key
-		}
-		result, err := vm.listMatcher().Filter(list.Elements, keys, otherKeys, name == "intersectionBy")
+		result, err := vm.filterByKey(list, other.Snapshot(), args[1], name == "intersectionBy")
 		if err != nil {
 			return nil, true, err
 		}
@@ -1600,20 +1532,9 @@ func (vm *VM) listHigherOrderMethod(instruction Instruction, list *runtime.List,
 		if !ok {
 			return nil, true, fmt.Errorf("list.zipWith: second argument must be a list")
 		}
-		other = other.Snapshot()
-		fn := args[1]
-		n := len(list.Elements)
-		if len(other.Elements) < n {
-			n = len(other.Elements)
-		}
-		result := make([]runtime.Value, n)
-		cb := vm.prepareHofCallback(fn)
-		for i := 0; i < n; i++ {
-			combined, err := cb.call2(vm, list.Elements[i], other.Elements[i])
-			if err != nil {
-				return nil, true, err
-			}
-			result[i] = combined
+		result, err := vm.zipWith(list, other.Snapshot(), args[1])
+		if err != nil {
+			return nil, true, err
 		}
 		return &runtime.List{Elements: result}, true, nil
 	}
@@ -1891,4 +1812,176 @@ func (vm *VM) dictCollectionsMethod(graph runtime.Dict, name string, args []runt
 		return &runtime.List{Elements: path}, true, nil
 	}
 	return native.ExtendedMethod(graph, name, args, vm.extendedCallback())
+}
+
+// searchOrdered returns the index binarySearch, lowerBound or upperBound gives for target.
+func (vm *VM) searchOrdered(list *runtime.List, target runtime.Value, method string) (int, error) {
+	// Only comparing an instance runs program code, which may change the list.
+	if _, ok := target.(*runtime.Instance); ok {
+		return vm.searchHeld(list, target, method)
+	}
+	items := list.Elements
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if _, ok := items[mid].(*runtime.Instance); ok {
+			return vm.searchHeld(list, target, method)
+		}
+		cmp, err := valuesCompare(items[mid], target)
+		if err != nil {
+			return 0, err
+		}
+		if cmp == 0 && method == "binarySearch" {
+			return mid, nil
+		}
+		if cmp < 0 || cmp == 0 && method == "upperBound" {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if method == "binarySearch" {
+		return -1, nil
+	}
+	return lo, nil
+}
+
+func (vm *VM) searchHeld(list *runtime.List, target runtime.Value, method string) (int, error) {
+	held := list.Hold()
+	defer held.Release()
+	lo, hi := 0, len(held.Items)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		cmp, err := vm.compareForOrdering(held.Items[mid], target)
+		if err != nil {
+			return 0, err
+		}
+		if cmp == 0 && method == "binarySearch" {
+			return mid, nil
+		}
+		if cmp < 0 || cmp == 0 && method == "upperBound" {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if method == "binarySearch" {
+		return -1, nil
+	}
+	return lo, nil
+}
+
+func (vm *VM) zipWith(left, right *runtime.List, combine runtime.Value) ([]runtime.Value, error) {
+	a, b := left.Hold(), right.Hold()
+	defer a.Release()
+	defer b.Release()
+	result := make([]runtime.Value, min(len(a.Items), len(b.Items)))
+	cb := vm.prepareHofCallback(combine)
+	for i := range result {
+		combined, err := cb.call2(vm, a.Items[i], b.Items[i])
+		if err != nil {
+			return nil, err
+		}
+		result[i] = combined
+	}
+	return result, nil
+}
+
+func (vm *VM) findLast(list *runtime.List, fn runtime.Value) (runtime.Value, error) {
+	held := list.Hold()
+	defer held.Release()
+	cb := vm.prepareHofCallback(fn)
+	items := held.Items
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
+		result, err := cb.call1(vm, item)
+		if err != nil {
+			return nil, err
+		}
+		predOK, err := native.PredicateResult("list.findLast", result)
+		if err != nil {
+			return nil, err
+		}
+		if predOK {
+			return item, nil
+		}
+	}
+	return runtime.Null{}, nil
+}
+
+func (vm *VM) partition(list *runtime.List, fn runtime.Value) (yes, no []runtime.Value, err error) {
+	held := list.Hold()
+	defer held.Release()
+	cb := vm.prepareHofCallback(fn)
+	for _, el := range held.Items {
+		result, err := cb.call1(vm, el)
+		if err != nil {
+			return nil, nil, err
+		}
+		predOK, err := native.PredicateResult("list.partition", result)
+		if err != nil {
+			return nil, nil, err
+		}
+		if predOK {
+			yes = append(yes, el)
+		} else {
+			no = append(no, el)
+		}
+	}
+	return yes, no, nil
+}
+
+// splitWhile returns the leading elements fn accepts for takeWhile, or the rest for dropWhile.
+func (vm *VM) splitWhile(list *runtime.List, fn runtime.Value, method string) ([]runtime.Value, error) {
+	held := list.Hold()
+	defer held.Release()
+	label, accepted := "list."+method, 0
+	cb := vm.prepareHofCallback(fn)
+	for _, el := range held.Items {
+		keep, err := cb.call1(vm, el)
+		if err != nil {
+			return nil, err
+		}
+		predOK, err := native.PredicateResult(label, keep)
+		if err != nil {
+			return nil, err
+		}
+		if !predOK {
+			break
+		}
+		accepted++
+	}
+	if method == "takeWhile" {
+		return slices.Clone(held.Items[:accepted]), nil
+	}
+	return slices.Clone(held.Items[accepted:]), nil
+}
+
+// filterByKey keeps the elements whose key is among other's keys when keep is true, or the rest when false.
+func (vm *VM) filterByKey(list, other *runtime.List, fn runtime.Value, keep bool) ([]runtime.Value, error) {
+	left, right := list.Hold(), other.Hold()
+	defer left.Release()
+	defer right.Release()
+	cb := vm.prepareHofCallback(fn)
+	otherKeys, err := vm.mapKeys(right.Items, cb)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := vm.mapKeys(left.Items, cb)
+	if err != nil {
+		return nil, err
+	}
+	return vm.listMatcher().Filter(left.Items, keys, otherKeys, keep)
+}
+
+func (vm *VM) mapKeys(items []runtime.Value, cb *hofCallback) ([]runtime.Value, error) {
+	keys := make([]runtime.Value, len(items))
+	for i, item := range items {
+		key, err := cb.call1(vm, item)
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	return keys, nil
 }

@@ -3,11 +3,13 @@
 This chapter is a map of the protections the language runtime and standard
 library apply, organised by attack. Each entry says what is on by default,
 which option changes it (with a link to the reference section that documents
-the option), and what is left to your program. It describes Geblang 1.54.0.
+the option), and what is left to your program. It describes Geblang 1.55.0.
 
 Nothing here is a sandbox. A Geblang program can read and write any file,
 open any network connection and run any program the operating-system user
-running it can. Run code you do not trust under operating-system isolation.
+running it can. [Restricted mode](#restricted-mode) takes those functions away
+from a program, but is not by itself a safe way to run hostile code. Run code
+you do not trust under operating-system isolation.
 
 ## Untrusted data
 
@@ -60,10 +62,14 @@ raises `ValueError` (`invalid decimal literal "0x10"`) and `toDecimalOrNull`
 returns `null` for forms such as `0x10` and `1p9999999`; converting text of
 more than 10000 digits to `int` raises `ValueError`.
 
+The exponent of a number written in program source is limited to 10000 too:
+`geblang check` and both runtimes refuse `1e999999999`.
+
 **Configure.** These limits are fixed. They are described under
 [JSON parsing options and limits](stdlib/07-data-formats.md#duplicate-keys).
 
-**Not covered.** Numbers written in program source are not limited.
+**Not covered.** The digits of a number written in program source are not
+limited, so an integer of 20001 digits is accepted.
 
 ### Duplicate keys
 
@@ -661,8 +667,229 @@ reads a `geblang.yaml` at run time. See
 [Capability gating](stdlib/22-ffi.md#capability-gating) and
 [Capabilities in built binaries](13-bundling.md#capabilities-in-built-binaries).
 
-**Not covered.** These gates are not a sandbox: file, network and subprocess
-access is never gated, and a script can still run `kill` through `sys.run`.
+**Not covered.** These gates are not a sandbox: they never cover file, network
+and subprocess access, and a script can still run `kill` through `sys.run`.
+[Restricted mode](#restricted-mode) covers those.
+
+### Restricted mode
+
+Restricted mode (1.55.0) runs a program without the functions that reach
+outside it: files, the network, other processes, environment variables and
+details of the host.
+
+**It is a filter, not a sandbox.** It limits which functions a program can
+call. It is not by itself a safe way to run hostile code: the program still
+runs inside the Geblang process with that process's rights, so a bug in the
+runtime could let it out. Memory, CPU and running time are not limited unless
+you set [resource limits](#resource-limits) as well. For code you do not trust,
+also use operating-system isolation: a separate user or container with no
+network, no writable files, and memory, CPU and time limits of its own.
+
+**Default.** Off. Without the flag, the manifest key or the environment
+variable below, nothing changes.
+
+**Configure.** Pass `--restrict pure`, the only preset, to `geblang run`,
+`geblang -m`, `geblang repl`, `geblang test`, `geblang check` or
+`geblang build`. Give single groups back with `--grant`, which may be repeated:
+
+```sh
+geblang run --restrict pure report.gb
+geblang run --restrict pure --grant env --grant fs report.gb
+cat data.txt | geblang run --restrict pure --grant stdin report.gb
+```
+
+| Group | Gives back |
+|---|---|
+| `fs` | Files and directories, standard input, prompts and progress output, `embed`, bundled resources, templates loaded from files, archives, images |
+| `stdin` | Reading the program's own standard input: `io.stdin`, `io.stdinReadLine`, `io.stdinReadAll`, `io.readLine`, `io.readLines` and the `cli` prompts. No files and no redirection. `fs` includes it |
+| `net` | HTTP, sockets, WebSockets, mail and message brokers |
+| `process` | Running and inspecting processes, and signals. The operations that need `--allow-process-control` stay denied |
+| `env` | Environment variables |
+| `host-info` | Working directory, home and temporary directories, host and user names, process ids, CPU count, memory and CPU figures, `uuid.v1` |
+
+A function that crosses two groups needs both: `db` and SFTP need `fs` and
+`net`, and so do an HTTP request body, a mail attachment and a certificate
+cache that name a file. Granting `process` or `fs` gives up most of the
+protection, because the program can then start another program or change files
+that others run.
+
+Everything else works as usual: the language, classes, printing, collections,
+text, dates, numbers, data formats, hashing and tasks. There is no group for
+tasks because they are always allowed.
+
+A denied function throws `PermissionError` when it is called, however the
+program got hold of it. A module that is denied as a whole throws when it is
+imported, and so does a standard library module that imports one:
+
+```gb
+import io;
+import sys;
+
+try {
+    io.println(io.readText("/etc/hostname"));
+} catch (PermissionError e) {
+    io.println(e.message);
+    # io.readText is not available in restricted mode (pure)
+}
+
+if (sys.restricted()) {
+    io.println("running without host access");
+}
+```
+
+`sys.restricted()` returns `true` in restricted mode and `false` otherwise.
+
+Restricted mode can also be asked for without the flag:
+
+- `restrict:` in the nearest `geblang.yaml`. It holds `preset` and, if wanted,
+  [`limits`](#resource-limits); any other key is an error. It counts even where
+  the
+  [`permissions:` block](#privileged-operations) of the same file would be
+  ignored.
+
+  ```yaml
+  restrict:
+    preset: pure
+  ```
+
+- `GEBLANG_RESTRICT=pure` in the environment.
+
+The strictest request wins. The manifest and the environment can turn
+restricted mode on but never off, and when either asks for it, the `--grant`
+flags are ignored with a warning. An unknown preset or group is an error and
+the program does not start; so is an empty `GEBLANG_RESTRICT`.
+
+In restricted mode:
+
+- The `--allow-*` flags are an error, and the manifest's `permissions:` block
+  is ignored with a warning.
+- `embed(...)` is a compile error unless `fs` is granted.
+- `GEBLANG_PATH` is ignored. Imports are still read from the program's own
+  folders, its packages and the standard library.
+- The bytecode cache is neither read nor written, so a program with many
+  modules starts more slowly.
+- `test` can be imported only under `geblang test`, and `test.mock` cannot
+  replace a denied function.
+
+`geblang check --restrict pure` reports denied imports and direct calls as
+errors. A function reached through a variable or by reflection is refused only
+when the program runs.
+
+`geblang build --restrict pure` puts the mode, with its grants, into the
+binary. `GEBLANG_RESTRICT` can tighten a built binary; nothing can loosen it.
+See [Restricted binaries](13-bundling.md#restricted-binaries).
+
+`geblang serve`, `geblang worker`, `geblang build --serve` and
+`geblang build --native` do not support restricted mode. They stop with an
+error when it is asked for, also by the manifest or the environment.
+
+**Not covered.** A restricted program can still read the script and modules it
+is made of, print, read its arguments, and see its own source paths through
+reflection and stack traces. It can tell the time, so it can measure how long
+things take.
+
+### Resource limits
+
+Limits (1.55.0) end a program that uses too much. They work with or without
+restricted mode.
+
+**They do not make hostile code safe to run**, with restricted mode or without
+it. They are enforced inside the Geblang process, so a bug in the runtime could
+defeat them. For code you do not trust, set the limits of a container or of the
+operating system too.
+
+**Default.** None, except the fixed call depth of 10000 and the
+[size limits](#other-bounded-inputs) on single values.
+
+**Configure.** Pass any of these to `geblang run`, `geblang -m`,
+`geblang repl`, `geblang test` or `geblang build`, which puts them in the
+binary:
+
+```sh
+geblang run --restrict pure --max-time 5s --max-memory 128M report.gb
+```
+
+| Flag | Limits | When it is reached |
+|---|---|---|
+| `--max-time <duration>` | Time since the start, including loading and compiling, such as `5s` or `500ms` | Exit code 120, `geblang: time limit exceeded (5s)` |
+| `--max-cpu <duration>` | Processor time, added up over all threads | Exit code 121, `geblang: CPU time limit exceeded (3s)` |
+| `--max-memory <size>` | Memory the runtime holds, such as `128M` or `1G` | Exit code 122, `geblang: memory limit exceeded (128M)` |
+| `--max-output <size>` | Bytes written to standard output and standard error together | Exit code 123, `geblang: output limit exceeded (64K)` |
+| `--max-tasks <n>` | Tasks whose code runs or waits at the same time | `await` on the task that was one too many throws `LimitError` |
+| `--max-depth <n>` | Nested calls; at most 10000 | `FatalError`, as at the fixed limit |
+| `--max-value <size>` | One value that a single operation builds from a size or a count; at most `1G` | `ValueError` |
+
+Sizes take `K`, `M` or `G`, counted in 1024s. A limit must be above zero.
+
+The first four end the program at once. The line in the table is the last thing
+on standard error. The program cannot catch them, and `finally` blocks, deferred
+calls and destructors do not run. A program can end with one of these codes
+itself (`sys.exit(120)`), so look for the line too.
+
+The nearest `geblang.yaml` can set limits next to the preset:
+
+```yaml
+restrict:
+  preset: pure
+  limits:
+    time: 5s
+    cpu: 3s
+    memory: 128M
+    output: 64K
+    tasks: 16
+```
+
+The keys are the flag names without `--max-`. When a limit is given more than
+once, the lowest value counts, so the manifest cannot raise a limit from the
+command line or the other way round.
+
+How firm each limit is:
+
+- **Time and output** are exact in effect: the program stops at the time, and
+  not one byte more than the limit is written. If nobody reads the program's
+  output, the exit can take up to two seconds longer. Output counts what is
+  written to standard output and standard error through `io`, `log`, `cli` and
+  error reports, and not what goes around them: a program with file access that
+  opens a path such as `/dev/stdout` or `/proc/self/fd/1`, also when it then
+  prints or logs to that file, or a native library that prints.
+- **CPU time** is measured every few milliseconds. On Linux the kernel also
+  kills the process two to three seconds past the limit if it did not stop by
+  itself; it then ends with signal 9 (exit code 137 in a shell) and prints
+  nothing. macOS, other Unix systems and Windows have the first part only.
+  Elsewhere `--max-cpu` is refused with an error.
+- **Memory is best effort.** It is measured every few milliseconds, so the
+  program can go over the limit for a moment, and one operation that needs a
+  lot at once can take it before the check sees it. On Linux a restricted
+  program without the `process` group also gets a kernel ceiling of 16 times
+  the limit plus 1 GiB. An allocation that the kernel refuses, for this or any
+  other reason, ends the program with exit code 2 and a Go `out of memory`
+  report instead of the line above. Memory that a native library loaded with
+  FFI takes is not counted. Allow 20 to 30 MB for the runtime itself.
+- **Call depth** ends most runaway recursion with a `FatalError`. On the
+  evaluator (`--disable-vm`), thousands of calls that are each made from deep
+  inside a nested expression can use up the process's 1 GB stack first, which
+  ends it with exit code 2 and a Go `stack overflow` report. With
+  `--max-memory` the memory limit ends such a program instead.
+- **Tasks**: `async.sleep` and `async.timeout` are timers and do not count. A
+  cancelled task counts until its code has stopped.
+- **Values**: `--max-value` covers `repeat`, `replace`, `join`, padding, format
+  widths, `list.fill`, `range(...).toList()`, `ndarray` sizes and template
+  output. Joining strings with `+`, adding to a collection and
+  other steps are left to the memory limit. `--max-memory` lowers this limit to
+  its own value.
+
+Limits cover the Geblang process only. Processes that the program started are
+neither measured nor stopped.
+
+`geblang test` applies the limits to the whole run and names the test file that
+was running. With `--jobs` the time limit covers the whole run and each file
+gets the other limits to itself; a file that reaches one is reported as failed,
+the other files still run, and the exit code is that of the limit.
+
+`geblang serve`, `geblang worker`, `geblang check`, `geblang build --serve` and
+`geblang build --native` refuse the flags. `geblang check` accepts limits in
+the manifest and does not use them, because it does not run the program. The
+debugger prints that it does not apply them.
 
 ## Secrets and cryptography
 

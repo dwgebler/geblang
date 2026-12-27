@@ -1,0 +1,189 @@
+/**
+ * @title Methods that differ only by return type
+ * @summary The type a call expects selects between method overloads with the
+ * same parameters, for every kind of receiver and argument form.
+ */
+import test;
+
+interface Source {
+    func read(int id): string;
+    func read(int id): list<string>;
+}
+
+class Memory implements Source {
+    func read(int id): string {
+        return "row ${id}";
+    }
+
+    func read(int id): list<string> {
+        return ["row", "${id}"];
+    }
+
+    static func open(string name = "main"): string {
+        return name;
+    }
+
+    static func open(string name = "main"): int {
+        return name.length();
+    }
+
+    func __invoke(int id): string {
+        return "call ${id}";
+    }
+
+    func __invoke(int id): int {
+        return id;
+    }
+}
+
+class Cached extends Memory {
+    func read(int id): string {
+        return "cached ${id}";
+    }
+
+    func read(int id): list<string> {
+        return ["cached", "${id}"];
+    }
+
+    func both(int id): string {
+        string text = parent.read(id);
+        list<string> parts = parent.read(id);
+        return "${text} ${parts.length()}";
+    }
+}
+
+class Amount {
+    string kind;
+
+    func Amount(any value) {
+        this.kind = "any";
+    }
+
+    func Amount(float value) {
+        this.kind = "float";
+    }
+
+    func Amount(?int value) {
+        this.kind = "int";
+    }
+}
+
+class Single extends Memory {
+    func read(int id): string {
+        return "single ${id}";
+    }
+}
+
+enum Level {
+    Low,
+    High;
+
+    func rank(int base): int {
+        return base + 1;
+    }
+
+    func rank(int base): string {
+        return "rank ${base}";
+    }
+}
+
+class OverloadReturnTypeTest extends test.Test {
+    @test
+    func instanceAndStaticCallsFollowTheExpectedType(): void {
+        Memory memory = Memory();
+        string text = memory.read(1);
+        list<string> parts = memory.read(1);
+        string name = Memory.open();
+        int size = Memory.open("data");
+
+        this.assertEquals("row 1", text);
+        this.assertEquals(["row", "1"], parts);
+        this.assertEquals("main", name);
+        this.assertEquals(4, size);
+    }
+
+    @test
+    func inheritedAndParentCalls(): void {
+        Cached cached = Cached();
+        string text = cached.read(2);
+        list<string> parts = cached.read(2);
+        int size = Cached.open("abc");
+
+        this.assertEquals("cached 2", text);
+        this.assertEquals(["cached", "2"], parts);
+        this.assertEquals(3, size);
+        this.assertEquals("row 2 2", cached.both(2));
+    }
+
+    @test
+    func aLoneOverrideReplacesEveryParentOverloadWithItsParameters(): void {
+        Single single = Single();
+        string text = single.read(2);
+        string failure = "";
+        try {
+            list<string> parts = single.read(2);
+        } catch (TypeError e) {
+            failure = "no list";
+        }
+        single.read(2);
+
+        this.assertEquals("single 2", text);
+        this.assertEquals("no list", failure);
+    }
+
+    @test
+    func interfaceUntypedAndObjectCalls(): void {
+        Source source = Cached();
+        any untyped = Memory();
+        Memory memory = Memory();
+        callable reader = memory.read;
+        list<string> fromInterface = source.read(3);
+        string fromAny = untyped.read(3);
+        int fromCall = memory(3);
+        list<string> fromValue = reader(3);
+
+        this.assertEquals(["cached", "3"], fromInterface);
+        this.assertEquals("row 3", fromAny);
+        this.assertEquals(3, fromCall);
+        this.assertEquals(["row", "3"], fromValue);
+    }
+
+    @test
+    func namedAndSpreadArguments(): void {
+        Cached cached = Cached();
+        list<string> named = cached.read(id: 4);
+        string spread = cached.read(...[4]);
+        list<string> keyed = cached.read(...{"id": 4});
+
+        this.assertEquals(["cached", "4"], named);
+        this.assertEquals("cached 4", spread);
+        this.assertEquals(["cached", "4"], keyed);
+    }
+
+    @test
+    func enumMethods(): void {
+        int number = Level.Low.rank(5);
+        string label = Level.High.rank(5);
+
+        this.assertEquals(6, number);
+        this.assertEquals("rank 5", label);
+    }
+
+    @test
+    func noExpectedTypeIsAmbiguous(): void {
+        Memory memory = Memory();
+        string message = "";
+        try {
+            memory.read(6);
+        } catch (Error e) {
+            message = e.message;
+        }
+
+        this.assertEquals("ambiguous overload for Memory.read", message);
+    }
+
+    @test
+    func tiedConstructorConvertsAnIntegerLiteral(): void {
+        this.assertEquals("float", Amount(7).kind);
+    }
+}

@@ -8,6 +8,7 @@ import (
 	"geblang/internal/runtime"
 	"geblang/internal/typealias"
 	"math/big"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,7 +24,7 @@ func (vm *VM) classDeclaredError(classIndex int64) error {
 		return nil
 	}
 	slot := classInfo.DeclMarker - 1
-	if int(slot) < len(vm.curGlobals) && vm.curGlobals[slot].Kind != runtime.VMKindUnset && !vm.decoratingClasses[classIndex] {
+	if vm.globalDeclared(slot) && !vm.decoratingClasses[classIndex] {
 		return nil
 	}
 	return fmt.Errorf("%q is not declared", classInfo.Name)
@@ -39,7 +40,7 @@ func (vm *VM) interfaceDeclaredError(index int64) error {
 		return nil
 	}
 	slot := iface.DeclMarker - 1
-	if int(slot) < len(vm.curGlobals) && vm.curGlobals[slot].Kind != runtime.VMKindUnset {
+	if vm.globalDeclared(slot) {
 		return nil
 	}
 	return fmt.Errorf("%q is not declared", iface.Name)
@@ -56,7 +57,7 @@ func (vm *VM) interfaceDeclarationRan(name string) bool {
 }
 
 func (vm *VM) constructClass(instruction Instruction, ip int) (int, error) {
-	if len(instruction.Operands) != 2 {
+	if len(instruction.Operands) != 2 && len(instruction.Operands) != 3 {
 		return 0, vm.fatalError(instruction, "construct class instruction has invalid operands")
 	}
 	classIndex := instruction.Operands[0]
@@ -77,7 +78,21 @@ func (vm *VM) constructClass(instruction Instruction, ip int) (int, error) {
 		}
 		args[i] = value
 	}
+	if len(instruction.Operands) == 3 {
+		if err := vm.chosenAccepts(instruction, instruction.Operands[2], args, 1); err != nil {
+			return 0, err
+		}
+		vm.chosenOverload = instruction.Operands[2] + 1
+	}
 	return vm.constructClassBuffered(instruction, ip, classIndex, callBuf, false)
+}
+
+// chosenAccepts checks args against the overload the compiler chose by the names of a call.
+func (vm *VM) chosenAccepts(instruction Instruction, index int64, args []runtime.Value, paramOffset int) error {
+	if vm.runtimeArgumentsMatch(&vm.curMod.Chunk.Functions[index], args, paramOffset) {
+		return nil
+	}
+	return vm.typedFault(instruction, "TypeError", vm.argumentMismatchMessage(&vm.curMod.Chunk.Functions[index], args, paramOffset, nil))
 }
 
 func (vm *VM) constructClassWithArgs(instruction Instruction, ip int, classIndex int64, args []runtime.Value, raw bool) (int, error) {
@@ -95,6 +110,8 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	vm.pendingTypeBindings = nil
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
+	chosen := vm.chosenOverload
+	vm.chosenOverload = 0
 	if !raw {
 		if decorated, ok := vm.decoratedClass(classIndex); ok {
 			switch dec := decorated.(type) {
@@ -185,35 +202,27 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	}
 	var functionIndex int64
 	var err error
-	if len(explicitBindings) == 0 && vm.singleConstructorMatch(plan, args) {
+	if chosen > 0 {
+		functionIndex = chosen - 1
+	} else if len(explicitBindings) == 0 && vm.singleConstructorMatch(plan, args) {
 		functionIndex = plan.ctor
 	} else {
-		functionIndex, err = vm.selectRuntimeFunctionWith(instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, 1, explicitBindings)
+		functionIndex, err = vm.pickRuntimeFunction(instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, 1, explicitBindings)
 	}
 	if err != nil && literalArgs != nil && len(explicitBindings) == 0 {
 		// A cross-module construction reaches here untyped: an int literal fits its float/decimal parameter only once typed.
-		functionIndex, err = vm.selectRuntimeFunctionLiterals(instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, 1, literalArgs, instance.TypeBindings)
+		functionIndex, err = vm.selectRuntimeFunctionLiterals(instruction, plainOverload(classInfo.Name), classInfo.ConstructorIndices, args, 1, literalArgs, boundNames(instance.BindingsIn(class)))
 		literalArgs = nil
 	}
 	if err != nil {
 		return 0, err
 	}
-	if literalArgs != nil && !(functionIndex == plan.ctor && plan.ctorInertLits && len(explicitBindings) == 0 && len(instance.TypeBindings) == 0) {
-		vm.typeLiteralArgs(&vm.curMod.Chunk.Functions[functionIndex], args, 1, literalArgs, mergedTypeBindings(explicitBindings, instance.TypeBindings))
+	if literalArgs != nil && !(functionIndex == plan.ctor && plan.ctorInertLits && len(explicitBindings) == 0 && !instance.HasTypeBindings()) {
+		vm.typeLiteralArgs(&vm.curMod.Chunk.Functions[functionIndex], args, 1, literalArgs, mergedTypeBindings(explicitBindings, instance.BindingsIn(class)))
 	}
 	if len(explicitBindings) > 0 {
-		fn := &vm.curMod.Chunk.Functions[functionIndex]
-		for i, arg := range args {
-			pi := i + 1 // slot 0 is the instance
-			if fn.Variadic && pi >= len(fn.ParamTypes)-1 {
-				pi = len(fn.ParamTypes) - 1
-			}
-			if arg == nil || isPendingDefault(arg) || pi >= len(fn.ParamTypes) || fn.ParamTypes[pi] == "" {
-				continue
-			}
-			if msg, ok := vm.paramMismatchMessage(fn, pi, arg, fn.typeParamSet, explicitBindings); !ok {
-				return vm.throwTyped(instruction, ip, "TypeError", msg)
-			}
+		if msg, ok := vm.settleConstructorArgs(functionIndex, args, explicitBindings); !ok {
+			return vm.throwTyped(instruction, ip, "TypeError", msg)
 		}
 		vm.pendingTypeBindings = explicitBindings
 	}
@@ -636,7 +645,7 @@ func (vm *VM) getField(instruction Instruction, ip int) (int, error) {
 	}
 	vm.cacheFieldShapeFull(instance.Class, name, false, hasGet, classInfo)
 	if hasGet {
-		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__get"), indices, []runtime.Value{runtime.String{Value: name}}, 1)
+		functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, "__get"), indices, []runtime.Value{runtime.String{Value: name}}, 1)
 		if err != nil {
 			return 0, err
 		}
@@ -763,7 +772,7 @@ func (vm *VM) setField(instruction Instruction, ip int) (int, error) {
 	}
 	vm.fieldLookupHasSetMag = hasSet
 	if hasSet {
-		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__set"), indices, []runtime.Value{runtime.String{Value: name}, value}, 1)
+		functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, "__set"), indices, []runtime.Value{runtime.String{Value: name}, value}, 1)
 		if err != nil {
 			return 0, err
 		}
@@ -783,7 +792,11 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 	}
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
-	spread := len(instruction.Operands) > 2
+	chosen := int64(-1)
+	if len(instruction.Operands) == 4 && instruction.Operands[2] == chosenArgMeta {
+		chosen = instruction.Operands[3]
+	}
+	spread := len(instruction.Operands) > 2 && chosen < 0
 	var instance *runtime.Instance
 	var args, callBuf []runtime.Value
 	var names []string
@@ -843,7 +856,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 			}
 			vm.literalHandoff = literalArgs
 			if hasNamed {
-				_, err = vm.moduleLoader.CallParentInModuleNamed(module, parentClass, parentClass, instance, args, names, vm)
+				_, err = vm.moduleLoader.CallParentInModuleNamed(module, parentClass, parentClass, instance, args, names, fromSpread, vm)
 			} else {
 				_, err = vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, args, vm)
 			}
@@ -887,18 +900,39 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		vm.push(runtime.Null{})
 		return ip, nil
 	}
+	candidates := parent.ConstructorIndices
+	written := vm.parentTypeBindings(parent, instance)
+	known := written
+	if len(written) == 0 {
+		known = instance.BindingsInClass(vm.moduleName, parent.Name)
+	}
 	if hasNamed {
-		if _, args, err = vm.selectSpreadOverload(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, names, fromSpread, 1); err != nil {
+		var chosen int64
+		candidates = vm.keepBoundFits(candidates, args, names, fromSpread, written)
+		if chosen, args, err = vm.selectNamedOrSpread(instruction, plainOverload(parent.Name), candidates, args, names, fromSpread, literalArgs, boundNames(known)); err != nil {
 			return 0, err
 		}
+		literalArgs = nil
+		candidates = []int64{chosen}
 	}
 	var functionIndex int64
-	if plan := vm.constructPlanFor(parentIndex); !hasNamed && len(instance.TypeBindings) == 0 && (literalArgs == nil || plan.ctorInertLits) && vm.singleConstructorMatch(plan, args) {
+	if chosen >= 0 {
+		if err := vm.chosenAccepts(instruction, chosen, args, 1); err != nil {
+			return 0, err
+		}
+		functionIndex = chosen
+	} else if plan := vm.constructPlanFor(parentIndex); !hasNamed && !instance.HasTypeBindings() && (literalArgs == nil || plan.ctorInertLits) && vm.singleConstructorMatch(plan, args) {
 		functionIndex = plan.ctor
-	} else if functionIndex, err = vm.selectRuntimeFunctionLiterals(instruction, plainOverload(parent.Name), parent.ConstructorIndices, args, 1, literalArgs, instance.TypeBindings); err != nil {
+	} else if functionIndex, err = vm.selectParentConstructor(instruction, parent.Name, candidates, args, literalArgs, written, known); err != nil {
 		return 0, err
 	}
-	if err := vm.checkClassConstraints(instruction, parent, instance.TypeBindings); err != nil {
+	if len(written) > 0 {
+		if msg, ok := vm.settleConstructorArgs(functionIndex, args, written); !ok {
+			return vm.throwTyped(instruction, ip, "TypeError", msg)
+		}
+		callBuf = nil
+	}
+	if err := vm.checkClassConstraints(instruction, parent, known); err != nil {
 		return 0, err
 	}
 	if decorated, ok, err := vm.decoratedConstructor(functionIndex); err != nil {
@@ -916,6 +950,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 	if callBuf == nil {
 		callBuf = append([]runtime.Value{instance}, args...)
 	}
+	vm.pendingTypeBindings = written
 	nextIP, lean := vm.enterLeanConstructor(&vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{}, ip, instruction.Line)
 	if !lean {
 		nextIP, err = vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{})
@@ -928,7 +963,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 }
 
 func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
-	if len(instruction.Operands) != 3 {
+	if len(instruction.Operands) != 3 && len(instruction.Operands) != 4 {
 		return 0, vm.fatalError(instruction, "parent method instruction has invalid operands")
 	}
 	classIndex := instruction.Operands[0]
@@ -943,9 +978,42 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 	if !ok {
 		return 0, vm.runtimeError(instruction, "method name constant must be string")
 	}
+	if base := len(vm.stack) - argc - 1; base >= 0 && len(instruction.Operands) == 3 && classIndex >= 0 && int(classIndex) < len(vm.curMod.Chunk.Classes) {
+		call := plannedCall{instruction: instruction, ip: ip, form: parentForm, name: name.Value, args: vm.stack[base+1:], literals: literalArgs}
+		if next, err, ran := vm.plannedClassCall(&call, base); ran {
+			return next, err
+		}
+	}
 	instance, args, err := vm.popInstanceAndArgs(instruction, argc)
 	if err != nil {
 		return 0, err
+	}
+	if len(instruction.Operands) == 4 {
+		chosen := instruction.Operands[3]
+		if err := vm.chosenAccepts(instruction, chosen, args, 1); err != nil {
+			return 0, err
+		}
+		return vm.startResolved(instruction, ip, chosen, instance, append([]runtime.Value{instance}, args...), nil)
+	}
+	return vm.dispatchParentMethod(instruction, ip, classIndex, name, instance, args, literalArgs)
+}
+
+// dispatchParentMethod runs name from the parent of classIndex on instance with positional arguments.
+func (vm *VM) dispatchParentMethod(instruction Instruction, ip int, classIndex int64, name runtime.String, instance *runtime.Instance, args []runtime.Value, literalArgs []bool) (int, error) {
+	types := vm.pendingCallTypeArgs
+	vm.pendingCallTypeArgs = nil
+	if len(types) > 0 && classIndex >= 0 && int(classIndex) < len(vm.curMod.Chunk.Classes) && !vm.parentOverloadsInOneModule(&vm.curMod.Chunk.Classes[classIndex], name.Value) {
+		if parent := vm.curMod.Chunk.Classes[classIndex].ParentIndex; parent >= 0 {
+			vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[parent], name.Value, false, args, nil, nil, literalArgs, vm.returnSiteOf(instruction))
+		}
+		call := newOverloadSearch(name.Value, args, make([]string, len(args)), nil, types)
+		call.literals = literalArgs
+		if _, err := vm.searchParentOverloads(instruction, &vm.curMod.Chunk.Classes[classIndex], instance, call); err != nil {
+			return 0, err
+		}
+		if next, err, ran := vm.runSearched(instruction, ip, call); ran {
+			return next, err
+		}
 	}
 	// `parent.method()`: lookup starts at the parent. Search the same-chunk
 	// parent chain first; on a miss, hop to a cross-module ancestor (which may
@@ -955,19 +1023,40 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 		if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.curMod.Chunk.Classes) {
 			parent := &vm.curMod.Chunk.Classes[classInfo.ParentIndex]
 			if indices, ok := vm.lookupMethod(parent, name.Value); ok {
-				if result, err, foreign := vm.callForeignOverload(instruction, parent, indices, instance, name.Value, args, literalArgs); foreign {
+				if len(literalArgs) > 0 {
+					vm.widenLiteralsForReturn(parent, name.Value, false, args, nil, nil, literalArgs, vm.returnSiteOf(instruction))
+					literalArgs = vm.literalTie(parent, indices, overloadCall{name: name.Value, args: args, literals: literalArgs, site: vm.returnSiteOf(instruction)})
+				}
+				vm.pendingReturn, vm.classLabelHandoff = vm.returnSiteOf(instruction), parent.Name
+				result, err, foreign := vm.callForeignOverload(instruction, parent, indices, instance, name.Value, args, literalArgs)
+				vm.pendingReturn, vm.classLabelHandoff = returnSite{}, ""
+				if foreign {
 					if err != nil {
-						return 0, vm.callPropagate(instruction, err)
+						return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 					}
 					vm.push(result)
 					return ip, nil
 				}
-				functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, plainOverload(name.Value), indices, args, 1, literalArgs, instance.TypeBindings)
+				label := overloadName{class: parent.Name, method: name.Value, kind: overloadReceiver}
+				functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, label, indices, args, 1, literalArgs, receiverTypes{instance}, types)
 				if err != nil {
 					return 0, err
 				}
+				if len(types) > 0 {
+					vm.pendingTypeBindings = vm.explicitTypeArgBindings(&vm.curMod.Chunk.Functions[functionIndex], types)
+				}
 				callArgs := append([]runtime.Value{instance}, args...)
 				return vm.startResolved(instruction, ip, functionIndex, instance, callArgs, nil)
+			}
+			vm.pendingReturn, vm.classLabelHandoff = vm.returnSiteOf(instruction), parent.Name
+			result, handled, err := vm.callInterfaceDefaultLiterals(parent.Name, instance, name.Value, args, literalArgs)
+			vm.pendingReturn, vm.classLabelHandoff = returnSite{}, ""
+			if handled {
+				if err != nil {
+					return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
+				}
+				vm.push(result)
+				return ip, nil
 			}
 		}
 		boundary := classInfo
@@ -978,17 +1067,20 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 			if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 				return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
 			}
-			vm.literalHandoff = literalArgs
+			vm.literalHandoff, vm.pendingReturn, vm.classLabelHandoff = literalArgs, vm.returnSiteOf(instruction), vm.parentLabel(classInfo)
+			previousTypes := vm.typeArgHandoff
+			vm.typeArgHandoff = types
 			result, err := vm.moduleLoader.CallParentInModule(module, parentClass, name.Value, instance, args, vm)
-			vm.literalHandoff = nil
+			vm.literalHandoff, vm.pendingReturn, vm.classLabelHandoff, vm.typeArgHandoff = nil, returnSite{}, "", previousTypes
 			if err == nil {
 				vm.push(result)
 				return ip, nil
 			}
 			var notFound *runtime.MethodNotFoundError
 			if !errors.As(err, &notFound) {
-				return 0, vm.callPropagate(instruction, err)
+				return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 			}
+			return 0, vm.runtimeError(instruction, "unknown parent method %s.%s", vm.parentLabel(classInfo), name.Value)
 		}
 	}
 	parent, _, err := vm.parentClassInfo(instruction, classIndex)
@@ -999,7 +1091,7 @@ func (vm *VM) callParentMethod(instruction Instruction, ip int) (int, error) {
 	if !ok {
 		return 0, vm.runtimeError(instruction, "unknown parent method %s.%s", parent.Name, name.Value)
 	}
-	functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, plainOverload(name.Value), indices, args, 1, literalArgs, instance.TypeBindings)
+	functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, plainOverload(name.Value), indices, args, 1, literalArgs, receiverTypes{instance})
 	if err != nil {
 		return 0, err
 	}
@@ -1024,20 +1116,69 @@ func (vm *VM) callParentNamed(instruction Instruction, ip int) (int, error) {
 	}
 	literalArgs := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
-	names := make([]string, argc)
-	for i, nameIndex := range instruction.Operands[head:] {
-		if nameIndex < 0 {
-			continue
+	if !constructor {
+		if next, err, ran := vm.plannedParentNamed(instruction, ip, argc, literalArgs); ran {
+			return next, err
 		}
-		name, err := vm.constantStringAt(instruction, nameIndex, "argument name constant must be string")
-		if err != nil {
-			return 0, err
-		}
-		names[i] = name
 	}
-	instance, args, err := vm.popInstanceAndArgs(instruction, argc)
+	types := vm.pendingCallTypeArgs
+	vm.pendingCallTypeArgs = nil
+	args, names, fromSpread, hasNamed, err := vm.collectSpreadCallArgs(instruction, instruction.Operands[head:], true)
 	if err != nil {
 		return 0, err
+	}
+	instance, _, err := vm.popInstanceAndArgs(instruction, 0)
+	if err != nil {
+		return 0, err
+	}
+	if !slices.Contains(instruction.Operands[head:], spreadArgMeta) {
+		fromSpread = nil
+	} else if literalArgs != nil {
+		if parent := vm.curMod.Chunk.Classes[classIndex].ParentIndex; parent >= 0 {
+			name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
+			if err != nil {
+				return 0, err
+			}
+			vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[parent], name, false, args, names, fromSpread, literalArgs, vm.returnSiteOf(instruction))
+		}
+		literalArgs = nil
+	}
+	if !constructor {
+		if !hasNamed {
+			name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
+			if err != nil {
+				return 0, err
+			}
+			vm.pendingCallTypeArgs = types
+			return vm.dispatchParentMethod(instruction, ip, classIndex, runtime.String{Value: name}, instance, args, literalArgs)
+		}
+		if slices.Contains(fromSpread, true) || len(types) > 0 {
+			name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
+			if err != nil {
+				return 0, err
+			}
+			if !slices.Contains(fromSpread, true) {
+				fromSpread = nil
+			}
+			if parent := vm.curMod.Chunk.Classes[classIndex].ParentIndex; parent >= 0 && fromSpread == nil {
+				vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[parent], name, false, args, names, nil, literalArgs, vm.returnSiteOf(instruction))
+			}
+			call := newOverloadSearch(name, args, names, fromSpread, types)
+			call.literals = literalArgs
+			handled, err := vm.searchParentOverloads(instruction, &vm.curMod.Chunk.Classes[classIndex], instance, call)
+			if err != nil {
+				return 0, err
+			}
+			if next, err, ran := vm.runSearched(instruction, ip, call); ran {
+				return next, err
+			}
+			if handled && fromSpread != nil {
+				args, names, fromSpread = call.args, call.names, nil
+			}
+		}
+		if nextIP, err, own := vm.callOwnParentMethodNamed(instruction, ip, instance, args, names, fromSpread, literalArgs); own {
+			return nextIP, err
+		}
 	}
 	if vm.moduleLoader == nil {
 		return 0, vm.runtimeError(instruction, "cross-module parent call requires a module loader")
@@ -1056,23 +1197,27 @@ func (vm *VM) callParentNamed(instruction Instruction, ip int) (int, error) {
 		if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.curMod.Chunk.Classes) {
 			boundary = &vm.curMod.Chunk.Classes[classInfo.ParentIndex]
 		}
-		var ok bool
-		module, parentClass, ok = vm.crossModuleBoundary(boundary)
-		if !ok {
-			return 0, vm.runtimeError(instruction, "%s has no cross-module parent", classInfo.Name)
-		}
 		name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
 		if err != nil {
 			return 0, err
 		}
 		method = name
+		var ok bool
+		module, parentClass, ok = vm.crossModuleBoundary(boundary)
+		if !ok {
+			return 0, vm.runtimeError(instruction, "unknown parent method %s.%s", vm.parentLabel(classInfo), name)
+		}
 	}
 	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 		return 0, vm.runtimeError(instruction, "load parent module %s: %s", module, err.Error())
 	}
-	vm.literalHandoff = literalArgs
-	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parentClass, method, instance, args, names, vm)
-	vm.literalHandoff = nil
+	vm.literalHandoff, vm.pendingReturn, vm.classLabelHandoff = literalArgs, vm.returnSiteOf(instruction), vm.parentLabel(classInfo)
+	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parentClass, method, instance, args, names, fromSpread, vm)
+	vm.literalHandoff, vm.pendingReturn, vm.classLabelHandoff = nil, returnSite{}, ""
+	var notFound *runtime.MethodNotFoundError
+	if !constructor && errors.As(err, &notFound) {
+		return 0, vm.runtimeError(instruction, "unknown parent method %s.%s", vm.parentLabel(classInfo), method)
+	}
 	if err != nil {
 		return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 	}
@@ -1084,6 +1229,86 @@ func (vm *VM) callParentNamed(instruction Instruction, ip int) (int, error) {
 	}
 	vm.push(result)
 	return ip, nil
+}
+
+// parentLabel is the name of the class a parent call in classInfo is written against, for its overload errors.
+func (vm *VM) parentLabel(classInfo *ClassInfo) string {
+	if classInfo.ParentIndex >= 0 && int(classInfo.ParentIndex) < len(vm.curMod.Chunk.Classes) {
+		return vm.curMod.Chunk.Classes[classInfo.ParentIndex].Name
+	}
+	return bareClassName(classInfo.ParentName)
+}
+
+// callOwnParentMethodNamed binds a named parent method call against a parent declared in this chunk; own is false when none declares it.
+func (vm *VM) callOwnParentMethodNamed(instruction Instruction, ip int, instance *runtime.Instance, args []runtime.Value, names []string, fromSpread, literals []bool) (nextIP int, err error, own bool) {
+	parentIndex := vm.curMod.Chunk.Classes[instruction.Operands[0]].ParentIndex
+	if parentIndex < 0 || int(parentIndex) >= len(vm.curMod.Chunk.Classes) {
+		return 0, nil, false
+	}
+	name, err := vm.constantStringAt(instruction, instruction.Operands[1], "method name constant must be string")
+	if err != nil {
+		return 0, err, true
+	}
+	parent := &vm.curMod.Chunk.Classes[parentIndex]
+	indices, found := vm.lookupMethod(parent, name)
+	if !found {
+		defer vm.handOffLiterals(literals)()
+		vm.pendingReturn, vm.classLabelHandoff = vm.returnSiteOf(instruction), parent.Name
+		result, handled, err := vm.callInterfaceDefaultAs(parent.Name, instance, name, args, names)
+		vm.pendingReturn, vm.classLabelHandoff = returnSite{}, ""
+		if handled && err != nil {
+			return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line))), true
+		}
+		if handled {
+			vm.push(result)
+		}
+		return ip, nil, handled
+	}
+	if fromSpread == nil {
+		vm.widenLiteralsForReturn(parent, name, false, args, names, nil, literals, vm.returnSiteOf(instruction))
+		literals = vm.literalTie(parent, indices, overloadCall{name: name, args: args, names: names, literals: literals, site: vm.returnSiteOf(instruction)})
+	}
+	vm.pendingReturn, vm.classLabelHandoff = vm.returnSiteOf(instruction), parent.Name
+	result, foreignErr, foreign := vm.callForeignTakingNamed(parent, indices, instance, name, args, names, fromSpread, literals)
+	vm.pendingReturn, vm.classLabelHandoff = returnSite{}, ""
+	if foreign {
+		if foreignErr != nil {
+			return 0, vm.callPropagate(instruction, vm.boundaryError(foreignErr, int(instruction.Line))), true
+		}
+		vm.push(result)
+		return ip, nil, true
+	}
+	index, ordered, err := vm.selectNamedOrSpread(instruction, overloadName{class: parent.Name, method: name, kind: overloadReceiver}, indices, args, names, fromSpread, literals, receiverTypes{instance})
+	if err != nil {
+		if result, foreignErr, foreign := vm.callForeignNamedOverload(parent, instance, name, args, names, fromSpread); foreign {
+			if foreignErr != nil {
+				return 0, vm.callPropagate(instruction, vm.boundaryError(foreignErr, int(instruction.Line))), true
+			}
+			vm.push(result)
+			return ip, nil, true
+		}
+		return 0, err, true
+	}
+	nextIP, err = vm.startResolved(instruction, ip, index, instance, append([]runtime.Value{instance}, ordered...), nil)
+	return nextIP, err, true
+}
+
+// selectNamedOrSpread is selectNamedLiterals for a method, dropping dict-spread names a candidate does not declare when fromSpread is set.
+func (vm *VM) selectNamedOrSpread(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, names []string, fromSpread, literals []bool, types typeLookup) (int64, []runtime.Value, error) {
+	if slices.Contains(fromSpread, true) {
+		return vm.selectSpreadOverload(instruction, name, indices, args, names, fromSpread, 1)
+	}
+	return vm.selectNamedLiterals(instruction, name, indices, args, names, literals, 1, types)
+}
+
+// bindConstructorNames is selectNamedOrSpread for a constructor, which the construction then runs without selecting again.
+func (vm *VM) bindConstructorNames(instruction Instruction, name overloadName, indices []int64, args []runtime.Value, names []string, fromSpread, literals []bool, written map[string]string) ([]runtime.Value, error) {
+	indices = vm.keepBoundFits(indices, args, names, fromSpread, written)
+	index, ordered, err := vm.selectNamedOrSpread(instruction, name, indices, args, names, fromSpread, literals, nil)
+	if err == nil {
+		vm.chosenOverload = index + 1
+	}
+	return ordered, err
 }
 
 func (vm *VM) popInstanceAndArgs(instruction Instruction, argc int) (*runtime.Instance, []runtime.Value, error) {
@@ -1374,6 +1599,10 @@ func (vm *VM) callForeignMagic(instruction Instruction, ip int, instance *runtim
 		value, handled, err = vm.callInterfaceDefaultValue(instance, method, args)
 	}
 	if !handled {
+		if method == "__call" {
+			vm.pendingReturn = vm.returnSiteOf(instruction)
+			defer func() { vm.pendingReturn = returnSite{} }()
+		}
 		value, err = vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
 	}
 	vm.callSiteLine = saved
@@ -1608,7 +1837,7 @@ func (vm *VM) setStaticValue(instruction Instruction, ip int) (int, error) {
 }
 
 func (vm *VM) callStaticMethod(instruction Instruction, ip int) (int, error) {
-	if len(instruction.Operands) != 3 {
+	if len(instruction.Operands) != 3 && len(instruction.Operands) != 4 {
 		return 0, vm.fatalError(instruction, "static method instruction has invalid operands")
 	}
 	classIndex := instruction.Operands[0]
@@ -1624,6 +1853,12 @@ func (vm *VM) callStaticMethod(instruction Instruction, ip int) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	if base := len(vm.stack) - argc; base >= 0 && len(instruction.Operands) == 3 && vm.chosenOverload == 0 {
+		call := plannedCall{instruction: instruction, ip: ip, form: staticForm, name: name, args: vm.stack[base:], literals: vm.pendingLiteralArgs}
+		if next, err, ran := vm.plannedClassCall(&call, base); ran {
+			return next, err
+		}
+	}
 	args := make([]runtime.Value, argc)
 	for i := argc - 1; i >= 0; i-- {
 		value, err := vm.pop()
@@ -1631,6 +1866,12 @@ func (vm *VM) callStaticMethod(instruction Instruction, ip int) (int, error) {
 			return 0, vm.callPropagate(instruction, err)
 		}
 		args[i] = value
+	}
+	if len(instruction.Operands) == 4 {
+		if err := vm.chosenAccepts(instruction, instruction.Operands[3], args, 0); err != nil {
+			return 0, err
+		}
+		vm.chosenOverload = instruction.Operands[3] + 1
 	}
 	return vm.callStaticMethodWithArgs(instruction, ip, classIndex, name, args)
 }
@@ -1673,18 +1914,63 @@ func (vm *VM) callStaticMethodSpread(instruction Instruction, ip int) (int, erro
 	if err != nil {
 		return 0, err
 	}
+	if next, err, ran := vm.plannedStaticSpread(instruction, ip, name, argc); ran {
+		return next, err
+	}
 	args, names, fromSpread, hasNamed, err := vm.collectSpreadCallArgs(instruction, instruction.Operands[3:], true)
 	if err != nil {
 		return 0, err
 	}
-	if indices, found := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name); hasNamed && found && len(indices) > 1 {
-		if _, args, err = vm.selectSpreadOverload(instruction, staticOverload(vm.curMod.Chunk.Classes[classIndex].Name, name), indices, args, names, fromSpread, 0); err != nil {
+	if literals := vm.takeLiterals(); literals != nil {
+		vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[classIndex], name, true, args, names, fromSpread, literals, vm.returnSiteOf(instruction))
+	}
+	if hasNamed && slices.Contains(fromSpread, true) {
+		call := newOverloadSearch(name, args, names, fromSpread, vm.pendingCallTypeArgs)
+		handled, err := vm.searchOverloads(instruction, runtime.BytecodeClass{Module: vm.moduleName, Name: vm.curMod.Chunk.Classes[classIndex].Name, Index: classIndex}, call)
+		if err != nil {
 			return 0, err
 		}
+		if next, err, ran := vm.runSearched(instruction, ip, call); ran {
+			return next, err
+		}
+		if handled {
+			args, names, fromSpread = call.args, call.names, make([]bool, len(call.args))
+			hasNamed = hasNamedArgument(names)
+		}
+	}
+	if indices, found := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name); hasNamed && found && vm.foreignTakesNamed(&vm.curMod.Chunk.Classes[classIndex], indices, name, true, args, names, nil, nil) {
+		classInfo := &vm.curMod.Chunk.Classes[classIndex]
+		module, parentClass, _ := vm.crossModuleBoundary(classInfo)
+		vm.pendingReturn = vm.returnSiteOf(instruction)
+		result, _, cerr := vm.callInheritedStatic(module, parentClass, name, classInfo.Name, args, names)
+		vm.pendingReturn = returnSite{}
+		if cerr != nil {
+			return vm.propagateModuleError(instruction, ip, cerr)
+		}
+		vm.push(result)
+		return ip, nil
+	} else if hasNamed && found && len(indices) > 1 {
+		var index int64
+		if index, args, err = vm.selectSpreadOverload(instruction, staticOverload(vm.curMod.Chunk.Classes[classIndex].Name, name), indices, args, names, fromSpread, 0); err != nil {
+			return 0, err
+		}
+		vm.chosenOverload = index + 1
 	} else if hasNamed {
 		indices, found := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name)
 		if !found && len(vm.OverloadSignatures(vm.curMod.Chunk.Classes[classIndex].Name, "__callStatic", true)) > 0 {
 			return vm.callStaticMagic(instruction, ip, classIndex, name, args, names)
+		}
+		if module, parentClass, boundary := vm.crossModuleBoundary(&vm.curMod.Chunk.Classes[classIndex]); !found && boundary && vm.moduleLoader != nil {
+			vm.pendingReturn = vm.returnSiteOf(instruction)
+			result, known, cerr := vm.callInheritedStatic(module, parentClass, name, vm.curMod.Chunk.Classes[classIndex].Name, args, names)
+			vm.pendingReturn = returnSite{}
+			if known && cerr != nil {
+				return vm.propagateModuleError(instruction, ip, cerr)
+			}
+			if known {
+				vm.push(result)
+				return ip, nil
+			}
 		}
 		if !found || len(indices) != 1 {
 			return 0, vm.runtimeError(instruction, "cannot use named arguments with spread on static method %s.%s", vm.curMod.Chunk.Classes[classIndex].Name, name)
@@ -1700,17 +1986,40 @@ func (vm *VM) callStaticMethodSpread(instruction Instruction, ip int) (int, erro
 }
 
 func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classIndex int64, name string, args []runtime.Value) (int, error) {
+	if vm.curMod.Chunk.ExpectedReturns == nil {
+		return vm.dispatchStaticCall(instruction, ip, classIndex, name, args)
+	}
+	vm.pendingReturn = vm.returnSiteOf(instruction)
+	next, err := vm.dispatchStaticCall(instruction, ip, classIndex, name, args)
+	vm.pendingReturn = returnSite{}
+	return next, err
+}
+
+func (vm *VM) dispatchStaticCall(instruction Instruction, ip int, classIndex int64, name string, args []runtime.Value) (int, error) {
 	types := vm.pendingCallTypeArgs
 	vm.pendingCallTypeArgs = nil
 	literals := vm.pendingLiteralArgs
 	vm.pendingLiteralArgs = nil
+	if chosen := vm.chosenOverload; chosen > 0 {
+		vm.chosenOverload = 0
+		return vm.startStaticFunction(instruction, ip, chosen-1, args, types)
+	}
 	label := vm.curMod.Chunk.Classes[classIndex].Name
+	if len(types) > 0 {
+		vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[classIndex], name, true, args, nil, nil, literals, vm.returnSiteOf(instruction))
+		if next, err, ran := vm.callWithWrittenTypes(instruction, ip, runtime.BytecodeClass{Module: vm.moduleName, Name: label, Index: classIndex}, name, args, nil, types, literals); ran {
+			return next, err
+		}
+	}
 	indices, ok := vm.lookupStaticMethod(&vm.curMod.Chunk.Classes[classIndex], name)
 	if !ok {
 		// Same-chunk walk exhausted: the static method may live on a cross-module ancestor.
 		if module, parentClass, boundary := vm.crossModuleBoundary(&vm.curMod.Chunk.Classes[classIndex]); boundary && vm.moduleLoader != nil {
 			restore := vm.handOffLiterals(literals)
+			previousTypes := vm.typeArgHandoff
+			vm.typeArgHandoff = types
 			result, found, err := vm.callInheritedStatic(module, parentClass, name, label, args, nil)
+			vm.typeArgHandoff = previousTypes
 			restore()
 			if found {
 				if err != nil {
@@ -1722,7 +2031,11 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 		}
 		return vm.callStaticMagic(instruction, ip, classIndex, name, args, nil)
 	}
-	if module, parentClass, outcome := vm.foreignOverloadOwner(&vm.curMod.Chunk.Classes[classIndex], indices, name, true, args, literals); outcome == foreignRun {
+	if len(literals) > 0 {
+		vm.widenLiteralsForReturn(&vm.curMod.Chunk.Classes[classIndex], name, true, args, nil, nil, literals, vm.returnSiteOf(instruction))
+		literals = vm.literalTie(&vm.curMod.Chunk.Classes[classIndex], indices, overloadCall{name: name, static: true, args: args, literals: literals, site: vm.returnSiteOf(instruction)})
+	}
+	if module, parentClass, outcome := vm.foreignOverloadOwner(&vm.curMod.Chunk.Classes[classIndex], indices, name, true, args, literals, vm.returnSiteOf(instruction)); outcome == foreignRun {
 		restore := vm.handOffLiterals(literals)
 		result, found, err := vm.callInheritedStatic(module, parentClass, name, label, args, nil)
 		restore()
@@ -1734,12 +2047,17 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 			return ip, nil
 		}
 	} else if outcome == foreignNoMatch {
-		return 0, vm.runtimeError(instruction, "no matching overload for %s", vm.staticOverloadLabel(label, name, indices))
+		return 0, vm.runtimeError(instruction, "no matching overload for %s", vm.receiverOverloadLabel(label, name, indices))
 	}
 	functionIndex, err := vm.selectRuntimeFunctionLiterals(instruction, staticOverload(vm.curMod.Chunk.Classes[classIndex].Name, name), indices, args, 0, literals, nil, types)
 	if err != nil {
 		return 0, err
 	}
+	return vm.startStaticFunction(instruction, ip, functionIndex, args, types)
+}
+
+// startStaticFunction enters the static method chosen for a call, through its decorators.
+func (vm *VM) startStaticFunction(instruction Instruction, ip int, functionIndex int64, args []runtime.Value, types []string) (int, error) {
 	vm.pendingTypeBindings = vm.explicitTypeArgBindings(&vm.curMod.Chunk.Functions[functionIndex], types)
 	if decorated, ok := vm.decoratedFunc(functionIndex); ok {
 		if vm.curMod.Chunk.Functions[functionIndex].Async && !vm.syncMode {
@@ -1764,10 +2082,21 @@ func (vm *VM) callStaticMethodWithArgs(instruction Instruction, ip int, classInd
 	return vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], args, nil)
 }
 
-// inheritInstanceTypeBindings merges instance.TypeBindings into the current top call frame,
-// adding any bindings not already set by inference from the function's own type params.
-func (vm *VM) inheritInstanceTypeBindings(instance *runtime.Instance) {
-	vm.inheritTypeBindings(instance.TypeBindings)
+// inheritForwardedBindings gives the frame the bindings that the decorated method owning the receiver sees.
+func (vm *VM) inheritForwardedBindings(instance *runtime.Instance) {
+	if instance.HasTypeScopes() {
+		vm.inheritTypeBindings(vm.forwardedBindings(instance))
+	} else {
+		vm.inheritTypeBindings(instance.TypeBindings)
+	}
+}
+
+func (vm *VM) forwardedBindings(instance *runtime.Instance) map[string]string {
+	method := vm.forwardOwner
+	if method.module != vm.moduleName || method.index < 0 {
+		return instance.TypeBindings
+	}
+	return vm.instanceBindingsFor(&vm.curMod.Chunk.Functions[method.index], instance)
 }
 
 func (vm *VM) inheritTypeBindings(bindings map[string]string) {
@@ -1811,11 +2140,11 @@ func (vm *VM) resolveFrameTypeName(name string) string {
 	bindings := vm.frames[len(vm.frames)-1].typeBindings
 	if len(bindings) > 0 && strings.ContainsAny(name, "<|&?[") {
 		// Bound names are already canonical; only the written ones resolve here.
-		if ref, err := parser.ParseTypeRef(vm.canonicalTypeName(name)); err == nil {
+		if ref, err := parser.ParseTypeRef(vm.canonicalUnboundName(name, bindings)); err == nil {
 			return typealias.Expand(ref, func(key string) (string, bool) { value, ok := bindings[key]; return value, ok }).String()
 		}
 	}
-	return vm.canonicalTypeName(name)
+	return vm.canonicalNameBeside(name, vm.frameTypeParams())
 }
 
 // resolveBoundFrameTypeName reports false for an in-scope type parameter that has no binding.
@@ -2661,6 +2990,7 @@ func (vm *VM) buildRuntimeClassValue(classIndex int64) *runtime.Class {
 		Implements:          vm.runtimeInterfacesForClass(&*classInfo),
 		ImplementsArguments: implementsArgs,
 		Fields:              vm.runtimeFieldsForClass(&*classInfo),
+		TypeNamed:           typeNamer(vm.curMod.Chunk, classIndex),
 	}
 }
 
@@ -2835,7 +3165,7 @@ func (vm *VM) foreignBoundClass(name string) *runtime.Class {
 
 func (vm *VM) constraintTarget(name string) string {
 	if target, ok := vm.curMod.Chunk.ConstraintAliases[name]; ok {
-		return target
+		return vm.expandTypeAliases(target)
 	}
 	return vm.expandTypeAliases(name)
 }

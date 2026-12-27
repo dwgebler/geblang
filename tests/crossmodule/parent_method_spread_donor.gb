@@ -1,0 +1,19 @@
+module parent_method_spread_donor;
+
+export class Shape {
+    func area(int width, int height = 2): int {
+        return width * height;
+    }
+
+    func area(string size): string {
+        return "size " + size;
+    }
+
+    func count(any ... values): int {
+        return values.length();
+    }
+
+    static func unit(int width, int height = 2): int {
+        return width * height;
+    }
+}

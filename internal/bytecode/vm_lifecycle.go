@@ -3,10 +3,10 @@ package bytecode
 import (
 	"errors"
 	"fmt"
+	"geblang/internal/limits"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +23,9 @@ var mainVMCapacities = vmCapacities{stack: 1024, frames: 256, locals: 256, defer
 var workerVMCapacities = vmCapacities{stack: 16, frames: 4, locals: 8, defers: 2}
 
 func NewVM(chunk Chunk, stdout io.Writer) *VM {
-	return newVMWithCapacities(chunk, stdout, mainVMCapacities).ownProgram()
+	vm := newVMWithCapacities(chunk, stdout, mainVMCapacities).ownProgram()
+	vm.loaderlessSharing = &VarSharing{}
+	return vm
 }
 
 func (vm *VM) ownProgram() *VM {
@@ -48,10 +50,10 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 		meta.prepare(chunk)
 		chunk.Functions = meta.preparedFunctions
 		vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: meta.classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
-		vm.maxCallDepth.Store(DefaultMaxCallDepth)
+		vm.maxCallDepth.Store(int64(runtime.CallDepthLimit()))
 		vm.typeAssertSpecs = meta.typeAssertSpecs
 		vm.requiresCallSitePolymorphism = meta.requiresCallSitePolymorphism
-		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex, overloads: meta.overloads}
+		vm.curMod = &ModuleContext{Chunk: chunk, classIndex: meta.classIndex, overloads: meta.overloads, expecting: meta.expecting}
 		vm.curGlobals = vm.globals
 		vm.instanceInvokerFn = vm.invokeInstanceMethod
 		vm.signatureFits = vm.signatureCheck
@@ -62,8 +64,8 @@ func newVMWithCapacities(chunk Chunk, stdout io.Writer, caps vmCapacities) *VM {
 	// Detach Functions so per-VM metadata mutations don't race concurrent VMs sharing the chunk.
 	chunk.Functions = append([]FunctionInfo(nil), chunk.Functions...)
 	vm := &VM{chunk: chunk, stdout: stdout, globals: make([]runtime.VMValue, globalSize), dirtyGlobals: make([]bool, globalSize), localsStack: make([]runtime.VMValue, 0, localsCap), stack: initialStack, frames: make([]callFrame, 0, caps.frames), defers: initialDefers, classIndex: classIndex, natives: native.NewBuiltinRegistry(), nativeCache: make([]native.Function, len(chunk.Constants)), decoratedFuncs: map[int64]runtime.Value{}, decoratedClasses: map[int64]runtime.Value{}, methodReceiverFuncs: map[int64]bool{}, interfaceFallbacks: map[int64]map[string]crossModuleDefault{}, interfaceExtraFields: map[int64][]extraField{}, typeSpecCache: map[string]vmTypeSpec{}, runInlineExitDepth: -1}
-	vm.maxCallDepth.Store(DefaultMaxCallDepth)
-	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex, overloads: buildOverloadTable(chunk.Classes, chunk.Functions)}
+	vm.maxCallDepth.Store(int64(runtime.CallDepthLimit()))
+	vm.curMod = &ModuleContext{Chunk: chunk, classIndex: classIndex, overloads: buildOverloadTable(chunk.Classes, chunk.Functions), expecting: chunk.expectingCalls()}
 	vm.curGlobals = vm.globals
 	vm.prepareFunctionTypeMetadata()
 	vm.instanceInvokerFn = vm.invokeInstanceMethod
@@ -326,7 +328,7 @@ func (vm *VM) destructorStderr() io.Writer {
 	if vm.stderr != nil {
 		return vm.stderr
 	}
-	return os.Stderr
+	return limits.Stderr()
 }
 
 // destructorFailure recovers the typed throw from a destructor error; non-throw faults class as RuntimeError.
@@ -378,7 +380,7 @@ func (vm *VM) PersistDirtyGlobals(dst []runtime.VMValue) {
 	}
 	for _, i := range vm.dirtySlots {
 		if i < n {
-			dst[i] = detachedGlobal(vm.globals[i])
+			mergeGlobal(&dst[i], vm.globals[i])
 		}
 	}
 }
@@ -414,7 +416,7 @@ func (vm *VM) mergeDirtyGlobalsLocked(worker *VM) {
 			}
 			vm.curGlobals = vm.globals
 		}
-		vm.globals[i] = detachedGlobal(worker.globals[i])
+		mergeGlobal(&vm.globals[i], worker.globals[i])
 		vm.globalsStamp = 0
 		vm.markGlobalDirtyLocked(i)
 	}
@@ -1145,7 +1147,9 @@ func (vm *VM) GlobalsSnapshotVM() []runtime.VMValue {
 	defer vm.globalsMu.Unlock()
 	vm.clearDirtyGlobals()
 	out := make([]runtime.VMValue, len(vm.globals))
-	copy(out, vm.globals)
+	for i, value := range vm.globals {
+		out[i] = settledOnce(value)
+	}
 	return out
 }
 
@@ -1399,6 +1403,7 @@ func (vm *VM) resetForReuse() {
 	vm.inDispatchLoop = false
 	vm.ShareLifetime(nil)
 	vm.typeArgHandoff = nil
+	vm.pendingReturn = returnSite{}
 	vm.pendingTypeBindings = nil
 	vm.pendingCallTypeArgs = nil
 	vm.forwardThis = nil
@@ -1429,6 +1434,7 @@ func (vm *VM) resetForReuse() {
 
 func (vm *VM) prepareFunctionTypeMetadata() {
 	hasCallSitePolymorphism := false
+	recordOwners(vm.chunk.Functions, vm.chunk.Classes)
 	for i := range vm.chunk.Functions {
 		function := &vm.chunk.Functions[i]
 		function.typeParamSet = functionTypeParameterSetOrNil(*function)
@@ -1558,6 +1564,7 @@ func (vm *VM) SetHoldsLoadLock(held bool) { vm.holdsLoadLock = held }
 func (vm *VM) SetModuleName(name string) {
 	if vm.moduleName != name {
 		vm.moduleName, vm.moduleID = name, ModuleNumber(name)
+		vm.planSites, vm.recentPlans = nil, nil
 	}
 	vm.guardSites = nil
 }

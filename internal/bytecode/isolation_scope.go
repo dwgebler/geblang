@@ -18,6 +18,9 @@ type IsolationScope struct {
 	decorated  map[decorationKey]runtime.Value
 	loaded     map[string]*runtime.Module
 	lifetime   *runtime.Lifetime
+	// globalUse is set once sharing is on, for modules copied later.
+	sharing   VarSharing
+	globalUse func(module string) *GlobalUse
 }
 
 func newIsolationScope(program *runtime.Lifetime) *IsolationScope {
@@ -101,6 +104,11 @@ func (s *IsolationScope) ownModule(canonical string, module *runtime.Module) *ru
 
 func (s *IsolationScope) addOwnerLocked(module string, globals []runtime.VMValue) *VM {
 	owner := &VM{moduleName: module, moduleID: ModuleNumber(module), globals: globals, isolatedGlobals: true, requestCopy: true}
+	if s.globalUse != nil {
+		if use := s.globalUse(module); use != nil {
+			owner.globals = NewModuleCells(use).Install(owner.globals)
+		}
+	}
 	owner.curGlobals = owner.globals
 	owner.signatureFits = owner.signatureCheck
 	owner.bridgeActive.Store(true)
@@ -109,6 +117,30 @@ func (s *IsolationScope) addOwnerLocked(module string, globals []runtime.VMValue
 	}
 	s.owners[module] = owner
 	return owner
+}
+
+func (s *IsolationScope) owns(vm *VM) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.owners[vm.moduleName] == vm || s.root == vm
+}
+
+// shareVars also covers the copies the request makes from now on.
+func (s *IsolationScope) shareVars(shared SharedModules, sharer varSharer) {
+	if sharer == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.globalUse = sharer.ModuleGlobalUse
+	for module, owner := range s.owners {
+		if use := sharer.ModuleGlobalUse(module); use != nil {
+			owner.ShareVars(shared.For(use))
+		}
+	}
+	if s.root != nil {
+		s.root.ShareVars(shared.For(s.root.GlobalUse()))
+	}
 }
 
 // staticValue reads a class static from the request's copy, made on first access.

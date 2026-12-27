@@ -38,7 +38,7 @@ export func spawn(): any {
 
 // Leased calls that create no destructible between ones that do keep the exit sweep's order, and global writes from tasks and closures still land.
 func TestParityLeasedCallsMixDestructiblesAndGlobals(t *testing.T) {
-	taken := bytecode.LeasesTaken()
+	_, taken := bytecode.ModuleLeases("lb")
 	main := `import io;
 import lb;
 
@@ -68,7 +68,7 @@ io.println("end");
 	if ev, vm := crossModuleDestructorOutputs(t, map[string]string{"lb.gb": leaseBookkeepingDonor}, main); ev != want || vm != want {
 		t.Fatalf("evaluator: %q\nvm: %q\nwant: %q", ev, vm, want)
 	}
-	if bytecode.LeasesTaken() <= taken {
+	if _, total := bytecode.ModuleLeases("lb"); total <= taken {
 		t.Fatalf("expected the module calls to take a lease")
 	}
 }

@@ -125,6 +125,16 @@ func twice(any handler, bool share): string {
     return "${http.get(url).text()}, ${http.get(url).text()}";
 }
 
+/* The server closes only once the handler has returned and its writes are stored. */
+func awaitServerClose(any c): void {
+    try {
+        websocket.readText(c);
+    } catch (IOError e) {
+        return;
+    }
+    throw RuntimeError("expected the server to close the connection");
+}
+
 func sockets(any handler, bool share): string {
     let s = http.listen("127.0.0.1:0", handler, {"shareHandler": share});
     defer http.close(s);
@@ -132,6 +142,7 @@ func sockets(any handler, bool share): string {
     for (i in range(1, 2)) {
         let c = websocket.connect("ws://" + http.serverAddr(s) + "/");
         got.push(websocket.readText(c));
+        awaitServerClose(c);
         websocket.close(c);
     }
     return got.join(", ");

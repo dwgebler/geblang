@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"iter"
 	"slices"
 	"sync"
 	"unsafe"
@@ -112,6 +113,9 @@ func (l *List) SetAt(i int, v Value) bool {
 	if uint(i) >= uint(len(l.Elements)) {
 		return false
 	}
+	if l.held {
+		l.moveStorage()
+	}
 	l.Elements[i] = v
 	return true
 }
@@ -121,6 +125,9 @@ func (l *List) InsertAt(i int, v Value) {
 	if asyncActive() {
 		mu := l.storeLock()
 		defer mu.Unlock()
+	}
+	if l.held {
+		l.moveStorage()
 	}
 	i = max(0, min(i, len(l.Elements)))
 	l.Elements = append(l.Elements, nil)
@@ -136,6 +143,9 @@ func (l *List) RemoveAt(i int) (Value, bool) {
 	}
 	if uint(i) >= uint(len(l.Elements)) {
 		return nil, false
+	}
+	if l.held {
+		l.moveStorage()
 	}
 	v := l.Elements[i]
 	copy(l.Elements[i:], l.Elements[i+1:])
@@ -155,6 +165,9 @@ func (l *List) RemoveLast() (Value, bool) {
 	if last < 0 {
 		return nil, false
 	}
+	if l.held {
+		l.moveStorage()
+	}
 	v := l.Elements[last]
 	l.Elements = l.Elements[:last]
 	return v, true
@@ -165,6 +178,9 @@ func (l *List) Clear() {
 		mu := l.storeLock()
 		defer mu.Unlock()
 	}
+	if l.held {
+		l.moveStorage()
+	}
 	l.Elements = l.Elements[:0]
 }
 
@@ -174,6 +190,9 @@ func (l *List) Overwrite(vs []Value) {
 		mu := l.storeLock()
 		defer mu.Unlock()
 	}
+	if l.held {
+		l.moveStorage()
+	}
 	copy(l.Elements, vs)
 }
 
@@ -182,5 +201,103 @@ func (l *List) Reverse() {
 		mu := l.storeLock()
 		defer mu.Unlock()
 	}
+	if l.held {
+		l.moveStorage()
+	}
 	slices.Reverse(l.Elements)
+}
+
+// Held reports whether an in-place write must go through a List method, which first moves the list to storage of its own.
+func (l *List) Held() bool { return l.held }
+
+func (l *List) moveStorage() {
+	l.held = false
+	l.Elements = slices.Clone(l.Elements)
+}
+
+// HeldList keeps the elements a list had when it was held, at the cost of a copy only if the list changes meanwhile.
+type HeldList struct {
+	Items  []Value
+	list   *List
+	before bool
+}
+
+// Hold expects a private copy while locking is on, as a method's receiver already is.
+func (l *List) Hold() HeldList {
+	// A frozen list cannot change, and requests may read it at once.
+	if l.Frozen {
+		return HeldList{Items: l.Elements}
+	}
+	h := HeldList{Items: l.Elements, list: l, before: l.held}
+	l.held = true
+	return h
+}
+
+// Release ends the hold; holds on one list end in the reverse order they began.
+func (h *HeldList) Release() {
+	if h.list == nil {
+		return
+	}
+	if asyncActive() {
+		mu := h.list.storeLock()
+		defer mu.Unlock()
+	}
+	h.list.held = h.before
+}
+
+// EachHeld yields the elements present at the start, whatever the loop's body does to the list.
+func (l *List) EachHeld() iter.Seq2[int, Value] {
+	return func(yield func(int, Value) bool) {
+		held := l.Hold()
+		defer held.Release()
+		for i, v := range held.Items {
+			if !yield(i, v) {
+				return
+			}
+		}
+	}
+}
+
+// ListWalk reads the elements present when it was made, for methods that run program code between reads: that code can start a task or share the list.
+type ListWalk struct {
+	list  *List
+	items []Value
+	alone bool
+}
+
+// Walk expects a private copy while locking is on, as a method's receiver already is.
+func (l *List) Walk() ListWalk {
+	return ListWalk{list: l, items: l.Elements, alone: !asyncActive()}
+}
+
+func (w *ListWalk) Len() int { return len(w.items) }
+
+func (w *ListWalk) At(i int) Value {
+	if w.alone && asyncActive() {
+		w.leaveAlone()
+	}
+	return w.items[i]
+}
+
+func (w *ListWalk) leaveAlone() {
+	w.alone, w.items = false, w.list.CopyStorage(w.items)
+}
+
+// CopyStorage copies elements read from the list earlier while its writers are kept out.
+func (l *List) CopyStorage(items []Value) []Value {
+	mu := l.storeLock()
+	defer mu.Unlock()
+	return slices.Clone(items)
+}
+
+// Each visits the elements as a ListWalk reads them.
+func (l *List) Each() iter.Seq2[int, Value] {
+	return func(yield func(int, Value) bool) {
+		walk := l.Walk()
+		for i := range walk.items {
+			if !yield(i, walk.At(i)) {
+				return
+			}
+		}
+	}
 }

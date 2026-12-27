@@ -31,7 +31,7 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 	}
 	if local && len(names) == 0 {
 		plain := []runtime.Value{runtime.String{Value: name}, &runtime.List{Elements: args}}
-		if functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__callStatic"), fallbackIndices, plain, 0); err == nil {
+		if functionIndex, err := vm.selectRuntimeFunction(instruction, staticOverload(classInfo.Name, "__callStatic"), fallbackIndices, plain, 0); err == nil {
 			return vm.startResolved(instruction, ip, functionIndex, nil, plain, nil)
 		}
 	}
@@ -40,7 +40,7 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 		return vm.throwTyped(instruction, ip, "RuntimeError", err.Error())
 	}
 	if local {
-		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__callStatic"), fallbackIndices, hookArgs, 0)
+		functionIndex, err := vm.selectRuntimeFunction(instruction, staticOverload(classInfo.Name, "__callStatic"), fallbackIndices, hookArgs, 0)
 		if err == nil {
 			return vm.startResolved(instruction, ip, functionIndex, nil, hookArgs, nil)
 		}
@@ -48,12 +48,14 @@ func (vm *VM) callStaticMagic(instruction Instruction, ip int, classIndex int64,
 			return 0, err
 		}
 	}
-	result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", hookArgs, vm)
+	vm.pendingReturn = vm.returnSiteOf(instruction)
+	result, found, err := vm.callInheritedStatic(module, parentClass, "__callStatic", classInfo.Name, hookArgs, nil)
+	vm.pendingReturn = returnSite{}
 	if !found {
 		return 0, vm.runtimeError(instruction, "unknown static method %s.%s", classInfo.Name, name)
 	}
 	if err != nil {
-		return 0, vm.callPropagate(instruction, err)
+		return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 	}
 	vm.push(result)
 	return ip, nil
@@ -65,12 +67,14 @@ func (vm *VM) callLocalMagic(instruction Instruction, ip int, classInfo *ClassIn
 	if !local {
 		return vm.callForeignMagic(instruction, ip, instance, "__call", hookArgs, nil)
 	}
-	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload("__call"), hookIndices, hookArgs, 1)
+	functionIndex, err := vm.selectRuntimeFunction(instruction, receiverOverload(instance, "__call"), hookIndices, hookArgs, 1)
 	if err == nil {
 		return vm.startResolved(instruction, ip, functionIndex, instance, append([]runtime.Value{instance}, hookArgs...), nil)
 	}
 	if module, parentClass, boundary := vm.crossModuleBoundary(classInfo); boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parentClass, "__call", false, hookArgs, true) {
+		vm.pendingReturn, vm.classLabelHandoff = vm.returnSiteOf(instruction), instance.Class.Name
 		result, perr := vm.moduleLoader.CallParentInModule(module, parentClass, "__call", instance, hookArgs, vm)
+		vm.pendingReturn, vm.classLabelHandoff = returnSite{}, ""
 		if perr != nil {
 			return vm.propagateModuleError(instruction, ip, perr)
 		}
@@ -87,7 +91,7 @@ func (vm *VM) callStaticHook(classInfo *ClassInfo, label, name string, args []ru
 		if err != nil {
 			return nil, err
 		}
-		functionIndex, err := vm.selectRuntimeFunction(Instruction{}, plainOverload("__callStatic"), fallback, callArgs, 0)
+		functionIndex, err := vm.selectRuntimeFunction(Instruction{}, staticOverload(classInfo.Name, "__callStatic"), fallback, callArgs, 0)
 		if err == nil {
 			return vm.callStaticFunction(functionIndex, callArgs)
 		}
@@ -100,7 +104,7 @@ func (vm *VM) callStaticHook(classInfo *ClassInfo, label, name string, args []ru
 		if err != nil {
 			return nil, err
 		}
-		if result, found, err := vm.moduleLoader.CallModuleStaticMethodByName(module, parentClass, "__callStatic", callArgs, vm); found {
+		if result, found, err := vm.callInheritedStatic(module, parentClass, "__callStatic", label, callArgs, nil); found {
 			return result, err
 		}
 	}

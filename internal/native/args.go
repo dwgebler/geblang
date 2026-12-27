@@ -30,8 +30,7 @@ func ParseArgvValidated(argv *runtime.List, schema runtime.Dict, validate func(r
 	shortToName := map[string]string{}
 	typeOf := map[string]string{}
 
-	for _, dk := range schema.EntryKeys() {
-		entry, _ := schema.GetEntry(dk)
+	for _, entry := range schema.ForEachEntry {
 		name, ok := entry.Key.(runtime.String)
 		if !ok {
 			continue
@@ -52,8 +51,7 @@ func ParseArgvValidated(argv *runtime.List, schema runtime.Dict, validate func(r
 	}
 
 	result := map[string]runtime.Value{}
-	for _, dk := range schema.EntryKeys() {
-		entry, _ := schema.GetEntry(dk)
+	for _, entry := range schema.ForEachEntry {
 		name, ok := entry.Key.(runtime.String)
 		if !ok {
 			continue
@@ -178,8 +176,7 @@ func ParseArgvValidated(argv *runtime.List, schema runtime.Dict, validate func(r
 	}
 
 	if parseErr == "" {
-		for _, dk := range schema.EntryKeys() {
-			entry, _ := schema.GetEntry(dk)
+		for _, entry := range schema.ForEachEntry {
 			name, ok := entry.Key.(runtime.String)
 			if !ok {
 				continue
@@ -199,8 +196,7 @@ func ParseArgvValidated(argv *runtime.List, schema runtime.Dict, validate func(r
 	}
 
 	if parseErr == "" && validate != nil {
-		for _, key := range schema.EntryKeys() {
-			entry, _ := schema.GetEntry(key)
+		for _, entry := range schema.ForEachEntry {
 			name, ok := entry.Key.(runtime.String)
 			if !ok {
 				continue
@@ -252,8 +248,7 @@ func HelpText(name string, schema runtime.Dict) string {
 	sb.WriteString(name)
 	sb.WriteString(" [options] [args...]\n\nOptions:\n")
 
-	for _, dk := range schema.EntryKeys() {
-		entry, _ := schema.GetEntry(dk)
+	for _, entry := range schema.ForEachEntry {
 		flagName, ok := entry.Key.(runtime.String)
 		if !ok {
 			continue

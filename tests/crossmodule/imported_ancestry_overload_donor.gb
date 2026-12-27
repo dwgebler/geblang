@@ -1,0 +1,11 @@
+module imported_ancestry_overload_donor;
+
+export class Shape {}
+
+export class Circle extends Shape {}
+
+export class Rock {}
+
+export func circle(): Circle {
+    return Circle();
+}

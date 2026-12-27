@@ -1,0 +1,17 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module generator_flood;
+
+func one(): generator<int> {
+    yield 1;
+    yield 2;
+}
+
+export func main(): void {
+    let kept = [];
+    while (true) {
+        let g = one();
+        g.next();
+        kept.push(g);
+    }
+}

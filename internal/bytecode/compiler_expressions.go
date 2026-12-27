@@ -23,6 +23,43 @@ func (c *Compiler) compileExpression(expr ast.Expression) error {
 }
 
 func (c *Compiler) compileExpressionWithExpected(expr ast.Expression, expected string) error {
+	if call, ok := expr.(*ast.CallExpression); ok && expected != "" && expected != "any" {
+		if err := c.compileExpecting(expr, expected); err != nil {
+			return err
+		}
+		c.recordExpectedReturn(call, expected)
+		return nil
+	}
+	return c.compileExpecting(expr, expected)
+}
+
+// recordExpectedReturn notes the type a method call's site expects when the runtime picks the overload.
+func (c *Compiler) recordExpectedReturn(call *ast.CallExpression, expected string) {
+	last := &c.chunk.Instructions[len(c.chunk.Instructions)-1]
+	position := 0
+	switch last.Op {
+	case OpMethodCall, OpMethodCallNamed, OpMethodCallSpread, OpCallImported, OpCallImportedStatic, OpPrimMethod:
+	case OpCallStaticMethod, OpCallStaticMethodSpread, OpCallParentMethod, OpCallParentMethodNamed, OpPrimMethodGlobal, OpPrimMethodLocal:
+		position = 1
+	default:
+		return
+	}
+	called := "__invoke"
+	if selector, ok := call.Callee.(*ast.SelectorExpression); ok {
+		called = selector.Name.Value
+	}
+	name := last.Operands[position]
+	// `(o.field)(x)` calls the value that the field holds.
+	if value, ok := c.chunk.Constants[name].(runtime.String); !ok || value.Value != called && value.Value != "__invoke" {
+		return
+	}
+	if c.chunk.ExpectedReturns == nil {
+		c.chunk.ExpectedReturns = map[int64]string{}
+	}
+	c.chunk.ExpectedReturns[name] = expected
+}
+
+func (c *Compiler) compileExpecting(expr ast.Expression, expected string) error {
 	c.expectedTypes = append(c.expectedTypes, expected)
 	defer func() {
 		c.expectedTypes = c.expectedTypes[:len(c.expectedTypes)-1]
@@ -355,19 +392,19 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitAt(OpLoadInterface, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}))
 				return nil
 			}
-			if owner, ok := c.typeParamOwner(expr.Value); ok {
-				c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}), c.addConstant(runtime.String{Value: owner}))
+			if owner, ok := c.typeParamOwner(expr.ParamName()); ok {
+				c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.ParamName()}), c.addConstant(runtime.String{Value: owner}))
 				return nil
 			}
 			if runtime.IsBuiltinErrorClass(expr.Value) {
 				c.emitAt(OpLoadErrorClass, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: expr.Value}))
 				return nil
 			}
-			if runtime.IsBuiltinTypeName(expr.Value) {
+			if runtime.IsBuiltinTypeName(strings.ToLower(expr.Value)) {
 				c.emitConstant(runtime.Type{Name: strings.ToLower(expr.Value)}, expr.Token.Line, expr.Token.Column)
 				return nil
 			}
-			return c.unknownNameError(expr.Value)
+			return c.unknownNameError(expr.ParamName())
 		}
 		if resolved.kind == "local" {
 			c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
@@ -582,22 +619,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					return nil
 				}
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
-					resolved, ok := c.resolveName("this")
-					if !ok {
-						return fmt.Errorf("parent constructor is only available inside instance methods")
-					}
-					if resolved.kind == "local" {
-						c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
-					} else {
-						c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
-					}
-					meta, err := c.compileSpreadCallArguments(expr.Arguments)
-					if err != nil {
-						return err
-					}
-					operands := append([]int64{c.classStack[len(c.classStack)-1], int64(len(expr.Arguments))}, meta...)
-					c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, operands...)
-					return nil
+					return c.compileParentConstructorByName(expr)
 				}
 				var orderedArgs []ast.Expression
 				selectedCtor := int64(-1)
@@ -606,6 +628,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					if len(parent.ConstructorIndices) > 0 {
 						var err error
 						selectedCtor, orderedArgs, err = c.selectFunctionIndicesCallIgnoringReturn(parent.Name, parent.ConstructorIndices, expr.Arguments, 1)
+						if c.argumentsDecideOverload(parent.ConstructorIndices, selectedCtor, err, expr.Arguments, 1, false) {
+							if orderedArgs = positionalArguments(expr.Arguments); orderedArgs == nil {
+								return c.compileParentConstructorByName(expr)
+							}
+							selectedCtor, err = -1, nil
+						}
 						if err != nil {
 							return err
 						}
@@ -649,7 +677,13 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					return err
 				}
 				c.emitPlantIntLiteralArgs(expr, false)
-				c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, c.classStack[len(c.classStack)-1], int64(len(orderedArgs)))
+				operands := []int64{c.classStack[len(c.classStack)-1], int64(len(orderedArgs))}
+				if selectedCtor >= 0 {
+					if chosen := c.chosenByName(c.chunk.Classes[currentClass.ParentIndex].ConstructorIndices, selectedCtor, expr.Arguments); chosen != nil {
+						operands = append(operands, chosenArgMeta, selectedCtor)
+					}
+				}
+				c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, operands...)
 				return nil
 			}
 			if ident.Value == "dir" {
@@ -734,7 +768,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
 					classIndex := int64(len(c.chunk.Constants))
 					c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: ident.Value})
-					meta, err := c.compileSpreadCallArguments(expr.Arguments)
+					meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 					if err != nil {
 						return err
 					}
@@ -790,12 +824,15 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 							// A deferred construction binds its constructor when it runs.
 							return c.compileSpreadConstruction(expr, classIndex)
 						}
-						if !isAmbiguousOverload(err) || positionalArguments(expr.Arguments) == nil {
+						if !isAmbiguousOverload(err) {
 							return err
 						}
-						// The VM selects among constructors at run time, so defer an ambiguity over dynamic arguments.
+					}
+					if c.argumentsDecideOverload(classInfo.ConstructorIndices, functionIndex, err, expr.Arguments, 1, false) {
+						if orderedArgs = positionalArguments(expr.Arguments); orderedArgs == nil {
+							return c.compileSpreadConstruction(expr, classIndex)
+						}
 						deferSelection = true
-						orderedArgs = positionalArguments(expr.Arguments)
 					}
 				} else if c.classExtendsBuiltinError(classInfo) {
 					if len(expr.Arguments) > 1 {
@@ -831,7 +868,8 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				// constructor's argument validation sees the caller's bindings.
 				c.emitPlantCallTypeBindings(expr, classInfo.TypeParameters)
 				c.emitPlantIntLiteralArgs(expr, false)
-				c.emitAt(OpConstructClass, expr.Token.Line, expr.Token.Column, classIndex, int64(len(orderedArgs)))
+				operands := append([]int64{classIndex, int64(len(orderedArgs))}, c.chosenByName(classInfo.ConstructorIndices, functionIndex, expr.Arguments)...)
+				c.emitAt(OpConstructClass, expr.Token.Line, expr.Token.Column, operands...)
 				// Explicit type arguments on the call site (e.g. `Container<T>(...)`)
 				// pin the reified bindings on the freshly-constructed instance, so
 				// runtime invariance checks against a typed parameter see the
@@ -864,12 +902,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			resolved, isVar := c.resolveName(ident.Value)
 			typeParamOwner, isTypeParam := "", false
 			if !isVar && len(c.funcs[strings.ToLower(ident.Value)]) == 0 {
-				typeParamOwner, isTypeParam = c.typeParamOwner(ident.Value)
+				typeParamOwner, isTypeParam = c.typeParamOwner(ident.ParamName())
 			}
 			if isVar || isTypeParam {
 				switch {
 				case isTypeParam:
-					c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.Value}), c.addConstant(runtime.String{Value: typeParamOwner}), typeParamLoadConstruct)
+					c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.ParamName()}), c.addConstant(runtime.String{Value: typeParamOwner}), typeParamLoadConstruct)
 				case resolved.kind == "local":
 					c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
 				default:
@@ -877,7 +915,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}
 				c.emitCalleeCheck(expr)
 				if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
-					meta, err := c.compileSpreadCallArguments(expr.Arguments)
+					meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 					if err != nil {
 						return err
 					}
@@ -923,7 +961,10 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				if err != nil {
 					return err
 				}
-				meta, err := c.compileSpreadCallArguments(expr.Arguments)
+				if len(expr.TypeArguments) > 0 {
+					return c.compileOverloadedSpreadCall([]int64{index}, expr)
+				}
+				meta, err := c.compileSpreadCallArguments(expr.Arguments, c.sharedArgumentHints([]int64{index}, expr.Arguments, 0))
 				if err != nil {
 					return err
 				}
@@ -932,10 +973,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return nil
 			}
 			index, orderedArgs, err := c.selectFunctionCall(ident.Value, expr.Arguments, 0)
+			indices := c.funcs[strings.ToLower(ident.Value)]
+			if c.argumentsDecideOverload(indices, index, err, expr.Arguments, 0, true) {
+				return c.compileRuntimeOverloadedCall(indices, expr)
+			}
 			if err != nil {
-				if indices := c.funcs[strings.ToLower(ident.Value)]; isAmbiguousOverload(err) && len(expr.TypeArguments) == 0 && positionalArguments(expr.Arguments) != nil {
-					return c.compileRuntimeOverloadedCall(indices, expr)
-				}
 				return err
 			}
 			if err := c.compileOrderedArguments(c.chunk.Functions[index], orderedArgs, expr.Arguments, 0, expr.Token.Line, expr.Token.Column); err != nil {
@@ -961,7 +1003,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					return err
 				}
 				c.emitCalleeCheck(expr)
-				meta, err := c.compileSpreadCallArguments(expr.Arguments)
+				meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 				if err != nil {
 					return err
 				}
@@ -1015,6 +1057,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}
 				var orderedArgs []ast.Expression
 				selectedMethod := int64(-1)
+				var chosenByName []int64
 				crossModuleAncestor := ""
 				if !isCrossModuleParent {
 					parent := c.chunk.Classes[currentClass.ParentIndex]
@@ -1024,21 +1067,31 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						// same-chunk parent; defer overload selection to runtime.
 						if qualified, boundary := c.crossModuleBoundary(parent); boundary {
 							crossModuleAncestor = qualified
-						} else {
+						} else if crossModuleAncestor = c.importedInterfaceOf(parent); crossModuleAncestor == "" {
 							return fmt.Errorf("unknown parent method %s.%s", parent.Name, selector.Name.Value)
 						}
 					} else {
+						if _, spread := callSpreadIndex(expr.Arguments); spread {
+							return c.compileParentMethodSpread(expr, selector.Name.Value)
+						}
 						var err error
 						selectedMethod, orderedArgs, err = c.selectFunctionIndicesCall(selector.Name.Value, indices, expr.Arguments, 1)
-						if _, foreignAncestor := c.crossModuleBoundary(parent); err != nil && foreignAncestor && positionalArguments(expr.Arguments) != nil {
-							selectedMethod, orderedArgs, err = -1, positionalArguments(expr.Arguments), nil
+						if _, foreignAncestor := c.crossModuleBoundary(parent); foreignAncestor || c.methodArgumentsDecide(indices, selectedMethod, err, expr.Arguments, 1) || c.typedNamedOverload(indices, expr) {
+							if orderedArgs = positionalArguments(expr.Arguments); orderedArgs == nil {
+								return c.compileCrossModuleParentNamed(expr, c.addConstant(runtime.String{Value: selector.Name.Value}))
+							}
+							selectedMethod, err = -1, nil
 						}
 						if err != nil {
 							return err
 						}
+						chosenByName = c.chosenByName(indices, selectedMethod, expr.Arguments)
 					}
 				}
 				if isCrossModuleParent || crossModuleAncestor != "" {
+					if _, spread := callSpreadIndex(expr.Arguments); spread {
+						return c.compileParentMethodSpread(expr, selector.Name.Value)
+					}
 					// Cross-module parent method: positional args; overload
 					// selection runs in the parent module's VM at runtime.
 					orderedArgs = positionalArguments(expr.Arguments)
@@ -1063,16 +1116,22 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				}
 				nameIndex := int64(len(c.chunk.Constants))
 				c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: selector.Name.Value})
+				c.emitPlantCallTypeArgs(expr)
 				c.emitPlantIntLiteralArgs(expr, false)
-				c.emitAt(OpCallParentMethod, expr.Token.Line, expr.Token.Column, c.classStack[len(c.classStack)-1], nameIndex, int64(len(orderedArgs)))
+				operands := append([]int64{c.classStack[len(c.classStack)-1], nameIndex, int64(len(orderedArgs))}, chosenByName...)
+				c.emitAt(OpCallParentMethod, expr.Token.Line, expr.Token.Column, operands...)
 				return nil
 			}
 			if object, ok := selector.Object.(*ast.Identifier); ok {
 				if _, resolvedName := c.resolveName(object.Value); !resolvedName {
-					if classIndex, ok := c.classes[strings.ToLower(object.Value)]; ok && c.chunk.Classes[classIndex].Name == object.Value && !c.namedCallToInheritedStatic(classIndex, selector.Name.Value, expr.Arguments) {
+					if classIndex, ok := c.classes[strings.ToLower(object.Value)]; ok && c.chunk.Classes[classIndex].Name == object.Value && !c.namedCallToInheritedStatic(classIndex, selector.Name.Value, expr.Arguments, len(expr.TypeArguments) > 0) {
 						indices, ok := c.lookupStaticMethod(c.chunk.Classes[classIndex], selector.Name.Value)
 						if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
-							meta, err := c.compileSpreadCallArguments(expr.Arguments)
+							var hints []string
+							if _, foreignAncestor := c.crossModuleBoundary(c.chunk.Classes[classIndex]); !foreignAncestor {
+								hints = c.sharedArgumentHints(indices, expr.Arguments, 0)
+							}
+							meta, err := c.compileSpreadCallArguments(expr.Arguments, hints)
 							if err != nil {
 								return err
 							}
@@ -1080,6 +1139,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 							c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: selector.Name.Value})
 							operands := append([]int64{classIndex, nameIndex, int64(len(expr.Arguments))}, meta...)
 							c.emitPlantCallTypeArgs(expr)
+							c.emitPlantSpreadLiterals(expr)
 							c.emitAt(OpCallStaticMethodSpread, expr.Token.Line, expr.Token.Column, operands...)
 							return nil
 						}
@@ -1087,10 +1147,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						var functionIndex int64
 						var err error
 						resolvedStatic := false
+						var chosenByName []int64
 						if ok {
 							functionIndex, orderedArgs, err = c.selectFunctionIndicesCall(selector.Name.Value, indices, expr.Arguments, 0)
 							_, foreignAncestor := c.crossModuleBoundary(c.chunk.Classes[classIndex])
-							deferred := err != nil && (isAmbiguousOverload(err) || foreignAncestor) && positionalArguments(expr.Arguments) != nil
+							deferred := (foreignAncestor || c.methodArgumentsDecide(indices, functionIndex, err, expr.Arguments, 0)) && positionalArguments(expr.Arguments) != nil
 							if err != nil && !deferred {
 								return err
 							}
@@ -1105,6 +1166,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 								return err
 							} else {
 								resolvedStatic = !foreignAncestor
+								chosenByName = c.chosenByName(indices, functionIndex, expr.Arguments)
 							}
 						} else {
 							orderedArgs = make([]ast.Expression, 0, len(expr.Arguments))
@@ -1121,11 +1183,12 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: selector.Name.Value})
 						c.emitPlantCallTypeArgs(expr)
 						if resolvedStatic && len(expr.TypeArguments) == 0 {
-							c.recordStaticCallSite(classIndex, nameIndex, selector.Name.Value, len(orderedArgs), functionIndex)
+							c.recordStaticCallSite(classIndex, nameIndex, selector.Name.Value, len(orderedArgs), functionIndex, chosenByName != nil)
 						} else if !resolvedStatic {
 							c.emitPlantIntLiteralArgs(expr, false)
 						}
-						c.emitAt(OpCallStaticMethod, expr.Token.Line, expr.Token.Column, classIndex, nameIndex, int64(len(orderedArgs)))
+						operands := append([]int64{classIndex, nameIndex, int64(len(orderedArgs))}, chosenByName...)
+						c.emitAt(OpCallStaticMethod, expr.Token.Line, expr.Token.Column, operands...)
 						return nil
 					}
 					if enumConstIndex, ok := c.enums[strings.ToLower(object.Value)]; ok {
@@ -1196,7 +1259,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				optionalJump = c.emitJump(OpOptionalChain, expr.Token.Line, expr.Token.Column)
 			}
 			if _, hasSpread := callSpreadIndex(expr.Arguments); hasSpread {
-				meta, err := c.compileSpreadCallArguments(expr.Arguments)
+				meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 				if err != nil {
 					return err
 				}
@@ -1204,6 +1267,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: selector.Name.Value})
 				operands := append([]int64{nameIndex, int64(len(expr.Arguments))}, meta...)
 				c.emitPlantCallTypeArgs(expr)
+				c.emitPlantSpreadLiterals(expr)
 				c.emitAt(OpMethodCallSpread, expr.Token.Line, expr.Token.Column, operands...)
 				if selector.Optional {
 					c.patchJump(optionalJump)
@@ -1265,7 +1329,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				return err
 			}
 			c.emitCalleeCheck(expr)
-			meta, err := c.compileSpreadCallArguments(expr.Arguments)
+			meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 			if err != nil {
 				return err
 			}
@@ -1317,8 +1381,8 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 					return nil
 				}
 				if _, resolvedName := c.resolveName(ident.Value); !resolvedName {
-					if owner, isTypeParam := c.typeParamOwner(ident.Value); isTypeParam {
-						c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.Value}), c.addConstant(runtime.String{Value: owner}), typeParamLoadTypeOf)
+					if owner, isTypeParam := c.typeParamOwner(ident.ParamName()); isTypeParam {
+						c.emitAt(OpLoadTypeParam, expr.Token.Line, expr.Token.Column, c.addConstant(runtime.String{Value: ident.ParamName()}), c.addConstant(runtime.String{Value: owner}), typeParamLoadTypeOf)
 						return nil
 					}
 					if target, isAlias := c.aliasTypeTarget(ident); isAlias {
@@ -1330,7 +1394,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						return nil
 					}
 					if !c.namesUnresolvedDeclaration(ident.Value) {
-						return c.unknownNameError(ident.Value)
+						return c.unknownNameError(ident.ParamName())
 					}
 					if !c.namesFunctionDeclaration(ident.Value) {
 						if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && int(classIndex) < len(c.chunk.Classes) && c.chunk.Classes[classIndex].Name == ident.Value {
@@ -1972,7 +2036,7 @@ func (c *Compiler) compileFunctionLiteralAt(expr *ast.FunctionLiteral, reserved 
 	c.literalDepth++
 	defer func() { c.literalDepth-- }()
 	c.inFunc++
-	c.returnTypes = append(c.returnTypes, fn.ReturnType)
+	c.returnTypes = append(c.returnTypes, c.expectedTypeName(expr.ReturnType))
 	c.yieldTypes = append(c.yieldTypes, c.yieldTypeFor(expr.ReturnType))
 	defer func() { c.yieldTypes = c.yieldTypes[:len(c.yieldTypes)-1] }()
 	// Isolate finalizers (see compileFunctionWithPrologue).
@@ -2822,7 +2886,7 @@ func isSingleArgumentOpcodeBuiltin(module, name string) bool {
 }
 
 func (c *Compiler) compileNativeSpreadCall(expr *ast.CallExpression, module, name string) error {
-	meta, err := c.compileSpreadCallArguments(expr.Arguments)
+	meta, err := c.compileSpreadCallArguments(expr.Arguments, nil)
 	if err != nil {
 		return err
 	}
@@ -2933,9 +2997,7 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 		}
 		expected := ""
 		if resolved.declared != nil {
-			if expected = c.bytecodeTypeName(resolved.declared); expected == "any" {
-				expected = ""
-			}
+			expected = c.expectedTypeName(resolved.declared)
 		}
 		if err := c.compileExpressionWithExpected(expr.Value, expected); err != nil {
 			return err
@@ -3227,10 +3289,26 @@ func (c *Compiler) selectFunctionIndicesCallWithReturnFilter(name string, indice
 	return c.selectFunctionIndicesCallBound(name, indices, args, paramOffset, filterReturn, nil)
 }
 
-// selectFunctionIndicesCallBound breaks overload-selection ties with
+// selectFunctionIndicesCallBound picks the overload for a call. Candidates that depend on ancestry in another module count only when no other fits.
+func (c *Compiler) selectFunctionIndicesCallBound(name string, indices []int64, args []ast.CallArgument, paramOffset int, filterReturn bool, bindings map[string]string) (int64, []ast.Expression, error) {
+	saved := c.localFitsOnly
+	defer func() { c.localFitsOnly = saved }()
+	for _, localOnly := range []bool{true, false} {
+		c.localFitsOnly = localOnly
+		if index, ordered, found, err := c.selectFittingCall(name, indices, args, paramOffset, filterReturn, bindings); found || err != nil {
+			return index, ordered, err
+		}
+	}
+	if mismatch := c.overloadMismatchDetail(name, indices, args, paramOffset); mismatch != nil {
+		return 0, nil, mismatch
+	}
+	return 0, nil, fmt.Errorf("no matching overload for %s", name)
+}
+
+// selectFittingCall breaks overload-selection ties with
 // explicit bindings; single-candidate mismatches stay with runtime
 // construct-site validation.
-func (c *Compiler) selectFunctionIndicesCallBound(name string, indices []int64, args []ast.CallArgument, paramOffset int, filterReturn bool, bindings map[string]string) (int64, []ast.Expression, error) {
+func (c *Compiler) selectFittingCall(name string, indices []int64, args []ast.CallArgument, paramOffset int, filterReturn bool, bindings map[string]string) (int64, []ast.Expression, bool, error) {
 	matches := []int64{}
 	orderedMatches := [][]ast.Expression{}
 	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
@@ -3275,22 +3353,17 @@ func (c *Compiler) selectFunctionIndicesCallBound(name string, indices []int64, 
 		}
 	}
 	if len(matches) == 0 {
-		if index, ordered, ok := c.selectWithTypedIntLiterals(indices, args, paramOffset); ok {
-			return index, ordered, nil
-		}
-		if mismatch := c.overloadMismatchDetail(name, indices, args, paramOffset); mismatch != nil {
-			return 0, nil, mismatch
-		}
-		return 0, nil, fmt.Errorf("no matching overload for %s", name)
+		index, ordered, found := c.selectWithTypedIntLiterals(indices, args, paramOffset)
+		return index, ordered, found, nil
 	}
 	if derived := preferDerived(matches, c.overloadDepth); len(derived) == 1 && len(matches) > 1 {
 		pick := slices.Index(matches, derived[0])
-		return matches[pick], orderedMatches[pick], nil
+		return matches[pick], orderedMatches[pick], true, nil
 	}
 	if len(matches) > 1 {
-		return 0, nil, parityErrorf("ambiguous overload for %s; the evaluator resolves it at runtime, the bytecode VM resolves overloads at compile time", name)
+		return 0, nil, false, parityErrorf("ambiguous overload for %s; the evaluator resolves it at runtime, the bytecode VM resolves overloads at compile time", name)
 	}
-	return matches[0], orderedMatches[0], nil
+	return matches[0], orderedMatches[0], true, nil
 }
 
 // selectWithTypedIntLiterals retries selection with float/decimal-typed int literals, preferring the fewest conversions.
@@ -3429,6 +3502,9 @@ func (c *Compiler) staticArgumentsMayMatchBound(function FunctionInfo, args []as
 			continue
 		}
 		argType := c.expressionStaticType(arg)
+		if argType == "" && ast.IsIntegerLiteral(arg) {
+			argType = "int"
+		}
 		if argType == "" {
 			continue
 		}
@@ -3542,95 +3618,124 @@ func (c *Compiler) nativeHandleResult(selector *ast.SelectorExpression) string {
 }
 
 func (c *Compiler) staticTypeAssignable(target string, actual string) bool {
-	if target == "" || target == "any" || actual == "" {
-		return true
+	return c.staticTypeFit(target, actual) != fitNo
+}
+
+func (c *Compiler) staticTypeFit(target string, actual string) typeFit {
+	if target == "" || target == "any" {
+		return fitYes
+	}
+	if actual == "" {
+		return fitMaybe
 	}
 	target, actual = c.expandStaticAliases(target), c.expandStaticAliases(actual)
 	// An `any` actual is statically opaque; runtime validation owns it.
 	if strings.TrimPrefix(actual, "?") == "any" {
-		return true
+		return fitMaybe
 	}
 	// Union actual: any branch may be the runtime value, so only a union with no assignable branch is a static mismatch.
 	if branches, ok := splitTopLevelTypeOp(actual, '|'); ok {
+		best, worst := fitNo, fitYes
 		for _, b := range branches {
-			if c.staticTypeAssignable(target, b) {
-				return true
-			}
+			fit := c.staticTypeFit(target, b)
+			best, worst = max(best, fit), min(worst, fit)
 		}
-		return false
+		if best != worst {
+			return fitMaybe
+		}
+		return best
 	}
 	if actual == "int" && !c.strictNumerics && runtime.IntWidensToName(target) != "" {
-		return true
+		return fitYes
 	}
 	// Union target: value is assignable when it matches any branch.
 	if branches, ok := splitTopLevelTypeOp(target, '|'); ok {
+		best := fitNo
 		for _, b := range branches {
-			if !intArmWidens(b, actual) && c.staticTypeAssignable(b, actual) {
-				return true
+			if !intArmWidens(b, actual) {
+				best = max(best, c.staticTypeFit(b, actual))
 			}
 		}
-		return false
+		return best
 	}
 	// Intersection target: value is assignable only when it matches
 	// every branch. (Rare at the parameter boundary; mainly here for
 	// symmetry with the runtime check.)
 	if branches, ok := splitTopLevelTypeOp(target, '&'); ok {
+		worst := fitYes
 		for _, b := range branches {
-			if !c.staticTypeAssignable(b, actual) {
-				return false
-			}
+			worst = min(worst, c.staticTypeFit(b, actual))
 		}
-		return true
+		return worst
 	}
 	if sig := runtime.ParseSignatureTypeString(target); sig != nil {
-		return c.signatureStaticallyAssignable(sig, actual)
+		if c.signatureStaticallyAssignable(sig, actual) {
+			return fitMaybe
+		}
+		return fitNo
 	}
 	target = normalizeCallableTypeName(target)
 	actual = normalizeCallableTypeName(actual)
-	nullable := strings.HasPrefix(target, "?")
-	if nullable {
-		target = strings.TrimPrefix(target, "?")
-	}
+	target, nullableTarget := strings.CutPrefix(target, "?")
 	if actual == "null" {
-		return nullable
+		if nullableTarget {
+			return fitYes
+		}
+		return fitNo
 	}
-	actual = strings.TrimPrefix(actual, "?")
+	actual, nullableActual := strings.CutPrefix(actual, "?")
+	fit := c.staticPlainTypeFit(target, actual)
+	if nullableActual && !nullableTarget {
+		fit = min(fit, fitMaybe)
+	}
+	return fit
+}
+
+func (c *Compiler) staticPlainTypeFit(target, actual string) typeFit {
 	if runtime.TypeNamesMatch(target, actual) {
-		return true
+		return fitYes
 	}
 	// Compare base type names by stripping generic type arguments. The
 	// reified-generics element check is enforced at runtime; static checking
 	// here only validates the base type compatibility.
-	baseTarget := target
-	if ltIdx := strings.Index(target, "<"); ltIdx >= 0 {
-		baseTarget = target[:ltIdx]
-	}
-	baseActual := actual
-	if ltIdx := strings.Index(actual, "<"); ltIdx >= 0 {
-		baseActual = actual[:ltIdx]
-	}
+	baseTarget, _, _ := strings.Cut(target, "<")
+	baseActual, _, _ := strings.Cut(actual, "<")
 	if runtime.TypeNamesMatch(baseTarget, baseActual) || runtime.TypeNamesMatch(c.staticCanonicalTypeName(baseTarget), c.staticCanonicalTypeName(baseActual)) {
-		return true
+		return fitYes
 	}
 	if isGeneratorTypeName(baseTarget) && isGeneratorTypeName(baseActual) {
-		return true
+		if baseTarget == "generator" {
+			return fitMaybe
+		}
+		return fitYes
 	}
-	if baseTarget == "iterable" && staticIterableSource(baseActual) {
-		return true
+	if baseTarget == "iterable" {
+		if !isBuiltinType(baseActual) {
+			return fitMaybe
+		}
+		if staticIterableSource(baseActual) {
+			return fitYes
+		}
 	}
 	if baseTarget == "func" {
-		return c.staticTypeHasInvoke(baseActual, map[string]bool{})
+		if c.staticTypeHasInvoke(baseActual, map[string]bool{}) {
+			return fitMaybe
+		}
+		return fitNo
 	}
-	return c.staticClassAssignable(baseTarget, baseActual)
+	return c.staticClassFit(baseTarget, baseActual)
 }
 
 // staticTypeHasInvoke reports whether a value of the named type may be called through __invoke; types this chunk cannot see are left to the runtime.
 func (c *Compiler) staticTypeHasInvoke(name string, seen map[string]bool) bool {
 	lower := strings.ToLower(name)
-	if seen[lower] {
+	if seen[lower] || isBuiltinType(name) {
 		return false
 	}
 	seen[lower] = true
+	if c.importsType(name) {
+		return true
+	}
 	if classIndex, ok := c.classes[lower]; ok {
 		for classIndex >= 0 && int(classIndex) < len(c.chunk.Classes) {
 			classInfo := c.chunk.Classes[classIndex]
@@ -3661,7 +3766,7 @@ func (c *Compiler) staticTypeHasInvoke(name string, seen map[string]bool) bool {
 		}
 		return false
 	}
-	return !runtime.IsBuiltinTypeName(name)
+	return true
 }
 
 func (c *Compiler) staticFunctionParamAssignable(function FunctionInfo, target string, actual string) bool {
@@ -3715,7 +3820,7 @@ func (c *Compiler) staticFunctionReturnAssignable(function FunctionInfo, expecte
 // resolves to a single non-decorated/non-async/non-generator
 // overload, and no subclass overrides it.
 func (c *Compiler) staticallyResolveMethodCall(selector *ast.SelectorExpression, args []ast.CallArgument) (int64, bool) {
-	typeName := c.expressionStaticType(selector.Object)
+	typeName := c.instanceStaticType(selector.Object)
 	if typeName == "" {
 		return 0, false
 	}
@@ -3815,7 +3920,7 @@ func functionRequiresParamValidation(function FunctionInfo) bool {
 
 func (c *Compiler) staticClassAssignable(target string, actual string) bool {
 	classIndex, ok := c.classes[strings.ToLower(actual)]
-	if !ok {
+	if !ok || c.namesOutsideType(actual) {
 		return false
 	}
 	for {
@@ -3853,14 +3958,14 @@ func (c *Compiler) staticCanonicalTypeName(name string) string {
 }
 
 func (c *Compiler) staticInterfaceAssignable(target string, actual string) bool {
-	if strings.EqualFold(target, actual) || strings.EqualFold(c.staticCanonicalTypeName(target), c.staticCanonicalTypeName(actual)) {
+	if runtime.TypeNamesMatch(target, actual) || runtime.TypeNamesMatch(c.staticCanonicalTypeName(target), c.staticCanonicalTypeName(actual)) {
 		return true
 	}
 	ifaceIndex, ok := c.interfaces[strings.ToLower(actual)]
 	if !ok || ifaceIndex < 0 || int(ifaceIndex) >= len(c.chunk.Interfaces) {
 		// A foreign interface's parents are invisible here; the runtime check owns it.
 		_, localClass := c.classes[strings.ToLower(target)]
-		return !ok && strings.Contains(actual, ".") && !localClass && !runtime.IsBuiltinTypeName(target)
+		return !ok && strings.Contains(actual, ".") && (c.importsType(target) || !localClass && !isBuiltinType(target))
 	}
 	for _, parent := range c.chunk.Interfaces[ifaceIndex].Parents {
 		if c.staticInterfaceAssignable(target, parent) {
@@ -3982,6 +4087,19 @@ func errorMessageArguments(class string, args []ast.CallArgument) ([]ast.Express
 		ordered = append(ordered, arg.Value)
 	}
 	return ordered, nil
+}
+
+// chosenByName is the operand that keeps the overload the names of a call chose, since its values in parameter order can fit another.
+func (c *Compiler) chosenByName(indices []int64, chosen int64, args []ast.CallArgument) []int64 {
+	if chosen < 0 || len(indices) < 2 || positionalArguments(args) != nil {
+		return nil
+	}
+	return []int64{chosen}
+}
+
+// typedNamedOverload reports a named call to an overloaded method with written type arguments, which are bound while running.
+func (c *Compiler) typedNamedOverload(indices []int64, expr *ast.CallExpression) bool {
+	return len(expr.TypeArguments) > 0 && len(indices) > 1 && positionalArguments(expr.Arguments) == nil
 }
 
 func positionalArguments(args []ast.CallArgument) []ast.Expression {
@@ -4425,7 +4543,16 @@ func (c *Compiler) staticReceiverType(expr ast.Expression) string {
 		}
 		return c.chunk.Classes[idx].Name
 	}
-	return c.expressionStaticType(expr)
+	return c.instanceStaticType(expr)
+}
+
+// instanceStaticType is the static type of a member access receiver, or "" when a type parameter hides the declaration of that name.
+func (c *Compiler) instanceStaticType(expr ast.Expression) string {
+	typeName := c.expressionStaticType(expr)
+	if c.namesTypeParameter(typeName) {
+		return ""
+	}
+	return typeName
 }
 
 // callExprReturnsType reports whether a call to `e` is provably of the
@@ -4445,7 +4572,7 @@ func (c *Compiler) callExprReturnsType(e *ast.CallExpression, want string) bool 
 		return true
 	}
 	if sel, ok := e.Callee.(*ast.SelectorExpression); ok {
-		typeName := c.expressionStaticType(sel.Object)
+		typeName := c.instanceStaticType(sel.Object)
 		if typeName == "" {
 			return false
 		}
@@ -4530,10 +4657,14 @@ func callSpreadIndex(args []ast.CallArgument) (int, bool) {
 }
 
 // compileSpreadCallArguments compiles every argument and returns one meta operand each (spread / positional / name index) so trailing and named args survive.
-func (c *Compiler) compileSpreadCallArguments(args []ast.CallArgument) ([]int64, error) {
+func (c *Compiler) compileSpreadCallArguments(args []ast.CallArgument, hints []string) ([]int64, error) {
 	meta := make([]int64, 0, len(args))
-	for _, arg := range args {
-		if err := c.compileExpression(arg.Value); err != nil {
+	for i, arg := range args {
+		hint := ""
+		if hints != nil {
+			hint = hints[i]
+		}
+		if err := c.compileExpressionWithExpected(arg.Value, hint); err != nil {
 			return nil, err
 		}
 		switch {
@@ -4731,7 +4862,7 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 	if !hasLiteral {
 		return hints
 	}
-	typeName := c.expressionStaticType(selector.Object)
+	typeName := c.instanceStaticType(selector.Object)
 	classIndex, ok := c.classes[strings.ToLower(typeName)]
 	if !ok || typeName == "" || c.exportedClasses[strings.ToLower(typeName)] || !c.classShapeFinal(classIndex) {
 		return hints
@@ -4759,8 +4890,13 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 		}
 		agreed := ""
 		for _, index := range candidates {
-			fn := c.chunk.Functions[index]
-			if fn.Variadic || len(fn.ParamTypes) != len(args)+1 {
+			fn := &c.chunk.Functions[index]
+			min, max, variadic := bytecodeFunctionArityRange(fn, 1)
+			if variadic {
+				agreed = ""
+				break
+			}
+			if len(args) < min || len(args) > max {
 				continue
 			}
 			typ := ast.IntegerLiteralTarget(parsedBindingRef(c.expandRecordedTypeAlias(fn.ParamTypes[i+1])))
@@ -4775,7 +4911,43 @@ func (c *Compiler) methodLiteralHints(selector *ast.SelectorExpression, args []a
 	return hints
 }
 
-// emitPlantIntLiteralArgs stages a method call's integer-literal argument positions for runtime overload selection.
+// compileParentConstructorByName calls a parent constructor whose spread or named arguments are bound while running.
+func (c *Compiler) compileParentConstructorByName(expr *ast.CallExpression) error {
+	resolved, ok := c.resolveName("this")
+	if !ok {
+		return fmt.Errorf("parent constructor is only available inside instance methods")
+	}
+	if resolved.kind == "local" {
+		c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
+	} else {
+		c.emitAt(OpGetGlobal, expr.Token.Line, expr.Token.Column, resolved.slot)
+	}
+	meta, err := c.compileSpreadCallArguments(expr.Arguments, c.parentArgumentHints("", expr.Arguments))
+	if err != nil {
+		return err
+	}
+	c.emitPlantIntLiteralArgs(expr, true)
+	operands := append([]int64{c.classStack[len(c.classStack)-1], int64(len(expr.Arguments))}, meta...)
+	c.emitAt(OpCallParentConstructor, expr.Token.Line, expr.Token.Column, operands...)
+	return nil
+}
+
+// compileParentMethodSpread emits parent.method() with a spread argument, whose values and overload are known only at run time.
+func (c *Compiler) compileParentMethodSpread(expr *ast.CallExpression, name string) error {
+	if err := c.compileExpression(&ast.Identifier{Token: expr.Token, Value: "this"}); err != nil {
+		return err
+	}
+	meta, err := c.compileSpreadCallArguments(expr.Arguments, c.parentArgumentHints(name, expr.Arguments))
+	if err != nil {
+		return err
+	}
+	operands := append([]int64{c.classStack[len(c.classStack)-1], c.addConstant(runtime.String{Value: name}), int64(len(expr.Arguments))}, meta...)
+	c.emitPlantCallTypeArgs(expr)
+	c.emitPlantSpreadLiterals(expr)
+	c.emitAt(OpCallParentMethodNamed, expr.Token.Line, expr.Token.Column, operands...)
+	return nil
+}
+
 // compileCrossModuleParentNamed emits a named parent call (nameIndex -1 for the constructor) whose arguments the parent's home chunk binds at run time.
 func (c *Compiler) compileCrossModuleParentNamed(expr *ast.CallExpression, nameIndex int64) error {
 	resolved, ok := c.resolveName("this")
@@ -4795,9 +4967,6 @@ func (c *Compiler) compileCrossModuleParentNamed(expr *ast.CallExpression, nameI
 	}
 	operands = append(operands, int64(len(expr.Arguments)))
 	for _, arg := range expr.Arguments {
-		if arg.Spread {
-			return fmt.Errorf("a parent call cannot combine named and spread arguments")
-		}
 		if err := c.compileExpression(arg.Value); err != nil {
 			return err
 		}
@@ -4807,11 +4976,28 @@ func (c *Compiler) compileCrossModuleParentNamed(expr *ast.CallExpression, nameI
 		}
 		operands = append(operands, argNameIndex)
 	}
+	if nameIndex >= 0 {
+		c.emitPlantCallTypeArgs(expr)
+	}
 	c.emitPlantIntLiteralArgs(expr, true)
 	c.emitAt(op, expr.Token.Line, expr.Token.Column, operands...)
 	return nil
 }
 
+// emitPlantSpreadLiterals stages the integer literals of a call with written-out spreads, at their positions once the spreads expand.
+func (c *Compiler) emitPlantSpreadLiterals(expr *ast.CallExpression) {
+	operands := []int64{0}
+	for i, literal := range ast.SpreadIntegerLiterals(expr.Arguments) {
+		if literal {
+			operands = append(operands, int64(i))
+		}
+	}
+	if operands[0] = int64(len(operands) - 1); operands[0] > 0 {
+		c.emitAt(OpPlantIntLiteralArgs, expr.Token.Line, expr.Token.Column, operands...)
+	}
+}
+
+// emitPlantIntLiteralArgs stages a method call's integer-literal argument positions for runtime overload selection.
 func (c *Compiler) emitPlantIntLiteralArgs(expr *ast.CallExpression, allowNamed bool) {
 	operands := []int64{0}
 	var marks []int64
@@ -4842,47 +5028,63 @@ func isAmbiguousOverload(err error) bool {
 
 // compileSpreadConstruction constructs a class whose constructor is selected from the evaluated arguments.
 func (c *Compiler) compileSpreadConstruction(expr *ast.CallExpression, classIndex int64) error {
-	meta, err := c.compileSpreadCallArguments(expr.Arguments)
+	meta, err := c.compileSpreadCallArguments(expr.Arguments, c.sharedArgumentHints(c.chunk.Classes[classIndex].ConstructorIndices, expr.Arguments, 1))
 	if err != nil {
 		return err
 	}
 	operands := append([]int64{classIndex, int64(len(expr.Arguments))}, meta...)
 	c.emitPlantCallTypeBindings(expr, c.chunk.Classes[classIndex].TypeParameters)
+	c.emitPlantIntLiteralArgs(expr, true)
 	c.emitAt(OpConstructClassSpread, expr.Token.Line, expr.Token.Column, operands...)
 	return nil
 }
 
 // compileOverloadedSpreadCall invokes an overload set as a value with spread arguments; the VM picks the overload once the spread is expanded.
 func (c *Compiler) compileOverloadedSpreadCall(indices []int64, expr *ast.CallExpression) error {
-	c.emitAt(OpMakeOverloaded, expr.Token.Line, expr.Token.Column, indices...)
-	meta, err := c.compileSpreadCallArguments(expr.Arguments)
+	c.emitMakeOverloaded(indices, expr)
+	meta, err := c.compileSpreadCallArguments(expr.Arguments, c.sharedArgumentHints(indices, expr.Arguments, 0))
 	if err != nil {
 		return err
 	}
-	nameIndex := int64(len(c.chunk.Constants))
-	c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "__invoke"})
-	operands := append([]int64{nameIndex, int64(len(expr.Arguments))}, meta...)
+	operands := append([]int64{c.addConstant(runtime.String{Value: "__invoke"}), int64(len(expr.Arguments))}, meta...)
+	c.emitPlantCallTypeArgs(expr)
 	c.emitAt(OpMethodCallSpread, expr.Token.Line, expr.Token.Column, operands...)
 	return nil
 }
 
+// emitMakeOverloaded pushes the overloads that may answer expr, marked as the callee of that one call.
+func (c *Compiler) emitMakeOverloaded(indices []int64, expr *ast.CallExpression) {
+	c.emitAt(OpMakeOverloaded, expr.Token.Line, expr.Token.Column, append(slices.Clone(indices), -1)...)
+}
+
 // compileRuntimeOverloadedCall invokes an overload set as a value so the VM picks the overload from the runtime arguments.
 func (c *Compiler) compileRuntimeOverloadedCall(indices []int64, expr *ast.CallExpression) error {
-	c.emitAt(OpMakeOverloaded, expr.Token.Line, expr.Token.Column, indices...)
-	for _, arg := range expr.Arguments {
-		if err := c.compileExpression(arg.Value); err != nil {
+	c.emitMakeOverloaded(indices, expr)
+	hints := c.sharedArgumentHints(indices, expr.Arguments, 0)
+	nameIndex := c.addConstant(runtime.String{Value: "__invoke"})
+	operands, named := []int64{nameIndex, int64(len(expr.Arguments))}, false
+	for i, arg := range expr.Arguments {
+		if err := c.compileExpressionWithExpected(arg.Value, hints[i]); err != nil {
 			return err
 		}
+		argName := int64(-1)
+		if arg.Name != nil {
+			argName, named = c.addConstant(runtime.String{Value: arg.Name.Value}), true
+		}
+		operands = append(operands, argName)
 	}
-	nameIndex := int64(len(c.chunk.Constants))
-	c.chunk.Constants = append(c.chunk.Constants, runtime.String{Value: "__invoke"})
-	c.emitPlantIntLiteralArgs(expr, false)
-	c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, nameIndex, int64(len(expr.Arguments)))
+	c.emitPlantCallTypeArgs(expr)
+	c.emitPlantIntLiteralArgs(expr, named)
+	if named {
+		c.emitAt(OpMethodCallNamed, expr.Token.Line, expr.Token.Column, operands...)
+		return nil
+	}
+	c.emitAt(OpMethodCall, expr.Token.Line, expr.Token.Column, operands[:2]...)
 	return nil
 }
 
 // namedCallToInheritedStatic reports a named-argument call that binds at run time: to an undeclared static (a __callStatic hook must reject the names) or to one inherited from another module.
-func (c *Compiler) namedCallToInheritedStatic(classIndex int64, name string, args []ast.CallArgument) bool {
+func (c *Compiler) namedCallToInheritedStatic(classIndex int64, name string, args []ast.CallArgument, typed bool) bool {
 	named := false
 	for _, arg := range args {
 		if arg.Name != nil {
@@ -4897,18 +5099,21 @@ func (c *Compiler) namedCallToInheritedStatic(classIndex int64, name string, arg
 	if !own {
 		return true
 	}
+	if _, spread := callSpreadIndex(args); spread {
+		return false
+	}
+	picked, _, err := c.selectFunctionIndicesCall(name, indices, args, 0)
+	if c.methodArgumentsDecide(indices, picked, err, args, 0) {
+		return true
+	}
+	if typed && len(indices) > 1 && err == nil {
+		return true
+	}
 	top := c.chunk.Classes[classIndex]
 	for top.ParentIndex >= 0 && int(top.ParentIndex) < len(c.chunk.Classes) {
 		top = c.chunk.Classes[top.ParentIndex]
 	}
-	if !strings.Contains(top.ParentName, ".") {
-		return false
-	}
-	if _, spread := callSpreadIndex(args); spread {
-		return false
-	}
-	_, _, err := c.selectFunctionIndicesCall(name, indices, args, 0)
-	return err != nil
+	return strings.Contains(top.ParentName, ".")
 }
 
 // Omitted bounds use concrete defaults so explicit null operands stay invalid.
@@ -5060,7 +5265,7 @@ func (c *Compiler) compileCompositeAliasType(expr *ast.SelectorExpression, ident
 		return false
 	}
 	line, col := expr.Token.Line, expr.Token.Column
-	c.emitCompositeAliasType(ident.Value, target, line, col)
+	c.emitCompositeAliasType(ident.Token.Literal, target, line, col)
 	return true
 }
 
@@ -5100,7 +5305,7 @@ func (c *Compiler) namesUnresolvedDeclaration(name string) bool {
 	if index, ok := c.interfaces[lower]; ok && int(index) < len(c.chunk.Interfaces) && c.chunk.Interfaces[index].Name == name {
 		return true
 	}
-	return runtime.IsBuiltinErrorClass(name) || runtime.IsBuiltinTypeName(name)
+	return runtime.IsBuiltinErrorClass(name) || runtime.IsBuiltinTypeName(strings.ToLower(name))
 }
 
 func (c *Compiler) namesEnum(enumConstIndex int64, name string) bool {
@@ -5185,7 +5390,7 @@ func (c *Compiler) emitCompositeAliasType(alias string, target *ast.TypeRef, lin
 // namesBuiltinType reports whether object is a built-in type name written directly, whose statics it reaches.
 func (c *Compiler) namesBuiltinType(object ast.Expression) bool {
 	ident, ok := object.(*ast.Identifier)
-	if !ok || !runtime.IsBuiltinTypeName(ident.Value) {
+	if !ok || !runtime.IsBuiltinTypeName(strings.ToLower(ident.Value)) {
 		return false
 	}
 	_, bound := c.resolveName(ident.Value)

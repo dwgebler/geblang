@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"geblang/internal/privdir"
 )
@@ -145,5 +146,9 @@ func writeCacheEntry(path, canonical string, chunk []byte) {
 	closeErr := tmp.Close()
 	if writeErr != nil || closeErr != nil || os.Rename(tmp.Name(), path) != nil {
 		_ = os.Remove(tmp.Name())
+		return
+	}
+	if bundleCacheRoot == "" {
+		limitBytecodeCache(bytecodeCacheRoot(), int64(len(data)), bytecodeCacheLimit(), time.Now())
 	}
 }

@@ -10,8 +10,7 @@ import (
 
 // CheckOptionKeys raises ValueError for the first key of opts not in allowed.
 func CheckOptionKeys(opts runtime.Dict, label string, allowed []string) error {
-	for _, key := range opts.EntryKeys() {
-		entry, _ := opts.GetEntry(key)
+	for _, entry := range opts.ForEachEntry {
 		name, ok := entry.Key.(runtime.String)
 		if ok && slices.Contains(allowed, name.Value) {
 			continue

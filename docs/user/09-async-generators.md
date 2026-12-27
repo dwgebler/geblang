@@ -875,6 +875,10 @@ cancelled task `recv()` on a closed channel raises `CancelledError` rather than
 returning `null`, and `send()` raises `CancelledError` rather than the
 send-after-close error.
 
+Cancelling a task has no effect on the other tasks that use a channel. Their
+messages still arrive in the order they were sent, and `close()` still lets
+receivers take every message sent before it.
+
 `trySend` and `tryRecv` never raise `CancelledError`. Cleanup code in a
 cancelled task, such as a `catch (CancelledError e)` block that reports back,
 can still use `trySend` on a buffered channel:
@@ -1149,6 +1153,58 @@ in a static follows the rules above). A read-modify-write such as
 `Counter.made = Counter.made + 1`, `Counter.made += 1` or `Counter.made++` is
 still two separate steps, so concurrent updates can be lost; guard it with a
 lock or use an atomic when the count must be exact.
+
+**Variables** follow one rule from the moment the program starts its first
+task, or a server with a [shared handler](11-web-development.md#isolated-and-shared-handlers).
+Every module variable, and every local variable that a task's closure
+captures, is one variable shared by all the code that can reach it:
+
+- An assignment is seen at once by the program, by every task and by every call
+  running in that module, and the latest assignment wins.
+- What a task assigned counts even if the task fails, is cancelled or never
+  finishes.
+- A task can use a module variable declared after the task started, once the
+  declaration has run.
+
+```gb
+import async;
+import async.channel as ch;
+import io;
+
+string status = "waiting";
+let started = ch.Channel<int>(0);
+let resume = ch.Channel<int>(0);
+
+let worker = async.run(func(): string {
+    status = "working";
+    started.send(1);
+    resume.recv();
+    return status;
+});
+started.recv();
+io.println(status);          # the task is still running
+status = "stop";
+resume.send(1);
+io.println(await worker);
+```
+
+Output:
+
+```text
+working
+stop
+```
+
+Each read and each assignment is safe, also when the value changes type.
+`n = n + 1`, `n += 1` and `n++` read and then assign, so two tasks doing this at
+once can lose an update: count with an atomic or under a lock. The rule is about
+the variable; a list, dict or object it holds follows the rules above. To give a
+task a value of its own, pass it as an argument or copy it to a local variable
+inside the task.
+
+An [isolated request](11-web-development.md#isolated-and-shared-handlers) has its
+own copies of the module variables. The tasks it starts share those copies, never
+the program's variables or another request's.
 
 Make shared access explicit with the tools above:
 

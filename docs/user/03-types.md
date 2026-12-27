@@ -217,7 +217,7 @@ The details for literals, which follow the same rule with a few extra forms:
 | Situation | Behaviour |
 |-----------|-----------|
 | Where it applies | Declarations, `return`, field assignments and defaults (static fields too), and arguments to a `float`/`decimal` parameter, positional or named (`half(3)`, `half(k: 2, x: 3)`), including `parent(...)` and `parent.method(...)` |
-| Generic parameters | A `T` bound to `float` or `decimal` (`Box<float>(1)`, or through `extends Box<float>`) converts positional literals; a named argument to a `T` parameter does not |
+| Generic parameters | A `T` bound to `float` or `decimal` (`Box<float>(1)`, through `extends Box<float>`, or at the call, as in `meter.read<float>(n)`) converts literals and variables, positional, named or spread, and default values |
 | What counts as a literal | `3`, a negated literal such as `-1`, and a conditional whose branches are both literals (`on ? 1 : 2`); a field default must be a plain or negated literal |
 | Mixed branches | Each branch of `?:`, `??` and a `match` expression's arms is typed on its own, in every context above and for any call target, including a method reached through `any` and overload selection: in `decimal total = paid ? amount : 0;` the `0` converts, and so does an `int` variable branch |
 | Overloads | An overload that takes the `int` as-is wins, including one inherited from another module; otherwise the overload needing the fewest conversions wins. A named argument converts only when every overload agrees on its type |
@@ -729,6 +729,10 @@ t = raw(5);                     # TypeError: type error: cannot assign int to st
 for (string n in raw([1])) {}   # TypeError: type error: cannot assign int to string
 ```
 
+A `list`, `dict` or `set` written without element types accepts any elements,
+and still refuses a value of another kind: `list rows = raw(5)` raises
+`cannot assign int to list`. The same goes for `?list`, a union, and an alias.
+
 An `int` takes a `float` or `decimal` variable's type on reassignment as it
 does on declaration, so `float f = 1.0f; f = 5;` stores a `float`, and so does
 `float f = raw(5)`. A `decimal` value is not a `float`: `float f = raw(1.5)`
@@ -1075,6 +1079,35 @@ Box<string> b = Box("hello");
 io.println(typeof(b) == Box);              # true
 io.println(reflect.typeBindings(b));       # {"T": "string"}
 io.println(reflect.typeBindings(b)["T"]);  # string
+```
+
+Writing the type arguments fixes them: the constructor converts an `int` for a `T`
+that is `float` or `decimal`, and refuses a value that does not fit. This covers
+default values too, so give a parameter of type `T` a default only when it fits every
+type the class is used with:
+
+```gb
+import io;
+
+class Range<T> {
+    T low;
+    T step;
+
+    func Range(T low, T step = 1) {
+        this.low = low;
+        this.step = step;
+    }
+}
+
+int start = 3;
+io.println(typeof(Range<float>(start).low));   # float
+io.println(typeof(Range<float>(start).step));  # float
+
+try {
+    Range<string>("a");
+} catch (TypeError e) {
+    io.println(e.message);  # Range expects string for parameter 'step', got int as its default value
+}
 ```
 
 Use `reflect.typeOf(value)` when you want a stdlib function form that can be
@@ -1467,6 +1500,38 @@ so `class Box<string>` and `func f<Int>(...)` fail to compile with
 `cannot use built-in type name "string" as a type parameter name`. Pick a name
 such as `T`, `K` or `Item` instead.
 
+A type parameter may share its name with a class, interface, enum or type alias,
+declared in the same file or imported. The parameter wins inside its function,
+class, interface or method, and the other type keeps its meaning everywhere else:
+
+```gb
+import io;
+
+type Item = int;
+
+func wrap<Item>(Item value): list<Item> {
+    return [value];      # Item is the type parameter
+}
+
+Item count = 3;          # Item is int
+io.println(wrap("a"));   # ["a"]
+io.println(count);       # 3
+```
+
+This covers every use: `list<Item>`, `instanceof`, casts, `Item.type`, and `Item`
+as a value, so `Item(...)` and `Item.create()` in `class Repo<Item>` use the class
+that `Item` is bound to. Two things keep their meaning: a variable, parameter or
+function of that name inside the generic code, and the class's own type parameters
+in a `static` method, where they are not bound. To use both types, give the
+parameter another name.
+
+A value typed by the parameter may go where the class of that name, or a type that
+the class fits, is expected, as in `Shape s = item;` where `Item` implements `Shape`.
+It is checked when that line runs, and an object that does not fit is a `TypeError`.
+
+At the `geblang repl` prompt this holds within one entry. An alias from an
+earlier entry still hides a type parameter of the same name.
+
 ### Reified type bindings
 
 Geblang generics are *reified* - type bindings are tracked at runtime, not
@@ -1697,6 +1762,40 @@ This applies to inherited methods too: with `class IntBox extends Box<int>`,
 calling `put("nope")` on an `IntBox` throws, because the extends clause bound
 `T = int` for every instance. A method's *own* type parameters
 (`func tag<U>(U label)`) are unaffected - they bind per call as always.
+
+Each class sees its own type parameters, whatever the others are called. The
+extends clauses give the parent's parameters their types:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Box<T> {
+    list<T> values = [] as list<T>;
+
+    func put(T value): void {
+        this.values.push(value);
+    }
+
+    func holds(any value): bool {
+        return value instanceof T;    # list<int> for a ListBox<int>
+    }
+}
+
+class ListBox<T> extends Box<list<T>> {
+    func isElement(any value): bool {
+        return value instanceof T;    # int for a ListBox<int>
+    }
+}
+
+let box = ListBox<int>();
+box.put([1, 2]);
+io.println("${box.values} ${box.holds([3])} ${box.isElement(3)}");
+```
+
+```text
+[[1, 2]] true true
+```
 
 `geblang check` follows the bindings through a method's declared return. A
 method returning `T`, `?T`, `list<T>` or the generic class itself yields that

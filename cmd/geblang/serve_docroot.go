@@ -50,7 +50,7 @@ func docRootSources(root string) []string {
 func scanDocRoot(root string, rels []string) (*docRoot, error) {
 	out := &docRoot{}
 	var problems []string
-	resolver := modules.NewResolver([]string{root})
+	resolver := modules.NewImportResolver(root, []string{root})
 	seen := map[string]string{}
 	for _, rel := range rels {
 		segments := strings.Split(strings.TrimSuffix(rel, ".gb"), "/")
@@ -147,7 +147,7 @@ func docProgram(file string, resolver *modules.Resolver) (*ast.Program, error) {
 	if err := foldEmbeds(program, file); err != nil {
 		return nil, err
 	}
-	if err := analyzeCrossModule(file, program, resolver); err != nil {
+	if err := analyzeCrossModule(file, program, resolver.Nested(file)); err != nil {
 		return nil, err
 	}
 	return program, nil

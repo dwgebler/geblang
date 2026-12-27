@@ -277,6 +277,8 @@ geblang build --entry <module.name> --out <output-path> [<package-dir>]
 | `--allow-onnx` | no | Bake the local ONNX inference capability into the binary |
 | `--allow-process-control` | no | Bake the privileged process-control capability into the binary |
 | `--allow-browser` | no | Bake the headless-browser automation capability into the binary |
+| `--restrict pure`, `--grant` | no | Bake [restricted mode](#restricted-binaries) into the binary. `--grant <group>` is repeatable |
+| `--max-time`, `--max-memory`, ... | no | Bake [resource limits](17a-security.md#resource-limits) into the binary |
 | `--serve` | no | Build a server from an entry that exports `handle` instead of `main`, or, without `--entry`, from a folder of pages (see Server binaries below) |
 | `--docker` | no | Also write a `Dockerfile` next to the binary (see below) |
 | `--docker-port` | no | Add `EXPOSE <port>` to the generated Dockerfile |
@@ -389,6 +391,43 @@ geblang build --entry app.main --out ./dist/app \
 The resolved capability set is recorded in the bundle, so the end user runs the
 binary with no flags. A binary built without any of these stays locked down: a
 gated call throws `PermissionError`, exactly as an unflagged `geblang run` would.
+
+### Restricted binaries
+
+`--restrict pure` builds a binary that always runs in
+[restricted mode](17a-security.md#restricted-mode), without files, network,
+processes, environment variables or host details. `--grant` gives single groups
+back:
+
+```sh
+geblang build --entry app.main --out ./dist/app --restrict pure --grant env
+```
+
+A `restrict:` block in the project's `geblang.yaml`, or `GEBLANG_RESTRICT`,
+has the same effect at build time but carries no grants. The person running
+the binary can set `GEBLANG_RESTRICT=pure` to take the grants away, or to
+restrict a binary built without the flag. Nothing they set can loosen it.
+
+The build itself follows the policy too, so `embed(...)` needs `--grant fs`.
+Resources can be bundled, but the program needs `fs` to read them. `--restrict`
+cannot be combined with `--serve`, `--native` or an `--allow-*` flag, and a
+`--runtime` binary older than 1.55.0 is refused.
+
+[Limits](17a-security.md#resource-limits) are put into the binary the same way,
+with or without `--restrict`:
+
+```sh
+geblang build --entry app.main --out ./dist/app --restrict pure \
+  --max-time 5s --max-memory 128M
+```
+
+Limits in the project's manifest count too, and the lowest value is used. The
+time starts when the program starts, after the binary has unpacked itself.
+Nothing changes the limits of a built binary. They cannot be combined with
+`--serve` or `--native`.
+
+Restricted mode limits which functions the program can call. It is not by
+itself, or together with limits, a safe way to run hostile code.
 
 ### Third-party notices
 

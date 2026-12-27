@@ -1,0 +1,110 @@
+/**
+ * @title EdDSA tokens and keys anyone can sign for (1.54.1)
+ * @summary jwtVerify refuses an Ed25519 key that is one of the curve's few
+ * points of small order, for which a signature can be written without a
+ * private key. The key counts as a bad signature in every form it can take.
+ */
+import test;
+import crypt;
+
+/* Every encoding of a small-order point as a JWK x, with a token no private key signed. */
+const list<list<string>> FORGED = [
+    [
+        "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7v________________________________________8",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7v_______________________________________38",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7P_______________________________________38",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7P________________________________________8",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjB9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjJ9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7f________________________________________8",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjF9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "7f_______________________________________38",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjN9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_AU",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjExfQ.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "JuiVj8KyJ7BFw_SJ8u-Y8NXfrAXTxjM5sTgCiG1T_IU",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjl9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA3o",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjJ9.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+    [
+        "xxdqcD1N2E-6PAt2DRBnDyogU_osOczGTsf9d5KsA_o",
+        "eyJhbGciOiJFZERTQSJ9.eyJzdWIiOiJhZG1pbiIsIm4iOjE0fQ.AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+];
+
+func jwk(string x): dict<string, any> {
+    return {"kty": "OKP", "crv": "Ed25519", "x": x, "kid": "k1"};
+}
+
+/* The same key as a PEM: 12 fixed bytes, then the key. */
+func pem(string x): string {
+    let standard = x.replace("-", "+").replace("_", "/");
+    return "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA${standard}=\n-----END PUBLIC KEY-----\n";
+}
+
+func forms(string x): list<any> {
+    return [jwk(x), {"keys": [jwk(x)]}, pem(x), bytes.fromString(pem(x))];
+}
+
+class SmallOrderKeyTest extends test.Test {
+    @test
+    func forgedTokensAreRefused(): void {
+        for (row in FORGED) {
+            for (key in forms(row[0])) {
+                this.assertNull(crypt.jwtVerify(row[1], key));
+                let detailed = crypt.jwtVerifyDetailed(row[1], key, {"allowedAlgs": ["EdDSA"]});
+                this.assertEquals("bad_signature", detailed["reason"]);
+                this.assertEquals(false, detailed["valid"]);
+            }
+        }
+    }
+
+    @test
+    func ordinaryKeysStillVerify(): void {
+        for (int i in range(1, 20)) {
+            let priv = crypt.generateEd25519Key();
+            let pub = crypt.publicKey(priv);
+            let token = crypt.jwtSign({"sub": "ada"}, priv, {"alg": "EdDSA"});
+            let x = crypt.jwk(pub)["x"] as string;
+            for (key in forms(x)) {
+                this.assertEquals({"sub": "ada"}, crypt.jwtVerify(token, key));
+            }
+            this.assertEquals({"sub": "ada"}, crypt.jwtVerify(token, pub));
+        }
+    }
+}

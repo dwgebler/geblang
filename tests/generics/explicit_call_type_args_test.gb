@@ -13,6 +13,19 @@ class Repo {
     func pick<T>(T value): T { return value; }
 }
 
+class Meter {
+    func read<T>(T value, int times): string { return "${typeof(value)} ${typeof(value * value)}"; }
+    func scaled<T>(T value, int unit): string { return "times ${typeof(value)}"; }
+    func scaled<T>(T value, string unit): string { return "unit ${typeof(value)}"; }
+    static func scale<T>(T value, int times): string { return "${typeof(value)} ${typeof(value * value)}"; }
+    static func scale<T>(T value, string unit): string { return "${typeof(value)} ${unit}"; }
+}
+
+class Gauge extends Meter {
+    func up(any value): string { return parent.read<float>(value, 2); }
+    func upScaled(any value, any unit): string { return parent.scaled<float>(value, unit); }
+}
+
 class ExplicitCallTypeArgsTest extends test.Test {
     @test
     func functionExplicitTypeArgEnforcedAtRuntime(): void {
@@ -48,5 +61,57 @@ class ExplicitCallTypeArgsTest extends test.Test {
     @test
     func methodExplicitTypeArgValid(): void {
         this.assertEquals("ok", Repo().pick<string>("ok"));
+    }
+
+    @test
+    func writtenFloatConvertsIntsForMethods(): void {
+        int n = 3;
+        any held = 3;
+        any meter = Meter();
+        this.assertEquals("float float", Meter().read<float>(n, 2));
+        this.assertEquals("float float", Meter().read<float>(...[n, 2]));
+        this.assertEquals("float float", Meter().read<float>(times: 2, value: held));
+        this.assertEquals("decimal decimal", meter.read<decimal>(held, 2));
+        this.assertEquals("float float", Gauge().read<float>(held, 2));
+        this.assertEquals("float float", Gauge().up(n));
+        this.assertEquals("int int", Meter().read<int>(held, 2));
+    }
+
+    @test
+    func writtenFloatConvertsIntsForStaticMethods(): void {
+        int n = 3;
+        any held = 3;
+        let scale = Meter.scale;
+        this.assertEquals("float float", Meter.scale<float>(n, 2));
+        this.assertEquals("float float", Meter.scale<float>(held, 2));
+        this.assertEquals("float float", Meter.scale<float>(...[n, 2]));
+        this.assertEquals("decimal m", Meter.scale<decimal>(...{"unit": "m", "value": held}));
+        this.assertEquals("float m", Gauge.scale<float>(held, "m"));
+        this.assertEquals("float float", scale<float>(held, 2));
+    }
+
+    @test
+    func writtenTypeHoldsAtACallWhoseArgumentsChange(): void {
+        list<string> seen = [];
+        let scale = Meter().scaled;
+        for (pair in [[3, 2], [3, "m"], [1.5f, 2], ["x", 2], [4, 2]]) {
+            any value = pair[0];
+            any unit = pair[1];
+            try {
+                seen.push(Meter.scale<float>(value, unit));
+                seen.push(Meter().scaled<float>(unit: unit, value: value));
+                seen.push(scale<float>(value, unit));
+                seen.push(Gauge().upScaled(value, unit));
+            } catch (TypeError e) {
+                seen.push("refused");
+            }
+        }
+        this.assertEquals([
+            "float float", "times float", "times float", "times float",
+            "float m", "unit float", "unit float", "unit float",
+            "float float", "times float", "times float", "times float",
+            "refused",
+            "float float", "times float", "times float", "times float"
+        ], seen);
     }
 }

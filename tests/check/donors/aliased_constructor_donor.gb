@@ -1,0 +1,8 @@
+module donors.aliased_constructor_donor;
+
+export class Request {
+    string name;
+    func Request(string name) {
+        this.name = name;
+    }
+}

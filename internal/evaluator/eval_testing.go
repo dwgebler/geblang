@@ -210,6 +210,11 @@ func (e *Evaluator) testMock(call *ast.CallExpression, args []runtime.Value) (ru
 		if _, builtin := e.builtins[moduleName.Value][fname]; !builtin && !e.natives.Has(moduleName.Value, fname) {
 			return nil, runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: %s.%s is not a native function that can be mocked", call.Callee.String(), moduleName.Value, fname)}
 		}
+		if policy := native.ActiveRestriction(); policy != nil {
+			if err := policy.CheckMember(moduleName.Value, fname); err != nil {
+				return nil, err
+			}
+		}
 		callable := entry.Value
 		patch := e.makeMockPatch(call, callable)
 		e.natives.Patch(moduleName.Value, fname, patch)

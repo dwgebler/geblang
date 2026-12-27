@@ -1262,6 +1262,448 @@ func (g *fuzzGen) nestedFunctionsBody(out, n string) string {
 	return body.String()
 }
 
+// supertypeBlock passes values whose static type is declared narrower to parameters, returns and variables of a declared supertype.
+func (g *fuzzGen) supertypeBlock() (decls string, calls []string) {
+	declarations := []string{
+		"interface StShape { func n(): int; }",
+		"interface StSolid extends StShape {}",
+		"class StCube implements StSolid { func n(): int { return " + g.intLit() + "; } }",
+		"class StSquare extends StCube {}",
+		"enum StUnit implements StShape { One, Two; func n(): int { return " + g.intLit() + "; } }",
+		"class StErr extends ValueError { func StErr(string m) { parent(m); } }",
+		"func stSolid(): StSolid { return StSquare(); }",
+		"func stSquare(): StSquare { return StSquare(); }",
+		"func stUnit(): StUnit { return StUnit.Two; }",
+		"func stValue(): ValueError { return ValueError(" + g.stringLit() + "); }",
+		"func stErr(): StErr { return StErr(" + g.stringLit() + "); }",
+		"func stShape(StShape s): int { return s.n(); }",
+		"func stMessage(Error e): string { return e.message; }",
+		"func stMake(int n): StSquare { return StSquare(); }",
+		"func stMake(string s): StUnit { return StUnit.One; }",
+		"func stFail(int n): ValueError { return stValue(); }",
+		"func stFail(string s): StErr { return stErr(); }",
+		"func stPick(Error e): StSquare { return StSquare(); }",
+		"func stPick(StCube c, int k = 1): StSolid { return stSolid(); }",
+		"func stPick(StUnit u): StUnit { return u; }",
+	}
+	// Only a hidden class that fits the target compiles; the value passed at run time may be anything.
+	param := []string{"StSolid", "StCube", "StSquare", "StUnit"}[g.rng.Intn(4)]
+	target := []string{"StShape", "?StShape", "StShape|int"}[g.rng.Intn(3)]
+	if g.rng.Intn(3) == 0 {
+		param, target = []string{"StErr", "ValueError"}[g.rng.Intn(2)], []string{"Error", "?Error"}[g.rng.Intn(2)]
+	}
+	declarations = append(declarations, []string{
+		"func stHold<" + param + ">(" + param + " u): string { " + target + " s = u; return \"${typeof(s)}\"; }",
+		"func stHold<" + param + ">(" + param + " u): string { let f = func(): string { " + target + " s = u; return \"${typeof(s)}\"; }; return f(); }",
+		"func stTake(" + target + " s): string { return \"${typeof(s)}\"; }\nfunc stHold<" + param + ">(" + param + " u): string { return stTake(u); }",
+		"func stGive<" + param + ">(" + param + " u): " + target + " { return u; }\nfunc stHold(any u): string { return \"${typeof(stGive(u))}\"; }",
+		"class StBox<" + param + "> { " + param + " v; func StBox(" + param + " v) { this.v = v; } func read(): string { " + target + " s = this.v; return \"${typeof(s)}\"; } }\nfunc stHold(any u): string { return StBox(u).read(); }",
+		"func stHold<" + param + ">(" + param + " u): string { return \"${u instanceof " + strings.TrimSuffix(strings.TrimPrefix(target, "?"), "|int") + "}\"; }",
+	}[g.rng.Intn(6)])
+	g.rng.Shuffle(len(declarations), func(i, j int) { declarations[i], declarations[j] = declarations[j], declarations[i] })
+	shapes := []string{"stSolid()", "stSquare()", "stUnit()"}
+	errs := []string{"stValue()", "stErr()"}
+	shape := func() string { return shapes[g.rng.Intn(len(shapes))] }
+	value := func() string {
+		values := append(append([]string{"[1]", g.intLit()}, shapes...), errs...)
+		return values[g.rng.Intn(len(values))]
+	}
+	calls = []string{
+		"io.println(stShape(" + shape() + "));",
+		"StShape stS = " + shape() + "; io.println(stS.n());",
+		"io.println(stMessage(" + errs[g.rng.Intn(len(errs))] + "));",
+		"StShape stM = stMake(" + []string{g.intLit(), g.stringLit()}[g.rng.Intn(2)] + "); io.println(stM.n());",
+		"Error stF = stFail(" + []string{g.intLit(), g.stringLit()}[g.rng.Intn(2)] + "); io.println(stF.message);",
+		"any stA = stValue(); try { io.println(stShape(stA)); } catch (Error e) { io.println(e.class); io.println(e.message); }",
+		"any stH = " + value() + "; try { io.println(stHold(stH)); } catch (Error e) { io.println(e.class); }",
+		"any stP = " + value() + "; try { " + []string{"StShape", "StSolid", "any"}[g.rng.Intn(3)] + " stQ = " +
+			[]string{"stPick(stP)", "stPick(...[stP])", "stPick(e: stP)", "stPick(c: stP)", "stPick(c: stP, k: 2)", "stPick(stP, 2)"}[g.rng.Intn(6)] +
+			"; io.println(typeof(stQ)); } catch (Error e) { io.println(\"refused\"); }",
+	}
+	return strings.Join(declarations, "\n") + "\n", calls
+}
+
+type overloadReturn struct {
+	declared, value string
+	expected        []string
+}
+
+var overloadReturns = []overloadReturn{
+	{"int", "7", []string{"int", "float", "decimal", "?int"}},
+	{"string", "\"s\"", []string{"string", "?string"}},
+	{"dict<string, int>", "{\"a\": 1}", []string{"dict<string, int>"}},
+	{"list<int>", "[1, 2]", []string{"list<int>", "list"}},
+	{"OrSub", "OrSub()", []string{"OrBase", "OrSub", "?OrBase", "OrBase|bool"}},
+	{"OrCall", "OrCall()", []string{"OrCall", "callable", "func(int): int"}},
+	{"OrLoop", "OrLoop()", []string{"OrLoop"}},
+	{"?int", "8", []string{"?int", "int"}},
+	{"OrBase", "OrBase()", []string{"OrBase", "?OrBase"}},
+	{"?OrSub", "OrSub()", []string{"?OrSub", "OrSub", "OrBase"}},
+	{"list<string>", "[\"x\"]", []string{"list<string>"}},
+}
+
+// overloadReturnBlock exercises calls whose expected type picks an overload, with argument types that differ or agree.
+func (g *fuzzGen) overloadReturnBlock() (string, []string) {
+	first := g.rng.Intn(len(overloadReturns))
+	second := (first + 1 + g.rng.Intn(len(overloadReturns)-1)) % len(overloadReturns)
+	a, b := overloadReturns[first], overloadReturns[second]
+	param := []string{"int", "string", "int"}[g.rng.Intn(3)]
+	decls := `class OrBase {}
+class OrSub extends OrBase {}
+class OrCall { func __invoke(int a): int { return a + 1; } }
+class OrLoop { func __iter(): any { return [3]; } }
+any orOne = 1;
+` + fmt.Sprintf("func orPick(int a): %s { io.println(\"first\"); return %s; }\n", a.declared, a.value) +
+		fmt.Sprintf("func orPick(%s a): %s { io.println(\"second\"); return %s; }\n", param, b.declared, b.value)
+	arg := []string{"1", "orOne"}[g.rng.Intn(2)]
+	var calls []string
+	for _, expected := range a.expected {
+		calls = append(calls, fmt.Sprintf("try { %s orA%d = orPick(%s); io.println(typeof(orA%d)); } catch (Error e) { io.println(e.class); }", expected, len(calls), arg, len(calls)))
+	}
+	if param == "int" {
+		for _, expected := range b.expected {
+			calls = append(calls, fmt.Sprintf("try { %s orB%d = orPick(%s); io.println(typeof(orB%d)); } catch (Error e) { io.println(e.class); }", expected, len(calls), arg, len(calls)))
+		}
+	}
+	if param == "string" && (first >= 1 && first <= 3 || first == 6) {
+		calls = append(calls, "try { iterable orI = orPick(1); io.println(typeof(orI)); } catch (Error e) { io.println(e.class); }")
+	}
+	return decls, calls
+}
+
+// overloadMethodReturnBlock exercises method calls whose expected type picks between overloads of one class or of a class and its parent.
+func (g *fuzzGen) overloadMethodReturnBlock() (string, []string) {
+	first := g.rng.Intn(len(overloadReturns))
+	second := (first + 1 + g.rng.Intn(len(overloadReturns)-1)) % len(overloadReturns)
+	a, b := overloadReturns[first], overloadReturns[second]
+	param := []string{"int", "any", "int"}[g.rng.Intn(3)]
+	decls := `class OrBase {}
+class OrSub extends OrBase {}
+class OrCall { func __invoke(int a): int { return a + 1; } }
+class OrLoop { func __iter(): any { return [3]; } }
+any orOne = 1;
+class OrHost {
+` + fmt.Sprintf(`    func pick(int a): %s { io.println("first"); return %s; }
+    func pick(%s a): %s { io.println("second"); return %s; }
+    static func spick(int a): %s { io.println("first"); return %s; }
+    static func spick(%s a): %s { io.println("second"); return %s; }
+}
+class OrChild extends OrHost {
+`, a.declared, a.value, param, b.declared, b.value, a.declared, a.value, param, b.declared, b.value)
+	if g.rng.Intn(2) == 0 {
+		decls += fmt.Sprintf("    func pick(int a): %s { io.println(\"child first\"); return %s; }\n    func pick(%s a): %s { io.println(\"child second\"); return %s; }\n", a.declared, a.value, param, b.declared, b.value)
+	}
+	decls += "    func up(any... xs): any { " + a.expected[0] + " r = parent.pick(" + []string{"...xs", "...xs, ...[]", "...{\"a\": xs[0]}"}[g.rng.Intn(3)] + "); return r; }\n"
+	decls += "}\nOrHost orHost = OrHost();\nany orChild = OrChild();\n"
+	receivers := []string{"orHost.pick(%s)", "orChild.pick(%s)", "OrChild().pick(a: %s)", "orChild.pick(...[%s])", "OrHost.spick(%s)", "OrChild.spick(%s)"}
+	arg := []string{"1", "orOne"}[g.rng.Intn(2)]
+	var calls []string
+	for _, expected := range append(append([]string{}, a.expected...), b.expected...) {
+		call := fmt.Sprintf(receivers[g.rng.Intn(len(receivers))], arg)
+		calls = append(calls, fmt.Sprintf("try { %s orM%d = %s; io.println(typeof(orM%d)); } catch (Error e) { io.println(e.class); }", expected, len(calls), call, len(calls)))
+	}
+	calls = append(calls, fmt.Sprintf("try { io.println(typeof(orChild.up(...[%s]))); } catch (Error e) { io.println(e.class); }", arg))
+	decls += "func orTyped<T>(T a, int x): string { return \"int ${T} ${typeof(a)}\"; }\nfunc orTyped<T>(T a, string x): string { return \"string ${T} ${typeof(a)}\"; }\nany orText = \"q\";\n"
+	typed := []string{"(1, %s)", "(x: %s, a: 1)", "(...[1, %s])", "(orOne, %s)"}[g.rng.Intn(4)]
+	written := []string{"int", "any", "decimal", "string"}[g.rng.Intn(4)]
+	value := []string{"orOne", "orText"}[g.rng.Intn(2)]
+	calls = append(calls, "try { io.println(orTyped<"+written+">"+fmt.Sprintf(typed, value)+"); } catch (Error e) { io.println(e.class); }")
+	calls = append(calls, fmt.Sprintf("try { orChild.pick(%s); } catch (Error e) { io.println(e.class); }", arg))
+	return decls, calls
+}
+
+// namedOverloadBlock exercises named calls whose names, not the ordered values, tell two overloads apart.
+func (g *fuzzGen) namedOverloadBlock() (string, []string) {
+	types := []string{"int", "float", "any", "decimal"}
+	pick := func() string { return types[g.rng.Intn(len(types))] }
+	first := fmt.Sprintf("(%s b, %s a)", pick(), pick())
+	second := fmt.Sprintf("(%s d, %s b)", pick(), pick())
+	pair := func(prefix, name string) string {
+		return fmt.Sprintf("    %sfunc %s%s: string { return \"b=${b} a=${a}\"; }\n    %sfunc %s%s: string { return \"d=${d} b=${b}\"; }\n", prefix, name, first, prefix, name, second)
+	}
+	decls := "class NoHost {\n    string made;\n" + pair("", "pick") + pair("static ", "spick") + pair("", "__invoke") +
+		fmt.Sprintf("    func NoHost%s { this.made = \"b=${b} a=${a}\"; }\n    func NoHost%s { this.made = \"d=${d} b=${b}\"; }\n}\n", first, second)
+	arguments := []string{"b: 1, a: noOne", "a: noOne, b: 1", "b: noOne, d: noOne", "d: 1, b: 1", "noOne, a: noOne", "...{\"b\": 1, \"a\": noOne}", "b: noOne, ...{\"a\": 1}"}
+	argument := func() string { return arguments[g.rng.Intn(len(arguments))] }
+	decls += "class NoChild extends NoHost {\n    func NoChild(any noOne) { parent(" + argument() + "); }\n    func up(any noOne): string { return parent.pick(" + argument() + "); }\n}\n" +
+		"any noOne = 1;\nNoHost noHost = NoHost(a: 1, b: 1);\nany noAny = noHost;\nlet noPick = noHost.pick;\nlet noStatic = NoHost.spick;\n"
+	var calls []string
+	for _, callee := range []string{"noHost.pick", "noAny.pick", "noHost?.pick", "noPick", "NoHost.spick", "noStatic", "noHost", "NoHost"} {
+		made := ""
+		if callee == "NoHost" {
+			made = ".made"
+		}
+		calls = append(calls, "try { io.println("+callee+"("+argument()+")"+made+"); } catch (Error e) { io.println(e.class); }")
+	}
+	calls = append(calls, "try { NoChild child = NoChild(noOne); io.println(child.made); io.println(child.up(noOne)); } catch (Error e) { io.println(e.class); }")
+	return decls, calls
+}
+
+// valueReturnBlock calls one pair of overloads that differ by return type directly, through values, as methods and as statics.
+func (g *fuzzGen) valueReturnBlock() (string, []string) {
+	values := map[string]string{"int": "5", "any": "5", "float": "2.5f", "decimal": "2.5", "string": "\"s\"", "?int": "5"}
+	returns := []string{"int", "any", "float", "decimal", "string", "?int"}
+	pick := func(from []string) string { return from[g.rng.Intn(len(from))] }
+	wide := pick([]string{"float", "decimal"})
+	first, second := pick(returns), pick(returns)
+	pair := func(prefix, name string) string {
+		return fmt.Sprintf("%sfunc %s(int a): %s { io.print(\"i \"); return %s; }\n%sfunc %s(%s a): %s { io.print(\"w \"); return %s; }\n", prefix, name, first, values[first], prefix, name, wide, second, values[second])
+	}
+	decls := pair("", "vrPick") + "class VrHost {\n" + pair("", "pick") + pair("static ", "make") + pair("", "__invoke") + "}\nclass VrChild extends VrHost {}\n" +
+		"int vrInt = 3; any vrAny = 3; let vrValue = vrPick; let vrMethod = VrHost().pick; let vrStatic = VrHost.make; let vrObject = VrHost(); let VrKind = VrHost;\n"
+	arguments := []string{"vrInt", "vrAny", "3", "-3", "a: vrInt", "a: 3", "...[vrInt]", "...[3]", "...{\"a\": 3}"}
+	var calls []string
+	for i, callee := range []string{"vrPick", "vrValue", "vrMethod", "vrStatic", "vrObject", "VrHost().pick", "VrHost.make", "VrChild.make", "VrKind.make"} {
+		calls = append(calls, fmt.Sprintf("try { %s vr%d = %s(%s); io.println(vr%d); } catch (Error e) { io.println(e.class); }", pick([]string{first, second}), i, callee, pick(arguments), i))
+	}
+	return decls, calls
+}
+
+// genericParentBlock constructs a generic class directly, from a subclass and through a generic class in between, with matching and mismatching arguments.
+func (g *fuzzGen) genericParentBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	parameters := pick("X a, X b", "X a, X b = 7", "?X a, X b = 7", "int a, X ...b", "X a, any b = 7", "list<X> a, X b = 7")
+	value := func() string { return pick("n", "late", "3", "text") }
+	arguments := func() string {
+		first := value()
+		if strings.HasPrefix(parameters, "list") {
+			first = pick("[n]", "[late]", "late")
+		}
+		if strings.Contains(parameters, "...") {
+			return pick(first+", "+value()+", "+value(), "...["+first+", "+value()+"]", first)
+		}
+		if strings.Contains(parameters, "=") && g.rng.Intn(3) == 0 {
+			return pick(first, "a: "+first, "...["+first+"]", "...{\"a\": "+first+"}")
+		}
+		return pick(first+", "+value(), "b: "+value()+", a: "+first, "...["+first+", "+value()+"]", "...{\"b\": "+value()+", \"a\": "+first+"}")
+	}
+	kind := pick("int", "float", "decimal", "string", "any", "int | string")
+	decls := fmt.Sprintf(`class GpBase<X> { string s = ""; func GpBase(%s) { list<X> made = []; this.s = "${typeof(a)}:${a} ${typeof(b)}:${b} ${typeof(made)}"; } }
+`, parameters)
+	var calls []string
+	for i := range 4 {
+		passed := arguments()
+		signature := "(int n, any late, any text) { parent(" + passed + "); }"
+		decls += fmt.Sprintf("class GpSub%d extends GpBase<%s> { func GpSub%d%s }\nclass GpMid%d<Y> extends GpBase<Y> { func GpMid%d%s }\nclass GpLow%d extends GpMid%d<%s> { func GpLow%d(int n, any late, any text) { parent(n, late, text); } }\n", i, kind, i, signature, i, i, signature, i, i, kind, i)
+		for _, made := range []string{fmt.Sprintf("GpSub%d", i), fmt.Sprintf("GpMid%d<%s>", i, kind), fmt.Sprintf("GpLow%d", i)} {
+			calls = append(calls, fmt.Sprintf("try { io.println(%s(3, 3, \"t\").s); } catch (Error e) { io.println(e.class); }", made))
+		}
+	}
+	return decls, calls
+}
+
+// sharedParamNameBlock uses a type parameter named like a type of the program.
+func (g *fuzzGen) sharedParamNameBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	decls := pick("class Spn { string s = \"c\"; static func who(): string { return \"spn\"; } }", "interface Spn { func who(): string; }", "enum Spn { One; Two; }", "type Spn = int;", "class Spn<Q> { }") + `
+class SpnOther { static func who(): string { return "other"; } }
+class SpnBox<Spn> { Spn v; list<Spn> l = []; func SpnBox(Spn v) { this.v = v; this.l.push(v); }
+  func a(any x): any { return x instanceof Spn; }
+  func b(any x): any { return x instanceof list<Spn>; }
+  func c(any x): any { return x as Spn; }
+  func d(any x): any { list<Spn> made = [this.v]; made.push(x as Spn); return made; }
+  func e(any x): any { return "${Spn.type}"; }
+  func f(any x): any { return SpnBox<Spn>(this.v).l; }
+  func g(any x): any { return match (x) { case Spn s => "one"; case list<Spn> s => "list"; default => "none"; }; }
+  func h(any x): any { return Spn.who(); }
+  func i(any x): any { return "${Spn}"; }
+  func j(any x): any { Spn s = x; return s; } }
+class SpnSub extends SpnBox<string> { func SpnSub(string s) { parent(s); } }
+func spnWrap<Spn>(Spn v): list<Spn> { list<Spn> out = [v]; return out; }
+`
+	var calls []string
+	for range 6 {
+		made := pick("SpnBox<int>(1)", "SpnBox<string>(\"a\")", "SpnBox(1.5)", "SpnBox<SpnOther>(SpnOther())", "SpnSub(\"s\")", "SpnBox<list<int>>([1])")
+		call := fmt.Sprintf("%s.%s(%s)", made, pick("a", "b", "c", "d", "e", "f", "g", "h", "i", "j"), pick("1", "\"x\"", "[1]", "[\"x\"]", "2.5", "null", "spnWrap(3)", "spnWrap(\"w\")"))
+		calls = append(calls, "try { io.println("+call+"); } catch (Error e) { io.println(e.class); }")
+	}
+	return decls, calls
+}
+
+// spreadHintBlock passes calls to overloads that differ by return type beside a spread.
+func (g *fuzzGen) spreadHintBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	param := pick("ShpB", "ShpA", "?ShpB", "ShpB|int")
+	own := fmt.Sprintf("%s x, int b", param)
+	other := pick("", fmt.Sprintf("%s x, string b", param), fmt.Sprintf("%s x, int b, int c", param))
+	member := func(prefix, name, result string) string {
+		body := ") " + result + "{ io.println(\"${typeof(x)} ${b}\"); }\n"
+		out := prefix + name + "(" + own + body
+		if other != "" {
+			out += prefix + name + "(" + other + body
+		}
+		return out
+	}
+	args := func() string {
+		value := pick("shpF(1)", "shpG(1)", "shpG(2.5f)", "shpH(1)", "ShpB()")
+		return "(" + fmt.Sprintf(pick("%s, ...[1]", "x: %s, ...{\"b\": 1}", "...[], x: %s, b: 1", "...[], %s, 1", "%s, ...[], b: 1", "%s, 1"), value) + ")"
+	}
+	decls := "class ShpA { }\nclass ShpB extends ShpA { }\n" +
+		"func shpF(int n): ShpA { return ShpA(); }\nfunc shpF(int n): ShpB { return ShpB(); }\n" +
+		"func shpG(int n): ShpA { return ShpA(); }\nfunc shpG(float n): ShpB { return ShpB(); }\n" +
+		"func shpH(int n): ShpB { return ShpB(); }\nfunc shpH(float n): ShpA { return ShpA(); }\n" +
+		member("func ", "shpTake", ": void ") +
+		"class ShpC {\n" + member("func ", "ShpC", "") + member("static func ", "s", ": void ") + member("func ", "m", ": void ") + "}\n" +
+		"class ShpP extends ShpC { func ShpP() { parent(ShpB(), 1); } func go(): void { parent.m" + args() + "; } }\n" +
+		"class ShpQ extends ShpC { func ShpQ() { parent" + args() + "; } }\n"
+	calls := []string{"try { ShpP().go(); } catch (Error e) { io.println(e.class); }", "try { ShpQ(); } catch (Error e) { io.println(e.class); }"}
+	for range 5 {
+		calls = append(calls, "try { "+pick("shpTake", "ShpC", "ShpC.s", "ShpP.s")+args()+"; } catch (Error e) { io.println(e.class); }")
+	}
+	return decls, calls
+}
+
+// typeScopeBlock builds a hierarchy whose classes draw their type parameters from few names, some of them classes.
+func (g *fuzzGen) typeScopeBlock() (string, []string) {
+	pool := []string{"T", "U", "TsItem", "TsOther"}
+	names := func() [2]string {
+		order := g.rng.Perm(len(pool))
+		return [2]string{pool[order[0]], pool[order[1]]}
+	}
+	members := func(level int, first, second string) string {
+		return fmt.Sprintf("    func has%[1]d(any v): any { return \"${v instanceof %[2]s} ${v instanceof list<%[3]s>}\"; }\n"+
+			"    func take%[1]d(%[3]s v): any { return \"took ${v}\"; }\n"+
+			"    func back%[1]d(any v): %[2]s { return v; }\n"+
+			"    func local%[1]d(any v): any { %[3]s w = v; return w; }\n"+
+			"    func cast%[1]d(any v): any { return v as %[2]s; }\n"+
+			"    func pick%[1]d(any v): any { return match (v) { case %[2]s w => \"first\"; case %[3]s w => \"second\"; default => \"none\"; }; }\n"+
+			"    func inner%[1]d(any v): any { let f = func(%[2]s w): any { return w instanceof %[3]s; }; return f(v); }\n"+
+			"    func more%[1]d<%[4]s>(%[4]s w, %[3]s v): any { return \"${w instanceof %[4]s}\"; }\n", level, first, second, pool[g.rng.Intn(2)])
+	}
+	decls := "class TsItem {}\nclass TsOther extends TsItem {}\n"
+	above := [2]string{"TsItem", "TsOther"}
+	if g.rng.Intn(4) == 0 {
+		decls += "class Ts0 {\n" + members(0, above[0], above[1]) + "}\n"
+	} else {
+		above = names()
+		decls += fmt.Sprintf("class Ts0<%s, %s> {\n%s}\n", above[0], above[1], members(0, above[0], above[1]))
+	}
+	generic := strings.Contains(decls, "Ts0<")
+	levels := 1 + g.rng.Intn(3)
+	for level := 1; level <= levels; level++ {
+		own := names()
+		clause := fmt.Sprintf("Ts%d", level-1)
+		if (level > 1 || generic) && g.rng.Intn(6) > 0 {
+			argument := func() string {
+				return []string{own[0], own[1], "list<" + own[0] + ">", "int", "TsItem"}[g.rng.Intn(5)]
+			}
+			clause += "<" + argument() + ", " + argument() + ">"
+		}
+		decls += fmt.Sprintf("class Ts%d<%s, %s> extends %s {\n%s}\n", level, own[0], own[1], clause, members(level, own[0], own[1]))
+	}
+	argument := func() string {
+		return []string{"int", "string", "TsItem", "TsOther", "list<int>", "float"}[g.rng.Intn(6)]
+	}
+	decls += fmt.Sprintf("any tsObject = Ts%d<%s, %s>();\nlist<any> tsValues = [1, \"s\", 2.5f, TsItem(), TsOther(), [1] as list<int>, [TsItem()] as list<TsItem>, null];\n", levels, argument(), argument())
+	var calls []string
+	for level := 0; level <= levels; level++ {
+		for _, call := range []string{"has%d(v)", "take%d(v)", "back%d(v)", "local%d(v)", "cast%d(v)", "pick%d(v)", "inner%d(v)", "more%d(1, v)"} {
+			if g.rng.Intn(2) == 0 {
+				calls = append(calls, "for (v in tsValues) { try { io.println(\"${typeof(tsObject."+fmt.Sprintf(call, level)+")}\"); } catch (Error e) { io.println(\"${e.class}\"); } }")
+			}
+		}
+	}
+	return decls, calls
+}
+
+// callSiteBlock runs each call in a loop, so that one call site meets several receivers and kinds of argument.
+func (g *fuzzGen) callSiteBlock() (string, []string) {
+	types := []string{"int", "float", "decimal", "string", "any", "?int", "bool", "list<int>", "list<any>", "CsArg", "callable"}
+	pick := func() string { return types[g.rng.Intn(len(types))] }
+	returns := []string{"string", "string", "int", "any"}
+	second := []string{"", "", " = 7"}[g.rng.Intn(3)]
+	pair := func(prefix, name string, least int, open bool) string {
+		out, tail := "", []string{"int b" + second, "any b" + second, "int b"}
+		for form, count := 0, least+g.rng.Intn(4-least); form < count; form++ {
+			declared := returns[g.rng.Intn(len(returns))]
+			value := fmt.Sprintf("\"%s%d ${typeof(a)} ${b}\"", name, form)
+			if declared == "int" {
+				value = strconv.Itoa(form)
+			}
+			out += fmt.Sprintf("    %sfunc %s(%s a, %s%s): %s { return %s; }\n", prefix, name, pick(), tail[g.rng.Intn(3)], strings.Repeat(", int c = 1", form%2), declared, value)
+		}
+		// The compiler refuses a static, parent or plain call that no overload can take.
+		if open {
+			out += fmt.Sprintf("    %sfunc %s(any a, any b = 7, any z = null): any { return \"%s any ${typeof(a)} ${b} ${z}\"; }\n", prefix, name, name)
+		}
+		return out
+	}
+	generic := func() string { return []string{"T", "T", pick()}[g.rng.Intn(3)] }
+	decls := "class CsArg { int n = 1; }\nclass CsSub extends CsArg {}\n" +
+		"class CsHost {\n" + pair("", "put", 1, true) + pair("static ", "made", 1, true) + "}\n" +
+		"class CsChild extends CsHost {\n" + pair("", []string{"put", "other"}[g.rng.Intn(2)], 1, false) +
+		"    func up(any v): any { return parent.put(%[1]s); }\n}\n" +
+		"class CsBox<T> {\n    T held;\n    func CsBox(T held) { this.held = held; }\n" +
+		fmt.Sprintf("    func put(%s a, int b): any { return \"box ${typeof(a)} ${b}\"; }\n    func put(%s a, int b%s): any { return \"wide ${typeof(a)} ${b}\"; }\n}\n", generic(), generic(), []string{"", ", int c"}[g.rng.Intn(2)]) +
+		"enum CsMode {\n    On, Off;\n" + pair("", "put", 2, false) + "}\n" + strings.ReplaceAll(pair("", "csFree", 1, true), "    func", "func") +
+		"list<any> csValues = [1, \"s\", 2.5f, 1.5, null, true, [1], [\"x\"], CsArg(), CsSub(), 9007199254740993, 2, 123456789012345678901234567890, csId, [] as list<int>];\n" +
+		"func csId(int n): int { return n; }\n" +
+		"list<any> csHosts = [CsHost(), CsChild(), CsBox<int>(1), CsBox<float>(1.5f), CsBox<string>(\"b\"), CsMode.On, CsHost(), CsMode.Off];\nlet csValue = CsHost().put;\nlet csStatic = CsHost.made;\n"
+	arguments := []string{"v, 2", "b: 2, a: v", "a: v", "...[v, 2]", "...{\"b\": 2, \"a\": v}", "v, b: 2", "a: v, b: v", "...{\"a\": v, \"z\": 1}", "v, ...[2]", "v"}
+	argument := func() string { return arguments[g.rng.Intn(len(arguments))] }
+	decls = strings.Replace(decls, "%[1]s", argument(), 1)
+	var calls []string
+	for _, callee := range []string{"h.put", "h.up", "CsHost.made", "CsChild.made", "csFree", "csValue", "csStatic"} {
+		hosts := "[null]"
+		if strings.HasPrefix(callee, "h.") {
+			hosts = "csHosts"
+		}
+		declared := []string{"any", "any", "string", "int", "?string"}[g.rng.Intn(5)]
+		calls = append(calls, fmt.Sprintf("for (h in %s) { for (v in csValues) { try { %s r = %s(%s); io.println(\"${r}\"); } catch (Error e) { io.println(\"${e.class} ${e.message}\"); } } }", hosts, declared, callee, argument()))
+	}
+	return decls, calls
+}
+
+// taskRelayBlock lets the program, its tasks and tasks of those assign shared variables in a random order that one channel per step fixes.
+func (g *fuzzGen) taskRelayBlock() (string, []string) {
+	steps, actors := 6+g.rng.Intn(8), 2+g.rng.Intn(3)
+	value := func() string {
+		return []string{g.intLit(), "\"" + strconv.Itoa(g.rng.Intn(9)) + "\"", "null", "[1, 2]", "1.5f", "true"}[g.rng.Intn(6)]
+	}
+	ops := []func() string{
+		func() string { return "trN = " + g.intLit() + ";" },
+		func() string { return "trN += " + g.intLit() + ";" },
+		func() string { return "trN++;" },
+		func() string { return "trAny = " + value() + ";" },
+		func() string { return "trText += \"" + strconv.Itoa(g.rng.Intn(9)) + "\";" },
+		func() string { return "trList.push(" + g.intLit() + ");" },
+		func() string { return "trList = [" + g.intLit() + "];" },
+		func() string { return "trSet(" + value() + ");" },
+		func() string { return "TrSub.hold(" + value() + ");" },
+		func() string { return "for (v in trSteps(" + g.intLit() + ")) { trN += v; }" },
+	}
+	bodies := make([]strings.Builder, actors)
+	late := g.rng.Intn(steps)
+	for i := range steps {
+		actor, op := g.rng.Intn(actors), ops[g.rng.Intn(len(ops))]()
+		if g.rng.Intn(4) == 0 {
+			op = "async.await(async.run(func(): void { " + op + " }));"
+		}
+		if i == late {
+			actor, op = 0, "int trLate = "+g.intLit()+";"
+		}
+		fmt.Fprintf(&bodies[actor], "trTurn[%d].recv(); %s io.println(\"%d ${trLook()}\"); trTurn[%d].send(1);\n", i, op, i, i+1)
+	}
+	decls := `import async.channel as ch;
+int trN = 0; any trAny = null; string trText = ""; list<int> trList = [];
+class TrBase { static any held = 0; static func hold(any v): void { TrBase.held = v; trAny = v; } }
+class TrSub extends TrBase {}
+func trSteps(int n): generator<int> { trN = n; yield 1; trText = "g${trN}"; yield 2; }
+func trCell(): list<any> { any own = 0; return [func(any v): void { own = v; }, func(): any { return own; }]; }
+let trPair = trCell(); let trSet = trPair[0] as callable; let trGet = trPair[1] as callable;
+let trTurn = [ch.Channel<int>(1) for i in 0..` + strconv.Itoa(steps) + `];
+func trLook(): string { string late = "unset"; try { late = "${trLate}"; } catch (Error e) {} return "${trN} ${trAny} ${trText} ${trList} ${trGet()} ${TrBase.held} ${late}"; }
+`
+	var run strings.Builder
+	run.WriteString("list<any> trTasks = [];\n")
+	for actor := 1; actor < actors; actor++ {
+		run.WriteString("trTasks.push(async.run(func(): void {\n" + bodies[actor].String() + "}));\n")
+	}
+	run.WriteString("trTurn[0].send(1);\n" + bodies[0].String())
+	run.WriteString("for (t in trTasks) { async.await(t); }\nio.println(trLook());")
+	return decls, []string{run.String()}
+}
+
 func (g *fuzzGen) program() string {
 	var b strings.Builder
 	b.WriteString("import io;\nimport async;\n")
@@ -1269,7 +1711,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(26) {
+	switch g.rng.Intn(38) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -1374,6 +1816,54 @@ func (g *fuzzGen) program() string {
 		decls, calls := g.topLevelFunctionsBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
+	case 26:
+		decls, calls := g.supertypeBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 27:
+		decls, calls := g.overloadReturnBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 28:
+		decls, calls := g.overloadMethodReturnBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 29:
+		decls, calls := g.namedOverloadBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 30:
+		decls, calls := g.valueReturnBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 31:
+		decls, calls := g.genericParentBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 32:
+		decls, calls := g.sharedParamNameBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 33:
+		decls, calls := g.spreadHintBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 34:
+		decls, calls := g.callSiteBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 35:
+		decls, calls := g.typeScopeBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 36:
+		decls, calls := g.writtenTypeBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 37:
+		decls, calls := g.taskRelayBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
 	}
 	stmts := 3 + g.rng.Intn(5)
 	for i := 0; i < stmts; i++ {
@@ -1393,6 +1883,36 @@ func (g *fuzzGen) program() string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// writtenTypeBlock calls generic functions, methods and static methods with written types that may convert or refuse the value.
+func (g *fuzzGen) writtenTypeBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	param := pick("T", "?T", "T|string", "list<T>")
+	overloads := func(head, name string) string {
+		out := fmt.Sprintf("%sfunc %s<T>(%s a, int b): string { return \"int ${T} \" + wtShow(a); }\n", head, name, param)
+		if g.rng.Intn(2) == 0 {
+			out += fmt.Sprintf("%sfunc %s<T>(%s a, string b): string { return \"string ${T} \" + wtShow(a); }\n", head, name, param)
+		}
+		return out
+	}
+	decls := "func wtShow(any x): string { return x instanceof list<any> ? typeof(x) : \"${typeof(x)} ${x}\"; }\n" +
+		overloads("", "wtFree") +
+		"class WtBase {\n" + overloads("    ", "own") + overloads("    static ", "fixed") + "}\n" +
+		"class WtChild extends WtBase {\n    func up(any v): string { return parent.own<" + pick("float", "decimal", "int") + ">(v, 1); }\n}\n" +
+		"let wtBase = WtBase();\nlet wtChild = WtChild();\nany wtAny = wtChild;\nlet wtBound = wtBase.own;\nlet wtStatic = WtBase.fixed;\n" +
+		"list<any> wtValues = [1, 2.5f, 3.5, \"s\", 9007199254740993, null, [1], [1.5f]];\n"
+	var calls []string
+	for i := 0; i < 6; i++ {
+		callee := pick("wtFree", "wtBase.own", "wtChild.own", "wtAny.own", "WtBase.fixed", "WtChild.fixed", "wtBound", "wtStatic")
+		args := pick("(v, 1)", "(b: 1, a: v)", "(...[v, 1])", "(v, ...[1])", "(...{\"a\": v, \"b\": 1})")
+		call := callee + "<" + pick("float", "decimal", "int", "string") + ">" + args
+		if g.rng.Intn(6) == 0 {
+			call = "wtChild.up(v)"
+		}
+		calls = append(calls, "for (v in wtValues) { try { io.println("+call+"); } catch (Error e) { io.println(\"refused\"); } }")
+	}
+	return decls, calls
 }
 
 // uncaughtProgram emits a program whose final statement throws or faults

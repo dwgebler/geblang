@@ -1,0 +1,19 @@
+module value_return_overload_donor;
+
+export func make(int size): string {
+    return "int";
+}
+
+export func make(float size): decimal {
+    return 0.5;
+}
+
+export class Maker {
+    static func build(int size): string {
+        return "int";
+    }
+
+    static func build(float size): decimal {
+        return 0.5;
+    }
+}

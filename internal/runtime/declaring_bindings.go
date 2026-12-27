@@ -4,8 +4,17 @@ import (
 	"regexp"
 	"strings"
 
+	"geblang/internal/ast"
 	"geblang/internal/typealias"
 )
+
+// DefaultMismatch adds to a parameter mismatch that the value is the default, when a type argument rather than the declaration refuses it.
+func DefaultMismatch(message string, declared *ast.TypeRef, typeParams map[string]bool) string {
+	if !TypeRefUsesTypeParameter(declared, typeParams) {
+		return message
+	}
+	return message + " as its default value"
+}
 
 var typeNamePattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
 
@@ -14,37 +23,52 @@ func DeclaringClassBindings(instance *Instance, declaring *Class) map[string]str
 	if instance == nil || instance.Class == nil || declaring == nil {
 		return nil
 	}
-	if declaring == instance.Class {
+	if declaring == instance.Class || bindsOnly(instance, declaring) {
 		return instance.TypeBindings
 	}
-	bindings := ownBindings(instance.Class, instance.TypeBindings)
+	bindings := instance.TypeBindings
 	for current := instance.Class; current != nil && current != declaring; current = current.Parent {
-		parent := current.Parent
-		if parent == nil {
+		if current.Parent == nil {
 			return nil
 		}
-		next := map[string]string{}
-		for i, param := range parent.TypeParameters {
-			if i >= len(current.ParentArguments) {
-				break
-			}
-			if bound, ok := substituteTypeParams(strings.TrimSpace(current.ParentArguments[i]), current, bindings); ok {
-				next[param] = bound
-			}
-		}
-		bindings = next
+		bindings = current.parentBindings(bindings)
 	}
 	return bindings
 }
 
-func ownBindings(class *Class, all map[string]string) map[string]string {
-	own := map[string]string{}
-	for _, param := range class.TypeParameters {
-		if bound, ok := lookupBinding(all, param); ok {
-			own[param] = bound
+// parentBindings is what c's extends clause binds the type parameters of its parent to, given those of c itself.
+func (c *Class) parentBindings(bindings map[string]string) map[string]string {
+	next := map[string]string{}
+	for i, param := range c.Parent.TypeParameters {
+		if i >= len(c.ParentArguments) {
+			break
+		}
+		if bound, ok := substituteTypeParams(strings.TrimSpace(c.ParentArguments[i]), c, bindings); ok {
+			next[param] = bound
 		}
 	}
-	return own
+	return next
+}
+
+// bindsOnly reports that the instance's bindings are exactly those of declaring, with no generic class below it to rename them.
+func bindsOnly(instance *Instance, declaring *Class) bool {
+	if len(instance.TypeBindings) != len(declaring.TypeParameters) {
+		return false
+	}
+	for _, param := range declaring.TypeParameters {
+		if instance.TypeBindings[param] == "" {
+			return false
+		}
+	}
+	for class := instance.Class; class != declaring; class = class.Parent {
+		if class == nil || len(class.TypeParameters) > 0 {
+			return false
+		}
+		if class.Parent == declaring && len(class.ParentArguments) < len(declaring.TypeParameters) {
+			return false
+		}
+	}
+	return true
 }
 
 func lookupBinding(bindings map[string]string, name string) (string, bool) {
@@ -97,17 +121,25 @@ func substituteParams(arg string, params []string, bindings map[string]string) (
 
 // ResolveInheritedTypeBindings rebinds ancestors' type parameters through each extends clause from the instance's own bindings.
 func ResolveInheritedTypeBindings(instance *Instance) {
-	if instance == nil || instance.Class == nil || !hasGenericAncestor(instance.Class) {
+	if instance == nil || instance.Class == nil {
 		return
 	}
-	owned := map[string]bool{}
-	for _, param := range instance.Class.TypeParameters {
-		owned[strings.ToLower(param)] = true
+	if instance.Class.typeNamesApart() {
+		instance.resolveTypeScopes()
+	} else if hasGenericAncestor(instance.Class) {
+		bindInheritedParameters(instance)
 	}
-	bindings := ownBindings(instance.Class, instance.TypeBindings)
-	for current := instance.Class; current.Parent != nil; current = current.Parent {
+}
+
+func bindInheritedParameters(instance *Instance) {
+	owned := append(make([]string, 0, 8), instance.Class.TypeParameters...)
+	bindings := instance.TypeBindings
+	for current := instance.Class; hasGenericAncestor(current); current = current.Parent {
 		parent := current.Parent
-		next := map[string]string{}
+		var next map[string]string
+		if hasGenericAncestor(parent) {
+			next = map[string]string{}
+		}
 		for i, param := range parent.TypeParameters {
 			if i >= len(current.ParentArguments) {
 				break
@@ -116,13 +148,15 @@ func ResolveInheritedTypeBindings(instance *Instance) {
 			if !ok {
 				continue
 			}
-			next[param] = bound
-			if !owned[strings.ToLower(param)] {
+			if next != nil {
+				next[param] = bound
+			}
+			if !isTypeParameter(owned, param) {
 				if instance.TypeBindings == nil {
 					instance.TypeBindings = map[string]string{}
 				}
 				instance.TypeBindings[param] = bound
-				owned[strings.ToLower(param)] = true
+				owned = append(owned, param)
 			}
 		}
 		bindings = next

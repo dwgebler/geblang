@@ -27,7 +27,20 @@ type Modules struct {
 func TypeLookup(program *ast.Program, m Modules) typealias.Lookup {
 	desugar.HideModuleAliases(program, nil, typealias.NamesOtherModule(m.Resolve, m.Record))
 	desugar.ModuleTypeNames(program, nil)
+	desugar.TypeParamsHideNames(program, m.Aliases)
 	return native.ScopedTypeLookup(program, m.Canonical, m.Aliases)
+}
+
+// loadHiding is Load with the aliases a type parameter hides renamed, as in the program itself.
+func (m Modules) loadHiding(module string) (*ast.Program, bool) {
+	if m.Load == nil {
+		return nil, false
+	}
+	program, ok := m.Load(module)
+	if ok {
+		desugar.TypeParamsHideNames(program, m.Aliases)
+	}
+	return program, ok
 }
 
 // NewAnalyzer returns an analyser that sees program's types as the runtimes resolve them.
@@ -39,7 +52,7 @@ func NewAnalyzer(program *ast.Program, m Modules) *semantic.Analyzer {
 		canonical = program.SourceModule()
 	}
 	analyzer.SetEarlierTypes(m.Earlier)
-	analyzer.SetSourceTypeGraph(semantic.NewSourceTypeGraph(WithEarlier(program, m.Earlier), canonical, m.Load))
+	analyzer.SetSourceTypeGraph(semantic.NewSourceTypeGraph(WithEarlier(program, m.Earlier), canonical, m.loadHiding))
 	return analyzer
 }
 
@@ -50,5 +63,6 @@ func WithEarlier(program *ast.Program, earlier []ast.Statement) *ast.Program {
 	}
 	whole := *program
 	whole.Statements = append(append([]ast.Statement(nil), earlier...), program.Statements...)
+	whole.Parsed = false
 	return &whole
 }

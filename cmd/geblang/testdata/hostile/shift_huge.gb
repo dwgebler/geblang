@@ -1,0 +1,12 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 0 result exceeds 67108864 bits
+module shift_huge;
+import io;
+
+export func main(): void {
+    try {
+        let x = 1 << 100000000000;
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

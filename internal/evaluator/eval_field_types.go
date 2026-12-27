@@ -77,7 +77,7 @@ func resolveFieldCheck(class *runtime.Class, name string) *fieldCheck {
 			if declared == nil {
 				declared = field.Type
 			}
-			if declared != nil && !(declared.Operator == "" && declared.Name == "any" && !declared.Nullable) {
+			if declared != nil && !(declared.Operator == "" && isAnyTypeRef(declared) && !declared.Nullable) {
 				check.declaring = c
 				check.declared = declared
 				if len(c.TypeParameters) > 0 && runtime.TypeRefUsesTypeParameter(declared, lowerNameSet(c.TypeParameters)) {

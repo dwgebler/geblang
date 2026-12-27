@@ -1,0 +1,45 @@
+module inherited_type_scope_donor;
+
+export class Item {
+    int n = 1;
+}
+
+/* Every class of the hierarchy calls its type parameter T on purpose. */
+export class Box<T> {
+    list<T> values = [] as list<T>;
+
+    func Box(T first) {
+        this.values.push(first);
+    }
+
+    func put(T value): int {
+        this.values.push(value);
+        return this.values.length();
+    }
+
+    func get(): T {
+        return this.values[0];
+    }
+
+    func holds(any value): bool {
+        return value instanceof T;
+    }
+
+    func pick(any value): string {
+        return match (value) {
+            case T same => "mine";
+            default => "other";
+        };
+    }
+}
+
+/* Item is a class here, whatever a subclass calls its type parameter. */
+export class Shelf {
+    func fits(any value): bool {
+        return value instanceof Item;
+    }
+
+    func place(Item value): int {
+        return value.n;
+    }
+}

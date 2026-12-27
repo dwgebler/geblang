@@ -675,7 +675,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		ensureMap(&e.httpFetchStreams)[id] = sh
 		e.httpFetchStreamMu.Unlock()
 		for i, specVal := range specs {
+			runtime.AsyncEnter()
 			go func(idx int, sv runtime.Value) {
+				defer runtime.AsyncLeave()
 				req, reqErr := buildClientStreamRequest(h, sv)
 				resolvedURL := ""
 				if req != nil {
@@ -734,7 +736,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			}
 			return nil, nil, native.OptionValueError("request must be a dict spec or a request Builder")
 		}
-		return httpRunBatch(list.Elements, limit, prepare), nil
+		return httpRunBatch(list.Items(), limit, prepare), nil
 	}}}
 	clientClass.Methods["fetchstream"] = []runtime.Function{{Name: "fetchStream", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -751,7 +753,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err := checkHTTPBatchSpecs(list.Elements, "Client.fetchStream"); err != nil {
 			return nil, err
 		}
-		return spawnFetchStream(h, list.Elements)
+		return spawnFetchStream(h, list.Items())
 	}}}
 
 	// RequestBuilder class
@@ -891,8 +893,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, native.OptionValueError("Builder.withHeaders argument must be a dict")
 		}
 		next := cloneBuilder(this)
-		for _, __dk := range dict.EntryKeys() {
-			entry, _ := dict.GetEntry(__dk)
+		for _, entry := range dict.ForEachEntry {
 			name, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, native.OptionValueError("Builder.withHeaders keys must be strings")

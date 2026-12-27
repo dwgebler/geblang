@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"math"
@@ -20,7 +21,11 @@ import (
 )
 
 type Compiler struct {
-	strictNumerics  bool
+	strictNumerics bool
+	// localFitsOnly makes overload selection prefer candidates that fit without relying on other modules or later declarations.
+	localFitsOnly bool
+	// supertypes holds the declared supertypes of each local class, interface and enum by lowercased name.
+	supertypes      map[string]declaredSupertypes
 	decoratorThunks map[ast.Expression]runtime.DecoratorThunk
 	pendingThunks   []ast.Expression
 	chunk           Chunk
@@ -103,6 +108,7 @@ type Compiler struct {
 	nativeSymbols   map[string]map[string]struct{}
 	moduleNote      func(string) string
 	typeAliasLookup typealias.Lookup
+	classRelations  ClassRelations
 	// AssertionsDisabled elides assert(...) call sites at compile time
 	// (no code emitted; arguments are not evaluated). Set via the
 	// --no-assert CLI flag on `geblang` and `geblang build`.
@@ -209,7 +215,12 @@ type CompileOptions struct {
 	TypeAliasLookup typealias.Lookup
 	// ModuleNote returns the suffix for a missing-member error on canonical.
 	ModuleNote func(canonical string) string
+	// ClassRelations reads the ancestry of types declared in other modules.
+	ClassRelations ClassRelations
 }
+
+// ClassRelations reports whether a type is another or a subtype of it, each named by its module and its name there; known is false when a supertype cannot be found in source.
+type ClassRelations func(targetModule, target, actualModule, actual string) (assignable, known bool)
 
 func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk, error) {
 	return CompileWithOptions(program, source, compilerVersion, CompileOptions{})
@@ -218,6 +229,7 @@ func Compile(program *ast.Program, source []byte, compilerVersion string) (Chunk
 func CompileWithOptions(program *ast.Program, source []byte, compilerVersion string, opts CompileOptions) (Chunk, error) {
 	ast.NormalizeBuiltinTypeCase(program)
 	desugar.ModuleTypeNames(program, nil)
+	desugar.TypeParamsHideNames(program, nil)
 	bareTypes := desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Chunk{}, err
@@ -244,6 +256,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 		nativeSymbols:   opts.NativeSymbols,
 		moduleNote:      opts.ModuleNote,
 		typeAliasLookup: opts.TypeAliasLookup,
+		classRelations:  opts.ClassRelations,
 		chunk: Chunk{
 			SourceHash:     SourceHash(source),
 			Compiler:       compilerVersion,
@@ -429,6 +442,7 @@ func CompileWithOptions(program *ast.Program, source []byte, compilerVersion str
 	}
 	c.resolveReflectClassAliases(program)
 	c.recordClassShapes(program)
+	c.recordSupertypes(program)
 	// Imports load before the module body runs, so a load failure never follows top-level output.
 	for _, stmt := range program.Statements {
 		if !isTopLevelImport(stmt) {
@@ -716,6 +730,38 @@ func (c *Compiler) crossModuleBoundary(classInfo ClassInfo) (string, bool) {
 		return top.ParentName, true
 	}
 	return "", false
+}
+
+// importedInterfaceOf names an interface of another module that classInfo's local chain implements; its defaults are known only at run time.
+func (c *Compiler) importedInterfaceOf(classInfo ClassInfo) string {
+	for {
+		for _, name := range classInfo.Implements {
+			if imported := c.importedInterfaceAbove(name, map[string]bool{}); imported != "" {
+				return imported
+			}
+		}
+		if classInfo.ParentIndex < 0 || int(classInfo.ParentIndex) >= len(c.chunk.Classes) {
+			return ""
+		}
+		classInfo = c.chunk.Classes[classInfo.ParentIndex]
+	}
+}
+
+func (c *Compiler) importedInterfaceAbove(name string, visiting map[string]bool) string {
+	if strings.Contains(name, ".") {
+		return name
+	}
+	index, ok := c.interfaces[strings.ToLower(name)]
+	if !ok || visiting[name] || index < 0 || int(index) >= len(c.chunk.Interfaces) {
+		return ""
+	}
+	visiting[name] = true
+	for _, parent := range c.chunk.Interfaces[index].Parents {
+		if imported := c.importedInterfaceAbove(parent, visiting); imported != "" {
+			return imported
+		}
+	}
+	return ""
 }
 
 func (c *Compiler) emitConstant(value runtime.Value, line int, column int) {
@@ -1010,7 +1056,7 @@ func (c *Compiler) populateFunctionSignature(index int64, fn *ast.FunctionStatem
 	for _, param := range fn.Parameters {
 		info.ParamNames = append(info.ParamNames, param.Name.Value)
 		if param.Type != nil {
-			info.ParamTypes = append(info.ParamTypes, param.Type.String())
+			info.ParamTypes = append(info.ParamTypes, c.bytecodeTypeNameForParam(param.Type, nil))
 		} else {
 			info.ParamTypes = append(info.ParamTypes, "")
 		}
@@ -1046,33 +1092,48 @@ func (c *Compiler) lastFunctionIndex(name string) (int64, error) {
 	return indices[len(indices)-1], nil
 }
 
+// resolveTypeRef expands type aliases in ref. The result may be ref itself, so callers never change it.
 func (c *Compiler) resolveTypeRef(ref *ast.TypeRef) *ast.TypeRef {
 	if ref == nil {
 		return nil
 	}
-	out := cloneTypeRef(ref)
-	if out.Operator != "" {
-		out.Left = c.resolveTypeRef(out.Left)
-		out.Right = c.resolveTypeRef(out.Right)
-		return out
-	}
-	if out.Signature {
-		return out.WithSignatureMapped(c.resolveTypeRef)
-	}
-	if alias, ok := c.typeAliases[strings.ToLower(out.Name)]; ok {
-		resolved := cloneTypeRef(alias)
-		if len(resolved.Arguments) == 0 && len(out.Arguments) > 0 && resolved.Operator == "" {
-			resolved.Arguments = make([]*ast.TypeRef, len(out.Arguments))
-			for i, arg := range out.Arguments {
-				resolved.Arguments[i] = c.resolveTypeRef(arg)
-			}
+	if ref.Operator != "" {
+		left, right := c.resolveTypeRef(ref.Left), c.resolveTypeRef(ref.Right)
+		if left == ref.Left && right == ref.Right {
+			return ref
 		}
-		return typealias.ApplyReferenceModifiers(resolved, out)
+		out := *ref
+		out.Left, out.Right = left, right
+		return &out
 	}
-	for i, arg := range out.Arguments {
-		out.Arguments[i] = c.resolveTypeRef(arg)
+	if ref.Signature {
+		return ref.WithSignatureMapped(c.resolveTypeRef)
 	}
-	return out
+	if len(c.typeAliases) == 0 {
+		return ref
+	}
+	args, changed := ref.Arguments, false
+	for i, arg := range ref.Arguments {
+		if resolved := c.resolveTypeRef(arg); resolved != arg {
+			if !changed {
+				args, changed = slices.Clone(args), true
+			}
+			args[i] = resolved
+		}
+	}
+	if alias, ok := c.typeAliases[strings.ToLower(ref.Name)]; ok {
+		resolved := cloneTypeRef(alias)
+		if len(resolved.Arguments) == 0 && resolved.Operator == "" {
+			resolved.Arguments = args
+		}
+		return typealias.ApplyReferenceModifiers(resolved, ref)
+	}
+	if !changed {
+		return ref
+	}
+	out := *ref
+	out.Arguments = args
+	return &out
 }
 
 func cloneTypeRef(ref *ast.TypeRef) *ast.TypeRef {
@@ -1114,11 +1175,12 @@ func (c *Compiler) typeParamConstraintExprs(params []*ast.TypeParam) []string {
 				if !ok || leaf.Operator != "" {
 					return
 				}
-				if target := c.bytecodeTypeNameForParam(&ast.TypeRef{Name: leaf.Name}, nil); target != leaf.Name {
+				written := cmp.Or(leaf.Written, leaf.Name)
+				if target := c.bytecodeTypeNameForParam(&ast.TypeRef{Name: leaf.Name}, nil); target != written {
 					if c.chunk.ConstraintAliases == nil {
 						c.chunk.ConstraintAliases = map[string]string{}
 					}
-					c.chunk.ConstraintAliases[leaf.Name] = target
+					c.chunk.ConstraintAliases[written] = target
 				}
 			})
 		}
@@ -1133,7 +1195,7 @@ func typeRefConstraintString(ref *ast.TypeRef) string {
 	if ref.Operator != "" {
 		return "(" + typeRefConstraintString(ref.Left) + ref.Operator + typeRefConstraintString(ref.Right) + ")"
 	}
-	return ref.Name
+	return cmp.Or(ref.Written, ref.Name)
 }
 
 // signatureTypeName renders a signature type for runtime checks, with aliases inside it expanded.
@@ -1289,7 +1351,15 @@ func (c *Compiler) bytecodeReturnCheckType(typ *ast.TypeRef) string {
 
 func (c *Compiler) yieldTypeFor(typ *ast.TypeRef) string {
 	if elem := ast.GeneratorElementType(typ); elem != nil {
-		return c.bytecodeTypeName(elem)
+		return c.expectedTypeName(elem)
+	}
+	return ""
+}
+
+// expectedTypeName is what a value written to a place declared typ should be, with its type arguments; "" expects nothing.
+func (c *Compiler) expectedTypeName(typ *ast.TypeRef) string {
+	if name := c.bytecodeTypeNameForParam(typ, nil); name != "any" {
+		return name
 	}
 	return ""
 }
@@ -1639,12 +1709,8 @@ func (c *Compiler) namesBuiltinError(name string) bool {
 	if !runtime.IsBuiltinErrorClass(name) {
 		return false
 	}
-	if index, ok := c.classes[strings.ToLower(name)]; ok && c.chunk.Classes[index].Name == name {
-		return false
-	}
-	_, imported := c.fromImports[name]
 	_, aliased := c.typeAliases[strings.ToLower(name)]
-	return !imported && !aliased
+	return !aliased && !c.importsType(name) && c.supertypes[strings.ToLower(name)].name != name
 }
 
 func isBuiltinErrorClass(name string) bool {
@@ -1682,5 +1748,5 @@ func (c *Compiler) unknownNameError(name string) error {
 	if name != "" && name == c.chunk.DeclaredModule {
 		return fmt.Errorf("module %s cannot refer to itself by name; call its own functions directly", name)
 	}
-	return fmt.Errorf("unknown bytecode name %s", name)
+	return fmt.Errorf("unknown bytecode name %s", c.program.WrittenNames(name))
 }

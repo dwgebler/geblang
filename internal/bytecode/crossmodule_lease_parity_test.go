@@ -108,7 +108,7 @@ export func relayBumps(int n): int {
 
 func TestParityLeasedModuleCalls(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_donor.gb": leaseDonor, "lease_relay.gb": leaseRelay})
-	live, taken := bytecode.LiveLeasedWorkers(), bytecode.LeasesTaken()
+	live, taken := bytecode.ModuleLeases("lease_donor", "lease_relay")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import lease_donor as donor;
 import lease_relay as relay;
@@ -186,19 +186,20 @@ io.println(donor.trailText());
 	if ev != want || vm != ev {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_donor", "lease_relay"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
-	if bytecode.LeasesTaken() <= taken {
+	if _, total := bytecode.ModuleLeases("lease_donor", "lease_relay"); total <= taken {
 		t.Fatal("no call took a leased worker")
 	}
 }
 
 func TestParityLeasedWorkersCapPerCaller(t *testing.T) {
-	files := map[string]string{}
+	files, names := map[string]string{}, []string{}
 	var source strings.Builder
 	source.WriteString("import io;\n")
 	for i := 0; i < 10; i++ {
+		names = append(names, fmt.Sprintf("lease_cap%d", i))
 		files[fmt.Sprintf("lease_cap%d.gb", i)] = fmt.Sprintf("module lease_cap%d;\nexport func f(int a): int { return a + %d; }\n", i, i)
 		fmt.Fprintf(&source, "import lease_cap%d;\n", i)
 	}
@@ -208,22 +209,22 @@ func TestParityLeasedWorkersCapPerCaller(t *testing.T) {
 	}
 	source.WriteString("}\nio.println(total);\n")
 	dir := writeParityModules(t, files)
-	live, taken := bytecode.LiveLeasedWorkers(), bytecode.LeasesTaken()
+	live, taken := bytecode.ModuleLeases(names...)
 	ev, vm := parityOutputsModulesDir(t, dir, source.String())
 	if ev != "165\n" || vm != ev {
 		t.Fatalf("evaluator %q, vm %q", ev, vm)
 	}
-	if got := bytecode.LeasesTaken() - taken; got != 8 {
-		t.Fatalf("one caller took %d leases, want the cap of 8", got)
+	if _, total := bytecode.ModuleLeases(names...); total-taken != 8 {
+		t.Fatalf("one caller took %d leases, want the cap of 8", total-taken)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases(names...); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }
 
 func TestParityLeasedCallsFromConcurrentTasks(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_donor.gb": leaseDonor, "lease_relay.gb": leaseRelay})
-	live := bytecode.LiveLeasedWorkers()
+	live, _ := bytecode.ModuleLeases("lease_donor", "lease_relay")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import async;
 import lease_donor as donor;
@@ -250,7 +251,7 @@ io.println(donor.count() > 0);
 	if ev != "322480\ntrue\n" || vm != ev {
 		t.Fatalf("evaluator %q, vm %q", ev, vm)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_donor", "lease_relay"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }

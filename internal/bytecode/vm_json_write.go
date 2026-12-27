@@ -1,23 +1,19 @@
 package bytecode
 
 import (
-	"fmt"
-	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
+// streamWritingNative writes to a stream the program already holds; io.writeBytes also takes a path, so restricted mode refuses it.
+type streamWritingNative interface {
+	WriteStream(stream runtime.Value, data []byte) (int, error)
+}
+
 func (vm *VM) writeJSONBytes(stream runtime.Value, data []byte) (int, error) {
-	result, err := vm.statefulNativeCall("io", "writeBytes", []runtime.Value{stream, runtime.Bytes{Value: data}}, nil)
-	if err != nil {
-		return 0, err
+	writer, ok := vm.statefulNative.(streamWritingNative)
+	if !ok {
+		return 0, runtime.ClassifiedError{Class: "TypeError", Message: "json.write: stream is unavailable"}
 	}
-	count, ok := native.IntValueToBigInt(result)
-	if !ok || !count.IsInt64() {
-		return 0, fmt.Errorf("json.write: stream must return an integer write count")
-	}
-	n := count.Int64()
-	if n < 0 || n > int64(len(data)) {
-		return 0, runtime.ClassifiedError{Class: "ValueError", Message: "json.write: invalid write count"}
-	}
-	return int(n), nil
+	count, err := writer.WriteStream(stream, data)
+	return count, bridgedError(err)
 }

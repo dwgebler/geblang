@@ -1,0 +1,11 @@
+module builtin_alias_donor;
+
+import datetime;
+
+export type Fault = RuntimeError;
+export type Problem = Fault;
+export type Moment = datetime.Instant;
+
+export func fail(string why): void {
+    throw RuntimeError(why);
+}

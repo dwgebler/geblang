@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module string_doubling;
+
+export func main(): void {
+    let s = "abcdefgh";
+    while (true) {
+        try {
+            s = s + s;
+        } catch (any e) {}
+    }
+}

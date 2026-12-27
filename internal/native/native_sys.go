@@ -52,6 +52,12 @@ func registerSys(r *Registry) {
 		}
 		return runtime.String{Value: version.Geblang}, nil
 	})
+	r.Register("sys", "restricted", func(args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("sys.restricted expects no arguments")
+		}
+		return runtime.Bool{Value: ActiveRestriction() != nil}, nil
+	})
 	r.Register("sys", "arch", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 0 {
 			return nil, fmt.Errorf("sys.arch expects no arguments")

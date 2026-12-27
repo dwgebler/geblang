@@ -1,0 +1,5 @@
+name: package_first_app
+source: src
+dependencies:
+  auth:
+    path: ../auth

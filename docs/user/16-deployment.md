@@ -136,11 +136,23 @@ parsed and checked, but not recompiled. Run each entrypoint once during the
 image build, as the user the service runs as, if you want cold starts
 deterministic. Clean entries with `geblang cache clean`, which removes the
 current user's whole bytecode cache, if you suspect staleness (the source-hash
-check should make this unnecessary). The `<build-id>` part identifies the
+check should make this unnecessary). It also removes the standard library copies
+of other Geblang builds from the same cache directory, so do not run it while an
+older Geblang of the same user is still serving: a standard library module it
+has not loaded yet could be gone. The `<build-id>` part identifies the
 `geblang` binary itself, so a different build of the same version compiles
 into its own directory instead of reusing another build's bytecode, while
-repeated runs of one binary keep hitting the cache. Old directories are left in
-place until `geblang cache clean` removes them.
+repeated runs of one binary keep hitting the cache.
+
+The cache of all builds together is kept to 512 MB. When it is larger, geblang
+removes the entries written longest ago, from any build, until the rest fit; a
+program whose entry was removed is compiled again on its next run. The size is
+checked only after an entry is written, about once an hour or sooner when much
+was written, so the cache can exceed the limit for a while and a run served
+from the cache never pays for the check. Set `GEBLANG_CACHE_LIMIT_MB` to
+another number of megabytes, or to `off` (or `0`) for no limit. `geblang cache
+stats` prints the limit in bytes, or `limit: off`. The limit does not cover a
+built program's own cache or the extracted standard library.
 
 ## Observability
 

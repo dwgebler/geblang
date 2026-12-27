@@ -19,7 +19,10 @@ var programState struct {
 func init() { programState.cond = sync.NewCond(&programState.mu) }
 
 // BeginIsolation marks an isolated server or request as live, so program-side in-place writes start excluding request copies.
-func BeginIsolation() { programState.active.Add(1) }
+func BeginIsolation() {
+	ExpectIsolation()
+	programState.active.Add(1)
+}
 
 func EndIsolation() { programState.active.Add(-1) }
 

@@ -121,6 +121,23 @@ func (c *Compiler) inScopeTypeParams() map[string]bool {
 	return set
 }
 
+// namesTypeParameter reports a type that mentions a type parameter in scope, which hides any declared type of the same name.
+func (c *Compiler) namesTypeParameter(typ string) bool {
+	return mentionsTypeName(typ, c.inScopeTypeParams())
+}
+
+func mentionsTypeName(typ string, names map[string]bool) bool {
+	if len(names) == 0 {
+		return false
+	}
+	for _, leaf := range strings.FieldsFunc(typ, func(r rune) bool { return strings.ContainsRune("<>[]()|&?,: ", r) }) {
+		if names[strings.ToLower(leaf)] {
+			return true
+		}
+	}
+	return false
+}
+
 // provenAssignable is stricter than staticTypeAssignable: an unknown or any actual is never proven.
 func (c *Compiler) provenAssignable(target *ast.TypeRef, value ast.Expression) bool {
 	// An inferred binding can differ from a T-typed value's runtime type, so the copy must be checked and widened.
@@ -143,6 +160,9 @@ func (c *Compiler) provenAssignable(target *ast.TypeRef, value ast.Expression) b
 
 // staticTypeProven reports that every value of type actual fits target, unlike staticTypeAssignable which accepts any overlap.
 func (c *Compiler) staticTypeProven(target, actual string) bool {
+	if c.namesTypeParameter(target) || c.namesTypeParameter(actual) {
+		return target == actual
+	}
 	target, actual = c.expandStaticAliases(target), c.expandStaticAliases(actual)
 	if strings.ContainsAny(actual, "()&") || strings.ContainsAny(target, "()") {
 		return false
@@ -162,11 +182,11 @@ func (c *Compiler) staticTypeProven(target, actual string) bool {
 	if actual == "int" && runtime.IntWidensToName(target) != "" {
 		return false
 	}
-	return c.staticTypeAssignable(target, actual)
+	return c.staticTypeFit(target, actual) == fitYes
 }
 
 func isNumericLiteralTarget(target string) bool {
-	switch strings.ToLower(strings.TrimPrefix(target, "?")) {
+	switch strings.TrimPrefix(target, "?") {
 	case "int", "float", "decimal":
 		return true
 	}

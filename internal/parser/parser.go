@@ -93,6 +93,7 @@ type Parser struct {
 	errors   []string
 
 	caseVariantTypes bool
+	noted            *noted
 
 	curToken  token.Token
 	peekToken token.Token
@@ -133,9 +134,15 @@ func (p *Parser) TrackGrouping() { p.grouped = map[ast.Expression]token.Token{} 
 // Grouped maps each expression written inside grouping parentheses to its opening paren; nil unless TrackGrouping was called.
 func (p *Parser) Grouped() map[ast.Expression]token.Token { return p.grouped }
 
+// noted is what a parser and the parsers of its interpolated expressions record for the program.
+type noted struct {
+	genericNames map[string]bool
+	imports      []ast.Statement
+}
+
 func New(l *lexer.Lexer) *Parser {
 	// Typical source averages about five bytes per token.
-	p := &Parser{l: l, tokens: make([]token.Token, 0, l.InputLen()/5+16)}
+	p := &Parser{l: l, tokens: make([]token.Token, 0, l.InputLen()/5+16), noted: &noted{genericNames: map[string]bool{}}}
 	for {
 		tok := l.NextToken()
 		p.tokens = append(p.tokens, tok)
@@ -183,14 +190,22 @@ func (p *Parser) ErrorsIn(file string) string {
 
 func (p *Parser) ParseProgram() *ast.Program {
 	program := &ast.Program{}
+	top := map[ast.Statement]bool{}
 	for !p.curTokenIs(token.EOF) {
 		stmt := p.parseStatement()
 		if stmt != nil {
 			program.Statements = append(program.Statements, stmt)
+			top[stmt] = true
 		}
 		p.nextToken()
 	}
 	program.CaseVariantTypes = p.caseVariantTypes
+	program.GenericNames, program.Parsed = p.noted.genericNames, true
+	for _, stmt := range p.noted.imports {
+		if !top[stmt] {
+			program.NestedImports = append(program.NestedImports, stmt)
+		}
+	}
 	return program
 }
 
@@ -478,6 +493,7 @@ func (p *Parser) parseModuleStatement() ast.Statement {
 
 func (p *Parser) parseImportStatement() ast.Statement {
 	stmt := &ast.ImportStatement{Token: p.curToken}
+	p.noted.imports = append(p.noted.imports, stmt)
 	stmt.Path, stmt.ForceBuiltin = ast.NormalizeReservedImportPath(p.parsePath())
 	if p.peekTokenIs(token.As) {
 		p.nextToken()
@@ -491,6 +507,7 @@ func (p *Parser) parseImportStatement() ast.Statement {
 
 func (p *Parser) parseFromImportStatement() ast.Statement {
 	stmt := &ast.FromImportStatement{Token: p.curToken}
+	p.noted.imports = append(p.noted.imports, stmt)
 	p.nextToken() // advance to first path component
 	stmt.Path, stmt.ForceBuiltin = ast.NormalizeReservedImportPath(p.parsePathHere())
 	if !p.expectPeek(token.Import) {
@@ -2528,6 +2545,7 @@ func (p *Parser) parseGenericNames() []*ast.TypeParam {
 		}
 		tp := &ast.TypeParam{Name: &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}}
 		p.rejectBuiltinTypeName(tp.Name, "a type parameter", true)
+		p.noted.genericNames[strings.ToLower(tp.Name.Value)] = true
 		if p.peekTokenIs(token.Implements) {
 			p.nextToken() // consume implements
 			p.nextToken() // move to constraint type
@@ -3159,7 +3177,7 @@ func (p *Parser) parseInterpolatedString(tok token.Token) *ast.InterpolatedStrin
 
 		subLexer := lexer.NewAtColumn(exprText, exprLine, exprColumn)
 		subParser := New(subLexer)
-		subParser.grouped = p.grouped
+		subParser.grouped, subParser.noted = p.grouped, p.noted
 		expr := subParser.parseExpression(lowest)
 		if len(subParser.errors) == 0 && !subParser.peekTokenIs(token.EOF) {
 			subParser.errorf(subParser.peekToken, "unexpected %s after expression", subParser.peekToken.Type)

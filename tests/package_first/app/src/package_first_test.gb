@@ -1,0 +1,31 @@
+/**
+ * @title A package's imports load its own modules (1.55.0)
+ * @summary The app has a file of its own at auth/codec.gb, the name of a
+ * module inside the auth package. Every import written in the package still
+ * reaches the package's own file.
+ */
+import auth.totp;
+import test;
+
+class PackageFirstTest extends test.Test {
+    func next(totp.Serial serial): totp.Serial {
+        return serial + 1;
+    }
+
+    @test
+    func topLevelImportsReachThePackagesOwnModule(): void {
+        this.assertEquals("package", totp.owner());
+        this.assertEquals("package", totp.Generator().owner());
+    }
+
+    @test
+    func importsInsideBodiesReachThePackagesOwnModule(): void {
+        this.assertEquals("package", totp.lazyOwner());
+        this.assertEquals("package", totp.Generator().lazyOwner());
+    }
+
+    @test
+    func aliasesTakeTheirTypeFromThePackagesOwnModule(): void {
+        this.assertEquals(8, this.next(totp.Generator().serial));
+    }
+}

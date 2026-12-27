@@ -543,14 +543,13 @@ source `web.router`, runs **isolated per request** by default:
   when it ends, so no request sees another's changes, and concurrent requests
   cannot interfere. A counter kept in a module variable therefore starts again
   for every request. Simple scripts are safe by default; the trade-off is that
-  such state does not persist from one request to the next.
+  such state does not persist from one request to the next. A task that a
+  request starts shares that request's copies.
   A `const` list, dict, set or object stays frozen in that copy.
 - **Shared (`shareHandler: true`).** The handler and its state are shared by
-  every request instead of copied per request. A change one request makes to
-  a module variable is seen by the next, and also by requests running at the
-  same moment. On the bytecode VM, a value the handler assigns to a variable of
-  its own file reaches other requests when the handler returns; use a
-  `store.Store` for state that overlapping requests must see at once. Sharing
+  every request instead of copied per request. A value one request assigns to
+  a module variable is seen at once by every other request, also by those
+  running at the same moment, and by the program. Sharing
   is the service model a framework wants: one set of controllers, one database
   pool, one configuration, reused by every request, and frameworks start their
   server this way. Shared data then needs the rules in
@@ -626,7 +625,9 @@ Each single operation on a shared list, dict or set, and each field read or
 write, is safe while requests run, but a sequence of them is not:
 `hits[k] = (hits.get(k) ?? 0) + 1` from two requests at once can lose an
 update, and reading a whole object (for example with `json.stringify`) while
-another request changes it is a race. See
+another request changes it is a race. Isolated requests share such a value when
+it reaches them without being copied: through a channel, as the result of a
+task, from a generator, or inside a `log.custom` handler. See
 [Sharing mutable state safely](09-async-generators.md#sharing-mutable-state-safely).
 
 What to do instead:

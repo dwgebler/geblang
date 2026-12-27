@@ -1,0 +1,25 @@
+module two;
+
+export interface Shape {
+    func area(): int;
+}
+
+export class Request implements Shape {
+    int name = 2;
+
+    func query(): int {
+        return this.name;
+    }
+
+    func area(): int {
+        return 4;
+    }
+
+    func shape(): Shape {
+        return this;
+    }
+
+    static func build(int size): int {
+        return size;
+    }
+}

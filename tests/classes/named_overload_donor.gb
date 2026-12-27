@@ -1,0 +1,19 @@
+module named_overload_donor;
+
+export class Rope {
+    func cut(float length, int start): string {
+        return "start and length";
+    }
+
+    func cut(int end, int length): string {
+        return "end and length";
+    }
+
+    static func piece(float length, int start): string {
+        return "start and length";
+    }
+
+    static func piece(int end, int length): string {
+        return "end and length";
+    }
+}

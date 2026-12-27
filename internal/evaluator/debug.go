@@ -5,6 +5,7 @@ import (
 	"sync/atomic"
 
 	"geblang/internal/ast"
+	"geblang/internal/modules"
 	"geblang/internal/runtime"
 )
 
@@ -76,6 +77,15 @@ func (e *Evaluator) SetDebugSourcePath(path string) {
 // SetSourcePath names the entry script's file, which its stack frames report.
 func (e *Evaluator) SetSourcePath(path string) {
 	e.debugPath = path
+	e.nameEntry("")
+}
+
+// nameEntry names the entry file in import errors, by the module it declares when it declares one.
+func (e *Evaluator) nameEntry(declared string) {
+	entry := modules.EntryImporter(declared, e.debugPath, e.modulePaths)
+	if entry.Name != "" {
+		e.program.NameEntry(entry.Name)
+	}
 }
 
 func (e *Evaluator) currentDebugPath() string {

@@ -92,7 +92,7 @@ func moduleDeclaresFunction(alias importAlias, member string, opts Options, cach
 	if opts.Resolver == nil {
 		return false
 	}
-	path, err := opts.Resolver.Resolve(alias.canonical)
+	path, err := opts.Resolver.Chosen(alias.canonical)
 	if err != nil {
 		return false
 	}

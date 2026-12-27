@@ -1,0 +1,13 @@
+module named_constructor_donor;
+
+export class Span {
+    string made;
+
+    func Span(float length, int start) {
+        this.made = "start and length";
+    }
+
+    func Span(int end, int length) {
+        this.made = "end and length";
+    }
+}

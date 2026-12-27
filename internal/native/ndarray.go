@@ -78,7 +78,7 @@ func registerNDArray(r *Registry) {
 		if !ok || n < 0 {
 			return nil, fmt.Errorf("ndarray.eye size must be a non-negative int")
 		}
-		if err := ndCheckShape("ndarray.eye", []int{int(min(n, MaxValueBytes)), int(min(n, MaxValueBytes))}); err != nil {
+		if err := ndCheckShape("ndarray.eye", []int{int(min(n, int64(valueBytes))), int(min(n, int64(valueBytes)))}); err != nil {
 			return nil, err
 		}
 		out := ndAllocF64([]int{int(n), int(n)})
@@ -105,7 +105,7 @@ func registerNDArray(r *Registry) {
 			return nil, fmt.Errorf("ndarray.arange start and stop must be ints")
 		}
 		count := ndArangeCount(start, stop, step)
-		if count > MaxValueBytes/8 {
+		if count > uint64(valueBytes/8) {
 			return nil, SizeLimitError("ndarray.arange")
 		}
 		vals := make([]int64, count)
@@ -124,7 +124,7 @@ func registerNDArray(r *Registry) {
 		if !sok || !eok || !cok || count < 2 {
 			return nil, fmt.Errorf("ndarray.linspace expects numeric start/stop and an int count >= 2")
 		}
-		if err := ndCheckShape("ndarray.linspace", []int{int(min(count, MaxValueBytes))}); err != nil {
+		if err := ndCheckShape("ndarray.linspace", []int{int(min(count, int64(valueBytes)))}); err != nil {
 			return nil, err
 		}
 		out := ndAllocF64([]int{int(count)})
@@ -653,9 +653,9 @@ func ndArangeCount(start, stop, step int64) uint64 {
 	return 0
 }
 
-// ndCheckShape rejects shapes whose float64 storage would exceed MaxValueBytes.
+// ndCheckShape rejects shapes whose float64 storage would exceed the value limit.
 func ndCheckShape(label string, shape []int) error {
-	limit := MaxValueBytes / 8
+	limit := valueBytes / 8
 	for _, d := range shape {
 		if d == 0 {
 			return nil

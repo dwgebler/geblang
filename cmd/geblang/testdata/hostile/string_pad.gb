@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 string.padStart: result exceeds 96 MiB
+module string_pad;
+import io;
+
+export func main(): void {
+    try {
+        "x".padStart(900000000, "ab");
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

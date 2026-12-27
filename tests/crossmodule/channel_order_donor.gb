@@ -1,0 +1,21 @@
+module channel_order_donor;
+import async;
+import async.atomic as atomic;
+import async.channel as ch;
+
+## Takes every message until the channel closes.
+export func drain(ch.Channel<int> c): list<int> {
+    list<int> got = [];
+    for (m in c) {
+        got.push(m as int);
+    }
+    return got;
+}
+
+## Cancels one unrelated task after another until stopped.
+export func cancelUntil(atomic.AtomicBool stop): void {
+    while (!stop.load()) {
+        let other = async.run(func(): void {});
+        other.cancel();
+    }
+}

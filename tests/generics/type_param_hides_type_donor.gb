@@ -1,0 +1,53 @@
+module type_param_hides_type_donor;
+
+export class Item {
+    string label;
+
+    func Item(string label) {
+        this.label = label;
+    }
+}
+
+export interface Shape {
+    func area(): int;
+}
+
+export enum Colour {
+    Red,
+    Blue
+}
+
+export class Shelf<Item> {
+    list<Item> items = [];
+
+    func put(Item item): Shelf<Item> {
+        this.items.push(item);
+        return this;
+    }
+
+    func all(): list<Item> {
+        return this.items;
+    }
+
+    func holds(any value): bool {
+        return value instanceof Item;
+    }
+
+    func holdsAll(any value): bool {
+        return value instanceof list<Item>;
+    }
+
+    func kind(): string {
+        return "${Item.type}";
+    }
+}
+
+export func wrap<Shape>(Shape value): list<Shape> {
+    list<Shape> out = [];
+    out.push(value);
+    return out;
+}
+
+export func kind<Colour>(Colour value): string {
+    return "${Colour.type}";
+}

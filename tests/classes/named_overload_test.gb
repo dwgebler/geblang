@@ -1,0 +1,80 @@
+/**
+ * @title Methods called with named arguments
+ * @summary The names decide which overload runs, also when the ordered values fit
+ * another one better.
+ */
+import test;
+import named_overload_donor as donor;
+
+class Rope {
+    func cut(float length, int start): string {
+        return "start and length";
+    }
+
+    func cut(int end, int length): string {
+        return "end and length";
+    }
+
+    static func piece(float length, int start): string {
+        return "start and length";
+    }
+
+    static func piece(int end, int length): string {
+        return "end and length";
+    }
+}
+
+class Child extends Rope {
+    func fromParent(int at): string {
+        return parent.cut(length: at, start: at);
+    }
+}
+
+class FarChild extends donor.Rope {
+    func fromParent(int at): string {
+        return parent.cut(length: at, start: at);
+    }
+}
+
+class NamedOverloadTest extends test.Test {
+    @test
+    func namesDecideForMethods(): void {
+        int at = 3;
+        any unknown = Rope();
+        let cut = Rope().cut;
+        this.assertEquals("start and length", Rope().cut(length: at, start: at));
+        this.assertEquals("start and length", Rope().cut(length: 3, start: 3));
+        this.assertEquals("start and length", unknown.cut(length: at, start: at));
+        this.assertEquals("start and length", cut(length: at, start: at));
+        this.assertEquals("start and length", Rope().cut(...{"length": at, "start": at}));
+        this.assertEquals("end and length", Rope().cut(length: at, end: at));
+        this.assertEquals("end and length", Rope().cut(at, at));
+    }
+
+    @test
+    func namesDecideForStaticMethods(): void {
+        int at = 3;
+        let piece = Rope.piece;
+        this.assertEquals("start and length", Rope.piece(length: at, start: at));
+        this.assertEquals("start and length", Child.piece(length: at, start: at));
+        this.assertEquals("start and length", piece(length: at, start: at));
+        this.assertEquals("end and length", Rope.piece(at, at));
+    }
+
+    @test
+    func namesDecideForAnImportedClass(): void {
+        int at = 3;
+        let cut = donor.Rope().cut;
+        this.assertEquals("start and length", donor.Rope().cut(length: at, start: at));
+        this.assertEquals("start and length", FarChild().cut(length: at, start: at));
+        this.assertEquals("start and length", donor.Rope.piece(length: at, start: at));
+        this.assertEquals("start and length", FarChild.piece(...{"length": at, "start": at}));
+        this.assertEquals("start and length", cut(length: at, start: at));
+    }
+
+    @test
+    func namesDecideInAParentCall(): void {
+        this.assertEquals("start and length", Child().fromParent(3));
+        this.assertEquals("start and length", FarChild().fromParent(3));
+    }
+}

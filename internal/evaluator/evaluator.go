@@ -32,6 +32,8 @@ import (
 	"geblang/internal/concurrent"
 	"geblang/internal/desugar"
 	"geblang/internal/inheritance"
+	"geblang/internal/limits"
+	"geblang/internal/modules"
 	"geblang/internal/native"
 	"geblang/internal/profiling"
 	"geblang/internal/runtime"
@@ -54,7 +56,7 @@ type Result struct {
 	ExitDestructor string
 }
 
-const DefaultMaxCallDepth = 10000
+const DefaultMaxCallDepth = runtime.DefaultCallDepth
 
 type Evaluator struct {
 	moduleStaticChecker ModuleStaticChecker
@@ -89,6 +91,7 @@ type Evaluator struct {
 	entryModule       string
 	topModule         string
 	modulePaths       []string
+	program           *modules.Program
 	modules           map[string]*runtime.Module
 	loading           map[string]bool
 	modulePrograms    map[string]*ast.Program
@@ -591,6 +594,7 @@ func NewWithArgs(stdout io.Writer, args []string) *Evaluator {
 
 func newEvaluatorCore(stdout io.Writer, args []string, modulePaths []string) *Evaluator {
 	e := newEvaluatorShell(stdout, args, modulePaths)
+	e.program = modules.NewProgram(modules.EntryImporter("", "", e.modulePaths))
 	e.imports = map[string]bool{}
 	e.importNames = map[string]string{}
 	e.modulePrograms = map[string]*ast.Program{}
@@ -608,22 +612,27 @@ func newEvaluatorShell(stdout io.Writer, args []string, modulePaths []string) *E
 	if stdout == nil {
 		stdout = io.Discard
 	}
-	e := &Evaluator{stdout: stdout, stderr: os.Stderr, modulePaths: append([]string(nil), modulePaths...), modules: map[string]*runtime.Module{}, loading: map[string]bool{}, maxCallDepth: DefaultMaxCallDepth, args: append([]string(nil), args...), ffi: newFFIState(), natives: native.NewBuiltinRegistry(), errorClassParents: map[string]string{}, globalClasses: map[string]*runtime.Class{}, moduleClasses: map[string]*runtime.Class{}, classModulesByName: map[string][]string{}, exportedFunctions: map[string]map[string]runtime.Value{}, decoratedClassIdents: map[string]string{}}
+	e := &Evaluator{stdout: stdout, stderr: os.Stderr, modulePaths: append([]string(nil), modulePaths...), modules: map[string]*runtime.Module{}, loading: map[string]bool{}, maxCallDepth: runtime.CallDepthLimit(), args: append([]string(nil), args...), ffi: newFFIState(), natives: native.NewBuiltinRegistry(), errorClassParents: map[string]string{}, globalClasses: map[string]*runtime.Class{}, moduleClasses: map[string]*runtime.Class{}, classModulesByName: map[string][]string{}, exportedFunctions: map[string]map[string]runtime.Value{}, decoratedClassIdents: map[string]string{}}
 	e.processStdout, e.processStderr = e.stdout, e.stderr
 	e.scope = e
-	e.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: e.isolatedInstanceInvoker, ClassDeserializer: e.isolatedClassDeserializer, ClassFields: e.classFieldsForConversion, ResolveType: e.resolveConversionType, StreamWriter: e.writeJSONBytes, CopyHooks: e.copyHooks()})
+	e.natives.SetConversionContext(native.ConversionContext{InstanceInvoker: e.isolatedInstanceInvoker, ClassDeserializer: e.isolatedClassDeserializer, ClassFields: e.classFieldsForConversion, ResolveType: e.resolveConversionType, StreamWriter: e.WriteStream, CopyHooks: e.copyHooks()})
 	return e
 }
 
 func (e *Evaluator) ensureBuiltinFunctions() {
 	e.builtinFunctionsOnce.Do(func() {
-		e.builtins = withTestPatches(e.builtinModules())
+		modules := e.builtinModules()
+		if policy := native.ActiveRestriction(); policy != nil {
+			restrictBuiltins(policy, modules)
+		}
+		e.builtins = withTestPatches(modules)
 	})
 }
 
 // NewWithArgsAndModulePaths builds a root evaluator; newEvaluatorCore installs its serialize/deserialize context on its own native registry, so concurrent or independent evaluators never cross-dispatch.
 func NewWithArgsAndModulePaths(stdout io.Writer, args []string, modulePaths []string) *Evaluator {
 	e := newEvaluatorCore(stdout, args, modulePaths)
+	e.stderr, e.processStderr = limits.Stderr(), limits.Stderr()
 	e.input = newConsoleInput(os.Stdin)
 	return e
 }
@@ -1008,6 +1017,7 @@ func (e *Evaluator) declaringEvaluator() *Evaluator {
 func (e *Evaluator) childForCallback() *Evaluator {
 	child := newEvaluatorShell(e.stdout, e.args, e.modulePaths)
 	child.stderr = e.stderr
+	child.program = e.program
 	child.processStdout, child.processStderr = e.processStdout, e.processStderr
 	child.input = e.input
 	child.parent = e.declaringEvaluator()
@@ -1095,6 +1105,7 @@ func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 		return Result{}, err
 	}
 	desugar.ModuleTypeNames(program, nil)
+	desugar.TypeParamsHideNames(program, nil)
 	desugar.ScopedImportTypes(program)
 	if err := desugar.Dataclasses(program); err != nil {
 		return Result{}, err
@@ -1110,6 +1121,9 @@ func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 		return Result{}, err
 	}
 	e.entryModule = program.SourceModule()
+	if declared := program.DeclaredModule(); declared != "" {
+		e.nameEntry(declared)
+	}
 	e.entryEnv = env
 	e.pushDeferFrame()
 	sig, err := e.evalTopLevelStatements(program.Statements, env)
@@ -1746,7 +1760,9 @@ func (e *Evaluator) evalStatement(stmt ast.Statement, env *runtime.Environment) 
 
 //go:noinline
 func (e *Evaluator) evalTypeAliasStatement(stmt *ast.TypeAliasStatement, env *runtime.Environment) (signal, error) {
-	env.DefineTypeAlias(stmt.Name.Value, e.resolveTypeRef(stmt.Type, env))
+	if !stmt.ExportOnly {
+		env.DefineTypeAlias(stmt.Name.Value, e.resolveTypeRef(stmt.Type, env))
+	}
 	return signal{}, nil
 }
 
@@ -2050,16 +2066,16 @@ func (e *Evaluator) evalExpressionWithExpectedType(expr ast.Expression, env *run
 		if value, ok := env.Get(expr.Value); ok {
 			return value, nil
 		}
-		if value, handled, err := e.typeParamValue(expr.Value, env); handled {
+		if value, handled, err := e.typeParamValue(expr.ParamName(), env); handled {
 			return value, err
 		}
 		if class, ok := runtime.BuiltinErrorClass(expr.Value); ok {
 			return class, nil
 		}
-		if runtime.IsBuiltinTypeName(expr.Value) {
+		if runtime.IsBuiltinTypeName(strings.ToLower(expr.Value)) {
 			return runtime.Type{Name: strings.ToLower(expr.Value)}, nil
 		}
-		return nil, fmt.Errorf("%q is not declared", expr.Value)
+		return nil, fmt.Errorf("%q is not declared", expr.ParamName())
 	case *ast.IntegerLiteral:
 		return e.evalIntegerLiteralCase(expr, env, expected, track)
 	case *ast.DecimalLiteral:
@@ -3400,7 +3416,7 @@ func (e *Evaluator) catchTypeMatches(ref *ast.TypeRef, err runtime.Error, env *r
 	case "&":
 		return e.catchTypeMatches(ref.Left, err, env) && e.catchTypeMatches(ref.Right, err, env)
 	}
-	if ref.Name == "any" {
+	if isAnyTypeRef(ref) {
 		return true
 	}
 	if !ref.Signature && !ref.ListAlias {
@@ -3847,7 +3863,7 @@ func (e *Evaluator) iterateComprehensionFor(c *ast.ComprehensionFor, env *runtim
 		}
 		return nil
 	case runtime.Set:
-		ordered := orderedSetValues(it)
+		ordered := runtime.SetValues(it)
 		for _, v := range ordered {
 			if err := step(v); err != nil {
 				return err
@@ -4146,7 +4162,7 @@ func (e *Evaluator) iterableValues(value runtime.Value) ([]runtime.Value, error)
 	case runtime.Dict:
 		return runtime.DictPairs(value), nil
 	case runtime.Set:
-		return orderedSetValues(value), nil
+		return runtime.SetValues(value), nil
 	case runtime.String:
 		return runtime.StringChars(value), nil
 	default:
@@ -4185,7 +4201,7 @@ func (e *Evaluator) applyCallableValueRaw(callee runtime.Value, call *ast.CallEx
 			return e.applyOverloadedFunction(fn.Bound.Label, fn.Bound.Overloads, call, env, fn.Bound.Instance, expected)
 		}
 		if variant, ok := fn.PrimitiveReceiver.(runtime.EnumVariant); ok && fn.PrimitiveMethod != "" {
-			return e.evalMethodCallExpression(variant, fn.PrimitiveMethod, call, env)
+			return e.evalMethodCallExpression(variant, fn.PrimitiveMethod, call, env, expected)
 		}
 		if fn.UnboundClass != nil && len(call.Arguments) > 0 && call.Arguments[0].Name == nil && !call.Arguments[0].Spread && len(lookupMethodOverloads(fn.UnboundClass, fn.Name)) > 1 {
 			return e.applyUnboundOverloadedMethod(fn, call, env, expected)
@@ -4223,8 +4239,8 @@ func (e *Evaluator) applyCallableValueRaw(callee runtime.Value, call *ast.CallEx
 	if builtin, ok := callee.(runtime.Type); ok {
 		if ident, isIdent := call.Callee.(*ast.Identifier); isIdent {
 			if _, declared := env.Get(ident.Value); !declared {
-				if _, isTypeParam := e.typeParamOwner(ident.Value); isTypeParam {
-					return nil, runtime.TypeParamNotConstructibleError(ident.Value, builtin.Name)
+				if _, isTypeParam := e.typeParamOwner(ident.ParamName()); isTypeParam {
+					return nil, runtime.TypeParamNotConstructibleError(ident.ParamName(), builtin.Name)
 				}
 			}
 		}
@@ -4232,8 +4248,8 @@ func (e *Evaluator) applyCallableValueRaw(callee runtime.Value, call *ast.CallEx
 	if runtime.IsNominalTypeValue(callee) {
 		if ident, isIdent := call.Callee.(*ast.Identifier); isIdent {
 			if _, declared := env.Get(ident.Value); !declared {
-				if bound, isTypeParam := env.GetTypeBinding(ident.Value); isTypeParam {
-					return nil, runtime.TypeParamNotClassError(ident.Value, bound)
+				if bound, isTypeParam := env.GetTypeBinding(ident.ParamName()); isTypeParam {
+					return nil, runtime.TypeParamNotClassError(ident.ParamName(), bound)
 				}
 			}
 		}
@@ -4245,7 +4261,7 @@ func (e *Evaluator) applyCallableValueRaw(callee runtime.Value, call *ast.CallEx
 		}
 		if len(lookupMethodOverloads(instance.Class, "__invoke")) > 1 {
 			if overloads, found := e.instanceMethodValue(instance, "__invoke"); found {
-				return e.applyCallableValue(overloads, call, env, nil)
+				return e.applyCallableValue(overloads, call, env, expected)
 			}
 		}
 		args, err := e.evalFunctionCallArguments(method, call, env)
@@ -4357,7 +4373,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 			}
 			return runtime.Null{}, nil
 		}
-		_, err = e.applyOverloadedFunction(parentClass.Name, parentClass.Constructors, call, env, this, nil)
+		_, err = e.applyOverloadedMethod(parentClass.Name, parentConstructors(parentClass, this), nil, call, env, this, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -4431,7 +4447,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 		if value, found := env.Get(module); found {
 			if _, isModule := value.(*runtime.Module); !isModule {
 				if selector, ok := call.Callee.(*ast.SelectorExpression); ok {
-					if v, handled, err := e.evalParentMethodCall(selector, call, env); handled {
+					if v, handled, err := e.evalParentMethodCall(selector, call, env, expected); handled {
 						return v, err
 					}
 					receiver, err := e.evalExpression(selector.Object, env)
@@ -4443,14 +4459,14 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 							return runtime.Null{}, nil
 						}
 					}
-					return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env)
+					return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env, expected)
 				}
 			}
 		}
 	}
 	if !ok {
 		if selector, ok := call.Callee.(*ast.SelectorExpression); ok && !selector.Parenthesized {
-			if value, handled, err := e.evalParentMethodCall(selector, call, env); handled {
+			if value, handled, err := e.evalParentMethodCall(selector, call, env, expected); handled {
 				return value, err
 			}
 			receiver, err := e.evalExpression(selector.Object, env)
@@ -4462,7 +4478,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 					return runtime.Null{}, nil
 				}
 			}
-			return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env)
+			return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env, expected)
 		}
 		callee, err := e.evalExpression(call.Callee, env)
 		if err != nil {
@@ -4494,7 +4510,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 	ambientReflect := strings.EqualFold(module, "reflect")
 	if !e.imports[module] && !ambientReflect && !e.ambientTypeStatics(module, env) {
 		if selector, ok := call.Callee.(*ast.SelectorExpression); ok {
-			if value, handled, err := e.evalParentMethodCall(selector, call, env); handled {
+			if value, handled, err := e.evalParentMethodCall(selector, call, env, expected); handled {
 				return value, err
 			}
 			receiver, err := e.evalExpression(selector.Object, env)
@@ -4506,7 +4522,7 @@ func (e *Evaluator) evalCallWithExpectedType(call *ast.CallExpression, env *runt
 					return runtime.Null{}, nil
 				}
 			}
-			return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env)
+			return e.evalMethodCallExpression(receiver, selector.Name.Value, call, env, expected)
 		}
 		return nil, fmt.Errorf("module %q has not been imported", module)
 	}
@@ -4673,7 +4689,7 @@ func (e *Evaluator) callModuleValueExport(module string, userModule *runtime.Mod
 // namesBuiltinType reports whether object is a built-in type name written directly, whose statics it reaches.
 func namesBuiltinType(object ast.Expression, env *runtime.Environment) bool {
 	ident, ok := object.(*ast.Identifier)
-	if !ok || !runtime.IsBuiltinTypeName(ident.Value) {
+	if !ok || !runtime.IsBuiltinTypeName(strings.ToLower(ident.Value)) {
 		return false
 	}
 	_, bound := env.Get(ident.Value)
@@ -4741,7 +4757,7 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 					if kind, className, _ := runtime.ClassifyTypeParamBinding(alias); kind == runtime.TypeParamBindingClass {
 						return runtime.Type{Name: className[strings.LastIndexByte(className, '.')+1:]}, nil
 					}
-					return nil, runtime.TypeAliasNotClassError(ident.Value, alias.String())
+					return nil, runtime.TypeAliasNotClassError(ident.Token.Literal, alias.String())
 				}
 			}
 		}
@@ -4805,7 +4821,9 @@ func (e *Evaluator) evalSelectorExpression(expr *ast.SelectorExpression, env *ru
 		if instance.Err != nil && native.IsErrorMethod(expr.Name.Value) {
 			return e.primitiveMethodValue(instance, expr.Name.Value), nil
 		}
-		if method, ok := lookupMethod(instance.Class, "__get"); ok {
+		if method, ok, err := e.lookupMethodFor(instance.Class, "__get", runtime.String{Value: expr.Name.Value}); err != nil {
+			return nil, err
+		} else if ok {
 			return e.applyFunctionWithThis(method, []runtime.Value{runtime.String{Value: expr.Name.Value}}, instance)
 		}
 		if err := staticViaInstanceError(instance.Class, expr.Name.Value, false); err != nil {
@@ -5441,7 +5459,7 @@ func formatArg(value runtime.Value) any {
 	}
 }
 
-func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, error) {
 	if _, isNull := receiver.(runtime.Null); isNull {
 		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
 			return nil, err
@@ -5453,7 +5471,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 	}
 	if module, ok := receiver.(*runtime.Module); ok {
 		if _, exported := module.Export(name); exported {
-			return e.callModuleValueExport(module.Name, module, name, call, env, nil)
+			return e.callModuleValueExport(module.Name, module, name, call, env, expected)
 		}
 		canonical := module.Canonical
 		if canonical == "" {
@@ -5468,7 +5486,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 	if class, ok := receiver.(*runtime.Class); ok {
 		methods := lookupStaticMethodOverloads(class, name)
 		if len(methods) > 0 {
-			return e.applyOverloadedFunction(class.Name+"."+name, methods, call, env, nil, nil)
+			return e.applyOverloadedMethod(class.Name+"."+name, methods, class, call, env, nil, expected)
 		}
 		if hooks := lookupStaticMethodOverloads(class, "__callStatic"); len(hooks) > 0 {
 			args, err := e.evalMagicCallArguments(call, env, class.Name, name, "__callStatic", hooks)
@@ -5478,7 +5496,11 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 			if call.Token.Line > 0 {
 				e.currentLine = call.Token.Line
 			}
-			return e.applyFunction(selectMagicHook(hooks, args), args)
+			hook, err := e.selectHook(class.Name+".__callStatic", hooks, args, expected)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunction(hook, args)
 		}
 		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
 			return nil, err
@@ -5486,7 +5508,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 		return nil, fmt.Errorf("unknown static method %s.%s", class.Name, name)
 	}
 	if variant, ok := receiver.(runtime.EnumVariant); ok && (callHasNamedArgument(call) || callHasSpreadArgument(call) && len(variant.Enum.Methods[strings.ToLower(name)]) > 0) {
-		return e.evalEnumNamedMethodCall(variant, name, call, env)
+		return e.evalEnumNamedMethodCall(variant, name, call, env, expected)
 	}
 	if instance, ok := receiver.(*runtime.Instance); ok {
 		methods := lookupMethodOverloads(instance.Class, name)
@@ -5497,7 +5519,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 			return e.applyFunctionWithThis(methods[0], args, instance)
 		}
 		if len(methods) > 0 {
-			return e.applyOverloadedFunction(instance.Class.Name+"."+name, methods, call, env, instance, nil)
+			return e.applyOverloadedMethod(instance.Class.Name+"."+name, methods, nil, call, env, instance, expected)
 		}
 		if instance.Err != nil && native.IsErrorMethod(name) {
 			args, err := e.evalCallArguments(call, env)
@@ -5516,7 +5538,11 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 			if call.Token.Line > 0 {
 				e.currentLine = call.Token.Line
 			}
-			return e.applyFunctionWithThis(selectMagicHook(hooks, args), args, instance)
+			hook, err := e.selectHook(instance.Class.Name+".__call", hooks, args, expected)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunctionWithThis(hook, args, instance)
 		}
 		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
 			return nil, err
@@ -5526,7 +5552,7 @@ func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string
 		}
 		return nil, native.UnknownMethodError(instance.Class.Name, name)
 	}
-	return e.evalValueMethodCall(receiver, name, call, env)
+	return e.evalValueMethodCall(receiver, name, call, env, expected)
 }
 
 //go:noinline
@@ -5556,11 +5582,11 @@ func (e *Evaluator) evalEnumDefMethodCall(enumDef *runtime.EnumDef, name string,
 }
 
 //go:noinline
-func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, error) {
+func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, error) {
 	if name == "__invoke" {
 		switch receiver.(type) {
 		case runtime.Function, runtime.OverloadedFunction:
-			return e.applyCallableValue(receiver, call, env, nil)
+			return e.applyCallableValue(receiver, call, env, expected)
 		}
 	}
 	args, bound, err := e.evalCatalogNamedArguments(receiver, name, call, env)
@@ -5670,11 +5696,16 @@ func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, cal
 	if call.Token.Line > 0 {
 		e.currentLine = call.Token.Line
 	}
+	if variant, ok := receiver.(runtime.EnumVariant); ok {
+		if methods := variant.Enum.Methods[strings.ToLower(name)]; len(methods) > 1 {
+			return e.applyOverloadedEnumMethod(variant, name, methods, args, expected)
+		}
+	}
 	e.literalArgMask = e.callLiteralMask(call)
 	return e.evalMethodCall(receiver, name, args)
 }
 
-func (e *Evaluator) evalParentMethodCall(selector *ast.SelectorExpression, call *ast.CallExpression, env *runtime.Environment) (runtime.Value, bool, error) {
+func (e *Evaluator) evalParentMethodCall(selector *ast.SelectorExpression, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, bool, error) {
 	object, ok := selector.Object.(*ast.Identifier)
 	if !ok || object.Value != "parent" {
 		return nil, false, nil
@@ -5696,7 +5727,7 @@ func (e *Evaluator) evalParentMethodCall(selector *ast.SelectorExpression, call 
 	if len(methods) == 0 {
 		return nil, true, fmt.Errorf("unknown parent method %s.%s", lexicalClass.Parent.Name, selector.Name.Value)
 	}
-	value, err := e.applyOverloadedFunction(lexicalClass.Parent.Name+"."+selector.Name.Value, methods, call, env, this, nil)
+	value, err := e.applyOverloadedMethod(lexicalClass.Parent.Name+"."+selector.Name.Value, methods, lexicalClass.Parent, call, env, this, expected)
 	return value, true, err
 }
 
@@ -5738,7 +5769,9 @@ func (e *Evaluator) evalIndexExpression(expr *ast.IndexExpression, env *runtime.
 		}
 		return bytesElement(value, i)
 	case *runtime.Instance:
-		if method, ok := lookupMethodFor(value.Class, "__index", []runtime.Value{index}); ok {
+		if method, ok, err := e.lookupMethodFor(value.Class, "__index", index); err != nil {
+			return nil, err
+		} else if ok {
 			bound := method
 			bound.Env = bindMethodEnv(method, value)
 			return e.applyFunctionWithThis(bound, []runtime.Value{index}, value)
@@ -6009,10 +6042,12 @@ func (e *Evaluator) assignIndex(expr *ast.IndexExpression, evalValue func() (run
 		runtime.UnlockProgramWrite(locked)
 		return nil
 	case *runtime.Instance:
-		if method, ok := lookupMethodFor(value.Class, "__setIndex", []runtime.Value{index, newValue}); ok {
+		if method, ok, err := e.lookupMethodFor(value.Class, "__setIndex", index, newValue); err != nil {
+			return err
+		} else if ok {
 			bound := method
 			bound.Env = bindMethodEnv(method, value)
-			_, err := e.applyFunctionWithThis(bound, []runtime.Value{index, newValue}, value)
+			_, err = e.applyFunctionWithThis(bound, []runtime.Value{index, newValue}, value)
 			return err
 		}
 		return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("%s does not support index assignment", left.TypeName())}
@@ -6056,7 +6091,9 @@ func (e *Evaluator) assignSelector(expr *ast.SelectorExpression, evalValue func(
 			runtime.UnlockProgramWrite(locked)
 			return newValue, nil
 		}
-		if method, ok := lookupMethod(instance.Class, "__set"); ok {
+		if method, ok, err := e.lookupMethodFor(instance.Class, "__set", runtime.String{Value: expr.Name.Value}, newValue); err != nil {
+			return nil, err
+		} else if ok {
 			_, err := e.applyFunctionWithThis(method, []runtime.Value{runtime.String{Value: expr.Name.Value}, newValue}, instance)
 			return newValue, err
 		}
@@ -6518,8 +6555,7 @@ func dictSpreadCallArguments(dict runtime.Dict) ([]evaluatedCallArg, error) {
 		value runtime.Value
 	}
 	named := make([]namedArg, 0, dict.Len())
-	for _, __dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(__dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
 			return nil, fmt.Errorf("spread dict argument keys must be strings")
@@ -6535,7 +6571,16 @@ func dictSpreadCallArguments(dict runtime.Dict) ([]evaluatedCallArg, error) {
 }
 
 func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Function, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef) (runtime.Value, error) {
-	chosen, args, err := e.selectOverloadCall(label, overloads, call, env, this, expected)
+	chosen, args, err := e.selectOverloadCall(label, overloads, nil, call, env, this, expected, false)
+	if err != nil {
+		return nil, err
+	}
+	return e.applyFunctionWithThis(chosen, args, this)
+}
+
+// applyOverloadedMethod is applyOverloadedFunction for methods, whose expected type only settles a tie the arguments leave; owner is the class of a static or parent call.
+func (e *Evaluator) applyOverloadedMethod(label string, overloads []runtime.Function, owner *runtime.Class, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef) (runtime.Value, error) {
+	chosen, args, err := e.selectOverloadCall(label, overloads, owner, call, env, this, expected, true)
 	if err != nil {
 		return nil, err
 	}
@@ -6543,15 +6588,26 @@ func (e *Evaluator) applyOverloadedFunction(label string, overloads []runtime.Fu
 }
 
 //go:noinline
-func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Function, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef) (runtime.Function, []runtime.Value, error) {
+func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Function, owner *runtime.Class, call *ast.CallExpression, env *runtime.Environment, this *runtime.Instance, expected *ast.TypeRef, method bool) (runtime.Function, []runtime.Value, error) {
+	filter := expected
+	if method {
+		filter = nil
+	}
 	// Build per-argument expected-type hints from overloads that match the outer
 	// expected return type. If all candidate overloads agree on a parameter type
 	// for a given position, propagate it when evaluating that argument so that
 	// nested overloaded calls (e.g. use(make())) can resolve unambiguously.
-	hints := overloadParamTypeHints(overloads, call.Arguments, expected, this)
+	hints := e.overloadParamTypeHints(overloads, call.Arguments, filter, this)
 	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, hints)
 	if err != nil {
 		return runtime.Function{}, nil, err
+	}
+	if owner != nil && owner.DefinitionModule == e.currentModule && expected != nil && len(overloads) > 1 {
+		provided = e.widenLiteralsForReturn(owner, overloads, call, provided, expected)
+	}
+	var namedLiterals []bool
+	if method && len(overloads) > 1 && hasNamedCallArg(provided) {
+		namedLiterals = e.writtenLiterals(call)
 	}
 	literalMask := e.callLiteralMask(call)
 	// Re-stamp: argument evaluation can move currentLine off this call site, and selection errors are attributed to it.
@@ -6561,11 +6617,10 @@ func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Functio
 	var matches []runtime.Function
 	var matchedArgs [][]runtime.Value
 	var matchedDropped []int
-	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
-	for _, widen := range []bool{false, true} {
+	for _, pass := range runtime.OverloadPasses {
 		for _, fn := range overloads {
 			args, dropped, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, provided)
-			if !ok || !functionArgumentsFit(fn, args, widen) || !functionReturnMatchesExpected(fn, expected) {
+			if !ok || !functionArgumentsFit(fn, args, pass.Widen) || e.returnFit(fn, filter) != pass.Fit {
 				continue
 			}
 			matches = append(matches, fn)
@@ -6595,18 +6650,20 @@ func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Functio
 			matchedDropped = keptDropped
 		}
 	}
-	if len(matches) == 0 {
-		if mask := literalMask; mask != nil {
-			positional := make([]runtime.Value, len(provided))
-			for i, arg := range provided {
-				positional[i] = arg.value
-			}
-			if typed, converted, ok := overloadWithTypedLiterals(overloads, positional, mask, this); ok {
-				matches = []runtime.Function{typed}
-				matchedArgs = [][]runtime.Value{converted}
-				matchedDropped = []int{0}
-			}
+	typeLiterals := func() {
+		if literalMask == nil {
+			return
 		}
+		positional := make([]runtime.Value, len(provided))
+		for i, arg := range provided {
+			positional[i] = arg.value
+		}
+		if typed, converted, ok := e.overloadWithTypedLiterals(overloads, positional, literalMask, this, expected); ok {
+			matches, matchedArgs, matchedDropped = []runtime.Function{typed}, [][]runtime.Value{converted}, []int{0}
+		}
+	}
+	if len(matches) == 0 {
+		typeLiterals()
 	}
 	if len(matches) == 0 {
 		if len(overloads) == 1 {
@@ -6639,8 +6696,15 @@ func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Functio
 		matches = kept
 		matchedArgs = keptArgs
 	}
-	if pick := mostDerivedOverload(matches); pick >= 0 {
+	if pick := e.preferredOverload(matches, expected); pick >= 0 {
 		matches, matchedArgs = matches[pick:pick+1], matchedArgs[pick:pick+1]
+	} else if method && len(matches) > 1 {
+		typeLiterals()
+		if namedLiterals != nil {
+			if typed, args, ok := e.overloadWithNamedLiterals(overloads, provided, namedLiterals, this, expected); ok {
+				matches, matchedArgs = []runtime.Function{typed}, [][]runtime.Value{args}
+			}
+		}
 	}
 	if len(matches) > 1 {
 		return runtime.Function{}, nil, fmt.Errorf("ambiguous overload for %s", label)
@@ -6692,14 +6756,20 @@ func (e *Evaluator) selectOverloadCall(label string, overloads []runtime.Functio
 // overloadParamTypeHints returns a per-position expected TypeRef when every
 // overload that could match the outer expected return type agrees on the
 // parameter type at that position.  A nil entry means no consensus.
-func overloadParamTypeHints(overloads []runtime.Function, args []ast.CallArgument, expected *ast.TypeRef, receivers ...*runtime.Instance) []*ast.TypeRef {
+func (e *Evaluator) overloadParamTypeHints(overloads []runtime.Function, args []ast.CallArgument, expected *ast.TypeRef, receivers ...*runtime.Instance) []*ast.TypeRef {
 	if len(args) == 0 {
 		return nil
 	}
+	best := runtime.ReturnOpaque
+	for _, fn := range overloads {
+		best = max(best, e.returnFit(fn, expected))
+	}
 	var hints []*ast.TypeRef
+	var also [][]*ast.TypeRef
 	first := true
 	for _, fn := range overloads {
-		if !functionReturnMatchesExpected(fn, expected) {
+		fit := e.returnFit(fn, expected)
+		if fit == runtime.ReturnMisfit {
 			continue
 		}
 		own := namedCallParamHints(fn.Parameters, args)
@@ -6714,12 +6784,25 @@ func overloadParamTypeHints(overloads []runtime.Function, args []ast.CallArgumen
 				own[i], _ = runtime.SubstituteTypeBindings(hint, withoutShadowedTypeParams(bindings, fn.TypeParameters), parseBoundTypeRefOrNil)
 			}
 		}
+		dropOpenHintsAfterSpread(fn, args, own)
+		if fit != best {
+			also = append(also, own)
+			continue
+		}
 		if first {
 			hints, first = own, false
 			continue
 		}
 		for i, hint := range hints {
 			if hint != nil && (own[i] == nil || own[i].String() != hint.String()) {
+				hints[i] = nil
+			}
+		}
+	}
+	// A hint must not turn an int literal away from an overload that takes the int as it is.
+	for _, own := range also {
+		for i, hint := range hints {
+			if hint != nil && runtime.IntWidensTo(hint) != "" && (own[i] == nil || runtime.IntWidensTo(own[i]) == "") {
 				hints[i] = nil
 			}
 		}
@@ -6767,6 +6850,10 @@ func (e *Evaluator) evalDetailedCallArgumentsWithHints(call *ast.CallExpression,
 }
 
 func selectOverload(label string, overloads []runtime.Function, args []runtime.Value) (runtime.Function, error) {
+	return selectOverloadBy(label, overloads, args, mostDerivedOverload)
+}
+
+func selectOverloadBy(label string, overloads []runtime.Function, args []runtime.Value, settle func([]runtime.Function) int) (runtime.Function, error) {
 	var matches []runtime.Function
 	// An overload taking the int as-is wins; widening to decimal or float is the fallback.
 	for _, widen := range []bool{false, true} {
@@ -6795,7 +6882,7 @@ func selectOverload(label string, overloads []runtime.Function, args []runtime.V
 			matches = kept
 		}
 	}
-	if pick := mostDerivedOverload(matches); pick >= 0 {
+	if pick := settle(matches); pick >= 0 {
 		return matches[pick], nil
 	}
 	if len(matches) > 1 {
@@ -7026,7 +7113,7 @@ func receiverTypeBindings(fn runtime.Function, receiver *runtime.Instance) map[s
 	if fn.DefaultOwnerName != "" {
 		return runtime.InterfaceBindings(receiver, fn.DefaultOwnerModule, fn.DefaultOwnerName, fn.ClassTypeParameters)
 	}
-	return receiver.TypeBindings
+	return receiver.BindingsIn(cmp.Or(fn.OwnerClass, fn.LexicalClass))
 }
 
 func functionCheckBindings(fn runtime.Function, receiver *runtime.Instance) map[string]string {
@@ -7155,7 +7242,7 @@ func (e *Evaluator) evalFunctionCallArguments(fn runtime.Function, call *ast.Cal
 		}
 	}
 	if fn.Bound != nil {
-		hints := overloadParamTypeHints(fn.Bound.Overloads, call.Arguments, nil, fn.Bound.Instance)
+		hints := e.overloadParamTypeHints(fn.Bound.Overloads, call.Arguments, nil, fn.Bound.Instance)
 		provided, err := e.evalDetailedCallArgumentsWithHints(call, env, hints)
 		if err != nil {
 			return nil, err
@@ -7173,7 +7260,9 @@ func (e *Evaluator) evalFunctionCallArguments(fn runtime.Function, call *ast.Cal
 	if !hasNamed {
 		return e.evalCallArgumentsWithHints(call, env, fn.Parameters)
 	}
-	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, namedCallParamHints(fn.Parameters, call.Arguments))
+	hints := namedCallParamHints(fn.Parameters, call.Arguments)
+	dropOpenHintsAfterSpread(fn, call.Arguments, hints)
+	provided, err := e.evalDetailedCallArgumentsWithHints(call, env, hints)
 	if err != nil {
 		return nil, err
 	}
@@ -7190,7 +7279,9 @@ func namedCallParamHints(params []ast.Parameter, args []ast.CallArgument) []*ast
 	position := 0
 	for i, arg := range args {
 		if arg.Spread {
-			break
+			// How many parameters a spread fills is not known yet.
+			position = len(params)
+			continue
 		}
 		var param *ast.Parameter
 		if arg.Name != nil {
@@ -7202,13 +7293,29 @@ func namedCallParamHints(params []ast.Parameter, args []ast.CallArgument) []*ast
 			}
 		} else if position < len(params) {
 			param = &params[position]
-			position++
+			if !param.Variadic {
+				position++
+			}
 		}
-		if param != nil && param.Type != nil && param.Type.Name != "any" {
+		if param != nil && param.Type != nil && !isAnyTypeRef(param.Type) {
 			hints[i] = param.Type
 		}
 	}
 	return hints
+}
+
+// dropOpenHintsAfterSpread clears the hints after a spread that name a type parameter with no type yet, which expect nothing.
+func dropOpenHintsAfterSpread(fn runtime.Function, args []ast.CallArgument, hints []*ast.TypeRef) {
+	spread := slices.IndexFunc(args, func(arg ast.CallArgument) bool { return arg.Spread })
+	if spread < 0 {
+		return
+	}
+	open := functionTypeParameterSetOrNil(fn)
+	for i := spread + 1; i < len(hints); i++ {
+		if runtime.TypeRefUsesTypeParameter(hints[i], open) {
+			hints[i] = nil
+		}
+	}
 }
 
 func (e *Evaluator) evalCallArgumentsWithHints(call *ast.CallExpression, env *runtime.Environment, params []ast.Parameter) ([]runtime.Value, error) {
@@ -7219,7 +7326,7 @@ func (e *Evaluator) evalCallArgumentsWithHints(call *ast.CallExpression, env *ru
 		var expected *ast.TypeRef
 		if paramIdx < len(params) {
 			p := params[paramIdx]
-			if p.Type != nil && p.Type.Name != "any" {
+			if p.Type != nil && !isAnyTypeRef(p.Type) {
 				expected = p.Type
 			}
 			if !arg.Spread {
@@ -7333,10 +7440,7 @@ func (e *Evaluator) recordInferredBinding(name, typeName string, callEnv *runtim
 	}
 	for _, cp := range this.Class.TypeParameters {
 		if strings.EqualFold(cp, name) {
-			if this.TypeBindings == nil {
-				this.TypeBindings = map[string]string{}
-			}
-			this.TypeBindings[name] = typeName
+			this.BindTypeParameter(name, typeName)
 			return
 		}
 	}
@@ -7419,6 +7523,9 @@ func (e *Evaluator) applyFunctionWithThis(fn runtime.Function, args []runtime.Va
 
 // startDecoratedAsync runs a decorated async function's whole wrapper call, async or not, as one Task.
 func (e *Evaluator) startDecoratedAsync(fn runtime.Function, args []runtime.Value, this *runtime.Instance) *runtime.Task {
+	if err := runtime.TakeTaskSlot(); err != nil {
+		return runtime.NewCompletedTask(nil, err)
+	}
 	fn = inlineForm(fn)
 	task := runtime.NewTask()
 	child := e.childInScope()
@@ -7443,6 +7550,7 @@ func (e *Evaluator) startDecoratedAsync(fn runtime.Function, args []runtime.Valu
 		}
 		child.runDestructorSweep()
 		child.callBody.End()
+		runtime.ReturnTaskSlot()
 		task.Complete(value, detached(err))
 	}()
 	return task
@@ -7750,7 +7858,7 @@ func (e *Evaluator) bindFunctionParameters(fnp *runtime.Function, args []runtime
 				return nil, err
 			}
 			if err := parameterMismatchError(fn, param, evaluated, functionTypeParameterSetOrNil(fn), functionCheckBindings(fn, this)); err != nil {
-				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: err.(runtime.ClassifiedError).Message})}
+				return nil, thrownError{value: e.withTrace(runtime.Error{Class: "TypeError", Message: runtime.DefaultMismatch(err.(runtime.ClassifiedError).Message, param.Type, functionTypeParameterSetOrNil(fn))})}
 			}
 			value = widenBound(param.Type, widenIntFor(param.Type, evaluated))
 		} else {
@@ -7867,6 +7975,9 @@ func reserveBodyStack(i int) byte {
 }
 
 func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value, this *runtime.Instance) *runtime.Task {
+	if err := runtime.TakeTaskSlot(); err != nil {
+		return runtime.NewCompletedTask(nil, err)
+	}
 	task := runtime.NewTask()
 	// Build the child evaluator on the parent's goroutine; spawning it
 	// inside the goroutine races with parallel async calls on writes to
@@ -7889,6 +8000,7 @@ func (e *Evaluator) startAsyncFunction(fn runtime.Function, args []runtime.Value
 		}
 		child.runDestructorSweep()
 		child.callBody.End()
+		runtime.ReturnTaskSlot()
 		task.Complete(value, detached(err))
 	}()
 	return task
@@ -8346,9 +8458,9 @@ func (e *Evaluator) evalPrefixOperatorMethod(operator string, right runtime.Valu
 	if !ok {
 		return nil, false, nil
 	}
-	method, ok := lookupMethodFor(instance.Class, name, nil)
-	if !ok {
-		return nil, false, nil
+	method, ok, err := e.lookupMethodFor(instance.Class, name)
+	if !ok || err != nil {
+		return nil, ok, err
 	}
 	value, err := e.applyFunctionWithThis(method, nil, instance)
 	if err != nil {
@@ -8444,7 +8556,9 @@ func (e *Evaluator) evalContains(needle, container runtime.Value) (runtime.Value
 		}
 		return runtime.Bool{Value: c.ContainsInt(n)}, nil
 	case *runtime.Instance:
-		if method, ok := lookupMethodFor(c.Class, "__contains", []runtime.Value{needle}); ok {
+		if method, ok, err := e.lookupMethodFor(c.Class, "__contains", needle); err != nil {
+			return nil, err
+		} else if ok {
 			bound := method
 			bound.Env = bindMethodEnv(method, c)
 			return e.applyFunctionWithThis(bound, []runtime.Value{needle}, c)
@@ -8467,9 +8581,9 @@ func (e *Evaluator) evalOperatorMethod(operator string, left runtime.Value, righ
 	if !ok {
 		return nil, false, nil
 	}
-	method, ok := lookupMethodFor(instance.Class, name, []runtime.Value{right})
-	if !ok {
-		return nil, false, nil
+	method, ok, err := e.lookupMethodFor(instance.Class, name, right)
+	if !ok || err != nil {
+		return nil, ok, err
 	}
 	value, err := e.applyFunctionWithThis(method, []runtime.Value{right}, instance)
 	if err != nil {
@@ -8521,7 +8635,10 @@ func (e *Evaluator) evalComparisonMethod(operator string, left, right runtime.Va
 		if !ok {
 			continue
 		}
-		method, ok := lookupMethodFor(instance.Class, at.name, []runtime.Value{at.arg})
+		method, ok, err := e.lookupMethodFor(instance.Class, at.name, at.arg)
+		if err != nil {
+			return nil, true, err
+		}
 		if !ok {
 			continue
 		}
@@ -8607,7 +8724,9 @@ func (e *Evaluator) valuesEqualIn(left runtime.Value, right runtime.Value, guard
 		return true, nil
 	}
 	if instance, ok := left.(*runtime.Instance); ok {
-		if method, ok := lookupMethodFor(instance.Class, "__eq", []runtime.Value{right}); ok {
+		if method, ok, err := e.lookupMethodFor(instance.Class, "__eq", right); err != nil {
+			return false, err
+		} else if ok {
 			value, err := e.applyFunctionWithThis(method, []runtime.Value{right}, instance)
 			if err != nil {
 				return false, err
@@ -9178,7 +9297,10 @@ func (e *Evaluator) callValue(fn runtime.Value, args []runtime.Value) (runtime.V
 		}
 		return nil, fmt.Errorf("reflect target is not callable")
 	case *runtime.Instance:
-		method, ok := lookupMethodFor(f.Class, "__invoke", args)
+		method, ok, err := e.lookupMethodFor(f.Class, "__invoke", args...)
+		if err != nil {
+			return nil, err
+		}
 		if !ok {
 			return nil, fmt.Errorf("value is not callable")
 		}
@@ -9240,19 +9362,6 @@ func intFloorDivMod(left *big.Int, right *big.Int) (*big.Int, *big.Int) {
 
 func isComparison(operator string) bool {
 	return operator == "<" || operator == "<=" || operator == ">" || operator == ">="
-}
-
-func orderedSetValues(value runtime.Set) []runtime.Value {
-	keys := make([]string, 0, value.Len())
-	for key := range value.All() {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	values := make([]runtime.Value, 0, len(keys))
-	for _, key := range keys {
-		values = append(values, value.Entry(key).Value)
-	}
-	return values
 }
 
 func indexInt(value runtime.Value) (int, error) {

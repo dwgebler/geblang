@@ -52,6 +52,9 @@ func PermissionsDecision(manifest *Manifest, entry string, scope PermissionScope
 	if manifest == nil || manifest.Permissions == (ManifestPermissions{}) {
 		return nil, ""
 	}
+	if native.ActiveRestriction() != nil || manifest.Restrict != nil {
+		return nil, "restricted mode is on"
+	}
 	if reason := untrustedPermissionsReason(manifest, entry, scope); reason != "" {
 		return nil, reason
 	}

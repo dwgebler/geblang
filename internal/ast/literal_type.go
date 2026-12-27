@@ -1,7 +1,5 @@
 package ast
 
-import "strings"
-
 // IntegerLiteralTarget avoids choosing between distinct numeric union alternatives.
 func IntegerLiteralTarget(ref *TypeRef) string {
 	numeric := ""
@@ -19,15 +17,14 @@ func IntegerLiteralTarget(ref *TypeRef) string {
 		if t.Operator != "" || t.ListAlias || len(t.Arguments) > 0 {
 			return
 		}
-		switch strings.ToLower(t.Name) {
+		switch t.Name {
 		case "int", "any":
 			acceptsInt = true
 		case "float", "decimal":
-			name := strings.ToLower(t.Name)
-			if numeric != "" && numeric != name {
+			if numeric != "" && numeric != t.Name {
 				ambiguous = true
 			}
-			numeric = name
+			numeric = t.Name
 		}
 	}
 	visit(ref)

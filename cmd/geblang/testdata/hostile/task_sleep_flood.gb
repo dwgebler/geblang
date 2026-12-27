@@ -1,0 +1,11 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module task_sleep_flood;
+import async;
+
+export func main(): void {
+    let kept = [];
+    while (true) {
+        kept.push(async.sleep(1000000000));
+    }
+}

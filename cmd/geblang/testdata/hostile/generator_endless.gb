@@ -1,0 +1,15 @@
+# limits: --max-cpu 400ms --max-time 1m
+# want: 121 CPU time limit exceeded (400ms)
+module generator_endless;
+
+func naturals(): generator<int> {
+    let n = 0;
+    while (true) {
+        n = n + 1;
+        yield n;
+    }
+}
+
+export func main(): void {
+    for (n in naturals()) {}
+}

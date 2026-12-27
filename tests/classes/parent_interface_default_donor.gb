@@ -1,0 +1,7 @@
+module parent_interface_default_donor;
+
+export interface Labelled {
+    func label(string text, string end = "."): string {
+        return text + end;
+    }
+}

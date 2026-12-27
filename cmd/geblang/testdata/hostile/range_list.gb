@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 range.toList: result exceeds 96 MiB
+module range_list;
+import io;
+
+export func main(): void {
+    try {
+        (0..9000000000).toList();
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

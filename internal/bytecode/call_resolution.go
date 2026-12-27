@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -20,6 +21,7 @@ type staticCallSite struct {
 	method     string
 	argc       int
 	function   int64
+	named      bool
 }
 
 // importAliasReceiver reports a receiver naming a source-module import alias that no local shadows.
@@ -70,11 +72,11 @@ func (c *Compiler) recordMethodCallSite(selector *ast.SelectorExpression, expr *
 	return true
 }
 
-func (c *Compiler) recordStaticCallSite(classIndex, nameIndex int64, method string, argc int, function int64) {
+func (c *Compiler) recordStaticCallSite(classIndex, nameIndex int64, method string, argc int, function int64, named bool) {
 	if c.staticSites == nil {
 		c.staticSites = map[int64]staticCallSite{}
 	}
-	c.staticSites[nameIndex] = staticCallSite{classIndex: classIndex, method: strings.ToLower(method), argc: argc, function: function}
+	c.staticSites[nameIndex] = staticCallSite{classIndex: classIndex, method: strings.ToLower(method), argc: argc, function: function, named: named}
 }
 
 // resolveCallSites runs once every class table is final, since a method or subclass declared after a call site still changes its dispatch.
@@ -185,7 +187,7 @@ func (c *Compiler) staticCallResolvable(site staticCallSite, names map[string]in
 		return false
 	}
 	indices, ok := c.lookupStaticMethod(c.chunk.Classes[site.classIndex], site.method)
-	if !ok || len(indices) != 1 || indices[0] != site.function || !c.plainCallTarget(site.function, site.argc) {
+	if !ok || !slices.Contains(indices, site.function) || (len(indices) != 1 && !site.named) || !c.plainCallTarget(site.function, site.argc) {
 		return false
 	}
 	owner := c.declaringChainClass(site.classIndex, site.function, true)

@@ -294,8 +294,7 @@ func queryValues(value runtime.Value) (url.Values, error) {
 	if !ok {
 		return query, fmt.Errorf("query must be dict")
 	}
-	for _, dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
 			return query, fmt.Errorf("query keys must be strings")

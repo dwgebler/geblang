@@ -1,0 +1,13 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_generator;
+
+func deep(int n): generator<int> {
+    for (x in deep(n + 1)) {
+        yield x;
+    }
+}
+
+export func main(): void {
+    for (x in deep(0)) {}
+}

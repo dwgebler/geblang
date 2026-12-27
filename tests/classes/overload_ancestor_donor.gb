@@ -1,0 +1,19 @@
+module overload_ancestor_donor;
+
+export class Old {
+    func mark(int at): string {
+        return "old ${at}";
+    }
+
+    func scale(float at, float factor): string {
+        return "old scale";
+    }
+
+    static func ratio(float at, float factor): string {
+        return "old ratio";
+    }
+
+    static func make(int at, int width = 1): string {
+        return "made ${at}";
+    }
+}

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"geblang/internal/limits"
 	"geblang/internal/privdir"
 )
 
@@ -205,6 +206,7 @@ func Finish() {
 
 // Exit finishes profiling, removes private temp dirs and exits the process with code.
 func Exit(code int) {
+	limits.Settle()
 	Finish()
 	privdir.RemoveTemps()
 	os.Exit(code)

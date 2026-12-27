@@ -1,0 +1,14 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 0 rejected
+module regex_repeat;
+import io;
+import re;
+
+export func main(): void {
+    try {
+        re.compile("((a{1000}){1000}){1000}");
+        io.println("compiled");
+    } catch (Error e) {
+        io.println("rejected");
+    }
+}

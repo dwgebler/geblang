@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 format width: result exceeds 96 MiB
+module format_width;
+import io;
+
+export func main(): void {
+    try {
+        io.println("${1:900000000d}");
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

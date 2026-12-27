@@ -46,7 +46,12 @@ func TestTaskChainsRunPastTheCallDepthLimit(t *testing.T) {
 		{"generator per step", "func steps(): generator<any> { more(); yield steps(); }\nany g = steps();\nwhile ((seen.get(\"n\") as int) < 500) { g = (g as generator<any>).next(); }"},
 	}
 	for _, c := range cases {
-		ev, vm := depthLimitOutputs(t, dir, taskChainPrelude+c.body+taskChainWait, 60)
+		limit := 60
+		if c.name == "deep callback" {
+			// Each step is over 20 deep, so on a busy machine a few starters that still run would pass 60.
+			limit = 1000
+		}
+		ev, vm := depthLimitOutputs(t, dir, taskChainPrelude+c.body+taskChainWait, limit)
 		if ev != "500\n" {
 			t.Fatalf("%s: evaluator got %q", c.name, ev)
 		}

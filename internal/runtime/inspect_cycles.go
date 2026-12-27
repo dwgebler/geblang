@@ -98,6 +98,7 @@ func (w *inspectWalk) dict(x Dict) string {
 	if !w.path.Enter(x) {
 		return "{...}"
 	}
+	x = x.Snapshot()
 	keys := x.OrderedKeys()
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {

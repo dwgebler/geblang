@@ -2,6 +2,7 @@ package native
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"geblang/internal/runtime"
 	"io"
@@ -92,7 +93,12 @@ func jsonWriteCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value, e
 		if ctx.StreamWriter == nil {
 			return 0, runtime.ClassifiedError{Class: "TypeError", Message: "json.write: stream is unavailable"}
 		}
-		return ctx.StreamWriter(stream, data)
+		n, err := ctx.StreamWriter(stream, data)
+		if handleErr, ok := errors.AsType[HandleTypeError](err); ok {
+			handleErr.Callee = "json.write"
+			return n, handleErr
+		}
+		return n, err
 	}}
 	count, err := WriteJSONValueCtx(ctx, args[0], writer)
 	if err != nil {

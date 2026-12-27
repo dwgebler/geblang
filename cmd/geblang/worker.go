@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"strings"
 	"sync"
 
 	"geblang/internal/native"
@@ -19,6 +20,16 @@ func runWorkerCommand(args []string, stdout, stderr io.Writer) (int, error) {
 	trace := false
 	var allowFFI, forwarded []string
 	for i := 0; i < len(args); i++ {
+		if args[i] == "--" {
+			forwarded = append(forwarded, args[i+1:]...)
+			break
+		}
+		if name, _, _ := strings.Cut(args[i], "="); limitFlag(name) != "" {
+			return 2, fmt.Errorf("worker: limits are not supported; write an option of the program after --")
+		}
+		if _, ok, err := (&restrictFlags{}).take(args, i); ok || err != nil {
+			return 2, fmt.Errorf("worker: restricted mode is not supported; write an option of the program after --")
+		}
 		switch args[i] {
 		case "--entry":
 			if entry != "" || i+1 >= len(args) || !workerModuleName().MatchString(args[i+1]) {
@@ -53,6 +64,9 @@ func runWorkerCommand(args []string, stdout, stderr io.Writer) (int, error) {
 	}
 	if entry == "" {
 		return 2, fmt.Errorf("worker: specify --entry module.name")
+	}
+	if err := refuseRestriction("worker", moduleEntryPath()); err != nil {
+		return 2, err
 	}
 	code, err := runModule(entry, forwarded, mode, trace, allowFFI, stdout, stderr)
 	if err != nil && code == 0 {

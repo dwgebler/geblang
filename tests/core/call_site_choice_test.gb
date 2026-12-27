@@ -1,0 +1,144 @@
+import test;
+import call_site_choice_donor as donor;
+from call_site_choice_donor import Shape, Pair;
+
+# One call in a loop meets several objects and kinds of argument, and must choose again for each.
+class Round extends Shape {
+    func fit(int a, int b): string {
+        return "round ${a} ${b}";
+    }
+    func up(any a): string {
+        return parent.fit(b: 4, a: a);
+    }
+}
+
+enum Mode {
+    On,
+    Off;
+    func fit(int a, int b): string {
+        return "mode ${a} ${b}";
+    }
+    func fit(string a, int b): string {
+        return "mode text ${a} ${b}";
+    }
+    func fit(list<int> a, int b): string {
+        return "mode list ${b}";
+    }
+}
+
+class CallSiteChoiceTest extends test.Test {
+    list<any> values = [1, "s", [1, 2] as list<int>, 2];
+
+    @test
+    func choosesForEachObjectAndArgument(): void {
+        list<string> named = [];
+        list<string> placed = [];
+        list<string> spread = [];
+        list<string> listed = [];
+        for (o in [Shape(), Round(), Mode.On, Shape()] as list<any>) {
+            for (v in this.values) {
+                named.push(o.fit(b: 3, a: v));
+                placed.push(o.fit(v, 3));
+                spread.push(o.fit(...{"b": 3, "a": v}));
+                listed.push(o.fit(...[v, 3]));
+            }
+        }
+        this.assertEquals(
+            [
+                "int 1 3",
+                "string s 3",
+                "list 2 3",
+                "int 2 3",
+                "round 1 3",
+                "string s 3",
+                "list 2 3",
+                "round 2 3",
+                "mode 1 3",
+                "mode text s 3",
+                "mode list 3",
+                "mode 2 3",
+                "int 1 3",
+                "string s 3",
+                "list 2 3",
+                "int 2 3",
+            ],
+            named
+        );
+        this.assertEquals(named, placed);
+        this.assertEquals(named, spread);
+        this.assertEquals(named, listed);
+    }
+
+    @test
+    func choosesForStaticParentAndPlainCalls(): void {
+        list<string> made = [];
+        for (v in [1, "s", 2] as list<any>) {
+            made.push(Shape.make(b: 1, a: v));
+            made.push(Round.make(...{"b": 2, "a": v}));
+            made.push(donor.pick(b: 3, a: v));
+            made.push(Round().up(v));
+        }
+        this.assertEquals(
+            [
+                "int 1 1",
+                "int 1 2",
+                "int 1 3",
+                "int 1 4",
+                "string s 1",
+                "string s 2",
+                "string s 3",
+                "string s 4",
+                "int 2 1",
+                "int 2 2",
+                "int 2 3",
+                "int 2 4",
+            ],
+            made
+        );
+    }
+
+    @test
+    func keepsCheckingAfterACallThatFits(): void {
+        list<string> results = [];
+        for (v in [1, 2.5, "s", 2] as list<any>) {
+            try {
+                results.push(Pair<int>(1).swap(b: 5, a: v));
+            } catch (Error e) {
+                results.push("refused");
+            }
+        }
+        this.assertEquals(["held int 5", "refused", "refused", "held int 5"], results);
+    }
+
+    @test
+    func choosesForStoredMethods(): void {
+        list<string> results = [];
+        for (o in [Shape(), Round()]) {
+            let fit = o.fit;
+            for (v in [1, "s"] as list<any>) {
+                results.push(fit(b: 6, a: v));
+            }
+        }
+        this.assertEquals(["int 1 6", "string s 6", "round 1 6", "string s 6"], results);
+    }
+
+    @test
+    func runsAPatchedMethodAtASiteThatRanTheOriginal(): void {
+        list<string> results = [];
+        func ask = func(): void {
+            for (o in [Shape(), Round()] as list<any>) {
+                results.push(o.fit(b: 7, a: "s"));
+                results.push(o.fit(...{"b": 8, "a": "s"}));
+            }
+        };
+        ask();
+        test.patch(Shape, "fit", func(Shape self, any a, int b): string { return "patched ${b}"; });
+        ask();
+        this.assertEquals(
+            ["string s 7", "string s 8", "string s 7", "string s 8"],
+            results.slice(0, 4)
+        );
+        this.assertEquals("patched 7", results[4]);
+        this.assertEquals("patched 8", results[5]);
+    }
+}

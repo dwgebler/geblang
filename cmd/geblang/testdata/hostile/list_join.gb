@@ -1,0 +1,16 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 list.join: result exceeds 96 MiB
+module list_join;
+import io;
+
+export func main(): void {
+    let parts = [];
+    for (i in 1..90000) {
+        parts.push("");
+    }
+    try {
+        parts.join("x".repeat(90000));
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

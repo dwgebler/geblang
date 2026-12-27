@@ -1,0 +1,15 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module destructor_spin;
+import sys;
+
+class Clingy {
+    func ~Clingy() {
+        while (true) {}
+    }
+}
+
+export func main(): void {
+    let held = Clingy();
+    sys.exit(0);
+}

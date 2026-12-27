@@ -36,5 +36,7 @@ func (vm *VM) typeValueCallLiterals(callee runtime.Value, args []runtime.Value, 
 		vm.typeLiteralArgs(&info, args, offset, literals, bindings)
 		return
 	}
-	vm.typeNamedLiteralInfos([]*FunctionInfo{&info}, offset, args, names, literals, bindings)
+	// A copy, so that only this path puts the declaration on the heap.
+	named := info
+	vm.typeNamedLiteralInfos([]*FunctionInfo{&named}, offset, args, names, literals, boundNames(bindings))
 }

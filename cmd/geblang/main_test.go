@@ -114,12 +114,12 @@ func TestParseCacheStatsArgs(t *testing.T) {
 
 func TestWriteCacheStatsJSON(t *testing.T) {
 	var out bytes.Buffer
-	err := writeCacheStatsJSON(&out, cacheStats{Root: ".geblang-cache", Files: 2, Bytes: 5})
+	err := writeCacheStatsJSON(&out, cacheStats{Root: ".geblang-cache", Files: 2, Bytes: 5, Limit: 7})
 	if err != nil {
 		t.Fatalf("write cache stats json: %v", err)
 	}
 	output := out.String()
-	for _, want := range []string{`"root": ".geblang-cache"`, `"files": 2`, `"bytes": 5`} {
+	for _, want := range []string{`"root": ".geblang-cache"`, `"files": 2`, `"bytes": 5`, `"limit": 7`} {
 		if !strings.Contains(output, want) {
 			t.Fatalf("cache stats json missing %q: %q", want, output)
 		}
@@ -1528,11 +1528,11 @@ func TestRunScriptVMStrictRejectsUnsupportedBytecode(t *testing.T) {
 		}
 	}()
 	sourcePath := filepath.Join(dir, "strict.gb")
-	// A named-argument ambiguous overload is a VM capability gap, so `--vm-strict` must reject it rather than fall back.
-	source := []byte(`func describe(int x): string { return "i"; }
-func describe(string x): string { return "s"; }
-any v = 1;
-describe(x: v);
+	// dir() without an argument is a VM capability gap, so `--vm-strict` must reject it rather than fall back.
+	source := []byte(`let first = 1;
+let second = 2;
+
+dir();
 `)
 	program, err := parseAndAnalyze(sourcePath, string(source))
 	if err != nil {
@@ -1547,7 +1547,7 @@ describe(x: v);
 	if code != 1 {
 		t.Fatalf("exit code: got %d", code)
 	}
-	if !strings.Contains(err.Error(), "line 4:1: ambiguous overload for describe") {
+	if !strings.Contains(err.Error(), "line 4:1: dir(value) expects one positional argument") {
 		t.Fatalf("error: got %v", err)
 	}
 }

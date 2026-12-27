@@ -1,0 +1,7 @@
+# limits: --max-cpu 400ms --max-time 1m
+# want: 121 CPU time limit exceeded (400ms)
+module power_text;
+
+export func main(): void {
+    let s = "${3 ** 40000000}";
+}

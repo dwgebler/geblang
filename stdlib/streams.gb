@@ -129,6 +129,11 @@ export func of(any source): Stream {
     return Stream(source);
 }
 
+## True for an open stream, whose own methods work in restricted mode; io.readBytes and io.writeBytes also take a path and do not.
+func isOpenStream(any handle): bool {
+    return handle instanceof io.IOStream || handle instanceof io.IOCapture;
+}
+
 ## IOStream wraps a low-level handle (file, in-memory buffer,
 ## stdin / stdout / stderr) in the F3 stream protocol. Methods:
 ## `read` / `readAll` / `readLine` / `lines` / `write` / `writeln`
@@ -156,7 +161,7 @@ export class IOStream {
     }
 
     func readBytes(int n): bytes {
-        return io.readBytes(this.handle, n);
+        return isOpenStream(this.handle) ? this.handle.readBytes(n) : io.readBytes(this.handle, n);
     }
 
     ## Reads the entire remaining contents of the stream into a
@@ -192,7 +197,7 @@ export class IOStream {
     }
 
     func writeBytes(bytes data): int {
-        return io.writeBytes(this.handle, data);
+        return isOpenStream(this.handle) ? this.handle.writeBytes(data) : io.writeBytes(this.handle, data);
     }
 
     ## Writes `buf` followed by a newline.
@@ -257,11 +262,11 @@ export class IOStream {
     }
 
     func __readBytes(int n): bytes {
-        return io.readBytes(this.handle, n);
+        return isOpenStream(this.handle) ? this.handle.readBytes(n) : io.readBytes(this.handle, n);
     }
 
     func __writeBytes(bytes data): int {
-        return io.writeBytes(this.handle, data);
+        return isOpenStream(this.handle) ? this.handle.writeBytes(data) : io.writeBytes(this.handle, data);
     }
 
     func __close(): void {

@@ -1,0 +1,65 @@
+/**
+ * @title Integer literals and return types below an imported parent
+ * @summary A literal runs the float overload whose return type fits, whether
+ * the class or its imported parent declares it.
+ */
+import test;
+import literal_return_ancestor_donor as donor;
+
+class SmallPress extends donor.Press {
+    static func cut(float size): list<string> {
+        return ["own float"];
+    }
+
+    static func fold(int size): string {
+        return "own int";
+    }
+
+    func stamp(float size): list<string> {
+        return ["own float"];
+    }
+}
+
+class TinyPress extends SmallPress {
+    func stamps(): list<string> {
+        return parent.stamp(1);
+    }
+
+    func named(): list<string> {
+        return parent.stamp(size: 1);
+    }
+}
+
+class LiteralReturnAncestorTest extends test.Test {
+    @test
+    func ownOverloadFits(): void {
+        list<string> cut = SmallPress.cut(1);
+        list<string> named = SmallPress.cut(size: 1);
+        string text = SmallPress.cut(1);
+        this.assertEquals(["own float"], cut);
+        this.assertEquals(["own float"], named);
+        this.assertEquals("imported int", text);
+    }
+
+    @test
+    func importedOverloadFits(): void {
+        list<string> fold = SmallPress.fold(1);
+        list<string> named = SmallPress.fold(size: 1);
+        this.assertEquals(["imported float"], fold);
+        this.assertEquals(["imported float"], named);
+    }
+
+    @test
+    func parentCalls(): void {
+        this.assertEquals(["own float"], TinyPress().stamps());
+        this.assertEquals(["own float"], TinyPress().named());
+    }
+
+    @test
+    func variableKeepsTheIntOverload(): void {
+        int size = 1;
+        this.assertThrows(func(): void {
+            list<string> cut = SmallPress.cut(size);
+        });
+    }
+}

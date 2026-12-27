@@ -1,0 +1,13 @@
+module auth.codec;
+
+export type Id = int;
+
+export class Codec {
+    func owner(): string {
+        return "package";
+    }
+}
+
+export func owner(): string {
+    return "package";
+}

@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module dict_growth;
+
+export func main(): void {
+    let d = {};
+    let i = 0;
+    while (true) {
+        d["key ${i}"] = i;
+        i = i + 1;
+    }
+}

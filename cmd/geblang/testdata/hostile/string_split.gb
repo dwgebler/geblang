@@ -1,0 +1,10 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 122 memory limit exceeded (96M)
+module string_split;
+
+export func main(): void {
+    let kept = [];
+    while (true) {
+        kept.push("x".repeat(20000000).split(""));
+    }
+}

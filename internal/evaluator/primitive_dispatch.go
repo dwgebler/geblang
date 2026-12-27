@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sort"
 	"strings"
 
@@ -33,7 +34,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 	if class, ok := receiver.(*runtime.Class); ok {
 		methods := lookupStaticMethodOverloads(class, name)
 		if len(methods) > 0 {
-			method, args, err := selectOverloadWithLiterals(class.Name+"."+name, methods, args, literalMask, nil)
+			method, args, err := e.selectOverloadWithLiterals(class.Name+"."+name, methods, args, literalMask, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -44,7 +45,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			return e.applyFunction(selectMagicHook(hooks, hookArgs), hookArgs)
+			hook, err := e.selectHook(class.Name+".__callStatic", hooks, hookArgs, nil)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunction(hook, hookArgs)
 		}
 		return nil, fmt.Errorf("unknown static method %s.%s", class.Name, name)
 	}
@@ -54,7 +59,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 	if instance, ok := receiver.(*runtime.Instance); ok {
 		methods := lookupMethodOverloads(instance.Class, name)
 		if len(methods) > 0 {
-			method, args, err := selectOverloadWithLiterals(instance.Class.Name+"."+name, methods, args, literalMask, instance)
+			method, args, err := e.selectOverloadWithLiterals(instance.Class.Name+"."+name, methods, args, literalMask, instance)
 			if err != nil {
 				return nil, err
 			}
@@ -68,7 +73,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			return e.applyFunctionWithThis(selectMagicHook(hooks, hookArgs), hookArgs, instance)
+			hook, err := e.selectHook(instance.Class.Name+".__call", hooks, hookArgs, nil)
+			if err != nil {
+				return nil, err
+			}
+			return e.applyFunctionWithThis(hook, hookArgs, instance)
 		}
 		if err := staticViaInstanceError(instance.Class, name, false); err != nil {
 			return nil, err
@@ -77,11 +86,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 	}
 	if variant, ok := receiver.(runtime.EnumVariant); ok {
 		if methods := variant.Enum.Methods[strings.ToLower(name)]; len(methods) > 1 {
-			method, err := selectOverload(variant.Enum.Name+"."+name, methods, args)
-			if err != nil {
-				return nil, err
-			}
-			return e.applyEnumMethod(method, args, variant)
+			return e.applyOverloadedEnumMethod(variant, name, methods, args, nil)
 		}
 		if method, ok := e.lookupEnumMethod(variant.Enum, name); ok {
 			return e.applyEnumMethod(method, args, variant)
@@ -520,7 +525,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("set.toList expects no arguments")
 			}
-			return &runtime.List{Elements: orderedSetValues(value)}, nil
+			return &runtime.List{Elements: runtime.SetValues(value)}, nil
 		case "union":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("set.union expects one argument")
@@ -635,7 +640,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.contains expects one argument")
 			}
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				eq, err := e.valuesEqual(el, args[0])
 				if err != nil {
 					return nil, err
@@ -649,7 +654,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.indexOf expects one argument")
 			}
-			for i, el := range value.Elements {
+			for i, el := range value.Each() {
 				eq, err := e.valuesEqual(el, args[0])
 				if err != nil {
 					return nil, err
@@ -663,8 +668,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.lastIndexOf expects one argument")
 			}
-			for i := len(value.Elements) - 1; i >= 0; i-- {
-				eq, err := e.valuesEqual(value.Elements[i], args[0])
+			walk := value.Walk()
+			for i := walk.Len() - 1; i >= 0; i-- {
+				eq, err := e.valuesEqual(walk.At(i), args[0])
 				if err != nil {
 					return nil, err
 				}
@@ -679,7 +685,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			matches := []runtime.Value{}
 			if runtime.IsCallableValue(args[0]) {
-				for i, el := range value.Elements {
+				for i, el := range value.Each() {
 					keep, err := e.callValue(args[0], []runtime.Value{el})
 					if err != nil {
 						return nil, err
@@ -693,7 +699,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					}
 				}
 			} else {
-				for i, el := range value.Elements {
+				for i, el := range value.Each() {
 					eq, err := e.valuesEqual(el, args[0])
 					if err != nil {
 						return nil, err
@@ -774,7 +780,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			for i, el := range value.Elements {
 				parts[i] = el.Inspect()
 			}
-			return runtime.String{Value: strings.Join(parts, sep.Value)}, nil
+			joined, err := native.JoinStrings("list.join", parts, sep.Value)
+			if err != nil {
+				return nil, err
+			}
+			return runtime.String{Value: joined}, nil
 		case "first":
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.first expects no arguments")
@@ -949,7 +959,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("list.map expects one argument (function)")
 			}
 			result := make([]runtime.Value, len(value.Elements))
-			for i, el := range value.Elements {
+			for i, el := range value.Each() {
 				mapped, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -962,7 +972,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("list.filter expects one argument (function)")
 			}
 			var result []runtime.Value
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				keep, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -975,13 +985,18 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					result = append(result, el)
 				}
 			}
+			for i, el := range result {
+				if el == nil { // a slot the callback emptied
+					result[i] = runtime.Null{}
+				}
+			}
 			return &runtime.List{Elements: result}, nil
 		case "reduce":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("list.reduce expects two arguments (function, initial)")
 			}
 			acc := args[1]
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				next, err := e.callValue(args[0], []runtime.Value{acc, el})
 				if err != nil {
 					return nil, err
@@ -993,7 +1008,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.find expects one argument (function)")
 			}
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				match, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1011,7 +1026,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.any expects one argument (function)")
 			}
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				result, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1029,7 +1044,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.all expects one argument (function)")
 			}
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				result, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1048,7 +1063,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("list.count expects one argument (function)")
 			}
 			n := 0
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				result, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1153,7 +1168,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			seen := make([]runtime.Value, 0, len(value.Elements))
 			var result []runtime.Value
-			for _, el := range value.Elements {
+			for _, el := range value.EachHeld() {
 				found := false
 				for _, s := range seen {
 					eq, err := e.valuesEqual(el, s)
@@ -1193,7 +1208,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.groupBy expects one argument (function)")
 			}
-			return native.GroupBy(value.Elements, func(el runtime.Value) (runtime.Value, error) {
+			return native.GroupBy(value.EachHeld(), func(el runtime.Value) (runtime.Value, error) {
 				return e.callValue(args[0], []runtime.Value{el})
 			})
 		case "chunk":
@@ -1221,21 +1236,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.partition expects one argument (function)")
 			}
-			var yes, no []runtime.Value
-			for _, el := range value.Elements {
-				result, err := e.callValue(args[0], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				predOK, err := native.PredicateResult("list.partition", result)
-				if err != nil {
-					return nil, err
-				}
-				if predOK {
-					yes = append(yes, el)
-				} else {
-					no = append(no, el)
-				}
+			yes, no, err := e.partition(value, args[0])
+			if err != nil {
+				return nil, err
 			}
 			return &runtime.List{Elements: []runtime.Value{
 				&runtime.List{Elements: yes},
@@ -1255,7 +1258,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				return nil, fmt.Errorf("list.flatMap expects one argument (function)")
 			}
 			var result []runtime.Value
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				mapped, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1273,7 +1276,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			seenKeys := make([]runtime.Value, 0, len(value.Elements))
 			var result []runtime.Value
-			for _, el := range value.Elements {
+			for _, el := range value.EachHeld() {
 				key, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1295,48 +1298,13 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				}
 			}
 			return &runtime.List{Elements: result}, nil
-		case "takeWhile":
+		case "takeWhile", "dropWhile":
 			if len(args) != 1 {
-				return nil, fmt.Errorf("list.takeWhile expects one argument (function)")
+				return nil, fmt.Errorf("list.%s expects one argument (function)", name)
 			}
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				keep, err := e.callValue(args[0], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				predOK, err := native.PredicateResult("list.takeWhile", keep)
-				if err != nil {
-					return nil, err
-				}
-				if !predOK {
-					break
-				}
-				result = append(result, el)
-			}
-			return &runtime.List{Elements: result}, nil
-		case "dropWhile":
-			if len(args) != 1 {
-				return nil, fmt.Errorf("list.dropWhile expects one argument (function)")
-			}
-			dropping := true
-			var result []runtime.Value
-			for _, el := range value.Elements {
-				if dropping {
-					keep, err := e.callValue(args[0], []runtime.Value{el})
-					if err != nil {
-						return nil, err
-					}
-					predOK, err := native.PredicateResult("list.dropWhile", keep)
-					if err != nil {
-						return nil, err
-					}
-					if predOK {
-						continue
-					}
-					dropping = false
-				}
-				result = append(result, el)
+			result, err := e.splitWhile(value, args[0], name)
+			if err != nil {
+				return nil, err
 			}
 			return &runtime.List{Elements: result}, nil
 		case "windowed":
@@ -1393,7 +1361,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			acc := args[0]
 			result := []runtime.Value{acc}
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				next, err := e.callValue(args[1], []runtime.Value{acc, el})
 				if err != nil {
 					return nil, err
@@ -1406,26 +1374,17 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.findLast expects one argument (function)")
 			}
-			for i := len(value.Elements) - 1; i >= 0; i-- {
-				result, err := e.callValue(args[0], []runtime.Value{value.Elements[i]})
-				if err != nil {
-					return nil, err
-				}
-				predOK, err := native.PredicateResult("list.findLast", result)
-				if err != nil {
-					return nil, err
-				}
-				if predOK {
-					return value.Elements[i], nil
-				}
+			found, err := e.findLast(value, args[0])
+			if err != nil {
+				return nil, err
 			}
-			return runtime.Null{}, nil
+			return found, nil
 		case "containsBy":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("list.containsBy expects two arguments (value, function)")
 			}
 			target, fn := args[0], args[1]
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				key, err := e.callValue(fn, []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1443,7 +1402,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.indexBy expects one argument (function)")
 			}
-			for i, el := range value.Elements {
+			for i, el := range value.Each() {
 				result, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1457,36 +1416,25 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				}
 			}
 			return runtime.NewInt64(-1), nil
-		case "binarySearch":
+		case "binarySearch", "lowerBound", "upperBound":
 			if len(args) != 1 {
-				return nil, fmt.Errorf("list.binarySearch expects one argument (value)")
+				return nil, fmt.Errorf("list.%s expects one argument (value)", name)
 			}
-			target := args[0]
-			lo, hi := 0, len(value.Elements)
-			for lo < hi {
-				mid := (lo + hi) / 2
-				cmp, err := e.compareForOrdering(value.Elements[mid], target)
-				if err != nil {
-					return nil, err
-				}
-				if cmp == 0 {
-					return runtime.NewInt64(int64(mid)), nil
-				} else if cmp < 0 {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
+			index, err := e.searchOrdered(value, args[0], name)
+			if err != nil {
+				return nil, err
 			}
-			return runtime.NewInt64(-1), nil
+			return runtime.NewInt64(int64(index)), nil
 		case "binarySearchBy":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("list.binarySearchBy expects a selector and a target key")
 			}
 			target := args[1]
-			lo, hi := 0, len(value.Elements)
+			walk := value.Walk()
+			lo, hi := 0, walk.Len()
 			for lo < hi {
 				mid := (lo + hi) / 2
-				key, err := e.callValue(args[0], []runtime.Value{value.Elements[mid]})
+				key, err := e.callValue(args[0], []runtime.Value{walk.At(mid)})
 				if err != nil {
 					return nil, err
 				}
@@ -1503,44 +1451,6 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				}
 			}
 			return runtime.NewInt64(-1), nil
-		case "lowerBound":
-			if len(args) != 1 {
-				return nil, fmt.Errorf("list.lowerBound expects one argument (value)")
-			}
-			target := args[0]
-			lo, hi := 0, len(value.Elements)
-			for lo < hi {
-				mid := (lo + hi) / 2
-				cmp, err := e.compareForOrdering(value.Elements[mid], target)
-				if err != nil {
-					return nil, err
-				}
-				if cmp < 0 {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
-			}
-			return runtime.NewInt64(int64(lo)), nil
-		case "upperBound":
-			if len(args) != 1 {
-				return nil, fmt.Errorf("list.upperBound expects one argument (value)")
-			}
-			target := args[0]
-			lo, hi := 0, len(value.Elements)
-			for lo < hi {
-				mid := (lo + hi) / 2
-				cmp, err := e.compareForOrdering(value.Elements[mid], target)
-				if err != nil {
-					return nil, err
-				}
-				if cmp <= 0 {
-					lo = mid + 1
-				} else {
-					hi = mid
-				}
-			}
-			return runtime.NewInt64(int64(lo)), nil
 		case "minBy":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.minBy expects one argument (function)")
@@ -1553,7 +1463,10 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			for _, el := range value.Elements[1:] {
+			for i, el := range value.Each() {
+				if i == 0 {
+					continue
+				}
 				key, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1579,7 +1492,10 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if err != nil {
 				return nil, err
 			}
-			for _, el := range value.Elements[1:] {
+			for i, el := range value.Each() {
+				if i == 0 {
+					continue
+				}
 				key, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1614,12 +1530,16 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			items := value.Items()
 			pairs := make([]keyedEl, len(items))
+			// The callback may change the list, so the elements are taken first.
 			for i, el := range items {
-				key, err := e.callValue(args[0], []runtime.Value{el})
+				pairs[i].el = el
+			}
+			for i := range pairs {
+				key, err := e.callValue(args[0], []runtime.Value{pairs[i].el})
 				if err != nil {
 					return nil, err
 				}
-				pairs[i] = keyedEl{key, el}
+				pairs[i].key = key
 			}
 			var sortErr error
 			sort.SliceStable(pairs, func(i, j int) bool {
@@ -1661,12 +1581,16 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 				el  runtime.Value
 			}
 			pairs := make([]keyedEl, len(value.Elements))
+			// The callback may change the list, so the elements are taken first.
 			for i, el := range value.Elements {
-				key, err := e.callValue(args[0], []runtime.Value{el})
+				pairs[i].el = el
+			}
+			for i := range pairs {
+				key, err := e.callValue(args[0], []runtime.Value{pairs[i].el})
 				if err != nil {
 					return nil, err
 				}
-				pairs[i] = keyedEl{key, el}
+				pairs[i].key = key
 			}
 			var sortErr error
 			sort.SliceStable(pairs, func(i, j int) bool {
@@ -1701,7 +1625,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			sum := new(big.Rat)
 			hasFloat := false
 			var floatSum float64
-			for _, el := range value.Elements {
+			for _, el := range value.Each() {
 				key, err := e.callValue(args[0], []runtime.Value{el})
 				if err != nil {
 					return nil, err
@@ -1748,8 +1672,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 1 {
 				return nil, fmt.Errorf("list.averageBy expects one argument (function)")
 			}
-			return native.DecimalMean(len(value.Elements), func(i int) (runtime.Value, error) {
-				return e.callValue(args[0], []runtime.Value{value.Elements[i]})
+			walk := value.Walk()
+			return native.DecimalMean(walk.Len(), func(i int) (runtime.Value, error) {
+				return e.callValue(args[0], []runtime.Value{walk.At(i)})
 			}, "list.averageBy")
 		case "topK":
 			if len(args) != 1 {
@@ -1821,7 +1746,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.frequencies expects no arguments")
 			}
-			counts, err := e.listMatcher().Frequencies(value.Elements)
+			counts, err := e.listMatcher().ListMethod(name, value, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -1830,7 +1755,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if len(args) != 0 {
 				return nil, fmt.Errorf("list.mode expects no arguments")
 			}
-			mode, err := e.listMatcher().Mode(value.Elements)
+			mode, err := e.listMatcher().ListMethod(name, value, nil)
 			if err != nil {
 				return nil, err
 			}
@@ -1843,12 +1768,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
-			other = other.Snapshot()
-			result, err := e.listMatcher().Filter(value.Elements, value.Elements, other.Elements, name == "intersection")
+			result, err := e.listMatcher().ListMethod(name, value, other.Snapshot())
 			if err != nil {
 				return nil, err
 			}
-			return &runtime.List{Elements: result}, nil
+			return result, nil
 		case "differenceBy", "intersectionBy":
 			if len(args) != 2 {
 				return nil, fmt.Errorf("list.%s expects two arguments (list, function)", name)
@@ -1857,24 +1781,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.%s: second argument must be a list", name)
 			}
-			other = other.Snapshot()
-			otherKeys := make([]runtime.Value, len(other.Elements))
-			for i, el := range other.Elements {
-				key, err := e.callValue(args[1], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				otherKeys[i] = key
-			}
-			keys := make([]runtime.Value, len(value.Elements))
-			for i, el := range value.Elements {
-				key, err := e.callValue(args[1], []runtime.Value{el})
-				if err != nil {
-					return nil, err
-				}
-				keys[i] = key
-			}
-			result, err := e.listMatcher().Filter(value.Elements, keys, otherKeys, name == "intersectionBy")
+			result, err := e.filterByKey(value, other.Snapshot(), args[1], name == "intersectionBy")
 			if err != nil {
 				return nil, err
 			}
@@ -1887,19 +1794,9 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			if !ok {
 				return nil, fmt.Errorf("list.zipWith: second argument must be a list")
 			}
-			other = other.Snapshot()
-			fn := args[1]
-			n := len(value.Elements)
-			if len(other.Elements) < n {
-				n = len(other.Elements)
-			}
-			result := make([]runtime.Value, n)
-			for i := 0; i < n; i++ {
-				combined, err := e.callValue(fn, []runtime.Value{value.Elements[i], other.Elements[i]})
-				if err != nil {
-					return nil, err
-				}
-				result[i] = combined
+			result, err := e.zipWith(value, other.Snapshot(), args[1])
+			if err != nil {
+				return nil, err
 			}
 			return &runtime.List{Elements: result}, nil
 		}
@@ -2183,7 +2080,11 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 					return nil, err
 				}
 			}
-			return runtime.String{Value: strings.Replace(value.Value, oldValue.Value, newValue.Value, count)}, nil
+			replaced, err := native.ReplaceString(value.Value, oldValue.Value, newValue.Value, count)
+			if err != nil {
+				return nil, err
+			}
+			return runtime.String{Value: replaced}, nil
 		case "split":
 			if len(args) != 1 {
 				return nil, fmt.Errorf("string.split expects one argument")
@@ -2719,4 +2620,171 @@ func isContainerValue(value runtime.Value) bool {
 func inPlaceRunsUserCode(receiver runtime.Value, name string) bool {
 	_, isList := receiver.(*runtime.List)
 	return isList && (name == "sort" || name == "sortBy" || name == "remove")
+}
+
+// searchOrdered returns the index binarySearch, lowerBound or upperBound gives for target.
+func (e *Evaluator) searchOrdered(list *runtime.List, target runtime.Value, method string) (int, error) {
+	// Only comparing an instance runs program code, which may change the list.
+	if _, ok := target.(*runtime.Instance); ok {
+		return e.searchHeld(list, target, method)
+	}
+	items := list.Elements
+	lo, hi := 0, len(items)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if _, ok := items[mid].(*runtime.Instance); ok {
+			return e.searchHeld(list, target, method)
+		}
+		cmp, err := compareValues(items[mid], target)
+		if err != nil {
+			return 0, err
+		}
+		if cmp == 0 && method == "binarySearch" {
+			return mid, nil
+		}
+		if cmp < 0 || cmp == 0 && method == "upperBound" {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if method == "binarySearch" {
+		return -1, nil
+	}
+	return lo, nil
+}
+
+func (e *Evaluator) searchHeld(list *runtime.List, target runtime.Value, method string) (int, error) {
+	held := list.Hold()
+	defer held.Release()
+	lo, hi := 0, len(held.Items)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		cmp, err := e.compareForOrdering(held.Items[mid], target)
+		if err != nil {
+			return 0, err
+		}
+		if cmp == 0 && method == "binarySearch" {
+			return mid, nil
+		}
+		if cmp < 0 || cmp == 0 && method == "upperBound" {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if method == "binarySearch" {
+		return -1, nil
+	}
+	return lo, nil
+}
+
+func (e *Evaluator) zipWith(left, right *runtime.List, combine runtime.Value) ([]runtime.Value, error) {
+	a, b := left.Hold(), right.Hold()
+	defer a.Release()
+	defer b.Release()
+	result := make([]runtime.Value, min(len(a.Items), len(b.Items)))
+	for i := range result {
+		combined, err := e.callValue(combine, []runtime.Value{a.Items[i], b.Items[i]})
+		if err != nil {
+			return nil, err
+		}
+		result[i] = combined
+	}
+	return result, nil
+}
+
+func (e *Evaluator) findLast(list *runtime.List, fn runtime.Value) (runtime.Value, error) {
+	held := list.Hold()
+	defer held.Release()
+	items := held.Items
+	for i := len(items) - 1; i >= 0; i-- {
+		item := items[i]
+		result, err := e.callValue(fn, []runtime.Value{item})
+		if err != nil {
+			return nil, err
+		}
+		predOK, err := native.PredicateResult("list.findLast", result)
+		if err != nil {
+			return nil, err
+		}
+		if predOK {
+			return item, nil
+		}
+	}
+	return runtime.Null{}, nil
+}
+
+func (e *Evaluator) partition(list *runtime.List, fn runtime.Value) (yes, no []runtime.Value, err error) {
+	held := list.Hold()
+	defer held.Release()
+	for _, el := range held.Items {
+		result, err := e.callValue(fn, []runtime.Value{el})
+		if err != nil {
+			return nil, nil, err
+		}
+		predOK, err := native.PredicateResult("list.partition", result)
+		if err != nil {
+			return nil, nil, err
+		}
+		if predOK {
+			yes = append(yes, el)
+		} else {
+			no = append(no, el)
+		}
+	}
+	return yes, no, nil
+}
+
+// splitWhile returns the leading elements fn accepts for takeWhile, or the rest for dropWhile.
+func (e *Evaluator) splitWhile(list *runtime.List, fn runtime.Value, method string) ([]runtime.Value, error) {
+	held := list.Hold()
+	defer held.Release()
+	label, accepted := "list."+method, 0
+	for _, el := range held.Items {
+		keep, err := e.callValue(fn, []runtime.Value{el})
+		if err != nil {
+			return nil, err
+		}
+		predOK, err := native.PredicateResult(label, keep)
+		if err != nil {
+			return nil, err
+		}
+		if !predOK {
+			break
+		}
+		accepted++
+	}
+	if method == "takeWhile" {
+		return slices.Clone(held.Items[:accepted]), nil
+	}
+	return slices.Clone(held.Items[accepted:]), nil
+}
+
+// filterByKey keeps the elements whose key is among other's keys when keep is true, or the rest when false.
+func (e *Evaluator) filterByKey(list, other *runtime.List, fn runtime.Value, keep bool) ([]runtime.Value, error) {
+	left, right := list.Hold(), other.Hold()
+	defer left.Release()
+	defer right.Release()
+	otherKeys, err := e.mapKeys(right.Items, fn)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := e.mapKeys(left.Items, fn)
+	if err != nil {
+		return nil, err
+	}
+	return e.listMatcher().Filter(left.Items, keys, otherKeys, keep)
+}
+
+func (e *Evaluator) mapKeys(items []runtime.Value, fn runtime.Value) ([]runtime.Value, error) {
+	keys := make([]runtime.Value, len(items))
+	for i, item := range items {
+		key, err := e.callValue(fn, []runtime.Value{item})
+		if err != nil {
+			return nil, err
+		}
+		keys[i] = key
+	}
+	return keys, nil
 }

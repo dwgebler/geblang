@@ -1,0 +1,854 @@
+{
+ "source": "Project Wycheproof, https://github.com/C2SP/wycheproof, testvectors_v1, commit cb2308fa39a7451e03405ef4796d62dc9924d82d",
+ "license": "Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0",
+ "changes": "A small selection of the original vectors, regrouped by algorithm. tcId is the original test number. expect is the original result, except that badKey marks a small-order Ed25519 key the original calls acceptable, and invalid marks PSS signatures whose empty salt crypt.verify does not accept.",
+ "groups": [
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEBKrsc2NXJvIT+4qeZNo7hjLkFJWp\nRNAEW1IuunJA+tWH2TFXmKqjpboBd1eHztBeqve04J/IHW0apUboNl1SXQ==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "pseudorandom signature",
+     "msg": "",
+     "sig": "3045022100b292a619339f6e567a305c951c0dcbcc42d16e47f219f9e98e76e09d8770b34a02200177e60492c5a8242f76f07bfe3661bde59ec2a17ce5bd2dab2abebdf89a62e2",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKSexBRK64+3c/kZ4KBKLrSkDJpkZ\n9whgacjE32xzKDjHeHlk6qwA5ZIfsUmKYPRgZ2az2WhQAVWNGpdOc0FRPg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 6,
+     "comment": "Legacy: ASN encoding of s misses leading 0",
+     "msg": "313233343030",
+     "sig": "304402202ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e180220b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 8,
+     "comment": "length of sequence [r, s] uses long form encoding",
+     "msg": "313233343030",
+     "sig": "30814502202ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e18022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 10,
+     "comment": "length of sequence [r, s] uses 70 instead of 69",
+     "msg": "313233343030",
+     "sig": "304602202ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e18022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 23,
+     "comment": "appending 0's to sequence [r, s]",
+     "msg": "313233343030",
+     "sig": "304702202ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e18022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db0000",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 152,
+     "comment": "replaced r by r + n",
+     "msg": "313233343030",
+     "sig": "30460221012ba3a8bd6b94d5ed80a6d9d1190a436ebccc0833490686deac8635bcb9bf5369022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 155,
+     "comment": "replaced r by -r",
+     "msg": "313233343030",
+     "sig": "30450220d45c5741946b2a137f59262ee6f5bc91001af27a5e1117a64733950642a3d1e8022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 158,
+     "comment": "replaced r by r + 2**256",
+     "msg": "313233343030",
+     "sig": "30460221012ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e18022100b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 168,
+     "comment": "Signature with special case values r=0 and s=0",
+     "msg": "313233343030",
+     "sig": "3006020100020100",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 232,
+     "comment": "Signature encoding contains incorrect types: r=0, s=0.25",
+     "msg": "313233343030",
+     "sig": "3008020100090380fe01",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECtmVACiNRmlAAx1yqfVEWk1DeEZA\nhVvwpph00t5f4QPFAR5u8sQtzVDV09Kfma5uuiyAySRPTFQi8Jef8MO6Xg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 350,
+     "comment": "k*G has a large x-coordinate",
+     "msg": "313233343030",
+     "sig": "303502104319055358e8617b0c46353d039cdaab022100ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+     "expect": "valid"
+    },
+    {
+     "tcId": 351,
+     "comment": "r too large",
+     "msg": "313233343030",
+     "sig": "3046022100ffffffff00000001000000000000000000000000fffffffffffffffffffffffc022100ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpxr2TeUSakpOAreSLWbOlBXOiKTJ\n0lUU2RCCyHJayVddR3I8j75YC7Np/snCZl2OMKQ1uZMmRUgufJ8R6HIpaw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 355,
+     "comment": "small r and s",
+     "msg": "313233343030",
+     "sig": "3006020105020101",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYXIuq6cxxpfHqbpNCv27VxPYqhKw\n6rYBuzPbr3ksWtwnLNmTsrZjq6WzomwQEYL/F4aElF6Dh55xWYuV/mR9/A==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 377,
+     "comment": "edge case modular inverse",
+     "msg": "313233343030",
+     "sig": "30440220555555550000000055555555555555553ef7a8e48d07df81a693439654210c70022002f676969f451a8ccafa4c4f09791810e6d632dbd60b1d5540f3284fbe1889b0",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtTPUaV3VuMXgd1flXm5Rb34siPoC\nOeI/YOjsB91w8ocbE07ljMWDJ4RWhj8zw6hdiB99SjmFAUPinU6vAJr+Rw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 392,
+     "comment": "point at infinity during verify",
+     "msg": "313233343030",
+     "sig": "304402207fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a80220555555550000000055555555555555553ef7a8e48d07df81a693439654210c70",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW4Ev1SGq+mmDWoSczm+962mDtELS\nRE/nDhNMAn/EaWODikDyo2CS6QBOktjZQM9WOFUM5nLOi41OFeulSZJJ6Q==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 427,
+     "comment": "point duplication during verification",
+     "msg": "313233343030",
+     "sig": "304502206f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569022100bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW4Ev1SGq+mmDWoSczm+962mDtELS\nRE/nDhNMAn/EaWN8db8MXJ9tF/+xbScmvzCpx6rzGo0xdHKx6hRatm22Fg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 428,
+     "comment": "duplication bug",
+     "msg": "313233343030",
+     "sig": "304502206f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569022100bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETzN8z9Z3JqgF5PFgCuKEnfOAfsoR\nc4Ajn72BaQAAAADtneoSTMjDlkFkEemIww9CfrUEr0OjFGzV336mBmbWhQ==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 448,
+     "comment": "x-coordinate of the public key has many trailing 0's",
+     "msg": "4d657373616765",
+     "sig": "3046022100d434e262a49eab7781e353a3565e482550dd0fd5defa013c7f29745eff3569f10221009b0c0a93f267fb6052fd8077be769c2b98953195d7bc10de844218305c6ba17a",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEKSexBRK64+3c/kZ4KBKLrSkDJpkZ\n9whgacjE32xzKDjHeHlk6qwA5ZIfsUmKYPRgZ2az2WhQAVWNGpdOc0FRPg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "signature malleability",
+     "msg": "313233343030",
+     "sig": "2ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e184cd60b855d442f5b3c7b11eb6c4e0ae7525fe710fab9aa7c77a67f79e6fadd76",
+     "expect": "valid"
+    },
+    {
+     "tcId": 2,
+     "comment": "replaced r by r + n",
+     "msg": "313233343030",
+     "sig": "012ba3a8bd6b94d5ed80a6d9d1190a436ebccc0833490686deac8635bcb9bf536900b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 4,
+     "comment": "replaced r by n - r",
+     "msg": "313233343030",
+     "sig": "d45c5740946b2a147f59262ee6f5bc90bd01ed280528b62b3aed5fc93f06f739b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 5,
+     "comment": "replaced r by r + 2**256",
+     "msg": "313233343030",
+     "sig": "012ba3a8be6b94d5ec80a6d9d1190a436effe50d85a1eee859b8cc6af9bd5c2e1800b329f479a2bbd0a5c384ee1493b1f5186a87139cac5df4087c134b49156847db",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 11,
+     "comment": "Signature with special case values r=0 and s=0",
+     "msg": "313233343030",
+     "sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAECtmVACiNRmlAAx1yqfVEWk1DeEZA\nhVvwpph00t5f4QPFAR5u8sQtzVDV09Kfma5uuiyAySRPTFQi8Jef8MO6Xg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 115,
+     "comment": "k*G has a large x-coordinate",
+     "msg": "313233343030",
+     "sig": "000000000000000000000000000000004319055358e8617b0c46353d039cdaabffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+     "expect": "valid"
+    },
+    {
+     "tcId": 116,
+     "comment": "r too large",
+     "msg": "313233343030",
+     "sig": "ffffffff00000001000000000000000000000000fffffffffffffffffffffffcffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc63254e",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEpxr2TeUSakpOAreSLWbOlBXOiKTJ\n0lUU2RCCyHJayVddR3I8j75YC7Np/snCZl2OMKQ1uZMmRUgufJ8R6HIpaw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 120,
+     "comment": "small r and s",
+     "msg": "313233343030",
+     "sig": "00000000000000000000000000000000000000000000000000000000000000050000000000000000000000000000000000000000000000000000000000000001",
+     "expect": "valid"
+    },
+    {
+     "tcId": 121,
+     "comment": "incorrect size of signature",
+     "msg": "313233343030",
+     "sig": "0501",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4HXv/ZYH0I1fNONlL2TPo71tIMWN\nCiMvBYSRJgqyEqTMYXYKyLBoDBtkTAPMYoup3Eo8BWE2hInGkr1A9Dqjyg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 145,
+     "comment": "incorrect size of signature",
+     "msg": "313233343030",
+     "sig": "9c44febf31c3594f839ed28247c2b06b",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEYXIuq6cxxpfHqbpNCv27VxPYqhKw\n6rYBuzPbr3ksWtwnLNmTsrZjq6WzomwQEYL/F4aElF6Dh55xWYuV/mR9/A==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 154,
+     "comment": "edge case modular inverse",
+     "msg": "313233343030",
+     "sig": "555555550000000055555555555555553ef7a8e48d07df81a693439654210c7002f676969f451a8ccafa4c4f09791810e6d632dbd60b1d5540f3284fbe1889b0",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEtTPUaV3VuMXgd1flXm5Rb34siPoC\nOeI/YOjsB91w8ocbE07ljMWDJ4RWhj8zw6hdiB99SjmFAUPinU6vAJr+Rw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 169,
+     "comment": "point at infinity during verify",
+     "msg": "313233343030",
+     "sig": "7fffffff800000007fffffffffffffffde737d56d38bcf4279dce5617e3192a8555555550000000055555555555555553ef7a8e48d07df81a693439654210c70",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW4Ev1SGq+mmDWoSczm+962mDtELS\nRE/nDhNMAn/EaWODikDyo2CS6QBOktjZQM9WOFUM5nLOi41OFeulSZJJ6Q==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 204,
+     "comment": "point duplication during verification",
+     "msg": "313233343030",
+     "sig": "6f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEW4Ev1SGq+mmDWoSczm+962mDtELS\nRE/nDhNMAn/EaWN8db8MXJ9tF/+xbScmvzCpx6rzGo0xdHKx6hRatm22Fg==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 205,
+     "comment": "duplication bug",
+     "msg": "313233343030",
+     "sig": "6f2347cab7dd76858fe0555ac3bc99048c4aacafdfb6bcbe05ea6c42c4934569bb726660235793aa9957a61e76e00c2c435109cf9a15dd624d53f4301047856b",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp256r1_sha256_p1363_test.json",
+   "alg": "ES256",
+   "ecdsaFormat": "raw",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETzN8z9Z3JqgF5PFgCuKEnfOAfsoR\nc4Ajn72BaQAAAADtneoSTMjDlkFkEemIww9CfrUEr0OjFGzV336mBmbWhQ==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 229,
+     "comment": "x-coordinate of the public key has many trailing 0's",
+     "msg": "4d657373616765",
+     "sig": "d434e262a49eab7781e353a3565e482550dd0fd5defa013c7f29745eff3569f19b0c0a93f267fb6052fd8077be769c2b98953195d7bc10de844218305c6ba17a",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp384r1_sha384_test.json",
+   "alg": "ES384",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEKb23bV+nQb/XAjPLOmbMfUS+s7BmPZKo\nE2ZQR4vO+2HvGC4VWlQ0Wl6OXojwZOW8mlJat/dk2tPa4UaMK0GfO2K5upF9XoxP\nsexHQEo/x2R0snEwgb6dtMAOBDran8Sj\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "pseudorandom signature",
+     "msg": "",
+     "sig": "3064023032401249714e9091f05a5e109d5c1216fdc05e98614261aa0dbd9e9cd4415dee29238afbd3b103c1e40ee5c9144aee0f02304326756fb2c4fd726360dd6479b5849478c7a9d054a833a58c1631c33b63c3441336ddf2c7fe0ed129aae6d4ddfeb753",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp384r1_sha384_test.json",
+   "alg": "ES384",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMHYwEAYHKoZIzj0CAQYFK4EEACIDYgAELaV92hCJJ2pUP5/9rAv/DZdsrXHrcoDn\n2b/Z/uS9svIPR/+IgnQ4l3LZjMV1ITiqS20FTWnc8+JexJ34cHFeNIg7GDYZfXb4\nrZYuePZXG7x0B7DWCR+eTYjwFCdEBhdP\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 8,
+     "comment": "length of sequence [r, s] uses long form encoding",
+     "msg": "313233343030",
+     "sig": "308165023012b30abef6b5476fe6b612ae557c0425661e26b44b1bfe19daf2ca28e3113083ba8e4ae4cc45a0320abd3394f1c548d7023100e7bf25603e2d07076ff30b7a2abec473da8b11c572b35fc631991d5de62ddca7525aaba89325dfd04fecc47bff426f82",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 152,
+     "comment": "replaced r by r + n",
+     "msg": "313233343030",
+     "sig": "306602310112b30abef6b5476fe6b612ae557c0425661e26b44b1bfe19a25617aad7485e6312a8589714f647acf7a94cffbe8a724a023100e7bf25603e2d07076ff30b7a2abec473da8b11c572b35fc631991d5de62ddca7525aaba89325dfd04fecc47bff426f82",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 168,
+     "comment": "Signature with special case values r=0 and s=0",
+     "msg": "313233343030",
+     "sig": "3006020100020100",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp521r1_sha512_test.json",
+   "alg": "ES512",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQBKpCL/Ftw4XvfrnQpSZSAi/KkLatZ\nr4sFI6Am1kCio9bTRFILYhd+LPoznKQvsIg+xCWQT72igzo7WwqaAIETZdgBIzPV\nMvj46xpiPDeKNpRlEZK72oM+O417j5Cyv8mwRfilXhtqX+FRLEAMS8nIb9fGmdZC\n9c7pu4J8iwq8DaAc7x4=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "pseudorandom signature",
+     "msg": "",
+     "sig": "308188024201625d6115092a8e2ee21b9f8a425aa73814dec8b2335e86150ab4229f5a3421d2e6256d632c7a4365a1ee01dd2a936921bbb4551a512d1d4b5a56c314e4a02534c5024201b792d23f2649862595451055777bda1b02dc6cc8fef23231e44b921b16155cd42257441d75a790371e91819f0a9b1fd0ebd02c90b5b774527746ed9bfe743dbe2f",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ecdsa_secp521r1_sha512_test.json",
+   "alg": "ES512",
+   "ecdsaFormat": "der",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIGbMBAGByqGSM49AgEGBSuBBAAjA4GGAAQAXGRX7AiNUy9IIJOWWuU8zQflVu1Z\n4q+UXNjHqVwcZE+KVqioo813OS3dhh6Kkk2smcaQaQk71SpS+mxWAEoHRQgAeHjW\n1C5LTdHpwGlss+GfYwM8PbTmDUcyWbPr4Hmq8KmG7mF3+CF6eMaLgT9+FJpOVv2V\nYsB/7T2JWULX0QHLg/Y=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 7,
+     "comment": "length of sequence [r, s] contains a leading 0",
+     "msg": "313233343030",
+     "sig": "3082008602414e4223ee43e8cb89de3b1339ffc279e582f82c7ab0f71bbde43dbe374ac75ffbef29acdf8e70750b9a04f66fda48351de7bbfd515720b0ec5cd736f9b73bdf8645024128b5d0926a4172b349b0fd2e929487a5edb94b142df923a697e7446acdacdba0a029e43d69111174dba2fe747122709a69ce69d5285e174a01a93022fea8318ac1",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 151,
+     "comment": "replaced r by r + n",
+     "msg": "313233343030",
+     "sig": "3081870242024e4223ee43e8cb89de3b1339ffc279e582f82c7ab0f71bbde43dbe374ac75ffbe97b3367122fa4a20584c271233f3ec3b7f7b31b0faa4d340b92a6b0d5cd17ea4e024128b5d0926a4172b349b0fd2e929487a5edb94b142df923a697e7446acdacdba0a029e43d69111174dba2fe747122709a69ce69d5285e174a01a93022fea8318ac1",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 168,
+     "comment": "Signature with special case values r=0 and s=0",
+     "msg": "313233343030",
+     "sig": "3006020100020100",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "rsa_signature_2048_sha256_test.json",
+   "alg": "RS256",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorRRoH0KpfluRVZxUTVQ\nUUqKW0YuvvcXCU+h/ugiJOY3+XRtP3yv0xh42AMltu9aFwD2WQO0aUKeidbqyIRQ\nl7WrOTGJ25JRLtincRoSU/rNIPecFegkfz0+QuRuSMmOJUov6XZTE6A+/48X4aAp\nOXofomqNzib0kO2BKZYV2YFMItphBCjgnH2WWFlCZvXAIdD87KCNlFoSvoLeTR7O\na0wDFFtdNJXU7VQR64eNrwX9evw+Ca2g8RJkIvWQl1oZaYFvSGmLy7obTZyuedRg\n2Pn4Xnl1AF2bwixOWsD3waRdElaaYoB9O5oC5aUw53MGb0U9H1tMLpz3ggKD90K5\n1QIDAQAB\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 9,
+     "comment": "length of digestInfo uses long form encoding",
+     "msg": "313233343030",
+     "sig": "8a0e82d4f334aca72a718b6f8f643f69c6048d619d5eba71263a5d2d3ac7a7af133b780c7595ca2c982c006e861948f543cd0210c758691f9626842c25de2843ea314ca8eff285d47e0cffa54180af416004017034962a80a5959c3d3f1bfc154a4824462a93c014f6dfe920824f414a6e30e0e5944d480b99949ec7bf64c4a7461575933b17d7d6b0178b5192392ace3ed8469e8ac1dacae51ad5d3ad73dcb213e056d04596e64d8c0703def3110c7cecc93ba8ac8059f0f3d66b89d8712c62b41d407e4b4a104f4569558b0290c213cad6d0653898b9df8f4a453ab07d13bfb7598d505abbd0c4987e4f1ac66e1a523e113e370ab7cf990f0cc63f50f4f0a4",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 11,
+     "comment": "length of digestInfo uses 50 instead of 49",
+     "msg": "313233343030",
+     "sig": "9947c137ebf7013ea9e41f1ce93fd29022e340e6ade56c1119cd826430acf9833bbc1ed05c1899757a79d3104c9b4133ff0aef7e1cbeaafc2ada2422bdf9e29926626527f947124d5549d9f4fddb809f84923aa335d331c392a5ae5e29cb0f503e230ce7bff114206d5dfd51b812f9ed5448d9100125a8cc2324e560c69f4a492988045c97ab90a2806df900c3b95ab95bd634dd0a50edc5312eeef6463bc4b62e54261cc67e9cb9caa9a0a7550183c9e03f26bd5c8718dd77f54290b3a27a054d7d3e39e8cb45529d585ac0e507b8688219d2b8032268020b68d2284f9f743debab5cd47fb3fbd77fdfe3a9d7984b11a37cce190ac89a472578a3332b150f5d",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 24,
+     "comment": "appending 0's to digestInfo",
+     "msg": "313233343030",
+     "sig": "0e6eb88e130cf0d79056bdcb87f016f99edd9f35519c44bb509a38cd346d996e3d9b7b21a40fc976a935f2904a6423dc0f251d8a89c4e1424d3312b1e7e0c14f057fa3a45841dcda2bfcf107c2103c0475cbb34d4c769e98b08cbd35964aefc3a8dc4178725c16ed7da6b438107da2488af8fd5cb2c15a8849a531e1a955c40cd6c147956fc3e8a15a1082e9e9a7878efab929c50d52fd6c14cad0987f667221a0c8ab29a682de04e437b20c82e9a759291dabd22fb38e86121b71b3ab473ea0977441db6b137d01b63e328412996ccb8dc27e57c8cd6cbeb31e321160df29ea3151f34ba36846495b6e4bb766f0bcdba00062265ad7d01847e22c06a463dfeb",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 238,
+     "comment": "using PKCS#1 encryption padding: 0002ff...00<hash>",
+     "msg": "313233343030",
+     "sig": "7553fa477296a68ef8423d82af68103581e3a1681deeb91ad5e8f167d3bbeea5de1867969a44a6501b4e447f82be28687706e2fca1862b5dd1e0fb91b146f8e9c4a0a9f2f5ddf4da77bbacba56fa219a9eddd7dc234db9f75773218d1317ef5e4e52ce2eef80f870d39b59fa3c1bf28f67e4df9ba4e1d12d198904a0cda309b3cf2abe2d765fe366bd75652661ec830772102aeb5adf84680457fcb56a8d271604a24090a1f301b00ed67332a721b40e873c8dd3ce9206712ecf39e475a007d59c9cba314f7dcdd75b094da28789893da64628c8ff0d5c892b7e39d5c7655ef911d0dc39d7af59a55e5ada631b1cf3e6353e0f4a555e4558dc4b9a3c8baac281",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 243,
+     "comment": "PKCS#1 padding too short: 000001ff...",
+     "msg": "313233343030",
+     "sig": "3ca3dec31913ad3cc2f3bb5b9ebd5d1e4bf137df6e5ae55fc5220c2b6ff150c8e0fdd6e4a07dd955f67e65546550c6a9fb89b7edff36dd8dec900aa6ff41e691f42000cf1e49acef9f491edd5a3bed1fccc3a36d48c0615679e6f166d3fb957d04e5a8198dc1d6d9df9605bdb827c7d29fbe40f80ad44fcc63cf9f93a7038941065e9a000450a769c4f3daedfd5c16bd79e4b9311f4e8e75a36c7a4b6044ab219f42feff6ec4c06aac0df4ea9152b47834c344c3d7c6e9fbb234d0cbc0b4072111b55bfe4187599400ac34c1a24861ffcc556c21a7e5b93160f46c0fbd0616dfe6b244dc68693081a59047e11b80438c3517031754ef72e4ea9fa3fc86ae1bfd",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 244,
+     "comment": "the signature is not reduced",
+     "msg": "313233343030",
+     "sig": "ba0d3d34d59915be6351725300fff4617210fa767b6c48522900ce2e2c8f88b3f855bc9de7609603f2f405a81d3d6c1b8ac05a79fd278bb9c6af6dc90a6323c5d77c0562cded072bb63e9ce533d9ca497479ecf7d75e6b6a4d4a86418909b86521c5d6c7d5d634352d2ed6b15b16873f26b918e31b81e9363ad0ab373e7ac982e6aa3eccaa4cb6dbc1a807b73082dfac6a5d7b2abbb0a8d3f12f3c8aac976fe66b44350a2b7a8840f53bcd1fe76d9a0bdec6c6eacfc2081b58c3e818f2e40bb8d07b360c5fce83ece59267d39141c87807fdbee5b4ed5fc86e51111a57020211a593e4d91a6dd0ebde6317ebc12f52f405415527e7df07ba8af42ecbefc41d7d",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 247,
+     "comment": "the signature is empty",
+     "msg": "313233343030",
+     "sig": "",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 255,
+     "comment": "RSASSA-PSS signature",
+     "msg": "313233343030",
+     "sig": "5e91b5dcbf02d6f19621d41a83dc8f15ea83c0edb83765ef029b0acac2e1ec8918b1d2afe1fadf11c48d27594cb9c01fed79d90e5d5a8085c438450111aa7d9fa39c2345b14fc3c2cb34128f86db5eb00bdf8dfe38d61f29a41fe31342e7aaefcb4b122eb5d63c2f5c263c8df8450e9428ffef974d535818d51dc03a7d60c8b2d16c999ae46d73ab40515fe601d9b89b1d09c6d60cd51639a97c1d211e097609ba5e8c319c6fbd21b34a634ec8fb8971c5aae21c70b847a4539cc10dc314ddd8a9629e8a0e51c66c0cb61fd1f7228c01c6769190abe9bac9a3897800050014358594e0fb20dbb458b12aa1346826cc9f7e9c5352b073d62853dafe77c848cb1f",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "rsa_signature_2048_sha256_test.json",
+   "alg": "RS256",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIDANBgkqhkiG9w0BAQEFAAOCAQ0AMIIBCAKCAQEAkKXXq6LI3IKOYW/B/EXH\nxSEwyFidy+KRPaGHVy9sIyF7iaUYa2+Qy+BTq/sIhakfFB2+EGzmrTA5BKWUHfJs\n7RBHjLVqe9bPExPElm2c98RQnZ3GNWaqMj4RCvIZ8zmMBOebtIbehwN5NHMTb1yQ\nUa8kvSwCCOob+TIaPo8krwCqyhIWhC6rJI1Yz0aseGxJ/TyoVX6bU5k6S5cYzcXE\ndL8c/ljAetl7LFrLfYaszA/HvtFHrbLne4aX2AFQlIEXcUuAb/dvnYgUfYTpOYe3\nJL9IcEKehaentRSGp42KiPFoj2DiFdQ9BiIeK5k7XBKmB7gOngEiRysplF92tVc3\nwQIBAw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 258,
+     "comment": "small signature",
+     "msg": "33363730",
+     "sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000989e7ff72e67e680bd21d5f966e4ad8a48c3592dbacc4a2f035b4ef4d17a2f25f8a9fef7e78eb99d76d68629ed02d67c43c4b7ec8c3badc32e3d0a524c326537739b0fde156723b27c23ae2b09895e470c64d700f5c",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "rsa_signature_2048_sha256_test.json",
+   "alg": "RS256",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIDANBgkqhkiG9w0BAQEFAAOCAQ0AMIIBCAKCAQEAkr8Xzb/7QvqZV843gmu0\nUXCOfN7IdSuAnIGo0W/l/k2rap220R27EghmRdt1RmQrMi6DMd1/Ke/2i/QLJPgI\nhPUVKx/am5964vzichze4PxI+FpujmT3Z+2XJ/0txZeWfidqXi52hSiv3Z30tt3a\nTBdDAOTaPBmjwyKZ4eeFeTTBTdYgPYwmcSibw5JxFZcVU2SlkEayufGQX+cXyn7+\nu0wZabgEEY7/okDBHr+XzWjCqhnHh7O+IeaMDjl8fwTG75iVDifg4ZpA2pKj6hCA\nD+klK3cCbRTC+h60rBAkkeV3MnnwfYVtRG9FFpsJv2C4omlfXkhk6q+VkK7Ix8L4\nbQIBAw==\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 259,
+     "comment": "signature is close to n",
+     "msg": "32353934",
+     "sig": "92bf17cdbffb42fa9957ce37826bb451708e7cdec8752b809c81a8d16fe5fe4dab6a9db6d11dbb12086645db7546642b322e8331dd7f29eff68bf40b24f80884f5152b1fda9b9f7ae2fce2721cdee0fc48f85a6e8e64f767ed9727fd2dc597967e276a5e2e768528afdd9df4b6ddda4c174300e4da3c19a3c32299e1e7857934c14dd6203d8c2671289bc392711597155364a59046b2b9f1905fe717ca7efebb4c1969b804118effa240b8bf4bb1a6d0616fd5be2f081dc9ef741a9a4ae7274418b791432de470c4556463108388e8e8ed5dcebf3558e4650c2ac97c86fa682176f09b5dd8cfbf15d19c3fe4f961f4607c12cb3dfad9b6a0e59c92faa1fc8622",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "rsa_pss_2048_sha256_mgf1_32_test.json",
+   "alg": "PS256",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorRRoH0KpfluRVZxUTVQ\nUUqKW0YuvvcXCU+h/ugiJOY3+XRtP3yv0xh42AMltu9aFwD2WQO0aUKeidbqyIRQ\nl7WrOTGJ25JRLtincRoSU/rNIPecFegkfz0+QuRuSMmOJUov6XZTE6A+/48X4aAp\nOXofomqNzib0kO2BKZYV2YFMItphBCjgnH2WWFlCZvXAIdD87KCNlFoSvoLeTR7O\na0wDFFtdNJXU7VQR64eNrwX9evw+Ca2g8RJkIvWQl1oZaYFvSGmLy7obTZyuedRg\n2Pn4Xnl1AF2bwixOWsD3waRdElaaYoB9O5oC5aUw53MGb0U9H1tMLpz3ggKD90K5\n1QIDAQAB\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "valid signature",
+     "msg": "",
+     "sig": "4f01e0c12b08625ecac89a69231906edf826380f37c959a96690d046316d68ffce9d5c471694fcebfc6b45534864689256e4fc81c78e583f675d0c94b449647451e81beff01a11a516d5e5ce3f1a910437cb8a3a5096b19fb15f4524a35b23d89cdba12cf5b71aac1047b28c562df7c5542c34ce23a182cf7e0e231934b17294799d44877a1d68ef1b8f073619b7618e6b7c22db20030d98cf591ffc3d4da5f58613ecd5ecfc3b40a1d02f40891ca43695cd4c088b05a8054c89c595a47e274816f35384226f74459ee63e25a1bfc03c360490552ec38343f8ace502f065303b00bc0ec320711b211fde92e57feb9013c3609342495ec0d7cabdec21e54acc38",
+     "expect": "valid"
+    },
+    {
+     "tcId": 62,
+     "comment": "first byte of m_hash modified",
+     "msg": "313233343030",
+     "sig": "67d1d1c0a398148625317c3f5e44b738bdf461c27a59594b39ebb2aebef233c7809379e54411411b82d2e7ac88f989b58373d532c758baea121878ce9759441738d121881c1fa2d04421f02dd565b12770d844611ed1873a0b64d822709a6b78d6d3892b294404bce6711001d6c3a54546c76a1d17819674b0be904497a233b466fe4becc832dee740f9ab79e5b9f5db0b0f9aac0084ba05cebf42303b5ca2ad95e3d61b29ed6475545c02e93e7b0e118af92f5cddb1faeb2cbc23c9e69c120e29df7fe31991e887b3b29e77688c60e80be65cccf3d7861a7a14c39e6a6e5645568e2cc5e4a17b75db1dd415aadb45e112a9b582b2ff6e82a43d7a7347b7b56d",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 73,
+     "comment": "salt is all 0",
+     "msg": "313233343030",
+     "sig": "1591ae743c58ceb723a76f502e21ff6a65c24cabf5f527bab5a6f2a69f20c776fd2251e43ad22e09b1486ceb1935b2dc2ade95e233f296cc0e5a8af8109659be76b6bfdf37e14837fd6c34bfed1f19ec9d21f974b984fe4d4773896ebcc7fb862fd641cd0d77178485c70c2d68b4d9be1d863f6f254b77991fc9053f5d5415d1aa74ba9067e2e6607fb651638c9cc0430a40c9b691977b557a31d95a290a95b56ef2ec8e4313686a9c5ef48235912b210fdd2c50aafac28131104c795c42ae75810b0284b2d257e81ecac4240622ebc261ab8bceeeebe80f1cfa70f18d782aebb97d803ea3a895be541be6941df103eaaabd870848bfaf58cdaf6cecdd5a10bf",
+     "expect": "valid"
+    },
+    {
+     "tcId": 108,
+     "comment": "PKCS #1 v1.5 signature with SHA-256",
+     "msg": "313233343030",
+     "sig": "1758eb94588e6fc4f50c1be1afcaa41027869f304cad513b1fb12c2f446d63cdc05c4830a7e3e630da7b2da4f7867cc173bf6420f9732277282596de41ded32e21d0cc31441174da8765f57419c7764ea758f55bc17646eb100c435d1ac0eed6fc7ba6de5f832094ee2f479979765e05ac9976788db3c241a9e32a0da864f0019a87646ba623d63f4411af5dee1be9ec488c7e3e1b231479de70b9ac5f78a17b1f4120aece45f26c07e7bb345fdfeb05e14bcaacc614672a465fc523624cb19f66f9c6c3f642b832ca44cb25176d679f0e05606c3fed022cac24c2bf960a406d48818e3eb7ed53b0446032469047dfed95fc18088c92d91d93722c47f88163a8",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "rsa_pss_2048_sha256_mgf1_0_test.json",
+   "alg": "PS256",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorRRoH0KpfluRVZxUTVQ\nUUqKW0YuvvcXCU+h/ugiJOY3+XRtP3yv0xh42AMltu9aFwD2WQO0aUKeidbqyIRQ\nl7WrOTGJ25JRLtincRoSU/rNIPecFegkfz0+QuRuSMmOJUov6XZTE6A+/48X4aAp\nOXofomqNzib0kO2BKZYV2YFMItphBCjgnH2WWFlCZvXAIdD87KCNlFoSvoLeTR7O\na0wDFFtdNJXU7VQR64eNrwX9evw+Ca2g8RJkIvWQl1oZaYFvSGmLy7obTZyuedRg\n2Pn4Xnl1AF2bwixOWsD3waRdElaaYoB9O5oC5aUw53MGb0U9H1tMLpz3ggKD90K5\n1QIDAQAB\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "valid signature",
+     "msg": "",
+     "sig": "20081f8894a1330c4d503f642880e3c30e398fc6235c24f1be752e2d49cd9493ac0cf999e275c4f89ff08f0d9ba4e264a332525a616d336bd9e822f41ab3f4fae2f48ec66c2e52642ed93b7cb944396fbaa727cbfdfc1f20aace99a6f2a74475c338f8d9f22a38cb5bc51752076503b3aef1e65e5a8f8583d9ae7378ded038cf516898ad06beb90a42b85764526fcea44f74258fa4efb1da253d337f65619181ceb832dfe285ce78ae6b15f204e23bab274e87445d9f5df97f41dc8e3a97736b62591d075744b2552f90bcf1b1393e1e7627ef1f985f2bbabd52e43a35d0ddf4c67126e391f922ef7b1bb1911cd6e1b303cb2910dd70672bbfb62ea4eaad725c",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 1,
+     "comment": "",
+     "msg": "",
+     "sig": "d4fbdb52bfa726b44d1786a8c0d171c3e62ca83c9e5bbe63de0bb2483f8fd6cc1429ab72cafc41ab56af02ff8fcc43b99bfe4c7ae940f60f38ebaa9d311c4007",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 10,
+     "comment": "special values for r and s",
+     "msg": "3f",
+     "sig": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 30,
+     "comment": "empty signature",
+     "msg": "54657374",
+     "sig": "",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 33,
+     "comment": "signature too long",
+     "msg": "54657374",
+     "sig": "7c38e026f29e14aabd059a0f2db8b0cd783040609a8be684db12f82a27774ab07a9155711ecfaf7f99f277bad0c6ae7e39d4eef676573336a5c51eb6f946b30d2020",
+     "expect": "invalid"
+    },
+    {
+     "tcId": 38,
+     "comment": "removing 0 byte from signature",
+     "msg": "546573743137",
+     "sig": "93de3ca252426c95f735cb9edd92e83321ac62372d5aa5b379786bae111ab6b17251330e8f9a7c30d6993137c596007d7b001409287535ac4804e662bc58a3",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 42,
+     "comment": "modified bit 0 in R. Accepted only by verifiers that ignore this bit when comparing R to the recovered R.",
+     "msg": "313233343030",
+     "sig": "647c1492402ab5ce03e2c3a7f0384d051b9cf3570f1207fc78c1bcc98c281c2b1d125e5538f38afbcc1c84e489521083041d24bc6240767029da063271a1ff0c",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAfU0Of2FTpptiQrUiq77mhf2kQg+INLEIw72uNp71Sfo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 63,
+     "comment": "the encoded s was replaced by s + L. The scalar is unchanged mod L. Accepted only by verifiers that fail to enforce s < L. See RFC 8032, Section 5.1.7.",
+     "msg": "54657374",
+     "sig": "7c38e026f29e14aabd059a0f2db8b0cd783040609a8be684db12f82a27774ab067654bce3832c2d76f8f6f5dafc08d9339d4eef676573336a5c51eb6f946b31d",
+     "expect": "invalid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 80,
+     "comment": "draft-josefsson-eddsa-ed25519-02: Test 1",
+     "msg": "",
+     "sig": "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b",
+     "expect": "valid"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 152,
+     "comment": "identity public key universal forgery",
+     "msg": "6d657373616765",
+     "sig": "58666666666666666666666666666666666666666666666666666666666666660100000000000000000000000000000000000000000000000000000000000000",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA3o=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 153,
+     "comment": "canonical Ed25519 torsion point 1 of 7 (order 8)",
+     "msg": "746f7273696f6e2d312d3134",
+     "sig": "b63dd4baa9c75ea9f3f1021ada3bf7dd6872e4cfbdac9653965ef78c4be9845d27df2ce4101220ec96bc5ccbcefa1336871b76e6ef52a0fb35745bb187b1a10d",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAIA=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 154,
+     "comment": "canonical Ed25519 torsion point 2 of 7 (order 4)",
+     "msg": "",
+     "sig": "c459280d27f66a3285aa648ca1cc444cdfcde27a6062d117c6cb399e0969d6edf8b80551824c3e7275922ac8751e59a42793406560453c4e366999f900480506",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJuiVj8KyJ7BFw/SJ8u+Y8NXfrAXTxjM5sTgCiG1T/AU=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 155,
+     "comment": "canonical Ed25519 torsion point 3 of 7 (order 8)",
+     "msg": "746f7273696f6e2d332d34",
+     "sig": "afd0270f467226b517fa8f911d1d320906df0065fe0045593c8fd0394770b83e6bb6f264bca826f9a4631816571f8f42681a94db6d3f032e64721265a06c7009",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA7P///////////////////////////////////////38=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 156,
+     "comment": "canonical Ed25519 torsion point 4 of 7 (order 2)",
+     "msg": "",
+     "sig": "f8cea2efb481e92ca61b8972098e07aa1c16f2166cbd8da7ae682b55e433693920b491d7e08ab6c8e521b2f0300befbfcbfd7078340bc153a251896ef8b7c805",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAJuiVj8KyJ7BFw/SJ8u+Y8NXfrAXTxjM5sTgCiG1T/IU=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 157,
+     "comment": "canonical Ed25519 torsion point 5 of 7 (order 8)",
+     "msg": "746f7273696f6e2d352d3231",
+     "sig": "54df79ed63c1bfdc39fd6408ad5f04143bcfc22b7e1dd0e5ea3bc00eccbbbf8260faa75789f6428d7a8a5a3b850b6779171de7edd504ffcfb5db320dd9864b06",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 158,
+     "comment": "canonical Ed25519 torsion point 6 of 7 (order 4)",
+     "msg": "",
+     "sig": "520679470254237dbe8f93dc12e8b05363f5236b5671ebff01251649930f6c287531efeb34b73a6fe0f3170a211ce386ae269b0d145d5a7e63bb4ba15ce0c408",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxxdqcD1N2E+6PAt2DRBnDyogU/osOczGTsf9d5KsA/o=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 159,
+     "comment": "canonical Ed25519 torsion point 7 of 7 (order 8)",
+     "msg": "746f7273696f6e2d372d39",
+     "sig": "b57aca4330dc58dcfd4ca75a1f7f3161aaf394a57769c7a9e9837d27cf7a80f7e88557a67e0b4792628285f53ed0f4fac97bc187e436fac5ea0513d320d5560f",
+     "expect": "badKey"
+    }
+   ]
+  },
+  {
+   "file": "ed25519_test.json",
+   "alg": "EdDSA",
+   "ecdsaFormat": "",
+   "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA0eBq304F4kjh5SvsoUtr5NoK8BtBZF0oSbQH7CL0HUc=\n-----END PUBLIC KEY-----\n",
+   "tests": [
+    {
+     "tcId": 210,
+     "comment": "sodium_compat v2.5.1 mixed-order subgroup regression",
+     "msg": "af82",
+     "sig": "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a",
+     "expect": "invalid"
+    }
+   ]
+  }
+ ]
+}

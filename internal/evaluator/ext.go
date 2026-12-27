@@ -606,8 +606,7 @@ func extMarshalIn(ctx native.ConversionContext, v runtime.Value, slots *[][]byte
 			}
 		}
 		obj := map[string]interface{}{}
-		for _, __dk := range val.EntryKeys() {
-			entry, _ := val.GetEntry(__dk)
+		for _, entry := range val.ForEachEntry {
 			k, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("extension dict keys must be strings, got %s", entry.Key.TypeName())

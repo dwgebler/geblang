@@ -1,0 +1,100 @@
+import test;
+
+interface Shape {
+    func area(): int;
+}
+
+interface Solid extends Shape {
+    func volume(): int;
+}
+
+class Cube implements Solid {
+    func area(): int {
+        return 6;
+    }
+    func volume(): int {
+        return 1;
+    }
+}
+
+enum Unit implements Shape {
+    One,
+    Two;
+    func area(): int {
+        return 1;
+    }
+}
+
+class RangeError extends ValueError {
+    func RangeError(string message) {
+        parent(message);
+    }
+}
+
+class Square extends Cube {}
+
+func solid(): Solid {
+    return Cube();
+}
+
+func unit(): Unit {
+    return Unit.Two;
+}
+
+func builtin(): ValueError {
+    return ValueError("built in");
+}
+
+func custom(): RangeError {
+    return RangeError("custom");
+}
+
+func fail(int n): ValueError {
+    return ValueError("number");
+}
+
+func fail(string s): RangeError {
+    return RangeError("text");
+}
+
+func area(Shape s): int {
+    return s.area();
+}
+
+func message(Error e): string {
+    return e.message;
+}
+
+func build(int n): Square {
+    return Square();
+}
+
+func build(string s): Unit {
+    return Unit.One;
+}
+
+class DeclaredSupertypesTest extends test.Test {
+    @test
+    func interfaceParametersAcceptChildInterfacesAndEnums(): void {
+        this.assertEquals(6, area(solid()));
+        this.assertEquals(1, area(unit()));
+    }
+
+    @test
+    func errorParametersAcceptNarrowerErrors(): void {
+        this.assertEquals("built in", message(builtin()));
+        this.assertEquals("custom", message(custom()));
+    }
+
+    @test
+    func overloadedCallsMayReturnASubtypeOfTheVariable(): void {
+        Cube cube = build(1);
+        Shape shape = build("a");
+        this.assertEquals(6, cube.area());
+        this.assertEquals(1, shape.area());
+        Error first = fail(1);
+        ValueError second = fail("a");
+        this.assertEquals("number", first.message);
+        this.assertEquals("text", second.message);
+    }
+}

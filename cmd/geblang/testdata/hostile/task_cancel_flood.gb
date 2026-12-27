@@ -1,0 +1,22 @@
+# limits: --max-tasks 4 --max-time 1m
+# want: 0 task limit reached (4)
+module task_cancel_flood;
+import async;
+import io;
+import sys;
+
+async func spin(): void {
+    while (true) {}
+}
+
+export func main(): void {
+    for (i in 1..4) {
+        async.cancel(spin());
+    }
+    try {
+        await spin();
+    } catch (LimitError e) {
+        io.println(e.message);
+    }
+    sys.exit(0);
+}

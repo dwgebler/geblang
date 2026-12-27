@@ -13,6 +13,7 @@ import (
 	"net/http/cookiejar"
 	neturl "net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,9 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 	}
 	var req *http.Request
 	if pathVal, ok := this.Field("_bodyFile").(runtime.String); ok {
+		if err := native.RequireRestrictGroup(native.GroupFS, "http.Builder.withBodyFile"); err != nil {
+			return nil, nil, err
+		}
 		// Stream the file as the body; the http client closes it after Do.
 		file, err := os.Open(pathVal.Value)
 		if err != nil {
@@ -705,8 +709,7 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 		if !ok {
 			return nil, native.OptionValueError("%s headers must be dict<string, string>", call.Callee.String())
 		}
-		for _, __dk := range headerDict.EntryKeys() {
-			entry, _ := headerDict.GetEntry(__dk)
+		for _, entry := range headerDict.ForEachEntry {
 			key, keyOK := entry.Key.(runtime.String)
 			value, valueOK := entry.Value.(runtime.String)
 			if !keyOK || !valueOK {
@@ -1406,7 +1409,10 @@ func httpBatchLimit(args []runtime.Value, from int, label string) (int, error) {
 // a list where each element is a Response or an {error} dict.
 func httpRunBatch(items []runtime.Value, limit int, prepare func(runtime.Value) (*http.Request, *http.Client, error)) *runtime.Task {
 	task := runtime.NewTask()
+	items = slices.Clone(items)
+	runtime.AsyncEnter()
 	go func() {
+		defer runtime.AsyncLeave()
 		results := make([]runtime.Value, len(items))
 		var sem chan struct{}
 		if limit > 0 {
@@ -1455,7 +1461,7 @@ func (e *Evaluator) httpFetchAll(call *ast.CallExpression, args []runtime.Value)
 	if err != nil {
 		return nil, err
 	}
-	return httpRunBatch(list.Elements, limit, httpPrepareElement), nil
+	return httpRunBatch(list.Items(), limit, httpPrepareElement), nil
 }
 
 func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1478,7 +1484,7 @@ func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	return httpRunBatch(list.Elements, limit, prepare), nil
+	return httpRunBatch(list.Items(), limit, prepare), nil
 }
 
 func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1495,7 +1501,7 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 	if err := checkHTTPBatchSpecs(list.Elements, call.Callee.String()); err != nil {
 		return nil, err
 	}
-	specs := list.Elements
+	specs := list.Items()
 	ch := make(chan runtime.Value, len(specs))
 	sh := &httpFetchStreamHandle{ch: ch, total: len(specs)}
 	e.httpFetchStreamMu.Lock()
@@ -1503,7 +1509,9 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 	ensureMap(&e.httpFetchStreams)[id] = sh
 	e.httpFetchStreamMu.Unlock()
 	for i, specVal := range specs {
+		runtime.AsyncEnter()
 		go func(idx int, sv runtime.Value) {
+			defer runtime.AsyncLeave()
 			req, client, prepErr := httpPrepareElement(sv)
 			resolvedURL := ""
 			if req != nil {

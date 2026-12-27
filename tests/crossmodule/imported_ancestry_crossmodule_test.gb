@@ -1,0 +1,201 @@
+import test;
+import imported_ancestry_base_donor as base;
+import imported_ancestry_leaf_donor as leaf;
+from imported_ancestry_base_donor import Animal, Dog;
+
+type Pets = base.Animal | base.Rock;
+
+func dog(): base.Dog {
+    return base.Dog();
+}
+
+func puppy(): leaf.Puppy {
+    return leaf.Puppy();
+}
+
+func maybeDog(): ?base.Dog {
+    return base.Dog();
+}
+
+func pet(): base.Pet {
+    return base.Dog();
+}
+
+func noDog(): ?base.Dog {
+    return null;
+}
+
+func red(): base.Colour {
+    return base.Colour.Red;
+}
+
+func book(): base.Book {
+    return base.Book();
+}
+
+func intBox(): base.IntBox {
+    return base.IntBox();
+}
+
+func parseError(): leaf.ParseError {
+    return leaf.ParseError("bad");
+}
+
+func fromDog(): Dog {
+    return Dog();
+}
+
+func greet(base.Animal a): string {
+    return a.name();
+}
+
+func greetFrom(Animal a): string {
+    return a.name();
+}
+
+func greetDefault(base.Animal a = dog()): string {
+    return a.name();
+}
+
+func greetMaybe(?base.Animal a): string {
+    return a == null ? "none" : a.name();
+}
+
+func greetAll(base.Animal ... all): int {
+    return all.length();
+}
+
+func label(base.Named n): string {
+    return n.name();
+}
+
+func either(Pets p): string {
+    return p instanceof base.Animal ? "animal" : "rock";
+}
+
+func both(base.Animal & base.Named a): string {
+    return a.name();
+}
+
+func boxed(base.Box<int> b): int {
+    return b.value;
+}
+
+func explain(ValueError e): string {
+    return e.message;
+}
+
+func pick(base.Animal a): string {
+    return "animal";
+}
+
+func pick(int n): string {
+    return "int";
+}
+
+func make(int n): base.Dog {
+    return base.Dog();
+}
+
+func make(string s): base.Rock {
+    return base.Rock();
+}
+
+class Kennel {
+    base.Animal kept;
+    func Kennel(base.Animal kept) {
+        this.kept = kept;
+    }
+    func swap(base.Animal next): string {
+        this.kept = next;
+        return this.kept.name();
+    }
+    static func call(base.Animal a): string {
+        return a.name();
+    }
+}
+
+class Cattery extends Kennel {
+    func Cattery(leaf.Puppy p) {
+        parent(p);
+    }
+}
+
+class ImportedAncestryTest extends test.Test {
+    @test
+    func functionsAcceptImportedSubclasses(): void {
+        this.assertEquals("dog", greet(dog()));
+        this.assertEquals("puppy", greet(puppy()));
+        this.assertEquals("puppy", greet(leaf.puppy()));
+        this.assertEquals("dog", greet(a: dog()));
+        this.assertEquals("dog", greetDefault());
+        this.assertEquals("dog", greetFrom(fromDog()));
+        this.assertEquals("puppy", greetFrom(puppy()));
+        this.assertEquals("dog", greet(pet()));
+        this.assertEquals(2, greetAll(dog(), puppy()));
+    }
+
+    @test
+    func methodsAndConstructorsAcceptImportedSubclasses(): void {
+        let kennel = Kennel(dog());
+        this.assertEquals("puppy", kennel.swap(puppy()));
+        this.assertEquals("dog", Kennel.call(dog()));
+        this.assertEquals("dog", Cattery(puppy()).swap(dog()));
+        this.assertEquals("puppy", Cattery.call(puppy()));
+    }
+
+    @test
+    func interfacesAcceptImportedImplementers(): void {
+        this.assertEquals("dog", label(dog()));
+        this.assertEquals("puppy", label(puppy()));
+        this.assertEquals("colour", label(red()));
+        this.assertEquals("book", label(book()));
+    }
+
+    @test
+    func composedTypesAcceptImportedSubclasses(): void {
+        this.assertEquals("dog", greetMaybe(maybeDog()));
+        this.assertEquals("none", greetMaybe(noDog()));
+        this.assertEquals("animal", either(puppy()));
+        this.assertEquals("puppy", both(puppy()));
+        this.assertEquals(5, boxed(intBox()));
+        this.assertEquals("bad", explain(parseError()));
+    }
+
+    @test
+    func declarationsAcceptImportedSubclasses(): void {
+        base.Animal animal = puppy();
+        base.Named named = red();
+        base.Animal chosen = make(1);
+        Error failure = parseError();
+        this.assertEquals("puppy", animal.name());
+        this.assertEquals("colour", named.name());
+        this.assertEquals("dog", chosen.name());
+        this.assertEquals("bad", failure.message);
+    }
+
+    @test
+    func overloadsPickTheImportedParent(): void {
+        this.assertEquals("animal", pick(dog()));
+        this.assertEquals("animal", pick(puppy()));
+        this.assertEquals("int", pick(1));
+    }
+
+    @test
+    func unrelatedObjectsAreStillRefusedWhileRunning(): void {
+        any rock = base.Rock();
+        any impostor = leaf.Animal();
+        this.assertThrows(func(): void {
+            greet(rock);
+        });
+        this.assertThrows(func(): void {
+            greet(impostor);
+        });
+        this.assertThrows(func(): void {
+            label(rock);
+        });
+        this.assertThrows(func(): void {
+            base.Animal wrong = rock;
+        });
+    }
+}

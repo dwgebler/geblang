@@ -1,6 +1,7 @@
 package desugar
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -29,11 +30,11 @@ func HideModuleAliases(program *ast.Program, outer map[string]string, namesOther
 	for alias, module := range outer {
 		bind(alias, module)
 	}
-	ast.Inspect(program, func(node any) {
-		if imp, ok := node.(*ast.ImportStatement); ok && imp.ModuleName() != "" {
+	for _, imp := range moduleImports(program) {
+		if imp.ModuleName() != "" {
 			bind(imp.ModuleName(), strings.Join(imp.Path, "."))
 		}
-	})
+	}
 }
 
 // ModuleTypeNames spells types written through a hidden alias with their full module path, so a module path in a type names that module in every file. Idempotent.
@@ -44,12 +45,21 @@ func ModuleTypeNames(program *ast.Program, outer map[string]string) {
 	}
 	program.HiddenSpelled = true
 	paths := map[string]bool{}
-	ast.Inspect(program, func(node any) {
-		if imp, ok := node.(*ast.ImportStatement); ok {
-			paths[strings.Join(imp.Path, ".")] = true
-		}
-	})
+	for _, imp := range moduleImports(program) {
+		paths[strings.Join(imp.Path, ".")] = true
+	}
 	(&typeSpeller{hidden: program.HiddenAliases, paths: paths, settled: map[*ast.TypeRef]bool{}}).scope(program.Statements, program, outer)
+}
+
+func moduleImports(program *ast.Program) []*ast.ImportStatement {
+	var out []*ast.ImportStatement
+	top, nested := program.Imports()
+	for _, stmt := range slices.Concat(top, nested) {
+		if imp, ok := stmt.(*ast.ImportStatement); ok {
+			out = append(out, imp)
+		}
+	}
+	return out
 }
 
 type typeSpeller struct {

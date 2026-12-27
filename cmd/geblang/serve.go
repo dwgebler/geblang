@@ -113,6 +113,12 @@ func parseServeArgs(args []string, bundled bool) (serveInvocation, error) {
 		if bundled {
 			return inv, usageErr("unknown flag %s", arg)
 		}
+		if limitFlag(name) != "" {
+			return inv, usageErr("%s is not available: geblang serve does not support limits", name)
+		}
+		if name == "--restrict" || name == "--grant" {
+			return inv, usageErr("%s is not available: geblang serve does not support restricted mode", name)
+		}
 		switch arg {
 		case "--disable-vm":
 			inv.mode = executionEvaluatorOnly
@@ -329,7 +335,7 @@ func serveModuleName(entry string) (string, error) {
 	if native.IsNativeModule(name) {
 		return "", usageErr("entry file %s shares its name with the %s module; rename it", filepath.Base(entry), name)
 	}
-	resolved, err := modules.NewResolver([]string{filepath.Dir(entry)}).Resolve(name)
+	resolved, err := modules.NewImportResolver(entry, []string{filepath.Dir(entry)}).Resolve(name)
 	if err != nil {
 		return "", usageErr("cannot load %s: %v", entry, err)
 	}
@@ -496,6 +502,10 @@ func prepareServeDriver(entry string) (string, []byte, *ast.Program, error) {
 func runServeCommand(args []string, stdout, stderr io.Writer) int {
 	inv, err := parseServeArgs(args, false)
 	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := refuseRestriction("geblang serve", inv.entry); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}

@@ -1,0 +1,48 @@
+/**
+ * @title Spread arguments in calls to an imported parent
+ * @summary parent.method() and an inherited static method expand list and dict
+ * spreads when the parent class comes from another module.
+ */
+import test;
+import parent_method_spread_donor as donor;
+
+class Local extends donor.Shape {
+    func measure(list<any> values): any {
+        return parent.area(...values);
+    }
+
+    func keyed(dict<string, any> options): any {
+        return parent.area(...options);
+    }
+
+    func count(any ... values): int {
+        return parent.count(...values);
+    }
+}
+
+class Below extends Local {
+    func measure(list<any> values): any {
+        return parent.measure(...[values]);
+    }
+}
+
+class ParentMethodSpreadCrossModuleTest extends test.Test {
+    @test
+    func parentMethods(): void {
+        this.assertEquals(12, Local().measure([3, 4]));
+        this.assertEquals("size big", Local().measure(["big"]));
+        this.assertEquals(8, Local().keyed({"width": 4, "unused": 1}));
+        this.assertEquals(3, Local().count(1, 2, 3));
+        this.assertEquals(6, Below().measure([3]));
+        this.assertThrowsOf(func(): void {
+            Local().measure([true]);
+        }, "RuntimeError", "no matching overload for Shape.area");
+    }
+
+    @test
+    func inheritedStaticMethods(): void {
+        dict<string, any> options = {"width": 5, "height": 3};
+        this.assertEquals(15, Local.unit(...options));
+        this.assertEquals(12, Local.unit(...[4], ...{"height": 3}));
+    }
+}

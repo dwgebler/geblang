@@ -33,7 +33,7 @@ func (vm *VM) paramMismatchMessage(function *FunctionInfo, i int, arg runtime.Va
 		declared = vm.expandTypeAliases(written)
 		boundNames = runtime.CanonicalBindingNames(inherited)
 		suffixType = declared
-		if canonical, _ := runtime.SubstituteTypeBindings(vm.castTypeRef(vm.canonicalTypeName(vm.expandTypeAliases(function.ParamTypes[i]))), inherited, vm.castTypeRef); canonical != nil {
+		if canonical, _ := runtime.SubstituteTypeBindings(vm.castTypeRef(vm.canonicalUnboundName(vm.expandTypeAliases(function.ParamTypes[i]), inherited)), inherited, vm.castTypeRef); canonical != nil {
 			suffixType = canonical.String()
 		}
 	}
@@ -97,10 +97,12 @@ func (vm *VM) storeDefaultArg(instruction Instruction) error {
 		}
 		inherited := mergedTypeBindings(vm.frames[len(vm.frames)-1].typeBindings, vm.receiverTypeBindings(function, receiver))
 		if msg, ok := vm.paramMismatchMessage(function, paramIndex, value, function.matchTypeParams, inherited); !ok {
-			return vmTypedError{class: "TypeError", message: msg}
+			return vmTypedError{class: "TypeError", message: runtime.DefaultMismatch(msg, vm.castTypeRef(function.ParamTypes[paramIndex]), function.matchTypeParams)}
 		}
 		if to := paramWidenAt(function, paramIndex); to != "" {
 			value, _ = runtime.WidenInt(value, to)
+		} else {
+			value, _ = vm.widenBoundInt(value, function.ParamTypes[paramIndex], inherited)
 		}
 	}
 	return vm.setLocal(slot, value)
@@ -112,7 +114,7 @@ func (vm *VM) fieldDefaultValue(funcIndex int64, instance *runtime.Instance, lin
 	vm.hofCallLine = int(line)
 	prev := vm.pendingTypeBindings
 	// A closure or instanceof T in the default resolves T against the instance being built.
-	vm.pendingTypeBindings = instance.TypeBindings
+	vm.pendingTypeBindings = vm.instanceBindingsFor(&vm.curMod.Chunk.Functions[funcIndex], instance)
 	defer func() { vm.hofCallLine, vm.pendingTypeBindings = saved, prev }()
 	return vm.callBytecodeInline(funcIndex, []runtime.Value{instance})
 }
@@ -179,16 +181,17 @@ func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *
 func (vm *VM) foreignFieldDefault(funcIndex int64) func(caller any, instance *runtime.Instance) (runtime.Value, error) {
 	if loader := vm.moduleLoader; loader != nil {
 		function := runtime.BytecodeFunction{Module: vm.moduleName, Index: funcIndex}
+		owner := vm.curMod.Chunk.Classes[vm.curMod.Chunk.Functions[funcIndex].owner-1].Name
 		return func(caller any, instance *runtime.Instance) (runtime.Value, error) {
 			invoker, _ := caller.(*VM)
 			bound := function
-			bound.TypeBindings = instance.TypeBindings
+			bound.TypeBindings = instance.BindingsInClass(function.Module, owner)
 			return loader.CallModuleFunction(bound, []runtime.Value{instance}, invoker)
 		}
 	}
 	vm.noteEscape()
 	return func(caller any, instance *runtime.Instance) (runtime.Value, error) {
-		return vm.CallFunctionBound(funcIndex, []runtime.Value{instance}, instance.TypeBindings, true)
+		return vm.CallFunctionBound(funcIndex, []runtime.Value{instance}, vm.instanceBindingsFor(&vm.curMod.Chunk.Functions[funcIndex], instance), true)
 	}
 }
 

@@ -965,8 +965,7 @@ func ValueToJSONCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case runtime.Dict:
 		items := map[string]any{}
-		for _, dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(dk)
+		for _, entry := range value.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("json.stringify only supports dicts with string keys")
@@ -1008,8 +1007,7 @@ func valueToTemplateData(ctx ConversionContext, value runtime.Value) (any, error
 	switch value := value.(type) {
 	case runtime.Dict:
 		items := map[string]any{}
-		for _, dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(dk)
+		for _, entry := range value.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("template data only supports dicts with string keys")
@@ -1102,8 +1100,7 @@ func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case runtime.Dict:
 		items := map[string]any{}
-		for _, dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(dk)
+		for _, entry := range value.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("toml.stringify only supports dicts with string keys")
@@ -1179,8 +1176,7 @@ func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 		return items, nil
 	case runtime.Dict:
 		items := map[string]any{}
-		for _, dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(dk)
+		for _, entry := range value.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return nil, fmt.Errorf("yaml.stringify only supports dicts with string keys")

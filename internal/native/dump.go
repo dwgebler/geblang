@@ -37,8 +37,7 @@ func dumpValue(value runtime.Value, path *runtime.ValuePath) string {
 		}
 		defer path.Leave()
 		parts := make([]string, 0, value.Len())
-		for _, dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(dk)
+		for _, entry := range value.ForEachEntry {
 			parts = append(parts, dumpValue(entry.Key, path)+": "+dumpValue(entry.Value, path))
 		}
 		sort.Strings(parts)

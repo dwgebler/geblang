@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	neturl "net/url"
-	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -537,6 +536,8 @@ func (s *server) analyze(uri, source string) []Diagnostic {
 	}
 	program, raw := check.Source(file, source, opts)
 	raw = append(raw, check.ImportParseErrors(file, program, opts)...)
+	raw = append(raw, check.MissingLazyImports(file, program, opts)...)
+	raw = append(raw, check.ModuleClashes(file, program, opts, false)...)
 	diags := make([]Diagnostic, 0, len(raw))
 	for _, d := range raw {
 		if d.File != "" && !check.SameFilePath(d.File, file) {
@@ -563,13 +564,11 @@ func (s *server) analyze(uri, source string) []Diagnostic {
 	return diags
 }
 
-// resolverForFile returns a module resolver rooted at the file's
-// directory and every workspace root. Workspace roots come first so
-// project modules resolve before any same-named neighbour file.
+// resolverForFile resolves the imports in file as the runtimes do, then searches every workspace root.
 func (s *server) resolverForFile(file string) *modules.Resolver {
 	paths := s.snapshotWorkspaceRoots()
 	if file != "" {
-		paths = append(paths, filepath.Dir(file))
+		return modules.NewImportResolver(file, modules.NestedPaths(file, paths))
 	}
 	if len(paths) == 0 {
 		return nil

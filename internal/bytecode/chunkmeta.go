@@ -18,6 +18,7 @@ type chunkSharedMeta struct {
 	preparedFunctions            []FunctionInfo
 	classIndex                   map[string]int
 	overloads                    *overloadTable
+	expecting                    constantSet
 	typeAssertSpecs              typeAssertTable
 	requiresCallSitePolymorphism bool
 
@@ -43,6 +44,9 @@ type chunkSharedMeta struct {
 	abstractness  sync.Map
 
 	interfaceDefaults sync.Map
+
+	globalUseOnce sync.Once
+	globalUse     *GlobalUse
 }
 
 type interfaceDefaultKey struct {
@@ -134,6 +138,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		}
 		// In place: each compiled or decoded chunk owns its array, and no VM reads it before this once returns.
 		functions := chunk.Functions
+		recordOwners(functions, chunk.Classes)
 		hasPoly := false
 		for i := range functions {
 			f := &functions[i]
@@ -175,6 +180,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		meta.preparedFunctions = functions
 		meta.classIndex = classIndex
 		meta.overloads = buildOverloadTable(chunk.Classes, chunk.Functions)
+		meta.expecting = chunk.expectingCalls()
 		meta.typeAssertSpecs = buildTypeAssertTable(chunk, spec)
 		meta.requiresCallSitePolymorphism = hasPoly
 	})

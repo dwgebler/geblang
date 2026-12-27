@@ -1,0 +1,22 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 0 done
+module deep_list;
+import io;
+import json;
+
+export func main(): void {
+    let l = [];
+    for (i in 1..20000) {
+        l = [l];
+    }
+    try {
+        let s = "${l}";
+    } catch (Error e) {}
+    try {
+        let s = json.stringify(l);
+    } catch (Error e) {}
+    try {
+        let b = l == l.copy();
+    } catch (Error e) {}
+    io.println("done");
+}

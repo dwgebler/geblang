@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/native"
 	"geblang/internal/token"
 )
 
@@ -41,15 +42,21 @@ const arityMessage = "embed expects (path) or (path, {binary: true})"
 
 // Fold rewrites every embed(...) call into an *ast.EmbeddedLiteral resolved against dir(sourcePath); idempotent, one Record per unique path.
 func Fold(program *ast.Program, sourcePath string, mode Mode) ([]Record, []Diagnostic) {
+	return FoldUnder(native.ActiveRestriction(), program, sourcePath, mode)
+}
+
+// FoldUnder is Fold under a given restricted-mode policy; nil allows every embed.
+func FoldUnder(policy *native.Restriction, program *ast.Program, sourcePath string, mode Mode) ([]Record, []Diagnostic) {
 	if program == nil {
 		return nil, nil
 	}
-	f := &folder{dir: filepath.Dir(sourcePath), mode: mode, seen: map[string][]byte{}}
+	f := &folder{policy: policy, dir: filepath.Dir(sourcePath), mode: mode, seen: map[string][]byte{}}
 	rewriteProgram(program, f)
 	return f.records, f.diags
 }
 
 type folder struct {
+	policy  *native.Restriction
 	dir     string
 	mode    Mode
 	seen    map[string][]byte
@@ -123,6 +130,12 @@ func (f *folder) foldCall(call *ast.CallExpression, ident *ast.Identifier) ast.E
 	cleaned, ok := f.cleanPath(lit.Value, ident.Token)
 	if !ok {
 		return call
+	}
+	if f.policy != nil {
+		if err := f.policy.CheckGroup(native.GroupFS, "embed"); err != nil {
+			f.errAt(ident.Token, "%v", err)
+			return &ast.EmbeddedLiteral{Token: ident.Token, Path: cleaned, Binary: binary}
+		}
 	}
 	content, ok := f.load(cleaned, ident.Token)
 	if !ok {

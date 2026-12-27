@@ -71,22 +71,20 @@ let f = log(_, ...rest);
 	}
 }
 
-// Named dynamic argument to ambiguous overloads: eval resolves at runtime, VM rejects at compile; check reports vm-unsupported, not error.
-func TestCheckNamedAmbiguousOverloadIsVMUnsupported(t *testing.T) {
+// dir() without an argument runs on the evaluator only; check reports vm-unsupported, not error.
+func TestCheckScopeListingIsVMUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "main.gb")
 	src := `
-func describe(int n): string { return "int"; }
-func describe(string n): string { return "str"; }
-any v = 42;
-let a = describe(n: v);
+let answer = 42;
+let names = dir();
 `
 	_, diags := Source(file, src, partialCheckOpts(dir))
 	if hasError(diags) {
-		t.Fatalf("ambiguous named overload call must be a warning, not an error: %v", diags)
+		t.Fatalf("dir() must be a warning, not an error: %v", diags)
 	}
 	if !hasRule(diags, "vm-unsupported") {
-		t.Fatalf("expected a vm-unsupported warning for the ambiguous named overload call, got %v", diags)
+		t.Fatalf("expected a vm-unsupported warning for dir(), got %v", diags)
 	}
 }
 

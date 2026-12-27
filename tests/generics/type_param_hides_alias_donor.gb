@@ -1,0 +1,35 @@
+module type_param_hides_alias_donor;
+
+export class Tag {
+    string label;
+
+    func Tag(string label) {
+        this.label = label;
+    }
+}
+
+export interface Named {
+    func name(): string;
+}
+
+export type Item = Tag;
+export type Rule = Named;
+export type Key = int;
+
+export func own<Key>(Key value): list<Key> {
+    return [value];
+}
+
+export class Holder<Item> {
+    Item value;
+
+    func Holder(Item value) {
+        this.value = value;
+    }
+
+    func get(): Item {
+        return this.value;
+    }
+}
+
+export Key three = 3;

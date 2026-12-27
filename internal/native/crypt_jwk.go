@@ -233,7 +233,11 @@ func jwkToVerifyKey(jwk runtime.Dict) (*jwkVerifyKey, bool) {
 		if !okN || !okE {
 			return nil, false
 		}
-		key.pub = &rsa.PublicKey{N: new(big.Int).SetBytes(n), E: int(new(big.Int).SetBytes(e).Int64())}
+		pub, ok := rsaPublicKey(n, e)
+		if !ok {
+			return nil, false
+		}
+		key.pub = pub
 	case "EC":
 		x, okX := decode("x")
 		y, okY := decode("y")

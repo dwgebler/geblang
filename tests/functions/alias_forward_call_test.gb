@@ -1,0 +1,61 @@
+/**
+ * @title Aliased parameters of functions declared later
+ * @summary A call above its function, or through @memoize, takes a value of
+ * the type that the parameter's alias names.
+ */
+import test;
+
+type Item = int;
+type Items = list<Item>;
+type Either = Item | string;
+
+int runs = 0;
+
+@memoize
+func square(Item n): Item {
+    runs = runs + 1;
+    return n * n;
+}
+
+@memoize
+func size(Items items): Item {
+    return items.length();
+}
+
+@memoize
+func same(Either value): Either {
+    return value;
+}
+
+func early(): string {
+    return later(3) + pick("a") + pick(2);
+}
+
+func later(Item n): string {
+    return "later ";
+}
+
+func pick(Item n): string {
+    return "int ";
+}
+
+func pick(string n): string {
+    return "string ";
+}
+
+class AliasForwardCallTest extends test.Test {
+    @test
+    func memoizedFunctions(): void {
+        this.assertEquals(9, square(3));
+        this.assertEquals(9, square(3));
+        this.assertEquals(1, runs);
+        this.assertEquals(2, size([1, 2]));
+        this.assertEquals("x", same("x"));
+        this.assertEquals(4, same(4));
+    }
+
+    @test
+    func functionsDeclaredLater(): void {
+        this.assertEquals("later string int ", early());
+    }
+}

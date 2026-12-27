@@ -174,7 +174,7 @@ func (vm *VM) checkCollection(value runtime.Value, ref *ast.TypeRef, params map[
 
 // boundCollectionText spells a declared collection type with its bindings substituted, every name module-canonical.
 func (vm *VM) boundCollectionText(raw string, params map[string]bool, bindings map[string]string) (string, bool) {
-	canonical := vm.castTypeRef(vm.canonicalTypeName(vm.expandTypeAliases(raw)))
+	canonical := vm.castTypeRef(vm.canonicalUnboundName(vm.expandTypeAliases(raw), bindings))
 	bound, _ := runtime.SubstituteTypeBindings(canonical, bindings, vm.castTypeRef)
 	if bound == nil || runtime.TypeRefUsesTypeParameter(bound, params) {
 		return "", false
@@ -457,7 +457,7 @@ func (vm *VM) PrepareCollectionParameters(function runtime.BytecodeFunction, arg
 }
 
 func collectionSpecUsesBuiltins(spec vmTypeSpec) bool {
-	if spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection && !runtime.IsBuiltinTypeName(spec.baseLower) {
+	if spec.kind != vmTypeUnion && spec.kind != vmTypeIntersection && !runtime.IsBuiltinTypeName(spec.base) {
 		return false
 	}
 	if sig := spec.signatureType(); sig != nil && !typeRefUsesBuiltins(sig) {

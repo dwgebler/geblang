@@ -359,6 +359,8 @@ type methodInfo struct {
 	// declare default values.
 	minArgs    int
 	returnType typeInfo
+	// openReturn is returnType as declared, before a call bound its type parameters.
+	openReturn *typeInfo
 	// untypedReturn marks a function without a return annotation, whose result is dynamic.
 	untypedReturn bool
 	typeParams    []typeParam
@@ -384,6 +386,9 @@ func New() *Analyzer {
 func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	ast.NormalizeBuiltinTypeCase(program)
 	a.program = program
+	if a.exprTypes == nil {
+		defer SetParamsApart(program)()
+	}
 	a.collectTypeAliases(slices.Concat(a.earlier, program.Statements))
 	a.rejectAliasCycles(program.Statements)
 	a.collectTypeDeclarations(program.Statements)
@@ -431,7 +436,7 @@ func (a *Analyzer) Analyze(program *ast.Program) []Diagnostic {
 	}
 	written := WrittenTypeNames(program)
 	for i := range a.diagnostics {
-		a.diagnostics[i].Message = written(a.diagnostics[i].Message)
+		a.diagnostics[i].Message = sourceParamNames(program, written(a.diagnostics[i].Message))
 	}
 	return a.diagnostics
 }
@@ -1024,38 +1029,20 @@ func (a *Analyzer) validateOverloadSet(label string, methods []methodInfo) {
 
 func (a *Analyzer) validateInterfaceImplementations() {
 	for _, class := range a.classes {
-		for _, ifaceName := range class.implements {
-			required := a.interfaceMethods(ifaceName, map[string]bool{})
-			for name, expectedMethods := range required {
-				for _, expected := range expectedMethods {
-					if !a.classHasCompatibleMethod(class.name, name, expected) {
-						a.errorAt(class.pos, "class %s implements %s but is missing compatible method %s%s", class.name, ifaceName, name, expected.signatureKey())
-					}
-				}
-			}
+		for i, iface := range class.implements {
+			a.checkImplements(implementer{
+				kind: "class", name: class.name, pos: class.pos, iface: iface, args: clauseArgs(class.implementsArgs, i), openReturns: class.decorated,
+				written: func(name string) []methodInfo { return a.classMethods(class.name, name) },
+				bound:   func(name string) []methodInfo { return a.boundClassMethods(class, name) },
+			})
 		}
 	}
 	for _, enum := range a.enums {
-		for _, ifaceName := range enum.implements {
-			required := a.interfaceMethods(ifaceName, map[string]bool{})
-			for name, expectedMethods := range required {
-				for _, expected := range expectedMethods {
-					if !a.enumHasCompatibleMethod(enum, name, expected) {
-						a.errorAt(enum.pos, "enum %s implements %s but is missing compatible method %s%s", enum.name, ifaceName, name, expected.signatureKey())
-					}
-				}
-			}
+		methods := func(name string) []methodInfo { return enum.methods[strings.ToLower(name)] }
+		for i, iface := range enum.implements {
+			a.checkImplements(implementer{kind: "enum", name: enum.name, pos: enum.pos, iface: iface, args: clauseArgs(enum.implementsArgs, i), written: methods, bound: methods})
 		}
 	}
-}
-
-func (a *Analyzer) enumHasCompatibleMethod(enum enumInfo, name string, expected methodInfo) bool {
-	for _, actual := range enum.methods[strings.ToLower(name)] {
-		if a.methodCompatible(expected, actual) {
-			return true
-		}
-	}
-	return false
 }
 
 func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatement) {
@@ -1957,7 +1944,7 @@ func (a *Analyzer) typeValueReceiver(expr ast.Expression) bool {
 	case *ast.SelectorExpression:
 		return expr.Name != nil && expr.Name.Value == "type" && !expr.Optional
 	case *ast.Identifier:
-		if expr.Value == "string" || expr.Value == "bytes" || !runtime.IsBuiltinTypeName(expr.Value) {
+		if expr.Value == "string" || expr.Value == "bytes" || !runtime.IsBuiltinTypeName(strings.ToLower(expr.Value)) {
 			return false
 		}
 		_, shadowed := a.lookup(expr.Value)
@@ -3074,7 +3061,7 @@ func (a *Analyzer) validateCallExpression(expr ast.Expression, expected typeInfo
 		a.errorAt(ident.Token, "no matching overload for %s returning %s", ident.Value, expected.display())
 		return
 	}
-	if len(matches) > 1 {
+	if len(matches) > 1 && !slices.ContainsFunc(args, a.namesSharedParam) && runtime.ClosestReturn(len(matches), func(i int) runtime.ReturnRank { return a.returnRank(expected, matches[i]) }) < 0 {
 		a.errorAt(ident.Token, "ambiguous overload for %s returning %s", ident.Value, expected.display())
 	}
 }
@@ -3152,6 +3139,10 @@ func (a *Analyzer) inferCallOverload(overload methodInfo, args []typeInfo) metho
 }
 
 func applyOverloadBindings(overload methodInfo, bindings map[string]typeInfo, params map[string]bool) methodInfo {
+	if overload.openReturn == nil {
+		open := overload.returnType
+		overload.openReturn = &open
+	}
 	overload.parameters = append([]typeInfo(nil), overload.parameters...)
 	for i, param := range overload.parameters {
 		if bound, ok := substituteTypeParam(param, bindings, params); ok {
@@ -5797,6 +5788,10 @@ func (a *Analyzer) infixNumericResult(expr *ast.InfixExpression) typeInfo {
 }
 
 func (a *Analyzer) isAssignableType(target, actual string) bool {
+	return a.typeNamesAssignable(target, actual) || a.apartNamesAssignable(target, actual)
+}
+
+func (a *Analyzer) typeNamesAssignable(target, actual string) bool {
 	if target == actual {
 		return true
 	}
@@ -5978,27 +5973,6 @@ func (a *Analyzer) interfaceExtendsWithin(actual, target string, depth int) bool
 	return false
 }
 
-func (a *Analyzer) interfaceMethods(name string, seen map[string]bool) map[string][]methodInfo {
-	if seen[name] {
-		return map[string][]methodInfo{}
-	}
-	seen[name] = true
-	info, ok := a.interfaces[name]
-	if !ok {
-		return map[string][]methodInfo{}
-	}
-	methods := map[string][]methodInfo{}
-	for _, parent := range info.parents {
-		for name, overloads := range a.interfaceMethods(parent, seen) {
-			methods[name] = append(methods[name], overloads...)
-		}
-	}
-	for name, overloads := range info.methods {
-		methods[name] = append(methods[name], overloads...)
-	}
-	return methods
-}
-
 // A member is a constructor only when its name matches the class name exactly.
 func (c classInfo) overloads(key string, constructors bool) []methodInfo {
 	var out []methodInfo
@@ -6018,12 +5992,16 @@ func (a *Analyzer) classMethods(className, methodName string) []methodInfo {
 	visited := map[string]bool{}
 	for current, ok := a.classes[className]; ok && !visited[current.name]; current, ok = a.classes[current.parent] {
 		visited[current.name] = true
+		var own []methodInfo
 		for _, method := range current.overloads(key, false) {
-			if sig := method.parameterKey(); !declared[sig] {
-				declared[sig] = true
-				methods = append(methods, method)
+			if !declared[method.parameterKey()] {
+				own = append(own, method)
 			}
 		}
+		for _, method := range own {
+			declared[method.parameterKey()] = true
+		}
+		methods = append(methods, own...)
 		if current.parent == "" {
 			break
 		}
@@ -6031,25 +6009,12 @@ func (a *Analyzer) classMethods(className, methodName string) []methodInfo {
 	return methods
 }
 
-func (a *Analyzer) classHasCompatibleMethod(className, methodName string, expected methodInfo) bool {
-	for _, actual := range a.classMethods(className, methodName) {
-		if a.methodCompatible(expected, actual) {
-			return true
-		}
-	}
-	return false
+func (a *Analyzer) methodCompatible(expected, actual methodInfo) bool {
+	return sameParameters(expected, actual) && a.returnOverrides(expected.returnType, actual.returnType)
 }
 
-func (a *Analyzer) methodCompatible(expected, actual methodInfo) bool {
-	if len(expected.parameters) != len(actual.parameters) {
-		return false
-	}
-	for i := range expected.parameters {
-		if !sameTypeInfo(expected.parameters[i], actual.parameters[i]) {
-			return false
-		}
-	}
-	return a.returnOverrides(expected.returnType, actual.returnType)
+func sameParameters(expected, actual methodInfo) bool {
+	return slices.EqualFunc(expected.parameters, actual.parameters, sameTypeInfo)
 }
 
 func (a *Analyzer) methodInfoFromFunction(fn *ast.FunctionStatement) methodInfo {
@@ -6166,6 +6131,10 @@ func sameTypeInfo(left, right typeInfo) bool {
 // bindings are still polymorphic), the check passes - argument checking only
 // applies when both sides explicitly carry args.
 func (a *Analyzer) isAssignable(target, actual typeInfo) bool {
+	return a.typesAssignable(target, actual) || a.apartTypesAssignable(target, actual)
+}
+
+func (a *Analyzer) typesAssignable(target, actual typeInfo) bool {
 	if a.classValueMisfits(target, actual) {
 		return false
 	}
@@ -6584,7 +6553,7 @@ func sortDiagnostics(diagnostics []Diagnostic) {
 
 func (a *Analyzer) errorAt(tok token.Token, format string, args ...any) {
 	a.diagnostics = append(a.diagnostics, Diagnostic{
-		Message:  fmt.Sprintf(format, args...),
+		Message:  a.program.WrittenNames(fmt.Sprintf(format, args...)),
 		Line:     tok.Line,
 		Column:   tok.Column,
 		Severity: SeverityError,
@@ -6598,7 +6567,7 @@ func (a *Analyzer) errorAt(tok token.Token, format string, args ...any) {
 // or for stylistic findings that shouldn't fail a build.
 func (a *Analyzer) warningAt(tok token.Token, format string, args ...any) {
 	a.diagnostics = append(a.diagnostics, Diagnostic{
-		Message:  fmt.Sprintf(format, args...),
+		Message:  a.program.WrittenNames(fmt.Sprintf(format, args...)),
 		Line:     tok.Line,
 		Column:   tok.Column,
 		Severity: SeverityWarning,
@@ -6608,7 +6577,7 @@ func (a *Analyzer) warningAt(tok token.Token, format string, args ...any) {
 // ruleWarningAt is warningAt with an explicit rule category (e.g. "deprecated").
 func (a *Analyzer) ruleWarningAt(tok token.Token, rule, format string, args ...any) {
 	a.diagnostics = append(a.diagnostics, Diagnostic{
-		Message:  fmt.Sprintf(format, args...),
+		Message:  a.program.WrittenNames(fmt.Sprintf(format, args...)),
 		Line:     tok.Line,
 		Column:   tok.Column,
 		Severity: SeverityWarning,

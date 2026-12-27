@@ -1,0 +1,82 @@
+/**
+ * @title A fetched package cannot load a file through a link that leaves it (1.55.0)
+ * @summary An import written in a package under vendor/ is refused when a link
+ * takes it outside the package, by short name and through a linked folder too.
+ * Links inside the package still work.
+ */
+import io;
+import path;
+import proc;
+import streams;
+import sys;
+import test;
+
+class FetchedPackageLinksTest extends test.Test {
+    func project(string importLine, string target): string {
+        let root = io.tempDir("geblang-links-");
+        let pkg = path.join(root, "app/vendor/auth");
+        io.mkdir(path.join(pkg, "lib"), 0o755);
+        io.mkdir(path.join(root, "outside"), 0o755);
+        for (folder in [path.join(pkg, "lib"), path.join(root, "outside")]) {
+            io.writeText(
+                path.join(folder, "secret.gb"),
+                "module secret;\nexport func who(): string { return \"loaded\"; }\n"
+            );
+        }
+        io.writeText(
+            path.join(root, "app/geblang.yaml"),
+            "name: app\ndependencies:\n  auth:\n    git: https://example.invalid/auth.git\n"
+        );
+        io.writeText(path.join(pkg, "geblang.yaml"), "name: auth\n");
+        io.writeText(
+            path.join(pkg, "totp.gb"),
+            "module auth.totp;\nexport func who(): string { " + importLine + " return secret.who(); }\n"
+        );
+        io.symlink(path.join(root, target, "secret.gb"), path.join(pkg, "secret.gb"));
+        io.symlink(path.join(root, target), path.join(pkg, "sub"));
+        io.writeText(
+            path.join(root, "app/main.gb"),
+            "import io;\nimport auth.totp;\ntry { io.println(totp.who()); } catch (Error e) { io.println(e.message); }\n"
+        );
+        return root;
+    }
+
+    func run(list<string> args): string {
+        let p = proc.spawn(sys.executable(), args);
+        let out = (p.stdout as streams.IOStream).readAll();
+        let err = (p.stderr as streams.IOStream).readAll();
+        p.wait();
+        return out + err;
+    }
+
+    @test
+    func linkOutOfThePackageIsRefused(): void {
+        for (line in ["import secret;", "import sub.secret;", "import auth.secret;"]) {
+            let root = this.project(line, "outside");
+            let main = path.join(root, "app/main.gb");
+
+            let compiled = this.run(["run", main]);
+            let evaluated = this.run(["run", "--disable-vm", main]);
+            io.remove(root);
+
+            this.assertTrue(compiled.contains("vendored package auth: module "));
+            this.assertTrue(compiled.contains("is outside the package"));
+            this.assertEquals(compiled, evaluated);
+        }
+    }
+
+    @test
+    func linkInsideThePackageLoads(): void {
+        for (line in ["import secret;", "import sub.secret;", "import auth.secret;"]) {
+            let root = this.project(line, "app/vendor/auth/lib");
+            let main = path.join(root, "app/main.gb");
+
+            let compiled = this.run(["run", main]);
+            let evaluated = this.run(["run", "--disable-vm", main]);
+            io.remove(root);
+
+            this.assertEquals("loaded\n", compiled);
+            this.assertEquals("loaded\n", evaluated);
+        }
+    }
+}

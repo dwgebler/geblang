@@ -51,7 +51,7 @@ func (a *testAncestry) moduleIndex(canonical string) (*testProgramIndex, bool) {
 		return index, index != nil
 	}
 	a.modules[canonical] = nil
-	path, err := a.resolver.Resolve(canonical)
+	path, err := a.resolver.Chosen(canonical)
 	if err != nil {
 		return nil, false
 	}

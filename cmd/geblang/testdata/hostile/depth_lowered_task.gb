@@ -1,0 +1,12 @@
+# limits: --max-depth 50 --max-time 1m
+# want: 1 maximum call depth exceeded (50)
+module depth_lowered_task;
+import async;
+
+func down(int n): int {
+    return down(n + 1) + 1;
+}
+
+export func main(): void {
+    await async.run(func(): int { return down(0); });
+}

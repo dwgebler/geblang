@@ -1,0 +1,69 @@
+/**
+ * @title Overloads and imported subclasses
+ * @summary An argument typed as an imported subclass fits an overload for its
+ * parent class as well as one taking any, so the call is ambiguous.
+ */
+import test;
+import imported_ancestry_overload_donor as donor;
+
+func kind(donor.Shape value): string {
+    return "shape";
+}
+
+func kind(any value): string {
+    return "any";
+}
+
+func onlyShape(donor.Shape value): string {
+    return "shape";
+}
+
+func onlyShape(int value): string {
+    return "int";
+}
+
+class Sorter {
+    static func kind(donor.Shape value): string {
+        return "shape";
+    }
+
+    static func kind(any value): string {
+        return "any";
+    }
+}
+
+func kindOfCircle(): void {
+    donor.Circle circle = donor.Circle();
+    kind(circle);
+}
+
+func kindOfReturned(): void {
+    kind(donor.circle());
+}
+
+func staticKind(): void {
+    donor.Circle circle = donor.Circle();
+    Sorter.kind(circle);
+}
+
+class ImportedAncestryOverloadTest extends test.Test {
+    @test
+    func subclassFitsBothOverloads(): void {
+        this.assertThrowsOf(func(): void {
+            kindOfCircle();
+        }, "RuntimeError", "ambiguous overload for kind");
+        this.assertThrowsOf(func(): void {
+            kindOfReturned();
+        }, "RuntimeError", "ambiguous overload for kind");
+        this.assertThrowsOf(func(): void {
+            staticKind();
+        }, "RuntimeError", "ambiguous overload for Sorter.kind");
+    }
+
+    @test
+    func oneFittingOverloadStillRuns(): void {
+        this.assertEquals("any", kind(donor.Rock()));
+        this.assertEquals("any", kind(4));
+        this.assertEquals("shape", onlyShape(donor.circle()));
+    }
+}

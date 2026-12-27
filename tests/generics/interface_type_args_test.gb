@@ -1,0 +1,96 @@
+/**
+ * @title Methods of a generic interface
+ * @summary A class or enum implements a generic interface with methods that
+ * take the types its clause gives the interface.
+ */
+import test;
+
+type Num = int;
+
+class Item {
+    int n = 1;
+}
+
+interface Holds<T> {
+    func put(T value): string;
+    func last(list<T> values): ?T;
+    func kind(): string {
+        return "${T}";
+    }
+}
+
+/* The parameter has the name of a class, which A gives as its argument. */
+interface Same<Item> {
+    func take(Item value): string;
+}
+
+class Ints implements Holds<int> {
+    func put(int value): string {
+        return "int ${value}";
+    }
+    func last(list<int> values): ?int {
+        return values.last();
+    }
+}
+
+class Items implements Same<Item> {
+    func take(Item value): string {
+        return "item ${value.n}";
+    }
+}
+
+/* T is the element type here and the list in Holds. */
+class Lists<T> implements Holds<list<T>> {
+    func put(list<T> value): string {
+        return "list ${value}";
+    }
+    func last(list<list<T>> values): ?list<T> {
+        return values.last();
+    }
+}
+
+class Shelf<V> {
+    func put(V value): string {
+        return "shelf ${value}";
+    }
+    func last(list<V> values): ?V {
+        return values.last();
+    }
+}
+
+class Named<K> extends Shelf<dict<string, K>> implements Holds<dict<string, K>> {}
+
+enum Mode implements Holds<Num> {
+    On;
+    func put(Num value): string {
+        return "mode ${value}";
+    }
+    func last(list<Num> values): ?Num {
+        return values.last();
+    }
+}
+
+class InterfaceTypeArgsTest extends test.Test {
+    @test
+    func methodsTakeTheTypesOfTheImplementsClause(): void {
+        Holds<int> ints = Ints();
+
+        this.assertEquals("int 3", ints.put(3));
+        this.assertEquals(2, ints.last([1, 2]));
+        this.assertEquals("int", ints.kind());
+        this.assertEquals("item 1", Items().take(Item()));
+        this.assertEquals("mode 1", Mode.On.put(1));
+    }
+
+    @test
+    func theClauseMayBuildOnTheClassParameter(): void {
+        Holds<list<int>> lists = Lists<int>();
+        let named = Named<int>();
+
+        this.assertEquals("list [3]", lists.put([3]));
+        this.assertEquals([2], lists.last([[1], [2]]));
+        this.assertEquals("shelf {\"a\": 1}", named.put({"a": 1}));
+        any word = "w";
+        this.assertThrows(func(): any { return lists.put(word); });
+    }
+}

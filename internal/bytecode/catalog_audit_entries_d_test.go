@@ -180,6 +180,7 @@ func init() {
 	registerCatalogAudit(map[string]catalogAuditEntry{
 		"fn:sys.appInfo":     {probes: []string{`sys.appInfo()`}},
 		"fn:sys.version":     {probes: []string{`sys.version()`}},
+		"fn:sys.restricted":  {probes: []string{`sys.restricted()`}},
 		"fn:sys.arch":        {probes: []string{`sys.arch()`}},
 		"fn:sys.args":        {probes: []string{`sys.args()`}},
 		"fn:sys.bundleDir":   {probes: []string{`sys.bundleDir()`}},

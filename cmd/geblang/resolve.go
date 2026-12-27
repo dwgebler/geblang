@@ -20,26 +20,34 @@ func resolveCommand(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	explain := flags.Bool("explain", false, "show candidate paths and manifests")
 	strict := flags.Bool("strict", false, "fail when multiple files provide the module")
-	from := flags.String("from", ".", "resolve from this file or directory")
+	from := flags.String("from", "", "resolve an import written in this file or directory (default: the --entry file, else the current directory)")
+	entry := flags.String("entry", "", "also search the folder of this program's entry file, as running it does")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 	if flags.NArg() != 1 {
-		fmt.Fprintln(stderr, "usage: geblang resolve [--explain] [--strict] [--from path] <module>")
+		fmt.Fprintln(stderr, "usage: geblang resolve [--explain] [--strict] [--from path] [--entry file] <module>")
 		return 2
 	}
-	start, err := filepath.Abs(*from)
+	importer := *from
+	if importer == "" {
+		importer = *entry
+	}
+	start, err := importFolder(importer)
 	if err != nil {
 		fmt.Fprintln(stderr, "resolve:", err)
 		return 1
 	}
-	if info, statErr := os.Stat(start); statErr != nil {
-		fmt.Fprintln(stderr, "resolve:", statErr)
-		return 1
-	} else if !info.IsDir() {
-		start = filepath.Dir(start)
+	paths := []string{start}
+	if *entry != "" {
+		root, err := importFolder(*entry)
+		if err != nil {
+			fmt.Fprintln(stderr, "resolve:", err)
+			return 1
+		}
+		paths = append(paths, root)
 	}
-	resolver := modules.NewResolver([]string{start})
+	resolver := modules.NewImportResolver(start, paths)
 	result, resolveErr := resolver.Explain(flags.Arg(0))
 	if *explain {
 		if manifest, err := resolver.FindManifest(start); err == nil && manifest != nil {
@@ -81,4 +89,20 @@ func resolveCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	return 0
+}
+
+// importFolder is the folder that the file or folder at path searches first.
+func importFolder(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return "", err
+	}
+	if info.IsDir() {
+		return abs, nil
+	}
+	return filepath.Dir(abs), nil
 }

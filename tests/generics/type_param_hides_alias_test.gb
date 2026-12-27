@@ -1,0 +1,105 @@
+/**
+ * @title Type parameters that share a name with a type alias
+ * @summary The parameter wins inside its function, class or method; the
+ * alias keeps its meaning everywhere else.
+ */
+import test;
+import type_param_hides_alias_donor as donor;
+from type_param_hides_alias_donor import Item;
+from type_param_hides_alias_donor import Rule;
+
+type Row = int;
+
+func wrap<Row>(Row value): list<Row> {
+    list<Row> out = [value];
+    return out;
+}
+
+func outer<Row>(Row value): string {
+    func inner<Item>(Row first, Item second): string {
+        list<Item> rest = [second];
+        return "${first}${rest}";
+    }
+    return inner(value, "x");
+}
+
+func same<Item>(Item value): Item {
+    return value;
+}
+
+func nameOf<Item implements Rule>(Item value): string {
+    return value.name();
+}
+
+func kind<Row>(Row value): string {
+    return "${Row.type}";
+}
+
+class Box<Row> {
+    Row value;
+
+    func Box(Row value) {
+        this.value = value;
+    }
+
+    func get(): Row {
+        return this.value;
+    }
+
+    func pair<Item>(Item other): string {
+        return "${this.value} ${other}";
+    }
+}
+
+class WordBox extends Box<string> {
+    func WordBox(string value) {
+        parent(value);
+    }
+}
+
+class Dog implements Rule {
+    func name(): string {
+        return "dog";
+    }
+}
+
+class TypeParamHidesAliasTest extends test.Test {
+    @test
+    func functionUsesItsParameter(): void {
+        this.assertEquals(["a"], wrap("a"));
+        this.assertEquals("a[\"x\"]", outer("a"));
+        this.assertEquals("string", kind("a"));
+    }
+
+    @test
+    func aliasKeepsItsMeaningOutside(): void {
+        Row count = 3;
+        this.assertEquals([3], wrap(count));
+        any text = "a";
+        this.assertThrows(func(): void {
+            Row bad = text;
+        });
+    }
+
+    @test
+    func classAndSubclassUseTheParameter(): void {
+        this.assertEquals("b", Box("b").get());
+        this.assertEquals("w", WordBox("w").get());
+        this.assertEquals("b 1", Box("b").pair(1));
+    }
+
+    @test
+    func importedAliasGivesWayToo(): void {
+        this.assertEquals("a", same("a"));
+        this.assertEquals("t", same(Item("t")).label);
+        this.assertEquals("dog", nameOf(Dog()));
+    }
+
+    @test
+    func moduleExportsTheAliasAndTheGeneric(): void {
+        donor.Key key = donor.three;
+        this.assertEquals(3, key);
+        this.assertEquals(["a"], donor.own("a"));
+        this.assertEquals("h", donor.Holder("h").get());
+    }
+}

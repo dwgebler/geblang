@@ -1,0 +1,50 @@
+/**
+ * @title Integer literals and overloads with defaults
+ * @summary An integer literal chooses the int overload of a method over a
+ * float one, also when the int overload has more parameters with defaults.
+ */
+import test;
+
+class Meter {
+    func mark(float at): string {
+        return "float";
+    }
+
+    func mark(int at, int width = 2): string {
+        return "int ${width}";
+    }
+}
+
+class Child extends Meter {}
+
+class Base {
+    func mark(float at): string {
+        return "float";
+    }
+}
+
+class Wider extends Base {
+    func mark(int at, int width = 3): string {
+        return "int ${width}";
+    }
+}
+
+class LiteralDefaultOverloadTest extends test.Test {
+    @test
+    func literalChoosesInt(): void {
+        Meter meter = Meter();
+        Child child = Child();
+        int at = 1;
+        this.assertEquals("int 2", meter.mark(1));
+        this.assertEquals("int 2", meter.mark(at));
+        this.assertEquals("int 2", child.mark(1));
+        this.assertEquals("float", meter.mark(1.0f));
+    }
+
+    @test
+    func overloadAddedBySubclass(): void {
+        Base base = Wider();
+        this.assertEquals("int 3", base.mark(1));
+        this.assertEquals("float", Base().mark(1));
+    }
+}

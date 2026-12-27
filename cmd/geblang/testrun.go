@@ -14,6 +14,7 @@ import (
 	"geblang/internal/bytecode"
 	"geblang/internal/check"
 	"geblang/internal/evaluator"
+	"geblang/internal/limits"
 	"geblang/internal/modules"
 	"geblang/internal/runtime"
 )
@@ -38,7 +39,7 @@ func prepareTestProgram(path string, sel testSelection, format string) (*prepare
 	if err != nil {
 		return nil, err
 	}
-	resolver := modules.NewResolver([]string{filepath.Dir(path)})
+	resolver := check.NewDefaultResolver(path)
 	base, sameModule := check.SameModuleTestProgram(path, parsed, resolver)
 	if !sameModule {
 		if declared := check.DeclaredModuleName(parsed); declared != "" {
@@ -81,7 +82,9 @@ func prepareTestProgram(path string, sel testSelection, format string) (*prepare
 
 func runTestFileEvaluator(prep *preparedTest, allowFFI []string) (int64, int64, int64, error) {
 	var out strings.Builder
-	ev := evaluator.NewWithArgsAndModulePaths(&out, nil, []string{prep.dir})
+	stdout, release := limits.Capture(&out)
+	defer release()
+	ev := evaluator.NewWithArgsAndModulePaths(stdout, nil, []string{prep.dir})
 	ev.SetModuleStaticChecker(cachedModuleStaticCheck)
 	ev.SetSourcePath(prep.path)
 	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
@@ -119,12 +122,15 @@ func destructorExitFailure(output, class string, code int) (int64, int64, int64,
 // runTestFileVM runs the runner program on the bytecode VM; a VM compile gap is a loud failure, never a silent evaluator fallback.
 func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, int64, int64, error) {
 	var out strings.Builder
+	stdout, release := limits.Capture(&out)
+	defer release()
 	basePaths := []string{prep.dir}
-	chunk, err := bytecode.CompileWithOptions(prep.program, prep.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(prep.program, modules.NewResolver([]string{prep.dir}), nil)})
+	resolver := check.NewDefaultResolver(prep.path)
+	chunk, err := bytecode.CompileWithOptions(prep.program, prep.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(prep.program, resolver, nil), ClassRelations: check.ClassRelations(prep.program, resolver, analysisModuleCache)})
 	if err != nil {
 		return 0, 0, 0, vmTestCompileError(err)
 	}
-	stateful := evaluator.NewWithArgsAndModulePaths(&out, nil, basePaths)
+	stateful := evaluator.NewWithArgsAndModulePaths(stdout, nil, basePaths)
 	stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 	defer stateful.Cleanup()
 	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
@@ -135,25 +141,25 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 	}
 	loaderOpts := bcloader.Options{
 		Compile: func(canonical, sp string, src []byte, prog *ast.Program, modPaths []string) (bytecode.Chunk, error) {
-			resolverPaths := append([]string{filepath.Dir(sp)}, modPaths...)
 			// Imported-module warnings go to stderr so the captured test output stays clean.
-			moduleResolver := modules.NewResolver(resolverPaths)
+			moduleResolver := modules.NewImportResolver(sp, modPaths)
 			an := moduleAnalyzer(sp, src, prog, moduleResolver, os.Stderr, fmt.Sprintf("warning: module %s: ", canonical))
-			return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: resolverPaths})
+			return loadOrCompileBytecode(sp, src, prog, an, moduleResolver, &moduleCacheTarget{canonical: canonical, paths: modPaths})
 		},
 		Cached: func(canonical, sp string, src []byte, modPaths []string) (bytecode.Chunk, bool) {
-			return cachedModuleChunk(sp, src, append([]string{filepath.Dir(sp)}, modPaths...))
+			return cachedModuleChunk(sp, src, modPaths)
 		},
 		Parsed: analysisModuleCache.TakeParsed,
 		LookupBuiltin: func(canonical, alias string) *runtime.Module {
 			return stateful.BuiltinModule(canonical, alias)
 		},
 	}
-	loader := bcloader.New(&out, basePaths, stateful, loaderOpts)
+	loader := bcloader.New(stdout, basePaths, stateful, loaderOpts)
+	loader.SetEntry(modules.EntryImporter("", prep.path, basePaths))
 	bytecode.ResolveClassTypeAliases(&chunk, bcloader.SourceTypeAliasLookup(prep.program, "", basePaths))
 	chunk.SetTraceSource("", prep.path)
 	loader.SetMainChunk(chunk)
-	vm := bytecode.NewVMWithModuleLoader(chunk, &out, loader)
+	vm := bytecode.NewVMWithModuleLoader(chunk, stdout, loader)
 	defer vm.Cleanup()
 	loader.SetMainVM(vm)
 	vm.SetModulePaths(basePaths)

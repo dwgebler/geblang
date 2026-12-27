@@ -666,6 +666,8 @@ runs and routes through `runtime.Value`.
   boxes, so an assignment to a captured variable is visible through every
   closure that captured it; a fresh `let` (including one re-run each loop
   iteration) binds a new value rather than writing through an existing box.
+  The first assignment made while a task is running moves the variable into a
+  `runtime.SharedVar` held by the box.
 
 Type checking at call sites is done in `startFunction` using
 `matchVMValueToTypeSpec`, which matches a value against a parsed type spec.
@@ -752,15 +754,23 @@ state as a direct call. A generator reloads module globals each time it is
 advanced, from the code advancing it (or, if that code runs in another module,
 from the module's live state), and writes its own assignments back before each
 `yield` and when it finishes. Snapshot and write-back copies are serialized, but execution occurs
-outside that lock, and an async task (including an `async func` call) runs on
-its own goroutine against a snapshot rather than the live globals. When it
-finishes, its assignments are written back to the code that started it if
-that call is still running, otherwise to the module, before the task resolves,
-so they are visible after `await`. A task started inside an isolated request
-handler writes back to that request only. Contended writes have lost-update
-semantics. Module globals are therefore unsuitable for concurrent
-or transactional coordination; share state across tasks through a thread-safe
-primitive such as `store.Store`.
+outside that lock.
+
+This copying is only correct while one goroutine runs the program. Just before
+the first task, shared server handler or `watch` callback starts, every global
+slot that some instruction reassigns, or that is not declared yet, is replaced by
+a `runtime.SharedVar` in all places that hold the module's globals: the main VM,
+the module records and the VMs on the call chain. From then on every copy of the
+slot points at the same variable, so there is nothing to write back. The dispatch
+loop needs no extra check: a slot holding a `SharedVar` fails the inline fast
+paths as any boxed value does, and the slower path resolves it. Slots that are
+never reassigned stay plain values. `SharedVar` keeps each kind of value in its
+own word, so an assignment that keeps the kind is one atomic store, and a change
+of kind marks the variable busy for a moment instead of tearing.
+
+An isolated request copies the values out of the program's variables, and gets
+`SharedVar`s of its own if it starts a task. A read and a later assignment are
+still two steps, so coordinate tasks through a primitive such as `store.Store`.
 
 Published module records and VM pools are concurrency-safe, and cross-module
 dispatch reads a stable snapshot of the base search paths, so dispatching an
@@ -1003,11 +1013,17 @@ Resolution order (`Resolver.Resolve`):
    toolchain) resolves only to the built-in; user or package files may not
    shadow it. This keeps resolution identical on both backends (the VM always
    treats these names natively).
-3. Otherwise, search the configured search paths in order -- `ModulePaths`, then
+3. When the importing file's package declares a name and the import is in that
+   namespace, search the package's own module roots.
+4. Otherwise, search the configured search paths in order -- `ModulePaths`, then
    `StdlibPaths` (unless stdlib is disabled), then any `GEBLANG_PATH` entries --
    for `<name>.gb` or `<name>/init.gb` (dotted names map to nested directories).
-4. Search the module roots of any package dependencies declared in manifests.
-5. Fall back to a path relative to the current working directory.
+5. Search the module roots of any package dependencies declared in manifests.
+6. Fall back to a path relative to the current working directory.
+
+`NewImportResolver(importer, paths)` builds a resolver for one importing file.
+A running program holds a `modules.Program`, which resolves each import from the
+module that contains it and refuses a name that reaches a second file.
 
 A `Manifest` (`geblang.yaml`) can declare a module name, version, source
 entrypoint, resource globs, additional module paths, and dependencies. The

@@ -257,6 +257,9 @@ func autocertManager(tlsOpts runtime.Dict, autoCertVal runtime.Value, label stri
 	if len(hosts) == 0 {
 		return nil, native.OptionValueError("%s tls.autoCert needs at least one host", label)
 	}
+	if err := native.RequireRestrictGroup(native.GroupFS, "tls.autoCert"); err != nil {
+		return nil, err
+	}
 	m := &autocert.Manager{
 		Prompt:     autocert.AcceptTOS,
 		HostPolicy: autocert.HostWhitelist(hosts...),

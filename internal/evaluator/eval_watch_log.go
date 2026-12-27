@@ -196,7 +196,9 @@ func (e *Evaluator) watchStart(call *ast.CallExpression, args []runtime.Value) (
 	ensureMap(&e.watches)[id] = handle
 	e.watchMu.Unlock()
 	handle.wg.Add(1)
+	runtime.AsyncEnter()
 	go func() {
+		defer runtime.AsyncLeave()
 		defer handle.wg.Done()
 		e.dispatchWatchEvents(handle, callback)
 	}()
@@ -342,6 +344,7 @@ func (e *Evaluator) logCustom(call *ast.CallExpression, args []runtime.Value) (r
 	if _, ok := lookupMethod(handler.Class, "handle"); !ok {
 		return nil, fmt.Errorf("%s handler must implement handle(level, message, fields)", call.Callee.String())
 	}
+	runtime.ShareUncopied(handler)
 	return e.registerLeveledLogger(e.callOwner(call), &loggerHandle{target: handler.Class.Name, handler: handler}, level), nil
 }
 

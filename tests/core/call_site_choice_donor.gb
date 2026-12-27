@@ -1,0 +1,40 @@
+module call_site_choice_donor;
+
+export class Shape {
+    func fit(int a, int b): string {
+        return "int ${a} ${b}";
+    }
+    func fit(string a, int b): string {
+        return "string ${a} ${b}";
+    }
+    func fit(list<int> a, int b): string {
+        return "list ${a.length()} ${b}";
+    }
+    static func make(int a, int b): string {
+        return "int ${a} ${b}";
+    }
+    static func make(string a, int b): string {
+        return "string ${a} ${b}";
+    }
+}
+
+export class Pair<T> {
+    T held;
+    func Pair(T held) {
+        this.held = held;
+    }
+    func swap(T a, int b): string {
+        return "held ${typeof(a)} ${b}";
+    }
+    func swap(string a, int b, int c): string {
+        return "three ${b} ${c}";
+    }
+}
+
+export func pick(int a, int b): string {
+    return "int ${a} ${b}";
+}
+
+export func pick(string a, int b): string {
+    return "string ${a} ${b}";
+}

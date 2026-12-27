@@ -1,0 +1,161 @@
+/**
+ * @title Type parameters that share a name with a class, interface or enum
+ * @summary The parameter wins inside its function, class or method, in the
+ * same file, in an imported module and for an imported name.
+ */
+import test;
+import reflect;
+import type_param_hides_type_donor as donor;
+from type_param_hides_type_donor import Item;
+
+class Row {
+    string cell = "class";
+}
+
+enum Level {
+    Low,
+    High
+}
+
+func wrap<Row>(Row value): list<Row> {
+    list<Row> out = [value];
+    return out;
+}
+
+func isList<Item>(any value, Item like): bool {
+    return value instanceof list<Item>;
+}
+
+func kinds<Row, Item, Level>(Row a, Item b, Level c): string {
+    return "${Row.type} ${Item.type} ${Level.type}";
+}
+
+class Box<Row> {
+    Row value;
+
+    func Box(Row value) {
+        this.value = value;
+    }
+
+    func cast(any other): Row {
+        return other as Row;
+    }
+
+    func again(): Box<Row> {
+        return Box<Row>(this.value);
+    }
+
+    func make(): any {
+        return Row();
+    }
+}
+
+class WordBox extends Box<string> {
+    func WordBox(string value) {
+        parent(value);
+    }
+}
+
+list<any> tagged = [];
+
+func tag(callable target, any kind): callable {
+    tagged.push(kind);
+    return target;
+}
+
+/* A decorator runs where the class is declared, so Item and Row are the types there. */
+class Tagged<Item, Row> {
+    @Meta([Item, Row])
+    any held = 1;
+
+    @tag(Item)
+    func kind(Item value): string {
+        return "${Item.type}";
+    }
+
+    @tag(func(any v): bool { return v instanceof Row; })
+    static func shared(): string {
+        return "shared";
+    }
+}
+
+class Plain {
+    string cell = "plain";
+}
+
+class WordShelf extends donor.Shelf<string> {}
+
+class TypeParamHidesTypeTest extends test.Test {
+    @test
+    func functionsUseTheirParameter(): void {
+        list<string> words = wrap("a");
+
+        this.assertEquals(["a"], words);
+        this.assertTrue(isList(["a"], "b"));
+        this.assertFalse(isList([1], "b"));
+        this.assertEquals("int string bool", kinds(1, "a", true));
+    }
+
+    @test
+    func classesAndSubclassesUseTheirParameter(): void {
+        this.assertEquals("a", Box<string>("a").again().value);
+        this.assertEquals("7", Box<string>("a").cast(7));
+        this.assertEquals("w", WordBox("w").again().value);
+        this.assertEquals("plain", (Box<Plain>(Plain()).make() as Plain).cell);
+    }
+
+    @test
+    func theTypeKeepsItsMeaningOutside(): void {
+        Row row = Row();
+        Item item = Item("i");
+
+        this.assertEquals("class", row.cell);
+        this.assertEquals("i", item.label);
+        this.assertEquals("class", wrap(row)[0].cell);
+        this.assertTrue(Level.Low instanceof Level);
+    }
+
+    @test
+    func aDecoratorMeansTheType(): void {
+        Tagged<string, int> object = Tagged<string, int>();
+
+        this.assertEquals("string", object.kind("s"));
+        this.assertEquals("shared", Tagged.shared());
+        this.assertEquals("<class Item> <class Item>", "${tagged[0]} ${Item}");
+        this.assertTrue((tagged[1] as callable)(Row()));
+        this.assertFalse((tagged[1] as callable)(5));
+        this.assertEquals(
+            "<class Item> <class Row>",
+            (reflect.fields(Tagged)[0]["decorators"][0]["args"][0] as list<any>).map(func(any kind): string { return "${kind}"; }).join(
+                " "
+            )
+        );
+    }
+
+    @test
+    func anImportedGenericUsesItsParameter(): void {
+        donor.Shelf<string> shelf = donor.Shelf<string>().put("a");
+
+        this.assertEquals(["a"], shelf.all());
+        this.assertTrue(shelf.holds("b"));
+        this.assertFalse(shelf.holds(item("b")));
+        this.assertTrue(shelf.holdsAll(["b"]));
+        this.assertEquals("string", shelf.kind());
+        this.assertEquals(["s"], WordShelf().put("s").all());
+        this.assertEquals([1], donor.wrap(1));
+        this.assertEquals("int", donor.kind(1));
+    }
+
+    @test
+    func anImportedGenericHoldsTheClassOfThatName(): void {
+        donor.Shelf<donor.Item> shelf = donor.Shelf<donor.Item>().put(donor.Item("a"));
+
+        this.assertEquals("a", shelf.all()[0].label);
+        this.assertTrue(shelf.holds(item("b")));
+        this.assertFalse(shelf.holds("b"));
+    }
+}
+
+func item(string label): any {
+    return donor.Item(label);
+}

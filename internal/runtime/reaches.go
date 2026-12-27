@@ -74,7 +74,7 @@ func Reaches(root, target Value, captures func(Function) []Value) bool {
 		case BytecodeClosure:
 			stack = append(stack, v.Upvalues...)
 		case *BytecodeCell:
-			stack = append(stack, v.Value)
+			stack = append(stack, v.Load())
 		case Function:
 			stack = append(stack, functionReferents(v, captures)...)
 		case OverloadedFunction:

@@ -175,6 +175,7 @@ geblang install                                 # fetch every dependency into ve
 geblang install --update                        # re-resolve every dependency and re-pin the lock
 geblang install <git-url>[@version] [<name>]    # add one dependency and fetch it
 geblang resolve --explain <module>              # why an import resolves where it does
+geblang resolve --from <file> --entry <main.gb> <module>  # the file that import loads in that program
 geblang doc [--format markdown|json] [--out f] <file-or-dir>   # API docs from doc comments
 ```
 
@@ -223,6 +224,35 @@ geblang --allow-browser app.gb            # headless browser automation
 
 A denied call throws `PermissionError`.
 
+Restricted mode goes the other way and takes functions away:
+
+```sh
+geblang --restrict pure app.gb                # no files, network, processes, env or host details
+geblang --restrict pure --grant env app.gb    # groups: fs stdin net process env host-info; repeatable
+geblang check --restrict pure app.gb          # report denied imports and calls
+```
+
+It also works with `-m`, `repl`, `test` and `build` (baked into the binary), but
+not with `serve`, `worker` or an `--allow-*` flag. `restrict: {preset: pure}` in
+`geblang.yaml` or `GEBLANG_RESTRICT=pure` turns it on without the flag and drops
+any `--grant`. Denied calls and imports throw `PermissionError`;
+`sys.restricted()` tells whether it is on. It filters calls, so it is not by
+itself a safe way to run hostile code.
+
+Limits end a program that uses too much, with or without `--restrict`:
+
+```sh
+geblang --max-time 5s --max-cpu 3s app.gb            # exit 120 (time), 121 (CPU)
+geblang --max-memory 128M --max-output 64K app.gb    # exit 122 (memory), 123 (output)
+geblang --max-tasks 16 --max-depth 500 --max-value 8M app.gb
+```
+
+The first four print `geblang: time limit exceeded (5s)` or similar and cannot
+be caught. `--max-tasks` makes `await` throw `LimitError`, `--max-depth` ends in
+`FatalError` and `--max-value` in `ValueError`. They work with `run`, `-m`,
+`repl`, `test` and `build`, and as `limits: {time: 5s}` under `restrict:` in
+`geblang.yaml`; the lowest value counts. The memory limit is best effort.
+
 ## FFI bindings
 
 ```sh
@@ -265,8 +295,8 @@ long-running server (bind to localhost only; it is unauthenticated). In code,
 
 ```sh
 geblang doctor [--json]          # toolchain, manifest and cache health
-geblang cache stats [--json]     # bytecode cache size
-geblang cache clean              # purge your per-user bytecode cache when it looks stale
+geblang cache stats [--json]     # bytecode cache size and its limit (GEBLANG_CACHE_LIMIT_MB, default 512, off for none)
+geblang cache clean              # purge your per-user bytecode cache and the stdlib copies of other builds
 geblang lsp                      # language server (stdio)
 geblang dap                      # debug adapter (stdio)
 geblang completion bash          # source <(geblang completion bash)

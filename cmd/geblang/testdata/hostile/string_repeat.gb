@@ -1,0 +1,12 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 string.repeat: result exceeds 96 MiB
+module string_repeat;
+import io;
+
+export func main(): void {
+    try {
+        "x".repeat(100000000000);
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

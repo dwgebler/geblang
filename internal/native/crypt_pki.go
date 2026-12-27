@@ -1313,7 +1313,7 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		if !ok {
 			return runtime.Null{}, "bad_signature", nil
 		}
-		if !ed25519.Verify(edPub, []byte(sigInput), sigBytes) {
+		if !ed25519UsablePoint(edPub) || !ed25519.Verify(edPub, []byte(sigInput), sigBytes) {
 			return runtime.Null{}, "bad_signature", nil
 		}
 	}
@@ -1369,8 +1369,7 @@ func jwtOptsAlg(v runtime.Value, label string) (string, error) {
 	if !ok {
 		return "", OptionValueError("%s opts must be a dict", label)
 	}
-	for _, dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok || key.Value != "alg" {
 			continue
@@ -1390,8 +1389,7 @@ func jwtOptsAllowedAlgs(v runtime.Value, label string) ([]string, error) {
 	if !ok {
 		return nil, OptionValueError("%s opts must be a dict", label)
 	}
-	for _, dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok || key.Value != "allowedAlgs" {
 			continue
@@ -1421,8 +1419,7 @@ func jweOptsString(v runtime.Value, field, label string) (string, error) {
 	if !ok {
 		return "", OptionValueError("%s opts must be a dict", label)
 	}
-	for _, dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok || key.Value != field {
 			continue

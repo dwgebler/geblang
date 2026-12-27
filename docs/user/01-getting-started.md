@@ -37,7 +37,7 @@ docker run --rm -it dwgebler/geblang repl
 docker run --rm -v "$PWD":/app dwgebler/geblang test tests/
 
 # Pin a specific release instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.54.0 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.55.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed straight
@@ -510,9 +510,24 @@ geblang cache clean
 geblang doctor
 ```
 
+`cache clean` removes the bytecode cache and, beside it, the copies of the
+standard library that other Geblang builds extracted
+(`stdlib-<version>-<hash>`), and prints each copy it removes. An older Geblang
+that is still running reads its standard library from such a copy, so importing
+a standard library module there can fail afterwards. Stop it first, or start it
+again after cleaning: it extracts a new copy when it starts.
+
+`cache stats` prints the cache's folder, its number of files, their size and
+the size limit, both in bytes (`--json` for the same as JSON). The limit is
+512 MB: past it, the entries written longest ago are removed. Set
+`GEBLANG_CACHE_LIMIT_MB` to change it, or to `off` for no limit; see
+[Bytecode cache](16-deployment.md#bytecode-cache).
+
 `doctor` reports version, working directory, Go toolchain lookup, package
 manifest discovery, cache status, and the capabilities the manifest's
 `permissions:` block grants a script in the working directory. When the
 manifest is not honoured there it prints `permissions: ignored: <reason>`, and
 a `test permissions:` line when a test file there would be treated
-differently. Run it first when diagnosing an environment problem.
+differently. When the manifest or `GEBLANG_RESTRICT` asks for
+[restricted mode](17a-security.md#restricted-mode), it prints that instead, and
+where the request comes from, with any limits the manifest sets. Run it first when diagnosing an environment problem.

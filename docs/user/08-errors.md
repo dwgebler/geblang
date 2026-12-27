@@ -369,6 +369,7 @@ io.println(ConfigError("app.yaml").message);   # cannot read app.yaml
 | `IOError` | `Error` | File, network and operating-system failures, including a process that cannot be started |
 | `TimeoutError` | `IOError` | An operation passed its time limit, such as an HTTP client call |
 | `TlsError` | `IOError` | A TLS handshake or certificate failure |
+| `LimitError` | `RuntimeError` | A task could not start because [`--max-tasks`](17a-security.md#resource-limits) was reached |
 | `ParseError` | `RuntimeError` | Malformed input to a data-format parser such as `json.parse`; `e.line`, `e.column` and `e.offset` give the position |
 | `MatchError` | `Error` | Non-exhaustive match |
 | `AssertionError` | `Error` | Failed `assert(...)` or `test.Test` assertion |
@@ -442,7 +443,7 @@ try {
   terminates the program. It is reserved for unrecoverable conditions:
   raise one with `throw FatalError("message")` when continuing would be
   meaningless. Stack-overflow (exceeding the maximum call depth of 10000
-  nested calls) is also a `FatalError`. Every call counts toward the
+  nested calls, or the lower `--max-depth`) is also a `FatalError`. Every call counts toward the
   limit, including a call in `return` position, a method, constructor or
   `__string` call, a function declared inside another function, a
   callback a builtin makes, a call into another module, and calls made by

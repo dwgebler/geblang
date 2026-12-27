@@ -1,0 +1,13 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_operator;
+
+class Sum {
+    func __add(Sum other): Sum {
+        return this + other;
+    }
+}
+
+export func main(): void {
+    let x = Sum() + Sum();
+}

@@ -491,7 +491,11 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 				return nil, err
 			}
 		}
-		return runtime.String{Value: strings.Replace(value.Value, oldValue.Value, newValue.Value, count)}, nil
+		replaced, err := native.ReplaceString(value.Value, oldValue.Value, newValue.Value, count)
+		if err != nil {
+			return nil, err
+		}
+		return runtime.String{Value: replaced}, nil
 	case "splitRegex":
 		if len(args) != 1 {
 			return nil, fmt.Errorf("string.splitRegex expects one argument")
@@ -951,7 +955,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		case *runtime.List:
 			return value, nil
 		case runtime.Set:
-			return &runtime.List{Elements: orderedSetValues(value)}, nil
+			return &runtime.List{Elements: runtime.SetValues(value)}, nil
 		case runtime.Range:
 			if err := native.CheckRangeList("range.toList", value.Start, value.End, value.Step, value.Exclusive); err != nil {
 				return nil, err
@@ -1312,7 +1316,11 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		for i, el := range list.Elements {
 			parts[i] = el.Inspect()
 		}
-		return runtime.String{Value: strings.Join(parts, sep.Value)}, nil
+		joined, err := native.JoinStrings("list.join", parts, sep.Value)
+		if err != nil {
+			return nil, err
+		}
+		return runtime.String{Value: joined}, nil
 	case "merge":
 		dict, ok := receiver.(runtime.Dict)
 		if !ok {
@@ -1689,19 +1697,6 @@ func valuesEqualIn(left runtime.Value, right runtime.Value, guard *runtime.Equal
 		return true
 	}
 	return primitiveEqual(left, right)
-}
-
-func orderedSetValues(value runtime.Set) []runtime.Value {
-	keys := make([]string, 0, value.Len())
-	for key := range value.All() {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	values := make([]runtime.Value, 0, len(keys))
-	for _, key := range keys {
-		values = append(values, value.Entry(key).Value)
-	}
-	return values
 }
 
 func vmHTTPHeadersMethod(receiver runtime.HTTPHeaders, name string, args []runtime.Value) (runtime.Value, error) {

@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 
+	"geblang/internal/limits"
+	"geblang/internal/native"
 	"geblang/internal/profiling"
 )
 
@@ -41,18 +43,27 @@ func bashCompletionScript() string {
 	return fmt.Sprintf(`# bash completion for geblang. Enable with:
 #   source <(geblang completion bash)
 _geblang_complete() {
-    local cur
+    local cur prev
     cur="${COMP_WORDS[COMP_CWORD]}"
-    if [ "${COMP_CWORD}" -eq 1 ]; then
+    prev="${COMP_WORDS[COMP_CWORD-1]}"
+    if [ "${prev}" = "--restrict" ]; then
+        COMPREPLY=( $(compgen -W %q -- "${cur}") )
+    elif [ "${prev}" = "--grant" ]; then
+        COMPREPLY=( $(compgen -W %q -- "${cur}") )
+    elif [ "${COMP_CWORD}" -eq 1 ]; then
         COMPREPLY=( $(compgen -W %q -- "${cur}") )
     elif [ "${COMP_WORDS[1]}" = "serve" ] && [[ "${cur}" == -* ]]; then
         COMPREPLY=( $(compgen -W %q -- "${cur}") )
+    elif [[ "${cur}" == -* && "${COMP_WORDS[1]}" = "check" ]]; then
+        COMPREPLY=( $(compgen -W "--restrict --grant" -- "${cur}") )
+    elif [[ "${cur}" == -* && " run repl test build " == *" ${COMP_WORDS[1]} "* ]]; then
+        COMPREPLY=( $(compgen -W "--restrict --grant %s" -- "${cur}") )
     else
         COMPREPLY=( $(compgen -f -- "${cur}") )
     fi
 }
 complete -o filenames -F _geblang_complete geblang
-`, strings.Join(topLevelCommands, " "), strings.Join(serveCompletionFlags(), " "))
+`, native.RestrictPresetPure, strings.Join(native.RestrictGroupNames(), " "), strings.Join(topLevelCommands, " "), strings.Join(serveCompletionFlags(), " "), "--max-"+strings.Join(limits.Names(), " --max-"))
 }
 
 func serveCompletionFlags() []string {

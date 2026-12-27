@@ -135,6 +135,7 @@ func (c *IsolatedCloner) CloneVMValues(values []VMValue) []VMValue {
 	defer lockRequestCopy()()
 	out := make([]VMValue, len(values))
 	for i, v := range values {
+		v = unsharedVar(v)
 		if v.Kind == VMKindBoxed && v.Boxed != nil {
 			out[i] = VMValue{Kind: VMKindBoxed, Boxed: c.state.cloneValue(v.Boxed)}
 		} else {
@@ -149,6 +150,7 @@ func DeferVMValues(values []VMValue, via LazyCopier) []VMValue {
 	out := make([]VMValue, len(values))
 	deferred := 0
 	for i, v := range values {
+		v = unsharedVar(v)
 		out[i] = v
 		if v.Kind == VMKindBoxed && !CopiesAsIs(v.Boxed) {
 			deferred++
@@ -158,7 +160,7 @@ func DeferVMValues(values []VMValue, via LazyCopier) []VMValue {
 		return out
 	}
 	pool := make([]LazyCopy, deferred)
-	for i, v := range values {
+	for i, v := range out {
 		if v.Kind == VMKindBoxed && !CopiesAsIs(v.Boxed) {
 			deferred--
 			pool[deferred].Init(v.Boxed, via)
@@ -166,6 +168,14 @@ func DeferVMValues(values []VMValue, via LazyCopier) []VMValue {
 		}
 	}
 	return out
+}
+
+// unsharedVar keeps a request from ever holding a variable of the program.
+func unsharedVar(v VMValue) VMValue {
+	if shared, ok := v.Boxed.(*SharedVar); ok && v.Kind == VMKindBoxed {
+		return shared.Load()
+	}
+	return v
 }
 
 func (c *IsolatedCloner) CloneValue(value Value) Value {
@@ -417,7 +427,7 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		}
 		cloned := &BytecodeCell{}
 		s.cells[value] = cloned
-		cloned.Value = s.cloneValue(value.Value)
+		cloned.Value = s.cloneValue(value.Load())
 		return cloned
 	case EnumVariant:
 		if len(value.Fields) == 0 {
@@ -455,6 +465,9 @@ func (s *cloneState) cloneValueAt(value Value) Value {
 		if value.Callable != nil {
 			value.Callable = s.cloneValue(value.Callable)
 		}
+		return value
+	case *Task, *Generator:
+		ShareUncopied(value)
 		return value
 	case *ImportedVar:
 		ref := *value
@@ -566,6 +579,7 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 		StaticMetadata:        map[string][]FunctionMetadata{},
 		StaticValues:          map[string]Value{},
 		Constructors:          make([]Function, len(class.Constructors)),
+		TypeNamed:             class.TypeNamed,
 	}
 	s.classes[class] = cloned
 	if class.FieldChecks != nil {
@@ -671,6 +685,7 @@ func (s *cloneState) cloneInstance(instance *Instance) *Instance {
 			cloned.TypeBindings[name] = bound
 		}
 	}
+	cloned.scopes = instance.scopes
 	if s.keepFrozen || s.keepInstanceFrozen {
 		cloned.Frozen = instance.Frozen
 		if len(instance.LockedFields) > 0 {

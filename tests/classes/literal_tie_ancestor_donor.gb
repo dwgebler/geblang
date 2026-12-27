@@ -1,0 +1,37 @@
+module literal_tie_ancestor_donor;
+
+export class Scale {
+    string built = "";
+
+    func Scale(int grams) {
+        this.built = "int";
+    }
+
+    func Scale(any grams) {
+        this.built = "any";
+    }
+
+    func Scale(float grams) {
+        this.built = "float";
+    }
+
+    func weigh(int grams): string {
+        return "imported int";
+    }
+
+    func weigh(any grams): string {
+        return "imported any";
+    }
+
+    static func tare(int grams): string {
+        return "imported int";
+    }
+
+    static func tare(any grams): string {
+        return "imported any";
+    }
+
+    func round(float grams): string {
+        return "imported float";
+    }
+}

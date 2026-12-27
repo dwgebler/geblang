@@ -41,10 +41,13 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 			}
 			canonical, member = f.canonical, f.member
 		}
+		if aliasModule, class, aliased := graph.aliasedClass(canonical, member); aliased {
+			canonical, member = aliasModule, class
+		}
 		if canonical == "" || IsNativeImport(canonical) || opts.Resolver == nil {
 			return nil, false
 		}
-		path, err := opts.Resolver.Resolve(canonical)
+		path, err := opts.Resolver.Chosen(canonical)
 		if err != nil {
 			return nil, false
 		}
@@ -70,7 +73,7 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 
 func sourceProgramLoader(opts Options, cache *ModuleCache) func(string) (*ast.Program, bool) {
 	return func(canonical string) (*ast.Program, bool) {
-		path, err := opts.Resolver.Resolve(canonical)
+		path, err := opts.Resolver.Chosen(canonical)
 		if err != nil {
 			return nil, false
 		}

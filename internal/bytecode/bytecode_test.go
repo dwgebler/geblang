@@ -100,17 +100,17 @@ func TestEncodeDecodeChunk(t *testing.T) {
 
 func TestCompileUnsupportedFeatureReportsStatementLocation(t *testing.T) {
 	// The fallback reporter blames a capability gap's statement by its line and column.
-	source := []byte(`func describe(int x): string { return "i"; }
-func describe(string x): string { return "s"; }
-any v = 1;
-describe(x: v);
+	source := []byte(`let first = 1;
+let second = 2;
+
+dir();
 `)
 	program := parseProgram(t, string(source))
 	_, err := bytecode.Compile(program, source, "test")
 	if err == nil {
 		t.Fatal("expected compile error")
 	}
-	if !bytecode.IsParityError(err) || !strings.Contains(err.Error(), "line 4:1: ambiguous overload for describe") {
+	if !bytecode.IsParityError(err) || !strings.Contains(err.Error(), "line 4:1: dir(value) expects one positional argument") {
 		t.Fatalf("error: got %v", err)
 	}
 }
@@ -340,7 +340,7 @@ func (l fakeModuleLoader) CallModuleOverloadedSpread(module string, indices []in
 	return runtime.Null{}, fmt.Errorf("unexpected cross-module overloaded spread call %s", name)
 }
 
-func (l fakeModuleLoader) CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, caller *bytecode.VM) (runtime.Value, error) {
+func (l fakeModuleLoader) CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, fromSpread []bool, caller *bytecode.VM) (runtime.Value, error) {
 	return runtime.Null{}, fmt.Errorf("unexpected cross-module parent call %s.%s", className, methodName)
 }
 

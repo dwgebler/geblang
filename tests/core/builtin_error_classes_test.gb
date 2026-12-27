@@ -9,7 +9,7 @@ import reflect;
 class BuiltinErrorClassesTest extends test.Test {
     @test
     func documentedClassesAreBuiltin(): void {
-        for (name in ["Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError"]) {
+        for (name in ["Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError", "LimitError"]) {
             this.assertEquals("${name} true", "${name} ${reflect.isBuiltin(reflect.class(name))}");
         }
     }

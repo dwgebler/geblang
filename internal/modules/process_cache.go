@@ -147,7 +147,7 @@ type resolvedSource struct {
 	ok   bool
 }
 
-// ResolvedSourceHash resolves canonical over paths and hashes the file, memoised for the process when the process cache is enabled.
+// ResolvedSourceHash resolves canonical over paths, which start with the importing file's folder, and hashes the file, memoised for the process when the process cache is enabled.
 func ResolvedSourceHash(paths []string, canonical string) (string, [32]byte, bool) {
 	enabled := processCacheEnabled.Load()
 	var key string
@@ -172,7 +172,7 @@ func ResolvedSourceHash(paths []string, canonical string) (string, [32]byte, boo
 		}
 	}
 	var out resolvedSource
-	if path, err := NewSnapshotResolver(paths).Resolve(canonical); err == nil {
+	if path, err := NewSnapshotImportResolver(importerFolder(paths), paths).Resolve(canonical); err == nil {
 		if sum, err := FileHash(path); err == nil {
 			out = resolvedSource{path: path, hash: sum, ok: true}
 		}
@@ -200,7 +200,11 @@ func (r *Resolver) resolutionKey(canonical string) string {
 		b.WriteString("\x00nostdlib")
 	}
 	b.WriteString("\x00e")
-	b.WriteString(os.Getenv("GEBLANG_PATH"))
+	b.WriteString(environmentModulePath())
+	if own := r.ownPackage(canonical); own != nil {
+		b.WriteString("\x00o")
+		b.WriteString(own.manifest.Path)
+	}
 	return b.String()
 }
 
@@ -233,7 +237,12 @@ func absOrClean(path string) string {
 
 // NewSnapshotResolver is NewResolver for freshness checks: with the process cache enabled it reads the file system through the process memo.
 func NewSnapshotResolver(paths []string) *Resolver {
-	r := NewResolver(paths)
+	return NewSnapshotImportResolver("", paths)
+}
+
+// NewSnapshotImportResolver is NewImportResolver for freshness checks.
+func NewSnapshotImportResolver(importer string, paths []string) *Resolver {
+	r := NewImportResolver(importer, paths)
 	r.snapshot = processCacheEnabled.Load()
 	return r
 }

@@ -1,0 +1,24 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module catch_all;
+import sys;
+
+func again(): void {
+    while (true) {
+        try {
+            let i = 0;
+            while (true) {
+                i = i + 1;
+            }
+        } catch (any e) {
+            again();
+        } finally {
+            sys.exit(0);
+        }
+    }
+}
+
+export func main(): void {
+    defer sys.exit(0);
+    again();
+}

@@ -29,7 +29,7 @@ func (c *Compiler) instanceofExactTarget(rt *ast.TypeRef) (string, bool) {
 		return "", false
 	}
 	name := rt.Name
-	if ast.IsBuiltinTypeName(name) && name == strings.ToLower(name) {
+	if isBuiltinType(name) || c.namesTypeParameter(name) {
 		return "", false
 	}
 	if prefix, member, ok := splitQualifiedClassName(name); ok {

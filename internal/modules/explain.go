@@ -95,11 +95,14 @@ func (r *Resolver) walkCandidates(canonical string, visit func(Candidate) bool) 
 }
 
 func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []string, try func(base, relative, origin, manifest string) bool) error {
+	if own := r.ownPackage(canonical); own != nil {
+		if done, err := walkOwnCandidates(canonical, own, searchPaths, try); done || err != nil {
+			return err
+		}
+	}
 	for _, root := range searchPaths {
-		for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
-			if try(root, relative, "search path", "") {
-				return nil
-			}
+		if done, err := r.walkFolder(root, base, "search path", "", try); done || err != nil {
+			return err
 		}
 	}
 	// A bundle holds every module at its canonical path, so nothing beyond its search paths applies.
@@ -111,28 +114,57 @@ func (r *Resolver) walkProjectCandidates(canonical, base string, searchPaths []s
 		return err
 	}
 	for _, root := range roots {
-		for _, relativeBase := range relativeModuleBases(canonical, root.manifest.Name) {
-			for _, relative := range []string{relativeBase + ".gb", filepath.Join(relativeBase, "init.gb")} {
-				if root.confine != "" {
-					if path := filepath.Join(root.path, relative); !existingPathWithin(path, root.confine) {
-						return fmt.Errorf("vendored package %s: module %s is outside the package", manifestName(root.manifest), path)
-					}
-				}
-				if try(root.path, relative, "package "+root.manifest.Name, root.manifest.Path) {
-					return nil
-				}
-			}
+		if done, err := walkPackageRoot(canonical, root, root.path, "package "+root.manifest.Name, try); done || err != nil {
+			return err
 		}
 	}
 	if done, err := r.walkTestRootCandidates(canonical, try); done || err != nil {
 		return err
 	}
+	_, err = r.walkFolder(".", base, "working directory", "", try)
+	return err
+}
+
+// walkFolder tries the module base in one folder, which may belong to a fetched package.
+func (r *Resolver) walkFolder(folder, base, origin, manifest string, try func(base, relative, origin, manifest string) bool) (bool, error) {
+	fetched := r.fetchedFolder(folder)
 	for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
-		if try(".", relative, "working directory", "") {
-			return nil
+		if err := stayInside(filepath.Join(folder, relative), fetched, filepath.Base(fetched)); err != nil {
+			return false, err
+		}
+		if try(folder, relative, origin, manifest) {
+			return true, nil
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// walkOwnCandidates tries the module roots of the importing file's own package.
+func walkOwnCandidates(canonical string, own *importingPackage, searchPaths []string, try func(base, relative, origin, manifest string) bool) (bool, error) {
+	for _, path := range own.manifest.ModuleRoots() {
+		if own.confine != "" && !existingPathWithin(path, own.confine) {
+			return false, fmt.Errorf("vendored package %s: module root %s is outside the package", manifestName(own.manifest), path)
+		}
+		root := moduleRoot{path: path, manifest: own.manifest, confine: own.confine}
+		if done, err := walkPackageRoot(canonical, root, ownRoot(path, searchPaths), "own package", try); done || err != nil {
+			return done, err
+		}
+	}
+	return false, nil
+}
+
+func walkPackageRoot(canonical string, root moduleRoot, spelled, origin string, try func(base, relative, origin, manifest string) bool) (bool, error) {
+	for _, relativeBase := range relativeModuleBases(canonical, root.manifest.Name) {
+		for _, relative := range []string{relativeBase + ".gb", filepath.Join(relativeBase, "init.gb")} {
+			if err := stayInside(filepath.Join(root.path, relative), root.confine, manifestName(root.manifest)); err != nil {
+				return false, err
+			}
+			if try(spelled, relative, origin, root.manifest.Path) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
 }
 
 // walkTestRootCandidates maps <package>.tests.<rest> to the package's tests/ directory, only when resolution starts inside it.
@@ -156,10 +188,8 @@ func (r *Resolver) walkTestRootCandidates(canonical string, try func(base, relat
 			continue
 		}
 		base := filepath.Join(strings.Split(rest, ".")...)
-		for _, relative := range []string{base + ".gb", filepath.Join(base, "init.gb")} {
-			if try(testsDir, relative, "tests of package "+manifest.Name, manifest.Path) {
-				return true, nil
-			}
+		if done, err := r.walkFolder(testsDir, base, "tests of package "+manifest.Name, manifest.Path, try); done || err != nil {
+			return done, err
 		}
 	}
 	return false, nil
@@ -185,7 +215,7 @@ func (r *Resolver) ShadowedSource(canonical string) string {
 		return false
 	}
 	paths := append([]string(nil), r.ModulePaths...)
-	if env := os.Getenv("GEBLANG_PATH"); env != "" && !confinedToBundle() {
+	if env := environmentModulePath(); env != "" && !confinedToBundle() {
 		paths = append(paths, filepath.SplitList(env)...)
 	}
 	paths = cleanExistingSearchPaths(paths)

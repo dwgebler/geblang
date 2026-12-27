@@ -134,11 +134,11 @@ func smtpSendBuiltin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
-// smtpLabelled prefixes the function name and keeps a ValueError a ValueError.
+// smtpLabelled prefixes the function name and keeps the error's class.
 func smtpLabelled(label string, err error) error {
-	var classified runtime.ClassifiedError
-	if errors.As(err, &classified) {
-		return runtime.ClassifiedError{Class: classified.Class, Message: label + " " + classified.Message}
+	var typed runtime.TypedError
+	if errors.As(err, &typed) {
+		return runtime.ClassifiedError{Class: typed.ErrorClass(), Message: label + " " + err.Error()}
 	}
 	return fmt.Errorf("%s %v", label, err)
 }
@@ -626,8 +626,7 @@ func smtpHeaderMap(value runtime.Value) (map[string][]string, error) {
 		return nil, native.OptionValueError("message.headers must be dict")
 	}
 	out := map[string][]string{}
-	for _, __dk := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(__dk)
+	for _, entry := range dict.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok {
 			return nil, native.OptionValueError("message.headers keys must be strings")
@@ -709,6 +708,9 @@ func smtpAttachmentFromDict(dict runtime.Dict) (smtpAttachment, error) {
 		return smtpAttachment{}, err
 	}
 	if path != "" {
+		if err := native.RequireRestrictGroup(native.GroupFS, "attachment.path"); err != nil {
+			return smtpAttachment{}, err
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return smtpAttachment{}, err

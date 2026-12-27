@@ -1,0 +1,26 @@
+module crypt_signature_callers;
+import crypt;
+
+export class RemoteSigner {
+    string alg;
+    string privatePem;
+
+    func RemoteSigner(string alg, string privatePem) {
+        this.alg = alg;
+        this.privatePem = privatePem;
+    }
+
+    func sign(any data): bytes {
+        return crypt.sign(this.alg, this.privatePem, data);
+    }
+
+    func verify(any key, any data, bytes signature): bool {
+        return crypt.verify(this.alg, key, data, signature);
+    }
+}
+
+export class RemoteSubSigner extends RemoteSigner {
+    func RemoteSubSigner(string alg, string privatePem) {
+        parent(alg, privatePem);
+    }
+}

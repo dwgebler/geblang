@@ -29,6 +29,7 @@ func (vm *VM) overloadSetMethodValue(bound runtime.Value, instance *runtime.Inst
 		}
 		return loader.CallModuleMethod(module, className, name, instance, args, caller)
 	}
+	fn.Name, fn.OverloadOwner = name, instance
 	return withOverloadSetDispatch(fn, loader != nil, call, func(caller *VM, args []runtime.Value, names, types []string) (runtime.Value, error) {
 		return caller.CallMethodTyped(instance, name, args, names, types)
 	})
@@ -88,6 +89,7 @@ func (vm *VM) overloadSetStaticValue(value runtime.Value, classIndex int64, name
 		}
 		return loader.CallModuleStaticMethod(class, name, args, caller)
 	}
+	fn.OverloadOwner = class
 	return withOverloadSetDispatch(fn, loader != nil, call, func(caller *VM, args []runtime.Value, names, types []string) (runtime.Value, error) {
 		return caller.CallStaticMethodTyped(classIndex, name, args, names, types)
 	})

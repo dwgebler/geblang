@@ -1,0 +1,7 @@
+# limits: --max-output 64K --max-time 1m
+# want: 123 output limit exceeded (64K)
+module output_uncaught;
+
+export func main(): void {
+    throw RuntimeError("x".repeat(100000));
+}

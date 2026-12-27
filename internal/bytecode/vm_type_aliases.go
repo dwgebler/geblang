@@ -315,6 +315,51 @@ func (vm *VM) canonicalTypeName(name string) string {
 	return result
 }
 
+// canonicalUnboundName is canonicalTypeName leaving out bound type parameters, which hide a type of the same name.
+func (vm *VM) canonicalUnboundName(name string, bindings map[string]string) string {
+	hidden := false
+	for param := range bindings {
+		hidden = hidden || vm.canonicalTypeName(param) != param
+	}
+	if !hidden {
+		return vm.canonicalTypeName(name)
+	}
+	return vm.canonicalNameOutside(name, func(leaf string) bool { _, bound := bindings[leaf]; return bound })
+}
+
+// canonicalNameBeside is canonicalTypeName leaving out the type parameters in params, whose names are lower-case.
+func (vm *VM) canonicalNameBeside(name string, params map[string]bool) string {
+	if len(params) == 0 {
+		return vm.canonicalTypeName(name)
+	}
+	return vm.canonicalNameOutside(name, func(leaf string) bool { return params[strings.ToLower(leaf)] })
+}
+
+func (vm *VM) canonicalNameOutside(name string, hides func(leaf string) bool) string {
+	if vm.canonicalNames {
+		return name
+	}
+	ref, err := parser.ParseTypeRef(name)
+	if err != nil {
+		return name
+	}
+	return typealias.ExpandOnce(ref, func(leaf string) (string, bool) {
+		if hides(leaf) {
+			return leaf, false
+		}
+		qualified := vm.canonicalNominalName(leaf)
+		return qualified, qualified != leaf
+	}).String()
+}
+
+// frameTypeParams are the lower-case names of the type parameters in scope where the running function was written.
+func (vm *VM) frameTypeParams() map[string]bool {
+	if len(vm.frames) == 0 || vm.frames[len(vm.frames)-1].meta == nil {
+		return nil
+	}
+	return vm.frames[len(vm.frames)-1].meta.typeParams
+}
+
 func (vm *VM) canonicalNominalName(name string) string {
 	return vm.canonicalNominalNameAt(name, 0)
 }

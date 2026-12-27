@@ -1,0 +1,29 @@
+module exact_return_overload_donor;
+
+export class Shape {
+    string label = "shape";
+}
+
+export class Circle extends Shape {
+    func Circle() {
+        this.label = "circle";
+    }
+}
+
+export func make(int size): Shape {
+    return Shape();
+}
+
+export func make(int size): Circle {
+    return Circle();
+}
+
+export class Factory {
+    func make(int size): Shape {
+        return Shape();
+    }
+
+    func make(int size): ?Shape {
+        return null;
+    }
+}

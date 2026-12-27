@@ -800,8 +800,9 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		DefinitionColumn:     stmt.Token.Column,
 		Declared:             true,
 	}
+	class.TypeNamed = typeNamedIn(env, class)
 	if stmt.Extends != nil {
-		class.ParentType = stmt.Extends.String()
+		class.ParentType = stmt.Extends.WrittenString()
 		if e.namesBuiltinError(stmt.Extends.Name, env) {
 			class.Parent, _ = runtime.BuiltinErrorClass(stmt.Extends.Name)
 			e.errorClassParents[class.Name] = stmt.Extends.Name
@@ -959,6 +960,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 				fn.DefaultOwnerModule, fn.DefaultOwnerName = owner.Module, owner.Name
 			}
 			undecorated := fn
+			undecorated.LexicalClass = class
 			fn.DecoratorOriginal = true
 			fn.OwnerClass = class
 			var store func(runtime.Function)
@@ -1004,6 +1006,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 		fn.DefinitionModule, fn.DefinitionLine, fn.DefinitionColumn = e.currentModule, dtor.Token.Line, dtor.Token.Column
 		fn.ClassTypeParameters = classTypeParams
 		undecorated := fn
+		undecorated.LexicalClass = class
 		fn.DecoratorOriginal = true
 		fn.OwnerClass = class
 		class.Destructor = &fn
@@ -1436,7 +1439,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		}
 		return instance, nil
 	}
-	if _, err := e.applyOverloadedFunction(class.Name, class.Constructors, call, env, instance, nil); err != nil {
+	if _, err := e.applyOverloadedMethod(class.Name, class.Constructors, nil, call, env, instance, nil); err != nil {
 		return nil, err
 	}
 	runtime.ResolveInheritedTypeBindings(instance)
@@ -1516,7 +1519,7 @@ func (e *Evaluator) runAncestorConstructor(instance *runtime.Instance, parent *r
 	if err := e.applyAncestorAutoParent(instance, parent, parentConstructor); err != nil {
 		return err
 	}
-	if _, err := e.applyFunctionWithThis(parentConstructor, nil, instance); err != nil {
+	if _, err := e.applyFunctionWithThis(bindParentConstructor(parentConstructor, parent, instance), nil, instance); err != nil {
 		return err
 	}
 	for _, f := range parent.ImmutableFields {
@@ -1532,7 +1535,10 @@ func (e *Evaluator) applyAncestorAutoParent(instance *runtime.Instance, ancestor
 	}
 	// Share LockedFields with the throwaway so grandparent locks land on the real instance.
 	throwaway := runtime.NewInstance(ancestor, instance.SharedFieldMap())
-	throwaway.LockedFields, throwaway.TypeBindings = instance.LockedFields, instance.TypeBindings
+	throwaway.LockedFields, throwaway.TypeBindings = instance.LockedFields, instance.BindingsIn(ancestor)
+	if instance.HasTypeScopes() {
+		runtime.ResolveInheritedTypeBindings(throwaway)
+	}
 	return e.applyAutoParentConstructor(throwaway, constructor)
 }
 
@@ -1722,35 +1728,35 @@ func lookupMethod(class *runtime.Class, name string) (runtime.Function, bool) {
 	return methods[0], true
 }
 
-// lookupMethodFor picks the overload of a dunder that accepts args; with no match it returns the first declaration so the call reports the usual argument error.
-func lookupMethodFor(class *runtime.Class, name string, args []runtime.Value) (runtime.Function, bool) {
+// lookupMethodFor picks the overload of a dunder that accepts args.
+func (e *Evaluator) lookupMethodFor(class *runtime.Class, name string, args ...runtime.Value) (runtime.Function, bool, error) {
 	methods := lookupMethodOverloads(class, name)
 	if len(methods) == 0 {
-		return runtime.Function{}, false
+		return runtime.Function{}, false, nil
 	}
-	if len(methods) > 1 {
-		if selected, err := selectOverload(name, methods, args); err == nil {
-			return selected, true
-		}
-	}
-	return methods[0], true
+	method, err := e.selectHook(class.Name+"."+name, methods, args, nil)
+	return method, true, err
 }
 
 func lookupMethodOverloads(class *runtime.Class, name string) []runtime.Function {
+	key := strings.ToLower(name)
+	return inheritedOverloads(class, func(current *runtime.Class) []runtime.Function { return current.Methods[key] })
+}
+
+// inheritedOverloads lists the overloads own finds on class and its ancestors, less those a nearer class replaces by declaring the same parameters.
+func inheritedOverloads(class *runtime.Class, own func(*runtime.Class) []runtime.Function) []runtime.Function {
 	var methods []runtime.Function
-	seen := map[string]bool{}
+	replaced := map[string]bool{}
 	for current := class; current != nil; current = current.Parent {
-		overloads, ok := current.Methods[strings.ToLower(name)]
-		if !ok {
-			continue
-		}
-		for _, method := range overloads {
-			key := functionParameterSignatureKey(method)
-			if seen[key] {
-				continue
+		var keys []string
+		for _, method := range own(current) {
+			if key := functionParameterSignatureKey(method); !replaced[key] {
+				keys = append(keys, key)
+				methods = append(methods, method)
 			}
-			seen[key] = true
-			methods = append(methods, method)
+		}
+		for _, key := range keys {
+			replaced[key] = true
 		}
 	}
 	return methods
@@ -1840,18 +1846,8 @@ func lookupStaticMethod(class *runtime.Class, name string) (runtime.Function, bo
 }
 
 func lookupStaticMethodOverloads(class *runtime.Class, name string) []runtime.Function {
-	var methods []runtime.Function
-	seen := map[string]bool{}
-	for current := class; current != nil; current = current.Parent {
-		for _, method := range current.StaticMethods[strings.ToLower(name)] {
-			key := functionParameterSignatureKey(method)
-			if !seen[key] {
-				seen[key] = true
-				methods = append(methods, method)
-			}
-		}
-	}
-	return methods
+	key := strings.ToLower(name)
+	return inheritedOverloads(class, func(current *runtime.Class) []runtime.Function { return current.StaticMethods[key] })
 }
 
 // staticViaInstanceError names a static member reached through an instance of class, or returns nil.
@@ -2135,29 +2131,44 @@ func decoratorCallError(cause error, prefix string) error {
 	return runtime.ClassifiedError{Class: class, Message: prefix + message}
 }
 
-// mostDerivedOverload breaks a tie among applicable methods in favour of the one declared on the most-derived class; -1 when that leaves no single winner.
+// preferredOverload settles a tie by the most derived class, then by the return type closest to expected; -1 when that leaves no single winner.
+func (e *Evaluator) preferredOverload(matches []runtime.Function, expected *ast.TypeRef) int {
+	if pick := mostDerivedOverload(matches); pick >= 0 || len(matches) < 2 || expected == nil {
+		return pick
+	}
+	derived := mostDerivedOverloads(matches)
+	pick := runtime.ClosestReturn(len(derived), func(i int) runtime.ReturnRank { return e.returnRank(matches[derived[i]], expected) })
+	if pick < 0 {
+		return -1
+	}
+	return derived[pick]
+}
+
 func mostDerivedOverload(matches []runtime.Function) int {
 	if len(matches) < 2 {
 		return -1
 	}
-	pick, best, tied := -1, -1, false
+	if derived := mostDerivedOverloads(matches); len(derived) == 1 {
+		return derived[0]
+	}
+	return -1
+}
+
+// mostDerivedOverloads lists the positions of the methods declared on the most derived class.
+func mostDerivedOverloads(matches []runtime.Function) []int {
+	best := -1
+	var derived []int
 	for i, fn := range matches {
-		if fn.OwnerClass == nil {
-			return -1
-		}
 		depth := 0
-		for c := fn.OwnerClass.Parent; c != nil; c = c.Parent {
+		for c := fn.OwnerClass; c != nil; c = c.Parent {
 			depth++
 		}
-		switch {
-		case depth > best:
-			pick, best, tied = i, depth, false
-		case depth == best:
-			tied = true
+		if depth > best {
+			best, derived = depth, nil
+		}
+		if depth == best {
+			derived = append(derived, i)
 		}
 	}
-	if tied {
-		return -1
-	}
-	return pick
+	return derived
 }

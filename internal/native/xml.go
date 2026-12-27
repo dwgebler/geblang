@@ -206,8 +206,7 @@ func writeXMLValue(ctx ConversionContext, out *bytes.Buffer, value runtime.Value
 	out.WriteString(name)
 	if attrsValue, ok := dict.GetEntry(dictKey("attributes")); ok {
 		if attrs, ok := attrsValue.Value.(runtime.Dict); ok {
-			for _, dk := range attrs.EntryKeys() {
-				entry, _ := attrs.GetEntry(dk)
+			for _, entry := range attrs.ForEachEntry {
 				key, ok := entry.Key.(runtime.String)
 				if !ok {
 					continue

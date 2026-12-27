@@ -66,7 +66,7 @@ func (e *MethodNotFoundError) Error() string {
 	return "unknown method " + e.Class + "." + e.Method
 }
 
-var builtinErrorClassNames = []string{"Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError"}
+var builtinErrorClassNames = []string{"Error", "RuntimeError", "TypeError", "ValueError", "IOError", "ParseError", "MatchError", "ImmutableError", "PermissionError", "AssertionError", "FatalError", "TimeoutError", "TlsError", "CancelledError", "MissingFieldError", "LimitError"}
 
 // BuiltinErrorClassNames lists every built-in error class.
 func BuiltinErrorClassNames() []string {
@@ -158,6 +158,7 @@ func WrapError(err Error, message string) Value {
 	}
 	source := err.Object
 	wrapped := NewInstance(source.Class, make(map[string]Value, source.FieldCount()))
+	wrapped.scopes = source.scopes
 	wrapped.TypeBindings, wrapped.Frozen, wrapped.ExtraTypeNames, wrapped.Err = source.TypeBindings, source.Frozen, source.ExtraTypeNames, &state
 	for name, value := range source.Fields() {
 		wrapped.SetField(name, value)
@@ -222,7 +223,7 @@ func BuiltinErrorParent(class string) string {
 	switch class {
 	case "TimeoutError", "TlsError":
 		return "IOError"
-	case "CancelledError":
+	case "CancelledError", "LimitError":
 		return "RuntimeError"
 	case "MissingFieldError":
 		return "ValueError"

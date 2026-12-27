@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -10,12 +11,12 @@ import (
 func WrittenTypeNames(program *ast.Program) func(message string) string {
 	type spelling struct{ path, alias string }
 	var spellings []spelling
-	ast.Walk(program, func(node any) bool {
-		if imp, ok := node.(*ast.ImportStatement); ok && imp.TypeQualifier() != imp.ModuleName() {
+	top, nested := program.Imports()
+	for _, stmt := range slices.Concat(top, nested) {
+		if imp, ok := stmt.(*ast.ImportStatement); ok && imp.TypeQualifier() != imp.ModuleName() {
 			spellings = append(spellings, spelling{imp.TypeQualifier() + ".", imp.ModuleName() + "."})
 		}
-		return true
-	})
+	}
 	return func(message string) string {
 		for _, s := range spellings {
 			if len(qualifierStarts(message, s.path)) > 0 && len(qualifierStarts(message, s.alias)) == 0 {

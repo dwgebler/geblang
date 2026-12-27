@@ -1,0 +1,34 @@
+module overload_return_type_donor;
+
+export interface Source {
+    func read(int id): string;
+    func read(int id): list<string>;
+}
+
+export class Memory implements Source {
+    func read(int id): string {
+        return "row ${id}";
+    }
+
+    func read(int id): list<string> {
+        return ["row", "${id}"];
+    }
+
+    static func open(int id): string {
+        return "open ${id}";
+    }
+
+    static func open(int id): int {
+        return id;
+    }
+}
+
+export class Cached extends Memory {
+    func read(int id): string {
+        return "cached ${id}";
+    }
+
+    func read(int id): list<string> {
+        return ["cached", "${id}"];
+    }
+}

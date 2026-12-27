@@ -1,0 +1,59 @@
+/**
+ * @title LimitError
+ * @summary LimitError is a RuntimeError a program can throw, catch and extend,
+ * and a module may still declare a class of the same name.
+ */
+import errors;
+import test;
+
+class QuotaError extends LimitError {
+    int used;
+    func QuotaError(string message, int used) {
+        parent(message);
+        this.used = used;
+    }
+}
+
+class LimitErrorTest extends test.Test {
+    @test
+    func isCaughtAsItselfAndAsItsParents(): void {
+        let seen = [];
+        try {
+            throw LimitError("task limit reached (2)");
+        } catch (LimitError e) {
+            seen.push(e.message);
+        }
+        try {
+            throw LimitError("again");
+        } catch (RuntimeError e) {
+            seen.push(errors.class(e));
+        }
+        this.assertEquals(["task limit reached (2)", "LimitError"], seen);
+    }
+
+    @test
+    func subclassKeepsItsFields(): void {
+        let used = 0;
+        try {
+            throw QuotaError("quota", 7);
+        } catch (LimitError e) {
+            used = (e as QuotaError).used;
+        }
+        this.assertEquals(7, used);
+    }
+
+    @test
+    func otherErrorsAreNotLimitErrors(): void {
+        let caught = "";
+        try {
+            try {
+                throw ValueError("bad");
+            } catch (LimitError e) {
+                caught = "limit";
+            }
+        } catch (ValueError e) {
+            caught = "value";
+        }
+        this.assertEquals("value", caught);
+    }
+}

@@ -109,7 +109,7 @@ export func swapHandler(): void { handler = second; }
 
 func TestParityLeasedFunctionAndClosureValues(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_vdonor.gb": leaseValueDonor})
-	live, taken := bytecode.LiveLeasedWorkers(), bytecode.LeasesTaken()
+	live, taken := bytecode.ModuleLeases("lease_vdonor")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import lease_vdonor as donor;
 
@@ -234,17 +234,17 @@ io.println(Holder(add3).run(10));
 	if ev != want || vm != ev {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_vdonor"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
-	if bytecode.LeasesTaken() <= taken {
+	if _, total := bytecode.ModuleLeases("lease_vdonor"); total <= taken {
 		t.Fatal("no value call took a leased worker")
 	}
 }
 
 func TestParityLeasedValuesFromConcurrentTasks(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_vdonor.gb": leaseValueDonor})
-	live := bytecode.LiveLeasedWorkers()
+	live, _ := bytecode.ModuleLeases("lease_vdonor")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import async;
 import lease_vdonor as donor;
@@ -274,14 +274,14 @@ io.println(total);
 	if ev != "664000\n" || vm != ev {
 		t.Fatalf("evaluator %q, vm %q", ev, vm)
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_vdonor"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }
 
 func TestParityLeasedImportedStatics(t *testing.T) {
 	dir := writeParityModules(t, map[string]string{"lease_vdonor.gb": leaseValueDonor})
-	live, taken := bytecode.LiveLeasedWorkers(), bytecode.LeasesTaken()
+	live, taken := bytecode.ModuleLeases("lease_vdonor")
 	ev, vm := parityOutputsModulesDir(t, dir, `import io;
 import lease_vdonor as donor;
 
@@ -324,10 +324,10 @@ io.println([1, 2].map(func(int v): int { return donor.Util.triple(v); }));
 	if ev != want || vm != ev {
 		t.Fatalf("evaluator %q, vm %q, want %q", ev, vm, want)
 	}
-	if bytecode.LeasesTaken() <= taken {
+	if _, total := bytecode.ModuleLeases("lease_vdonor"); total <= taken {
 		t.Fatal("no static call took a leased worker")
 	}
-	if got := bytecode.LiveLeasedWorkers(); got != live {
+	if got, _ := bytecode.ModuleLeases("lease_vdonor"); got != live {
 		t.Fatalf("live leased workers %d after the run, want %d", got, live)
 	}
 }

@@ -293,6 +293,8 @@ type List struct {
 	typing   CollectionTyping
 	Elements []Value
 	Frozen   bool
+	// held is set while a method reads Elements and runs program code between reads.
+	held bool
 	// ElementTypes preserves legacy native tags until a backing type is established.
 	ElementTypes []string
 }
@@ -762,7 +764,93 @@ func (v Dict) ForEachEntry(fn func(key string, entry DictEntry) bool) {
 		visitSnapshot(keys, entries, fn)
 		return
 	}
-	v.forEachEntry(fn)
+	v.walkEntries(fn)
+}
+
+// Snapshot returns the dict to read from: the dict itself, or a private copy of its entries while locking is on.
+func (v Dict) Snapshot() Dict {
+	if !asyncActive() {
+		return v
+	}
+	out := NewDictHint(v.Len())
+	v.ForEachEntry(func(key string, entry DictEntry) bool {
+		out.putEntry(key, entry)
+		return true
+	})
+	return out
+}
+
+// walkEntries is forEachEntry for a caller that may stop being alone with the dict: fn can start a task or share the dict.
+func (v Dict) walkEntries(fn func(key string, entry DictEntry) bool) {
+	if v.dictHeader == nil {
+		return
+	}
+	if v.data != nil && v.data.m == nil {
+		for i := 0; i < len(v.data.items); i++ {
+			item := v.data.items[i]
+			if !fn(item.key, item.entry) {
+				return
+			}
+			if asyncActive() {
+				v.data.visitItemsFrom(i+1, fn)
+				return
+			}
+		}
+		return
+	}
+	if v.data != nil {
+		order := v.data.order
+		for i, k := range order {
+			if k == dictTombstone {
+				continue
+			}
+			if slot, ok := v.data.m[k]; ok && !fn(k, slot.entry) {
+				return
+			}
+			if asyncActive() {
+				v.visitKeys(order[i+1:], fn)
+				return
+			}
+		}
+		return
+	}
+	var keys []string
+	switch {
+	case v.Entries == nil:
+		return
+	case v.Order != nil && len(*v.Order) == len(v.Entries):
+		keys = *v.Order
+	default:
+		keys = v.sortedLegacyKeys()
+	}
+	for i, k := range keys {
+		if e, ok := v.getEntry(k); ok && !fn(k, e) {
+			return
+		}
+		if asyncActive() {
+			v.visitKeys(keys[i+1:], fn)
+			return
+		}
+	}
+}
+
+func (v Dict) visitKeys(keys []string, fn func(key string, entry DictEntry) bool) {
+	mu := v.storeMu()
+	if mu != nil {
+		mu.Lock()
+	}
+	found := make([]string, 0, len(keys))
+	entries := make([]DictEntry, 0, len(keys))
+	for _, k := range keys {
+		if e, ok := v.getEntry(k); ok && k != dictTombstone {
+			found = append(found, k)
+			entries = append(entries, e)
+		}
+	}
+	if mu != nil {
+		mu.Unlock()
+	}
+	visitSnapshot(found, entries, fn)
 }
 
 // RangeEntries visits entries in no particular order, for callers whose result does not depend on order.
@@ -891,10 +979,15 @@ type SetEntry struct {
 // dict iteration view on both backends.
 func DictPairs(d Dict) []Value {
 	values := make([]Value, 0, d.Len())
-	d.ForEachEntry(func(_ string, entry DictEntry) bool {
+	visit := func(_ string, entry DictEntry) bool {
 		values = append(values, &List{Elements: []Value{entry.Key, entry.Value}})
 		return true
-	})
+	}
+	if asyncActive() {
+		d.ForEachEntry(visit)
+	} else {
+		d.forEachEntry(visit)
+	}
 	return values
 }
 
@@ -1128,6 +1221,8 @@ type Function struct {
 	DecoratedReceiver *Instance
 	// Bound, when set, is the reflected method this function invokes on the calling evaluator.
 	Bound *BoundMethod
+	// OverloadOwner is the instance or class whose overloads of Name a VM method value selects from per call; nil for other functions.
+	OverloadOwner Value
 	// ReceiverFirst marks a method reflected from its class: the receiver is passed before the declared parameters.
 	ReceiverFirst bool
 	// UnboundClass is the class a receiver-first method was reflected from.
@@ -1254,6 +1349,8 @@ type OverloadedFunction struct {
 	// Set for an exported bytecode overload set; a cross-module member call selects a home-chunk overload by Indices.
 	Module  string
 	Indices []int64
+	// DirectCall marks the callee of a single call to a named function, whose expected type takes part in the choice.
+	DirectCall bool
 }
 
 func (v OverloadedFunction) TypeName() string { return "func" }
@@ -1491,10 +1588,6 @@ type BytecodeClosure struct {
 func (v BytecodeClosure) TypeName() string { return "func" }
 func (v BytecodeClosure) Inspect() string  { return functionDisplay(v.Name) }
 
-type BytecodeCell struct {
-	Value Value
-}
-
 // PendingFunction holds a nested function's slot until its declaration runs.
 type PendingFunction struct {
 	Name string
@@ -1510,20 +1603,6 @@ type DeletedVariable struct {
 
 func (DeletedVariable) TypeName() string { return "null" }
 func (DeletedVariable) Inspect() string  { return "null" }
-
-func (v *BytecodeCell) TypeName() string {
-	if v == nil || v.Value == nil {
-		return "null"
-	}
-	return v.Value.TypeName()
-}
-
-func (v *BytecodeCell) Inspect() string {
-	if v == nil || v.Value == nil {
-		return "null"
-	}
-	return v.Value.Inspect()
-}
 
 type BytecodeClass struct {
 	Module              string
@@ -1578,7 +1657,7 @@ type EnumVariantDefRuntime struct {
 func EnumPayloadTypes(types []*ast.TypeRef) []string {
 	out := make([]string, len(types))
 	for i, t := range types {
-		out[i] = t.String()
+		out[i] = t.WrittenString()
 	}
 	return out
 }
@@ -2070,8 +2149,9 @@ var builtinTypeNames = map[string]bool{
 	"range": true, "func": true, "generator": true, "iterable": true,
 }
 
+// IsBuiltinTypeName reports a built-in type keyword; a type written in any other letter case names a user type, since checking lower-cases the rest.
 func IsBuiltinTypeName(name string) bool {
-	return builtinTypeNames[strings.ToLower(name)]
+	return builtinTypeNames[name]
 }
 
 type Field struct {
@@ -2155,7 +2235,11 @@ type Class struct {
 	DefinitionPath   string
 	DefinitionLine   int
 	DefinitionColumn int
-	staticMu         sync.RWMutex
+	// TypeNamed reports a type of the declaring module or a type parameter of a method; nil for a class that Geblang code does not declare.
+	TypeNamed  func(name string) bool
+	scopeState atomic.Uint32
+	lastScopes atomic.Pointer[typeScopes]
+	staticMu   sync.RWMutex
 }
 
 // Destructible reports whether the class or an ancestor declares a destructor.
@@ -2256,7 +2340,9 @@ type Instance struct {
 	shape        *FieldShape
 	slots        []Value
 	TypeBindings map[string]string
-	Frozen       bool
+	// scopes is nil when TypeBindings holds what every class of the chain sees.
+	scopes *typeScopes
+	Frozen bool
 	// LockedFields holds set-once `@immutable` field names locked once their
 	// declaring class's constructor completed; assigning one throws.
 	LockedFields map[string]bool

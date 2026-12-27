@@ -1,0 +1,32 @@
+/**
+ * @title parent calls of an imported interface's default method
+ * @summary parent.method() finds a default method that the parent class takes
+ * from an interface of another module.
+ */
+import test;
+import parent_interface_default_donor as donor;
+
+class Sign implements donor.Labelled {}
+
+class LoudSign extends Sign {
+    func label(string text, string end = "!"): string {
+        return "loud " + parent.label(text);
+    }
+
+    func named(): string {
+        return parent.label(end: "?", text: "named");
+    }
+
+    func spread(): string {
+        return parent.label(...["spread", ";"]);
+    }
+}
+
+class ParentInterfaceDefaultTest extends test.Test {
+    @test
+    func runsTheDefaultMethod(): void {
+        this.assertEquals("loud open.", LoudSign().label("open"));
+        this.assertEquals("named?", LoudSign().named());
+        this.assertEquals("spread;", LoudSign().spread());
+    }
+}

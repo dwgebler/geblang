@@ -1,0 +1,60 @@
+/**
+ * @title Imported methods that differ only by return type
+ * @summary The expected type selects between overloads declared in another
+ * module, also through a subclass here that adds its own.
+ */
+import test;
+import overload_return_type_donor as donor;
+
+class Local extends donor.Cached {
+    func read(string name): int {
+        return name.length();
+    }
+
+    static func open(string name): int {
+        return name.length();
+    }
+
+    func size(int id): int {
+        list<string> parts = parent.read(id);
+        return parts.length();
+    }
+}
+
+class ImportedOverloadReturnTypeTest extends test.Test {
+    @test
+    func importedReceivers(): void {
+        donor.Source source = donor.Cached();
+        string text = source.read(1);
+        list<string> parts = source.read(1);
+        int opened = donor.Cached.open(1);
+        string label = donor.Memory.open(id: 1);
+
+        this.assertEquals("cached 1", text);
+        this.assertEquals(["cached", "1"], parts);
+        this.assertEquals(1, opened);
+        this.assertEquals("open 1", label);
+    }
+
+    @test
+    func localSubclassReachesInheritedOverloads(): void {
+        Local here = Local();
+        donor.Source source = here;
+        string text = here.read(2);
+        list<string> parts = here.read(2);
+        list<string> named = source.read(id: 2);
+        list<string> spread = here.read(...[2]);
+        string label = Local.open(2);
+        int opened = Local.open(2);
+
+        this.assertEquals("cached 2", text);
+        this.assertEquals(["cached", "2"], parts);
+        this.assertEquals(["cached", "2"], named);
+        this.assertEquals(["cached", "2"], spread);
+        this.assertEquals("open 2", label);
+        this.assertEquals(2, opened);
+        this.assertEquals(2, here.size(2));
+        this.assertEquals(3, here.read("abc"));
+        this.assertEquals(4, Local.open("abcd"));
+    }
+}

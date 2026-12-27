@@ -194,8 +194,7 @@ func HydrateNestedClassFields(
 		}
 		if !copied {
 			out = runtime.NewDictHint(value.Len())
-			for _, k := range value.OrderedKeys() {
-				e, _ := value.GetEntry(k)
+			for k, e := range value.ForEachEntry {
 				out.PutEntry(k, e)
 			}
 			copied = true
@@ -331,11 +330,9 @@ func (h *typedHydrator) set(element string, val runtime.Value) (runtime.Value, e
 	var items []runtime.Value
 	switch v := val.(type) {
 	case *runtime.List:
-		items = v.Elements
+		items = v.Items()
 	case runtime.Set:
-		for _, key := range sortedSetKeys(v) {
-			items = append(items, v.Entry(key).Value)
-		}
+		items = runtime.SetValues(v)
 	default:
 		return val, nil
 	}
@@ -360,8 +357,7 @@ func (h *typedHydrator) dict(valueType string, val runtime.Value) (runtime.Value
 		return val, nil
 	}
 	out := runtime.NewDictHint(dv.Len())
-	for _, k := range dv.OrderedKeys() {
-		e, _ := dv.GetEntry(k)
+	for k, e := range dv.ForEachEntry {
 		converted, err := h.value(valueType, e.Value)
 		if err != nil {
 			return nil, err

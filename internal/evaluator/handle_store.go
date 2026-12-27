@@ -210,6 +210,10 @@ func (c scopedNativeCaller) CallBuiltinHosted(host any, module, name string, arg
 	return c.root.callBuiltinHosted(c.scope, host, module, name, args, argNames)
 }
 
+func (c scopedNativeCaller) WriteStream(stream runtime.Value, data []byte) (int, error) {
+	return c.root.WriteStream(stream, data)
+}
+
 func (c scopedNativeCaller) NativeObjectMethod(obj runtime.NativeObject, name string, args []runtime.Value) (runtime.Value, error) {
 	return c.root.NativeObjectMethod(obj, name, args)
 }

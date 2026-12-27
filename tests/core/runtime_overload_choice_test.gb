@@ -1,0 +1,199 @@
+import test;
+
+class Animal {}
+
+class Parser {
+    static func parse(int a): int {
+        return a;
+    }
+    static func parse(string a): int {
+        return a.length();
+    }
+    static func parse(list<any> a): list<int> {
+        return [1];
+    }
+    func read(int a): int {
+        return a;
+    }
+    func read(string a): int {
+        return a.length();
+    }
+    func read(list<any> a): list<int> {
+        return [1];
+    }
+}
+
+class SubParser extends Parser {
+    func both(any v): int {
+        int first = parent.read(v);
+        int second = parent.read(a: v);
+        return first + second;
+    }
+}
+
+class Dog extends Animal {}
+
+class Rock {}
+
+func make(Rock v): Dog {
+    return Dog();
+}
+
+func make(Dog v): Animal {
+    return Animal();
+}
+
+func size(Rock v, int n = 3): string {
+    return "rock ${n}";
+}
+
+func size(Dog v, string s = "z"): string {
+    return "dog ${s}";
+}
+
+func scale(float factor, Rock v): string {
+    return "rock ${typeof(factor)}";
+}
+
+func scale(float factor, Dog v): string {
+    return "dog ${typeof(factor)}";
+}
+
+class Maker {
+    static func make(Rock v): Dog {
+        return Dog();
+    }
+    static func make(Dog v): Animal {
+        return Animal();
+    }
+}
+
+class SubMaker extends Maker {}
+
+class Kennel {
+    string made;
+
+    func Kennel(Rock v) {
+        this.made = "rock";
+    }
+    func Kennel(Dog v) {
+        this.made = "dog";
+    }
+    func name(Rock v): string {
+        return "rock";
+    }
+    func name(Dog v): string {
+        return "dog";
+    }
+}
+
+class PlainKennel extends Kennel {
+    func PlainKennel(any v) {
+        parent(v);
+    }
+    func name(any v): string {
+        return parent.name(v);
+    }
+}
+
+class NamedKennel extends Kennel {
+    func NamedKennel(any v) {
+        parent(v: v);
+    }
+    func name(any v): string {
+        return parent.name(v: v);
+    }
+}
+
+func choose<Rock>(Rock item): string {
+    return size(item);
+}
+
+func through(any v): Animal {
+    return make(v);
+}
+
+class RuntimeOverloadChoiceTest extends test.Test {
+    any dog = Dog();
+    any rock = Rock();
+
+    @test
+    func functionsUseTheActualArgument(): void {
+        Animal positional = make(this.rock);
+        Animal named = make(v: this.rock);
+        Animal other = make(this.dog);
+        this.assertEquals("Dog", "${typeof(positional)}");
+        this.assertEquals("Dog", "${typeof(named)}");
+        this.assertEquals("Animal", "${typeof(other)}");
+        this.assertEquals("Dog", "${typeof(through(this.rock))}");
+    }
+
+    @test
+    func spreadArgumentsUseTheActualArgument(): void {
+        list<any> args = [this.rock];
+        Animal made = make(...args);
+        this.assertEquals("Dog", "${typeof(made)}");
+    }
+
+    @test
+    func defaultsBelongToTheChosenOverload(): void {
+        this.assertEquals("dog z", size(this.dog));
+        this.assertEquals("rock 3", size(this.rock));
+        this.assertEquals("dog q", size(s: "q", v: this.dog));
+    }
+
+    @test
+    func integerLiteralsStillFillFloatParameters(): void {
+        this.assertEquals("dog float", scale(1, this.dog));
+        this.assertEquals("rock float", scale(v: this.rock, factor: 1));
+    }
+
+    @test
+    func staticMethodsUseTheActualArgument(): void {
+        Animal positional = Maker.make(this.rock);
+        Animal named = Maker.make(v: this.rock);
+        Animal inherited = SubMaker.make(this.dog);
+        this.assertEquals("Dog", "${typeof(positional)}");
+        this.assertEquals("Dog", "${typeof(named)}");
+        this.assertEquals("Animal", "${typeof(inherited)}");
+    }
+
+    @test
+    func constructorsUseTheActualArgument(): void {
+        this.assertEquals("dog", Kennel(this.dog).made);
+        this.assertEquals("rock", Kennel(v: this.rock).made);
+    }
+
+    @test
+    func parentCallsUseTheActualArgument(): void {
+        this.assertEquals("rock", PlainKennel(this.rock).made);
+        this.assertEquals("dog", PlainKennel(this.rock).name(this.dog));
+        this.assertEquals("rock", NamedKennel(this.rock).made);
+        this.assertEquals("dog", NamedKennel(this.rock).name(this.dog));
+    }
+
+    @test
+    func aTypeParameterNamedLikeAClassUsesTheActualArgument(): void {
+        this.assertEquals("dog z", choose(this.dog));
+        this.assertEquals("rock 3", choose(this.rock));
+    }
+
+    @test
+    func anOverloadWithAnotherReturnTypeDoesNotGetInTheWay(): void {
+        any number = 5;
+        any text = "abc";
+        int fromNumber = Parser.parse(number);
+        int fromText = Parser.parse(a: text);
+        int inherited = SubParser.parse(number);
+        this.assertEquals([5, 3, 5], [fromNumber, fromText, inherited]);
+        this.assertEquals(6, SubParser().both(text));
+    }
+
+    @test
+    func noFittingOverloadIsAnError(): void {
+        any text = "x";
+        this.assertThrows(func(): void {
+            Animal made = make(text);
+        }, "no matching overload for make");
+    }
+}

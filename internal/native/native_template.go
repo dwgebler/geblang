@@ -168,7 +168,7 @@ func renderTemplateText(name string, text string, data runtime.Value) (string, e
 	if err != nil {
 		return "", err
 	}
-	out := &limitedBuffer{limit: templateOutputLimit}
+	out := &limitedBuffer{limit: min(templateOutputLimit, valueBytes)}
 	if err := tmpl.Execute(out, goData); err != nil {
 		return "", err
 	}

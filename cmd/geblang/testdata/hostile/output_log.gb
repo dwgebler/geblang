@@ -1,0 +1,10 @@
+# limits: --max-output 64K --max-time 1m
+# want: 123 output limit exceeded (64K)
+module output_log;
+import log;
+
+export func main(): void {
+    while (true) {
+        log.error("noise");
+    }
+}

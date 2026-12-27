@@ -42,7 +42,20 @@ type selectWait struct {
 	err      error
 	// ready is made only once the wait blocks, and closed when it finishes.
 	ready chan struct{}
+	// settled is made by another goroutine waiting for this wait to resolve, and closed when it does.
+	settled chan struct{}
 }
+
+// peerState is what another goroutine may do with a wait.
+type peerState int
+
+const (
+	peerReady peerState = iota
+	// peerGone has finished or been cancelled.
+	peerGone
+	// peerStale must look up its own task before anyone can tell whether it was the one cancelled.
+	peerStale
+)
 
 type chanCase struct {
 	h     *ChannelHandle
@@ -71,6 +84,24 @@ func newSelectWait(cancellable bool) *selectWait {
 
 func (w *selectWait) resolve() {
 	w.task, w.resolved = runtime.CurrentTask(), true
+	if w.settled != nil {
+		close(w.settled)
+	}
+}
+
+// awaitSettled waits until the goroutine of a stale wait, already woken by the cancellation, has resolved it.
+func (w *selectWait) awaitSettled() {
+	w.mu.Lock()
+	if w.resolved {
+		w.mu.Unlock()
+		return
+	}
+	if w.settled == nil {
+		w.settled = make(chan struct{})
+	}
+	settled := w.settled
+	w.mu.Unlock()
+	<-settled
 }
 
 // blockedLocked reports why the calling goroutine's own wait w can no longer commit; nil when it can. Callers hold w.mu.
@@ -90,16 +121,21 @@ func (w *selectWait) blockedLocked() error {
 	return nil
 }
 
-// unavailableLocked is blockedLocked for another goroutine's wait, which cannot look up its task; a cancellation since it last checked makes it unavailable until it rechecks.
-func (w *selectWait) unavailableLocked() bool {
+// peerLocked is blockedLocked for another goroutine's wait, which cannot look up its task. Callers hold w.mu.
+func (w *selectWait) peerLocked() peerState {
 	if w.done {
-		return true
+		return peerGone
 	}
 	if !w.resolved {
-		epoch, _ := runtime.CancelEpoch()
-		return epoch != w.epoch
+		if epoch, _ := runtime.CancelEpoch(); epoch != w.epoch {
+			return peerStale
+		}
+		return peerReady
 	}
-	return w.task != nil && w.task.Cancelled()
+	if w.task != nil && w.task.Cancelled() {
+		return peerGone
+	}
+	return peerReady
 }
 
 func (w *selectWait) finishLocked(chosen int, value runtime.Value, err error) {
@@ -119,19 +155,19 @@ func (w *selectWait) claim(chosen int, value runtime.Value, err error) error {
 	return nil
 }
 
-// claimOther completes another goroutine's wait; false when it is unavailable.
-func (w *selectWait) claimOther(chosen int, value runtime.Value, err error) bool {
+// claimOther completes another goroutine's wait if it is ready.
+func (w *selectWait) claimOther(chosen int, value runtime.Value, err error) peerState {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.unavailableLocked() {
-		return false
+	state := w.peerLocked()
+	if state == peerReady {
+		w.finishLocked(chosen, value, err)
 	}
-	w.finishLocked(chosen, value, err)
-	return true
+	return state
 }
 
-// pair commits self and other together; otherBlocked is true when only other could not commit.
-func pair(self, other *selectWait, commit func()) (selfErr error, otherBlocked bool) {
+// pair commits self and other together when other is ready.
+func pair(self, other *selectWait, commit func()) (peerState, error) {
 	first, second := self, other
 	if other.id < self.id {
 		first, second = other, self
@@ -141,101 +177,126 @@ func pair(self, other *selectWait, commit func()) (selfErr error, otherBlocked b
 	defer first.mu.Unlock()
 	defer second.mu.Unlock()
 	if err := self.blockedLocked(); err != nil {
-		return err, false
+		return peerReady, err
 	}
-	if other.unavailableLocked() {
-		return nil, true
+	state := other.peerLocked()
+	if state == peerReady {
+		commit()
 	}
-	commit()
-	return nil, false
+	return state, nil
 }
 
 func removeWaiter(list []*chanWaiter, i int) []*chanWaiter {
 	return append(list[:i], list[i+1:]...)
 }
 
-// tryLocked attempts case index of w without blocking; h.mu is held.
-func (h *ChannelHandle) tryLocked(c chanCase, w *selectWait, index int) (bool, error) {
+// try attempts case index of w once, waiting out a stale peer because passing it over would reorder messages; enqueue registers a case that is not ready.
+func (h *ChannelHandle) try(c chanCase, w *selectWait, index int, enqueue bool) (bool, error) {
+	for {
+		h.mu.Lock()
+		ok, stale, err := h.tryLocked(c, w, index)
+		if enqueue && !ok && stale == nil && err == nil {
+			entry := &chanWaiter{wait: w, index: index, value: c.value, plain: c.plain}
+			if c.send {
+				h.senders = append(h.senders, entry)
+			} else {
+				h.receivers = append(h.receivers, entry)
+			}
+		}
+		h.mu.Unlock()
+		if stale == nil {
+			return ok, err
+		}
+		// Two waits can be stale to each other, so w settles itself first.
+		w.settle()
+		stale.awaitSettled()
+	}
+}
+
+// tryLocked is one attempt at case index of w, which commits only if no stale peer comes first; h.mu is held.
+func (h *ChannelHandle) tryLocked(c chanCase, w *selectWait, index int) (ok bool, stale *selectWait, err error) {
 	if c.send {
 		return h.trySendLocked(c, w, index)
 	}
 	return h.tryRecvLocked(w, index)
 }
 
-func (h *ChannelHandle) trySendLocked(c chanCase, w *selectWait, index int) (bool, error) {
+func (h *ChannelHandle) trySendLocked(c chanCase, w *selectWait, index int) (ok bool, stale *selectWait, err error) {
 	if h.closed.Load() {
-		return false, errSendClosed
+		err := w.claim(index, nil, errSendClosed)
+		return err == nil, nil, err
 	}
-	for i := 0; i < len(h.receivers); i++ {
-		r := h.receivers[i]
+	for i, r := range h.receivers {
 		if r.wait == w {
 			continue
 		}
-		selfErr, otherBlocked := pair(w, r.wait, func() {
+		state, err := pair(w, r.wait, func() {
 			r.wait.finishLocked(r.index, c.value, nil)
 			w.finishLocked(index, runtime.Null{}, nil)
 		})
-		if selfErr != nil {
-			return false, selfErr
+		switch {
+		case err != nil:
+			return false, nil, err
+		case state == peerStale:
+			return false, r.wait, nil
+		case state == peerReady:
+			h.receivers = removeWaiter(h.receivers, i)
+			return true, nil, nil
 		}
-		if otherBlocked {
-			continue
-		}
-		h.receivers = removeWaiter(h.receivers, i)
-		return true, nil
 	}
 	if len(h.buf) < h.cap {
 		if err := w.claim(index, runtime.Null{}, nil); err != nil {
-			return false, err
+			return false, nil, err
 		}
 		h.buf = append(h.buf, c.value)
-		return true, nil
+		return true, nil, nil
 	}
-	return false, nil
+	return false, nil, nil
 }
 
-func (h *ChannelHandle) tryRecvLocked(w *selectWait, index int) (bool, error) {
-	if len(h.buf) > 0 {
-		if err := w.claim(index, h.buf[0], nil); err != nil {
-			return false, err
-		}
-		h.buf[0] = nil
-		h.buf = h.buf[1:]
-		for i := 0; i < len(h.senders); i++ {
-			s := h.senders[i]
-			if s.wait.claimOther(s.index, runtime.Null{}, nil) {
-				h.buf = append(h.buf, s.value)
-				h.senders = removeWaiter(h.senders, i)
-				break
-			}
-		}
-		return true, nil
-	}
-	for i := 0; i < len(h.senders); i++ {
-		s := h.senders[i]
+func (h *ChannelHandle) tryRecvLocked(w *selectWait, index int) (ok bool, stale *selectWait, err error) {
+	for i, s := range h.senders {
 		if s.wait == w {
 			continue
 		}
-		selfErr, otherBlocked := pair(w, s.wait, func() {
+		state, err := pair(w, s.wait, func() {
+			value := s.value
+			if len(h.buf) > 0 {
+				value = h.shift()
+				h.buf = append(h.buf, s.value)
+			}
 			s.wait.finishLocked(s.index, runtime.Null{}, nil)
-			w.finishLocked(index, s.value, nil)
+			w.finishLocked(index, value, nil)
 		})
-		if selfErr != nil {
-			return false, selfErr
+		switch {
+		case err != nil:
+			return false, nil, err
+		case state == peerStale:
+			return false, s.wait, nil
+		case state == peerReady:
+			h.senders = removeWaiter(h.senders, i)
+			return true, nil, nil
 		}
-		if otherBlocked {
-			continue
+	}
+	if len(h.buf) > 0 {
+		if err := w.claim(index, h.buf[0], nil); err != nil {
+			return false, nil, err
 		}
-		h.senders = removeWaiter(h.senders, i)
-		return true, nil
+		h.shift()
+		return true, nil, nil
 	}
 	if h.closed.Load() {
-		if err := w.claim(index, runtime.Null{}, nil); err != nil {
-			return false, err
-		}
-		return true, nil
+		err := w.claim(index, runtime.Null{}, nil)
+		return err == nil, nil, err
 	}
-	return false, nil
+	return false, nil, nil
+}
+
+func (h *ChannelHandle) shift() runtime.Value {
+	value := h.buf[0]
+	h.buf[0] = nil
+	h.buf = h.buf[1:]
+	return value
 }
 
 func (h *ChannelHandle) close() error {
@@ -244,19 +305,37 @@ func (h *ChannelHandle) close() error {
 	if !h.closed.CompareAndSwap(false, true) {
 		return fmt.Errorf("close on already-closed channel")
 	}
-	for _, r := range h.receivers {
-		r.wait.claimOther(r.index, runtime.Null{}, nil)
+	for {
+		stale := h.finishClosedLocked()
+		if stale == nil {
+			return nil
+		}
+		h.mu.Unlock()
+		stale.awaitSettled()
+		h.mu.Lock()
 	}
-	h.receivers = nil
-	kept := h.senders[:0]
-	for _, s := range h.senders {
+}
+
+// finishClosedLocked ends the waits a close ends, returning a stale one that must settle first.
+func (h *ChannelHandle) finishClosedLocked() *selectWait {
+	for len(h.receivers) > 0 {
+		r := h.receivers[0]
+		if r.wait.claimOther(r.index, runtime.Null{}, nil) == peerStale {
+			return r.wait
+		}
+		h.receivers = removeWaiter(h.receivers, 0)
+	}
+	for i := 0; i < len(h.senders); {
+		s := h.senders[i]
 		if s.plain {
-			kept = append(kept, s)
+			i++
 			continue
 		}
-		s.wait.claimOther(s.index, nil, errSendClosed)
+		if s.wait.claimOther(s.index, nil, errSendClosed) == peerStale {
+			return s.wait
+		}
+		h.senders = removeWaiter(h.senders, i)
 	}
-	h.senders = kept
 	return nil
 }
 
@@ -286,13 +365,14 @@ func runSelect(cases []chanCase, hasDefault bool, cancellable bool) (int, runtim
 	if w.task != nil && w.task.Cancelled() {
 		return 0, nil, runtime.ErrTaskCancelled
 	}
+	for i := range cases {
+		if cases[i].send {
+			runtime.ShareUncopied(cases[i].value)
+		}
+	}
 	order := selectOrder(len(cases))
 	for _, i := range order {
-		h := cases[i].h
-		h.mu.Lock()
-		ok, err := h.tryLocked(cases[i], w, i)
-		h.mu.Unlock()
-		if err != nil || ok {
+		if ok, err := cases[i].h.try(cases[i], w, i, false); err != nil || ok {
 			return selectOutcome(w, err)
 		}
 	}
@@ -301,37 +381,16 @@ func runSelect(cases []chanCase, hasDefault bool, cancellable bool) (int, runtim
 	}
 	w.ready = make(chan struct{})
 	registered := 0
+	finished := false
 	var failure error
 	for _, i := range order {
-		h := cases[i].h
-		h.mu.Lock()
-		ok, err := h.tryLocked(cases[i], w, i)
-		if err == nil && !ok {
-			entry := &chanWaiter{wait: w, index: i, value: cases[i].value, plain: cases[i].plain}
-			if cases[i].send {
-				h.senders = append(h.senders, entry)
-			} else {
-				h.receivers = append(h.receivers, entry)
-			}
-		}
-		h.mu.Unlock()
 		registered++
-		if err != nil || ok {
-			failure = err
+		if finished, failure = cases[i].h.try(cases[i], w, i, true); failure != nil || finished {
 			break
 		}
 	}
-	for failure == nil && w.await() {
-		for _, i := range order {
-			h := cases[i].h
-			h.mu.Lock()
-			ok, err := h.tryLocked(cases[i], w, i)
-			h.mu.Unlock()
-			if err != nil || ok {
-				failure = err
-				break
-			}
-		}
+	if failure == nil && !finished {
+		w.await()
 	}
 	for _, i := range order[:registered] {
 		cases[i].h.deregister(w)
@@ -339,46 +398,50 @@ func runSelect(cases []chanCase, hasDefault bool, cancellable bool) (int, runtim
 	return selectOutcome(w, failure)
 }
 
-// await blocks until w finishes or is cancelled, returning true when a cancellation elsewhere means its cases must be retried.
-func (w *selectWait) await() bool {
-	var cancel, announced <-chan struct{}
-	w.mu.Lock()
-	switch {
-	case w.resolved && w.task != nil:
-		cancel = w.task.CancelChan()
-	case !w.resolved:
-		epoch, signal := runtime.CancelEpoch()
-		if epoch != w.epoch {
+// await blocks until w finishes or its task is cancelled.
+func (w *selectWait) await() {
+	for {
+		var cancel, announced <-chan struct{}
+		w.mu.Lock()
+		if w.resolved {
+			if w.task != nil {
+				cancel = w.task.CancelChan()
+			}
+		} else if epoch, signal := runtime.CancelEpoch(); epoch == w.epoch {
+			announced = signal
+		} else {
+			w.resolve()
 			w.mu.Unlock()
-			return w.recheck()
+			continue
 		}
-		announced = signal
+		w.mu.Unlock()
+		select {
+		case <-w.ready:
+			return
+		case <-cancel:
+			w.cancel()
+			return
+		case <-announced:
+			w.settle()
+		}
 	}
-	w.mu.Unlock()
-	select {
-	case <-w.ready:
-		return false
-	case <-cancel:
-	case <-announced:
-	}
-	return w.recheck()
 }
 
-// recheck resolves w's task after a cancellation and finishes w if its task was cancelled.
-func (w *selectWait) recheck() bool {
+// settle looks up the task of the calling goroutine's own wait, so that no peer finds it stale again.
+func (w *selectWait) settle() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.done {
-		return false
-	}
 	if !w.resolved {
 		w.resolve()
 	}
-	if w.task != nil && w.task.Cancelled() {
+}
+
+func (w *selectWait) cancel() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if !w.done {
 		w.finishLocked(0, nil, runtime.ErrTaskCancelled)
-		return false
 	}
-	return true
 }
 
 func selectOutcome(w *selectWait, err error) (int, runtime.Value, error) {

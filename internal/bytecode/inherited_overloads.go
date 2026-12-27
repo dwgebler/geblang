@@ -228,61 +228,97 @@ func (vm *VM) OverloadApplies(className, name string, static bool, args []runtim
 	if static {
 		lookup, offset = vm.lookupStaticMethod, 0
 	}
-	if indices, found := lookup(classInfo, name); found && vm.localOverloadApplies(indices, args, offset, widen) {
+	if indices, found := lookup(classInfo, name); found && vm.localOverloadApplies(indices, args, offset, widen, nil) {
 		return true
 	}
 	module, parent, boundary := vm.crossModuleBoundary(classInfo)
 	return boundary && vm.moduleLoader != nil && vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, widen)
 }
 
-type staticNamedApplier interface {
-	StaticNamedOverloadApplies(module, className, methodName string, args []runtime.Value, names []string) bool
+type namedApplier interface {
+	NamedOverloadApplies(module, className, methodName string, static bool, args []runtime.Value, names []string, fromSpread []bool, widen bool) bool
 }
 
-// StaticNamedOverloadApplies is OverloadApplies for a static call with named arguments.
-func (vm *VM) StaticNamedOverloadApplies(className, name string, args []runtime.Value, names []string) bool {
+// NamedOverloadApplies is OverloadApplies for a call with named arguments.
+func (vm *VM) NamedOverloadApplies(className, name string, static bool, args []runtime.Value, names []string, fromSpread []bool, widen bool) bool {
 	classInfo, ok := vm.classInfo(className)
 	if !ok {
 		return false
 	}
-	if indices, found := vm.lookupStaticMethod(classInfo, name); found {
-		for _, index := range indices {
-			if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
-				continue
-			}
-			fn := &vm.curMod.Chunk.Functions[index]
-			if ordered, err := vm.orderRuntimeArguments(Instruction{}, fn, args, names, 0); err == nil && vm.runtimeArgumentsMatch(fn, ordered, 0) {
-				return true
-			}
-		}
+	lookup := vm.lookupMethodShared
+	if static {
+		lookup = vm.lookupStaticMethod
 	}
-	return vm.foreignStaticNamedApplies(classInfo, name, args, names)
+	if indices, found := lookup(classInfo, name); found && vm.localNamedApplies(indices, static, args, names, fromSpread, widen, nil) {
+		return true
+	}
+	return vm.foreignNamedApplies(classInfo, name, static, args, names, fromSpread, widen)
 }
 
-func (vm *VM) foreignStaticNamedApplies(classInfo *ClassInfo, name string, args []runtime.Value, names []string) bool {
-	module, parent, boundary := vm.crossModuleBoundary(classInfo)
-	if !boundary || vm.moduleLoader == nil {
-		return false
+func (vm *VM) localNamedApplies(indices []int64, static bool, args []runtime.Value, names []string, fromSpread []bool, widen bool, typeArgs []string) bool {
+	offset := 1
+	if static {
+		offset = 0
 	}
-	applier, ok := vm.moduleLoader.(staticNamedApplier)
-	return ok && applier.StaticNamedOverloadApplies(module, parent, name, args, names)
-}
-
-func (vm *VM) localOverloadApplies(indices []int64, args []runtime.Value, paramOffset int, widen bool) bool {
 	for _, index := range indices {
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
 			continue
 		}
 		fn := &vm.curMod.Chunk.Functions[index]
-		min, max, variadic := bytecodeFunctionArityRange(fn, paramOffset)
-		if len(args) >= min && (variadic || len(args) <= max) && vm.runtimeArgumentsFit(fn, args, paramOffset, nil, widen) {
+		bound, boundNames := args, names
+		if fromSpread != nil {
+			bound, boundNames = dropUnknownSpreadNames(args, names, fromSpread, fn.ParamNames[min(offset, len(fn.ParamNames)):])
+		}
+		if ordered, err := vm.orderRuntimeArguments(Instruction{}, fn, bound, boundNames, offset); err == nil && vm.runtimeArgumentsFit(fn, ordered, offset, vm.writtenBindings(fn, typeArgs), widen) {
 			return true
 		}
 	}
 	return false
 }
 
-func (vm *VM) localLiteralOverloadCost(indices []int64, args []runtime.Value, paramOffset int, literals []bool) int {
+func (vm *VM) foreignNamedApplies(classInfo *ClassInfo, name string, static bool, args []runtime.Value, names []string, fromSpread []bool, widen bool) bool {
+	module, parent, boundary := vm.crossModuleBoundary(classInfo)
+	if !boundary || vm.moduleLoader == nil {
+		return false
+	}
+	applier, ok := vm.moduleLoader.(namedApplier)
+	return ok && applier.NamedOverloadApplies(module, parent, name, static, args, names, fromSpread, widen)
+}
+
+// foreignTakesNamed is foreignOverloadOwner for a call with named arguments: an overload taking them unwidened comes first, then a local one.
+func (vm *VM) foreignTakesNamed(classInfo *ClassInfo, indices []int64, name string, static bool, args []runtime.Value, names []string, fromSpread, literals []bool) bool {
+	if vm.moduleLoader == nil || !vm.hasForeignAncestor(classInfo) {
+		return false
+	}
+	if tiedLiterals(literals, len(args)) {
+		return vm.literalsBelongAbove(classInfo, indices, overloadCall{name: name, static: static, args: args, names: names, literals: literals})
+	}
+	if vm.localNamedApplies(indices, static, args, names, fromSpread, false, nil) {
+		return false
+	}
+	module, parent, _ := vm.crossModuleBoundary(classInfo)
+	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil || vm.overridesAllForeign(indices, module, parent, name, static) {
+		return false
+	}
+	return vm.foreignNamedApplies(classInfo, name, static, args, names, fromSpread, false) ||
+		!vm.localNamedApplies(indices, static, args, names, fromSpread, true, nil) && vm.foreignNamedApplies(classInfo, name, static, args, names, fromSpread, true)
+}
+
+func (vm *VM) localOverloadApplies(indices []int64, args []runtime.Value, paramOffset int, widen bool, typeArgs []string) bool {
+	for _, index := range indices {
+		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
+			continue
+		}
+		fn := &vm.curMod.Chunk.Functions[index]
+		min, max, variadic := bytecodeFunctionArityRange(fn, paramOffset)
+		if len(args) >= min && (variadic || len(args) <= max) && vm.runtimeArgumentsFit(fn, args, paramOffset, vm.writtenBindings(fn, typeArgs), widen) {
+			return true
+		}
+	}
+	return false
+}
+
+func (vm *VM) localLiteralOverloadCost(indices []int64, args []runtime.Value, paramOffset int, literals []bool, typeArgs []string) int {
 	best := -1
 	for _, index := range indices {
 		if index < 0 || int(index) >= len(vm.curMod.Chunk.Functions) {
@@ -294,7 +330,7 @@ func (vm *VM) localLiteralOverloadCost(indices []int64, args []runtime.Value, pa
 			continue
 		}
 		converted := append([]runtime.Value(nil), args...)
-		if count := vm.typeLiteralArgs(fn, converted, paramOffset, literals, nil); count > 0 && (best < 0 || count < best) && vm.runtimeArgumentsMatch(fn, converted, paramOffset) {
+		if count := vm.typeLiteralArgs(fn, converted, paramOffset, literals, nil); count > 0 && (best < 0 || count < best) && vm.runtimeArgumentsMatchWith(fn, converted, paramOffset, vm.writtenBindings(fn, typeArgs)) {
 			best = count
 		}
 	}
@@ -314,7 +350,7 @@ func (vm *VM) LiteralOverloadCost(className, name string, static bool, args []ru
 	}
 	best := -1
 	if indices, found := lookup(classInfo, name); found {
-		best = vm.localLiteralOverloadCost(indices, args, offset, literals)
+		best = vm.localLiteralOverloadCost(indices, args, offset, literals, nil)
 	}
 	if module, parent, boundary := vm.crossModuleBoundary(classInfo); boundary {
 		if foreign := vm.foreignLiteralOverloadCost(module, parent, name, static, args, literals); foreign >= 0 && (best < 0 || foreign < best) {
@@ -345,7 +381,7 @@ const (
 )
 
 // foreignOverloadOwner decides whether a call no local overload accepts as given belongs to a cross-module ancestor, mirroring the evaluator's exact-match-first selection over the whole inherited set.
-func (vm *VM) foreignOverloadOwner(classInfo *ClassInfo, indices []int64, name string, static bool, args []runtime.Value, literals []bool) (string, string, foreignOutcome) {
+func (vm *VM) foreignOverloadOwner(classInfo *ClassInfo, indices []int64, name string, static bool, args []runtime.Value, literals []bool, site returnSite) (string, string, foreignOutcome) {
 	if vm.moduleLoader == nil || !vm.hasForeignAncestor(classInfo) {
 		return "", "", foreignNone
 	}
@@ -353,27 +389,33 @@ func (vm *VM) foreignOverloadOwner(classInfo *ClassInfo, indices []int64, name s
 	if static {
 		offset = 0
 	}
-	if vm.localOverloadApplies(indices, args, offset, false) {
+	module, parent, _ := vm.crossModuleBoundary(classInfo)
+	if tiedLiterals(literals, len(args)) {
+		if vm.literalsBelongAbove(classInfo, indices, overloadCall{name: name, static: static, args: args, literals: literals}) {
+			return module, parent, foreignRun
+		}
 		return "", "", foreignNone
 	}
-	module, parent, _ := vm.crossModuleBoundary(classInfo)
+	if vm.localOverloadApplies(indices, args, offset, false, nil) {
+		return "", "", foreignNone
+	}
 	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 		return "", "", foreignNone
 	}
 	if vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, false) {
 		return module, parent, foreignRun
 	}
-	if literals == nil {
-		if vm.localOverloadApplies(indices, args, offset, true) {
-			return "", "", foreignNone
-		}
-		if vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, true) {
-			return module, parent, foreignRun
-		}
+	// An own overload that takes the ints by widening comes first; literals are only converted to settle a tie.
+	tied, widened := vm.overloadsTie(indices, overloadCall{name: name, static: static, args: args, site: site}, true)
+	if widened && (literals == nil || !tied) {
+		return "", "", foreignNone
+	}
+	if literals == nil && vm.moduleLoader.MethodOverloadApplies(module, parent, name, static, args, true) {
+		return module, parent, foreignRun
 	}
 	if literals != nil {
 		// Fewest conversions wins across the inherited set; a tie goes to the more derived local overload.
-		if local := vm.localLiteralOverloadCost(indices, args, offset, literals); local >= 0 {
+		if local := vm.localLiteralOverloadCost(indices, args, offset, literals, nil); local >= 0 {
 			if foreign := vm.foreignLiteralOverloadCost(module, parent, name, static, args, literals); foreign < 0 || local <= foreign {
 				return "", "", foreignNone
 			}
@@ -489,7 +531,7 @@ func (vm *VM) hasForeignAncestor(ci *ClassInfo) bool {
 
 // callForeignOverload runs an instance call on the cross-module ancestor when that is where its overload lives.
 func (vm *VM) callForeignOverload(instruction Instruction, classInfo *ClassInfo, indices []int64, instance *runtime.Instance, name string, args []runtime.Value, literals []bool) (runtime.Value, error, bool) {
-	module, parent, outcome := vm.foreignOverloadOwner(classInfo, indices, name, false, args, literals)
+	module, parent, outcome := vm.foreignOverloadOwner(classInfo, indices, name, false, args, literals, vm.returnSiteOf(instruction))
 	switch outcome {
 	case foreignNone:
 		return nil, nil, false
@@ -503,7 +545,7 @@ func (vm *VM) callForeignOverload(instruction Instruction, classInfo *ClassInfo,
 }
 
 // callForeignNamedOverload is callForeignOverload for a named-argument call whose local overloads all failed to bind.
-func (vm *VM) callForeignNamedOverload(classInfo *ClassInfo, instance *runtime.Instance, name string, args []runtime.Value, names []string) (runtime.Value, error, bool) {
+func (vm *VM) callForeignNamedOverload(classInfo *ClassInfo, instance *runtime.Instance, name string, args []runtime.Value, names []string, fromSpread []bool) (runtime.Value, error, bool) {
 	if vm.moduleLoader == nil || !vm.hasForeignAncestor(classInfo) {
 		return nil, nil, false
 	}
@@ -511,9 +553,29 @@ func (vm *VM) callForeignNamedOverload(classInfo *ClassInfo, instance *runtime.I
 	if _, err := vm.moduleLoader.LoadModule(module, module); err != nil {
 		return nil, nil, false
 	}
-	if indices, found := vm.lookupMethod(classInfo, name); found && vm.overridesAllForeign(indices, module, parent, name, false) {
+	if indices, found := vm.lookupMethod(classInfo, name); found && (vm.overridesAllForeign(indices, module, parent, name, false) || vm.localNamedApplies(indices, false, args, names, fromSpread, true, nil)) {
 		return nil, nil, false
 	}
-	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parent, name, instance, args, names, vm)
+	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parent, name, instance, args, names, fromSpread, vm)
 	return result, err, true
+}
+
+// callForeignTakingNamed runs the ancestor overload foreignTakesNamed found; handled is false when the call stays local.
+func (vm *VM) callForeignTakingNamed(classInfo *ClassInfo, indices []int64, instance *runtime.Instance, name string, args []runtime.Value, names []string, fromSpread, literals []bool) (runtime.Value, error, bool) {
+	if !vm.foreignTakesNamed(classInfo, indices, name, false, args, names, fromSpread, literals) {
+		return nil, nil, false
+	}
+	module, parent, _ := vm.crossModuleBoundary(classInfo)
+	defer vm.handOffLiterals(literals)()
+	vm.pendingLiteralArgs = nil
+	result, err := vm.moduleLoader.CallParentInModuleNamed(module, parent, name, instance, args, names, fromSpread, vm)
+	return result, err, true
+}
+
+// writtenBindings binds fn's type parameters to a call's written type arguments; nil when the call has none.
+func (vm *VM) writtenBindings(fn *FunctionInfo, typeArgs []string) map[string]string {
+	if len(typeArgs) == 0 {
+		return nil
+	}
+	return vm.bindCallTypeArgs(runtime.BytecodeFunction{TypeParameters: fn.TypeParameters}, typeArgs).TypeBindings
 }

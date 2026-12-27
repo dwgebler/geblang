@@ -1,0 +1,15 @@
+module literal_return_ancestor_donor;
+
+export class Press {
+    static func cut(int size): string {
+        return "imported int";
+    }
+
+    static func fold(float size): list<string> {
+        return ["imported float"];
+    }
+
+    func stamp(int size): string {
+        return "imported int";
+    }
+}

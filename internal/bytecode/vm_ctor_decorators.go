@@ -63,7 +63,7 @@ func (vm *VM) runImplicitParentConstructor(classInfo *ClassInfo, instance *runti
 		if err != nil {
 			return err
 		}
-		if err := vm.checkClassConstraints(instruction, parent, instance.TypeBindings); err != nil {
+		if err := vm.checkClassConstraints(instruction, parent, instance.BindingsInClass(vm.moduleName, parent.Name)); err != nil {
 			return err
 		}
 		if err := vm.runConstructorOverload(parent, functionIndex, nil, instance, line); err != nil {

@@ -10,6 +10,7 @@ import (
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -645,21 +646,26 @@ func (e *Evaluator) ioReadAll(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	if limit <= 0 {
-		data, err := io.ReadAll(reader)
-		if err != nil {
-			return nil, err
-		}
-		return runtime.String{Value: string(data)}, nil
-	}
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	data, err := readAllWithin(reader, limit)
 	if err != nil {
 		return nil, err
 	}
-	if int64(len(data)) > limit {
-		return nil, streamTooLarge(limit)
+	return runtime.String{Value: data}, nil
+}
+
+// readAllWithin reads to the end of reader, failing past limit bytes; 0 means no limit.
+func readAllWithin(reader io.Reader, limit int64) (string, error) {
+	if limit > 0 && limit < math.MaxInt64 {
+		reader = io.LimitReader(reader, limit+1)
 	}
-	return runtime.String{Value: string(data)}, nil
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return "", err
+	}
+	if limit > 0 && int64(len(data)) > limit {
+		return "", streamTooLarge(limit)
+	}
+	return string(data), nil
 }
 
 // maxNetworkReadAllBytes bounds readAll / readLines on a socket so a peer that never closes cannot exhaust memory.
@@ -1193,6 +1199,16 @@ func (e *Evaluator) ioReadLines(call *ast.CallExpression, args []runtime.Value) 
 		}
 		if handle.console != nil {
 			var lines []runtime.Value
+			if total > 0 {
+				text, err := readAllWithin(handle.console, total)
+				if err != nil {
+					return nil, err
+				}
+				for line := range strings.Lines(text) {
+					lines = append(lines, runtime.String{Value: strings.TrimRight(line, "\r\n")})
+				}
+				return &runtime.List{Elements: lines}, nil
+			}
 			for {
 				line, eof, err := handle.console.readLine()
 				if err != nil {

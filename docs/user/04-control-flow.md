@@ -135,10 +135,12 @@ directly:
   its original length. Appending does not extend the loop; removing elements
   can shorten it. The same rule applies to list comprehensions.
 - A **dict** yields insertion-ordered `[key, value]` pairs. Two binders
-  destructure them: `for (k, v in d) { ... }`.
+  destructure them: `for (k, v in d) { ... }`. The loop visits the entries
+  present when it started, whatever its body or a task changes.
 - A **set** yields its elements in the same order as `set.toList()`. The order
   is fixed but follows each element's text form, not its numeric value:
-  `{30, 4, 100}` iterates as `100`, `30`, `4`.
+  `{30, 4, 100}` iterates as `100`, `30`, `4`. Like a dict loop, it visits the
+  elements present when it started.
 - A **string** yields single-character strings, matching `.chars()`.
 
 ```gb

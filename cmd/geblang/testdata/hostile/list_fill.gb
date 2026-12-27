@@ -1,0 +1,13 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 list.fill: result exceeds 96 MiB
+module list_fill;
+import io;
+
+export func main(): void {
+    try {
+        let l = [];
+        l.fill(0, 900000000);
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

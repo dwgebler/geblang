@@ -20,9 +20,8 @@ func IntWidensTo(ref *ast.TypeRef) string {
 
 // IntWidensToName is IntWidensTo for a written type name.
 func IntWidensToName(name string) string {
-	lower := strings.ToLower(strings.TrimPrefix(name, "?"))
-	if lower == "decimal" || lower == "float" {
-		return lower
+	if to := strings.TrimPrefix(name, "?"); to == "decimal" || to == "float" {
+		return to
 	}
 	if !strings.ContainsAny(name, "|") {
 		return ""

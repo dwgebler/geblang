@@ -243,6 +243,26 @@ func area(decimal radius): decimal {
 area(radius: 5.0);                            # picks the one-arg overload
 ```
 
+A named argument always goes to the parameter it names, so an overload without
+that parameter is not a candidate, even when the values in order fit it better:
+
+```gb
+func span(float length, int start): string {
+    return "start and length";
+}
+
+func span(int end, int length): string {
+    return "end and length";
+}
+
+span(length: 3, start: 1);                    # "start and length"
+span(3, 1);                                   # "end and length"
+```
+
+This holds for every kind of call: functions, methods, static methods, `parent`
+calls, constructors, function and method values, and names that come from a
+dict spread.
+
 ## How Arguments Are Passed
 
 Geblang passes arguments by **call by sharing** (the same model as Python,
@@ -402,6 +422,10 @@ target consumes:
 let opts = {"port": 443, "tls": false, "loggedAt": 1717000000};
 connect("example.com", ...opts);              # loggedAt is dropped
 ```
+
+This holds for overloaded functions, methods, static and enum methods,
+constructors and `parent` calls too, wherever they are declared. A named
+argument written in the call itself must still name a parameter.
 
 A required parameter that the dict does not cover still errors:
 
@@ -616,22 +640,68 @@ Overload resolution rules:
    parameter types.
 2. If no overload matches, or more than one overload matches, the call is
    rejected. When the argument types are visible in the source, `geblang check`
-   and `geblang run` report it before the program starts; a value arriving
-   through `any` raises the error at runtime.
+   and `geblang run` report it before the program starts. For a value
+   arriving through `any`, the overload is chosen at runtime by the actual
+   value, and the error is raised there.
 3. The `any` type matches any value, so an `any` overload makes every other
    overload of the same arity ambiguous: `describe("hello")` would match both
    `describe(string)` and `describe(any)` and raise "ambiguous overload". The
    same applies to a class overload and an interface overload that one value
-   satisfies at once.
+   satisfies at once, and to an overload for a class and one for its parent, also
+   when the classes come from another module. A
+   cast does not choose, because it leaves the value as it is: give one overload
+   another name, or drop the `any` overload.
 4. For methods, the candidates include the overloads a class inherits and does
    not override. When candidates declared on different classes all match, the
    one declared on the most-derived class is chosen instead of raising
    "ambiguous overload".
+5. Written type arguments break a tie between generic overloads, and the overload
+   that runs is checked against them: `label<string>(1, v)` raises `TypeError`
+   for the `1`, whichever overload `v` selects. This holds for functions, methods,
+   static methods, `parent` calls and function values, imported ones included, and
+   for positional, named and spread arguments. Methods of an enum ignore them.
 
-When overloads differ only by return type, Geblang needs an expected type from
-the surrounding context. A typed assignment, typed argument, or explicit cast can
-select the intended overload. A bare call with no expected return type is
-ambiguous:
+The type that the surrounding code expects takes part in the choice. A typed
+variable, a typed argument and a declared return type provide one. One rule covers
+every call to a function, by its name or through a value:
+
+- An overload that takes the arguments as they are and may return the expected type
+  runs before one that has to convert an `int` argument, or an integer literal, to
+  `float` or `decimal`.
+- Among overloads that take the arguments equally well, the one whose return type is
+  closest to the expected type runs. Overloads that are equally close, such as two
+  that return different subclasses of the expected type, are ambiguous.
+
+An argument beside a spread has the type of its parameter as its expected type, as
+`load("u-1")` does in `show(load("u-1"), ...rest)`. An argument given by position
+after a spread has none, because the spread decides which parameter it reaches; pass
+it by name instead.
+
+An overload may return the expected type when it is declared to return that type,
+with or without `?`, a subclass or an implementation of it, or `any`. An `int` is
+accepted where a `float` or `decimal` is expected, a collection where an `iterable`
+is expected and an object with `__invoke` where a `callable` is expected. The type
+itself is the closest, `?` included, and `any` the least close:
+
+```gb
+func find(int id): any {
+    return 5;
+}
+
+func find(float id): int {
+    return 1;
+}
+
+int id = 7;
+int byInt = find(id);               # 5 - takes the int as it is
+int byFloat = find(id as float);    # 1 - pass a float to run the other one
+```
+
+With `find(int): string` instead, `int found = find(id);` runs the `float`
+overload, because a `string` does not fit. A cast on the result does not choose,
+because `load("x") as Order` applies to the result after the call: assign the call to
+a typed variable first, as in `Order order = load("x");`. When overloads differ only
+by return type, a bare call with no expected type is ambiguous:
 
 ```gb
 func load(string id): User {
@@ -668,12 +738,15 @@ func apply(any f, int v): int {
 apply(scale, 5);   # 10 - the one-argument overload is selected at the call
 ```
 
-A callable value has no named-argument syntax or surrounding expected return
-type, so those direct-call tie breakers are unavailable. Otherwise a call
-through the value selects exactly as a direct call would, including class and
-interface parameter types.
+A call through the value selects exactly as a direct call would, including class
+and interface parameter types and the type the surrounding code expects:
+`callable f = load; User user = f("u-123");` runs the overload that returns
+`User`. A native callback such as `list.map(load)` expects no type, so overloads
+that differ only by return type are ambiguous there.
 
-Overloading works in the same way for class methods (see the Classes chapter).
+Overloading works in the same way for class methods, apart from when the expected
+type counts (see
+[Overloads that differ by return type](06-classes-interfaces.md#overloads-that-differ-by-return-type)).
 Named overloads improve error messages: when a call fails you will see which
 name and which expected types did not match.
 

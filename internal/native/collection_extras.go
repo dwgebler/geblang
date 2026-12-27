@@ -7,15 +7,6 @@ import (
 	"geblang/internal/runtime"
 )
 
-func sortedSetKeys(s runtime.Set) []string {
-	keys := make([]string, 0, s.Len())
-	for key := range s.All() {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
 // setAsList orders a set's elements by their printed form, as the set prints, since identity-keyed members have no stable key order.
 func setAsList(s runtime.Set) *runtime.List {
 	type member struct {
@@ -107,8 +98,9 @@ func setExtraMethod(s runtime.Set, name string, args []runtime.Value, call CallF
 			return nil, true, err
 		}
 		elements := map[string]runtime.SetEntry{}
-		for _, key := range sortedSetKeys(s) {
-			entry := s.Entry(key)
+		keys, entries := s.SortedEntries()
+		for i, key := range keys {
+			entry := entries[i]
 			result, err := call(args[0], []runtime.Value{entry.Value})
 			if err != nil {
 				return nil, true, err

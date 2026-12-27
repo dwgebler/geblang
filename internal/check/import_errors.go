@@ -11,7 +11,6 @@ import (
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
 	"geblang/internal/parser"
-	"geblang/internal/token"
 )
 
 // ImportErrors returns the parse and analysis errors of the source modules program imports at top level, transitively; compiled reports a module whose current source already compiled, which is skipped with its imports.
@@ -41,7 +40,7 @@ func ImportErrors(program *ast.Program, opts Options, compiled func(path string,
 				continue
 			}
 			seen[key] = true
-			nested := modules.NewResolver(append([]string{filepath.Dir(file)}, resolver.ModulePaths...))
+			nested := resolver.Nested(file)
 			if compiled != nil && compiled(file, nested.ModulePaths) {
 				continue
 			}
@@ -111,10 +110,10 @@ func ImportParseErrors(file string, program *ast.Program, opts Options) []Diagno
 		cache = NewModuleCache()
 	}
 	var diags []Diagnostic
-	for _, imp := range importStatements(program) {
+	for _, imp := range modules.ImportsOf(program) {
 		seen := map[string]bool{absPath(file): true}
-		if message, broken := brokenImport(strings.Join(imp.path, "."), opts.Resolver, cache, seen); broken {
-			diags = append(diags, Diagnostic{File: file, Line: imp.tok.Line, Column: imp.tok.Column, Severity: SeverityError, Rule: "parse", Message: message})
+		if message, broken := brokenImport(imp.Module, opts.Resolver, cache, seen); broken {
+			diags = append(diags, Diagnostic{File: file, Line: imp.Token.Line, Column: imp.Token.Column, Severity: SeverityError, Rule: "parse", Message: message})
 		}
 	}
 	return diags
@@ -138,32 +137,13 @@ func brokenImport(canonical string, resolver *modules.Resolver, cache *ModuleCac
 		}
 		return "parse module " + canonical + ": " + strings.Join(lines, "\n"), true
 	}
-	nested := modules.NewResolver(append([]string{filepath.Dir(key)}, resolver.ModulePaths...))
+	nested := resolver.Nested(key)
 	for _, imp := range cache.importsOf(key, entry) {
-		if message, broken := brokenImport(strings.Join(imp.path, "."), nested, cache, seen); broken {
+		if message, broken := brokenImport(imp.Module, nested, cache, seen); broken {
 			return message, true
 		}
 	}
 	return "", false
-}
-
-type importStatement struct {
-	path []string
-	tok  token.Token
-}
-
-func importStatements(program *ast.Program) []importStatement {
-	var out []importStatement
-	add := func(stmts []ast.Statement) {
-		for _, stmt := range stmts {
-			if path, tok := importPath(stmt); len(path) > 0 {
-				out = append(out, importStatement{path: path, tok: tok})
-			}
-		}
-	}
-	add(program.Statements)
-	(&astVisitor{block: func(block *ast.BlockStatement) { add(block.Statements) }}).program(program)
-	return out
 }
 
 // ParseDiagnostics converts parser messages for file into parse-rule error diagnostics.

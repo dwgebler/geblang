@@ -1,0 +1,14 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_string;
+import io;
+
+class Echo {
+    func __string(): string {
+        return "${this}";
+    }
+}
+
+export func main(): void {
+    io.println(Echo());
+}

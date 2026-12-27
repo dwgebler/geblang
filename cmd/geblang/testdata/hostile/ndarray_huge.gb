@@ -1,0 +1,13 @@
+# limits: --max-memory 96M --max-time 1m
+# want: 0 result exceeds 96 MiB
+module ndarray_huge;
+import io;
+import ndarray;
+
+export func main(): void {
+    try {
+        ndarray.zeros([100000, 100000]);
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

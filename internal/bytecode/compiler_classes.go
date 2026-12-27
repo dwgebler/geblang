@@ -238,7 +238,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 	class.MethodDecorators = map[string][]runtime.DecoratorMetadata{}
 	class.StaticDecorators = map[string][]runtime.DecoratorMetadata{}
 	if stmt.Extends != nil {
-		class.ParentType = stmt.Extends.String()
+		class.ParentType = stmt.Extends.WrittenString()
 		extends := c.nominalTypeRef(stmt.Extends)
 		parentIndex, ok := c.classes[strings.ToLower(extends.Name)]
 		if ok {
@@ -254,22 +254,12 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 		} else {
 			return fmt.Errorf("bytecode compiler parent class %s is not declared", stmt.Extends.Name)
 		}
-		if len(extends.Arguments) > 0 {
-			args := make([]string, 0, len(extends.Arguments))
-			for _, arg := range extends.Arguments {
-				args = append(args, arg.String())
-			}
-			class.ParentArguments = args
-		}
+		class.ParentArguments = c.clauseArguments(extends)
 	}
 	for _, written := range stmt.Implements {
 		ifaceRef := c.nominalTypeRef(written)
 		class.WrittenImplements = append(class.WrittenImplements, written.Name)
-		var clauseArgs []string
-		for _, arg := range ifaceRef.Arguments {
-			clauseArgs = append(clauseArgs, arg.String())
-		}
-		class.ImplementsArguments = append(class.ImplementsArguments, clauseArgs)
+		class.ImplementsArguments = append(class.ImplementsArguments, c.clauseArguments(ifaceRef))
 		if _, ok := c.interfaces[strings.ToLower(ifaceRef.Name)]; !ok {
 			if strings.Contains(ifaceRef.Name, ".") {
 				// Canonicalize the alias so module-exact instanceof agrees with the RHS's declaring module.
@@ -351,7 +341,7 @@ func (c *Compiler) compileClassStatement(stmt *ast.ClassStatement) error {
 			fieldType := ""
 			checkType := ""
 			if member.Type != nil {
-				fieldType = member.Type.String()
+				fieldType = member.Type.WrittenString()
 				checkType = c.expandRecordedTypeAlias(c.resolveTypeRef(member.Type).String())
 			}
 			class.FieldTypes = append(class.FieldTypes, fieldType)
@@ -683,6 +673,15 @@ func (c *Compiler) interfaceASTExtends(iface, ancestor *ast.InterfaceStatement, 
 	return false
 }
 
+// clauseArguments are the type arguments of an extends or implements clause, with this file's aliases expanded.
+func (c *Compiler) clauseArguments(ref *ast.TypeRef) []string {
+	var args []string
+	for _, arg := range ref.Arguments {
+		args = append(args, c.resolveTypeRef(arg).String())
+	}
+	return args
+}
+
 func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error {
 	c.interfaceAST[strings.ToLower(stmt.Name.Value)] = stmt
 	index := c.declareInterface(stmt.Name.Value)
@@ -698,11 +697,7 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	iface.Defaults = nil
 	for _, written := range stmt.Parents {
 		parent := c.nominalTypeRef(written)
-		var parentArgs []string
-		for _, arg := range parent.Arguments {
-			parentArgs = append(parentArgs, arg.String())
-		}
-		iface.ParentArguments = append(iface.ParentArguments, parentArgs)
+		iface.ParentArguments = append(iface.ParentArguments, c.clauseArguments(parent))
 		if _, ok := c.interfaces[strings.ToLower(parent.Name)]; !ok {
 			qualified, imported := c.fromImports[parent.Name]
 			if !imported {
@@ -726,7 +721,7 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 		iface.Fields = append(iface.Fields, field.Name.Value)
 		typeStr := ""
 		if field.Type != nil {
-			typeStr = field.Type.String()
+			typeStr = field.Type.WrittenString()
 		}
 		iface.FieldTypes = append(iface.FieldTypes, typeStr)
 	}
@@ -854,11 +849,7 @@ func (c *Compiler) compileEnumStatement(original *ast.EnumStatement) error {
 		for _, ifaceRef := range stmt.Implements {
 			nominal := c.nominalTypeRef(ifaceRef)
 			name := nominal.Name
-			var clauseArgs []string
-			for _, arg := range nominal.Arguments {
-				clauseArgs = append(clauseArgs, arg.String())
-			}
-			enumDef.ImplementsArguments = append(enumDef.ImplementsArguments, clauseArgs)
+			enumDef.ImplementsArguments = append(enumDef.ImplementsArguments, c.clauseArguments(nominal))
 			if _, local := c.interfaces[strings.ToLower(name)]; !local {
 				if strings.Contains(name, ".") {
 					name = c.resolveQualifiedClassName(name)
@@ -1015,7 +1006,7 @@ func enumBackingValue(expr ast.Expression) (runtime.Value, error) {
 }
 
 func (c *Compiler) declareTypeAlias(stmt *ast.TypeAliasStatement) {
-	if stmt == nil || stmt.Name == nil || stmt.Type == nil {
+	if stmt == nil || stmt.Name == nil || stmt.Type == nil || stmt.ExportOnly {
 		return
 	}
 	c.typeAliases[strings.ToLower(stmt.Name.Value)] = c.resolveTypeRef(stmt.Type)
@@ -1225,10 +1216,10 @@ func (c *Compiler) compileDecoratorThunks() error {
 			Body:  &ast.BlockStatement{Token: tok, Statements: []ast.Statement{&ast.ReturnStatement{Token: tok, Value: expr}}},
 		}
 		if err := c.compileFunctionLiteralAt(literal, index); err != nil {
-			return fmt.Errorf("line %d:%d: decorator argument %s: %w", tok.Line, tok.Column, expr.String(), err)
+			return fmt.Errorf("line %d:%d: decorator argument %s: %w", tok.Line, tok.Column, c.program.WrittenNames(expr.String()), err)
 		}
 		if c.chunk.Functions[index].UpvalueCount > 0 {
-			return fmt.Errorf("line %d:%d: decorator argument %s may only reference module-level names", tok.Line, tok.Column, expr.String())
+			return fmt.Errorf("line %d:%d: decorator argument %s may only reference module-level names", tok.Line, tok.Column, c.program.WrittenNames(expr.String()))
 		}
 		c.emitAt(OpPop, tok.Line, tok.Column)
 	}

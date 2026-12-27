@@ -1,0 +1,8 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module sleep_forever;
+import sys;
+
+export func main(): void {
+    sys.sleep(1000000000);
+}

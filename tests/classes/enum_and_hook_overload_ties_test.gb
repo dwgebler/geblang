@@ -1,0 +1,94 @@
+/**
+ * @title Tied overloads of enum methods and hook methods
+ * @summary A named or spread enum method call, and a hook such as __index or
+ * __call, is ambiguous when several overloads fit and no expected type
+ * chooses one.
+ */
+import test;
+
+enum Mode {
+    On;
+
+    func code(int a): int {
+        return a;
+    }
+
+    func code(int a): string {
+        return "code ${a}";
+    }
+
+    func scale(float a): string {
+        return "float";
+    }
+
+    func scale(int a): string {
+        return "int";
+    }
+}
+
+class Hooks {
+    func __index(int i): int {
+        return i;
+    }
+
+    func __index(int i): string {
+        return "item ${i}";
+    }
+
+    func __call(string name, list<any> args): int {
+        return 1;
+    }
+
+    func __call(string name, list<any> args): string {
+        return name;
+    }
+
+    func __add(any other): int {
+        return 1;
+    }
+
+    func __add(any other): string {
+        return "sum";
+    }
+}
+
+class EnumAndHookOverloadTiesTest extends test.Test {
+    func ambiguous(callable run, string name): void {
+        this.assertThrowsOf(run, "RuntimeError", "ambiguous overload for " + name);
+    }
+
+    @test
+    func enumMethodCalls(): void {
+        this.ambiguous(func(): void {
+            Mode.On.code(1);
+        }, "Mode.code");
+        this.ambiguous(func(): void {
+            Mode.On.code(a: 1);
+        }, "Mode.code");
+        this.ambiguous(func(): void {
+            Mode.On.code(...[1]);
+        }, "Mode.code");
+        string text = Mode.On.code(a: 2);
+        int number = Mode.On.code(...{"a": 3});
+        this.assertEquals("code 2", text);
+        this.assertEquals(3, number);
+        this.assertEquals("int", Mode.On.scale(a: 1));
+    }
+
+    @test
+    func hookMethods(): void {
+        Hooks hooks = Hooks();
+        any open = hooks;
+        this.ambiguous(func(): void {
+            hooks[1];
+        }, "Hooks.__index");
+        this.ambiguous(func(): void {
+            open.missing(1);
+        }, "Hooks.__call");
+        this.ambiguous(func(): void {
+            let sum = hooks + 1;
+        }, "Hooks.__add");
+        string name = open.missing(1);
+        this.assertEquals("missing", name);
+    }
+}

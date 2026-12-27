@@ -1,0 +1,10 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module defer_spin;
+
+export func main(): void {
+    defer (func(): void {
+        while (true) {}
+    })();
+    throw RuntimeError("leaving");
+}

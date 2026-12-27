@@ -21,8 +21,8 @@ type ImportedModules struct {
 	walked   map[string]bool
 	// dependency marks modules of other packages, whose parse errors alone are reported.
 	dependency map[string]bool
-	// inherited holds an imported module's resolver paths: its own directory, then its first importer's, as the runtimes load it.
-	inherited map[string][]string
+	// inherited holds the resolver of an imported module: its own folder, then its first importer's paths, as the runtimes load it.
+	inherited map[string]*modules.Resolver
 	diags     []Diagnostic
 }
 
@@ -35,7 +35,7 @@ type importEdge struct {
 
 // NewImportedModules starts a walk; options builds the check options for a file.
 func NewImportedModules(options func(file string) Options) *ImportedModules {
-	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}, dependency: map[string]bool{}, inherited: map[string][]string{}}
+	return &ImportedModules{options: options, checked: map[string]string{}, programs: map[string]*ast.Program{}, edges: map[string][]importEdge{}, walked: map[string]bool{}, dependency: map[string]bool{}, inherited: map[string]*modules.Resolver{}}
 }
 
 // AddChecked records a file the caller checked directly; program is nil when it failed to parse.
@@ -56,6 +56,10 @@ func (w *ImportedModules) Diagnostics() []Diagnostic {
 	sort.Strings(roots)
 	for _, key := range roots {
 		w.walk(key)
+	}
+	for _, key := range roots {
+		file := w.checked[key]
+		w.diags = append(w.diags, ModuleClashes(file, w.programs[key], w.options(file), false)...)
 	}
 	w.reportCycles(roots)
 	return w.diags
@@ -96,6 +100,7 @@ func (w *ImportedModules) walk(key string) {
 		w.inherit(target, opts)
 		w.visit(target)
 	}
+	w.diags = append(w.diags, MissingLazyImports(file, program, opts)...)
 	// Nested imports load lazily, so they are checked but never close an import cycle.
 	for _, path := range nestedImportPaths(program) {
 		if target, ok := projectModule(file, strings.Join(path, "."), opts); ok {
@@ -190,14 +195,14 @@ func (w *ImportedModules) inherit(target string, importer Options) {
 		return
 	}
 	if _, ok := w.inherited[target]; !ok {
-		w.inherited[target] = append([]string{filepath.Dir(target)}, importer.Resolver.ModulePaths...)
+		w.inherited[target] = importer.Resolver.Nested(target)
 	}
 }
 
 func (w *ImportedModules) optionsFor(key, file string) Options {
 	opts := w.options(file)
-	if paths, ok := w.inherited[key]; ok && opts.Resolver != nil {
-		opts.Resolver = modules.NewResolver(paths)
+	if resolver, ok := w.inherited[key]; ok && opts.Resolver != nil {
+		opts.Resolver = resolver
 	}
 	return opts
 }

@@ -1,0 +1,117 @@
+/**
+ * @title Overloads that differ by return type only
+ * @summary The overload that returns exactly the expected type runs, `?`
+ * included; equally close overloads are ambiguous.
+ */
+import exact_return_overload_donor as donor;
+from exact_return_overload_donor import Circle, Shape;
+import test;
+
+func build(int size): Shape {
+    return Shape();
+}
+
+func build(int size): Circle {
+    return Circle();
+}
+
+func find(int id): string {
+    return "found";
+}
+
+func find(int id): ?string {
+    return null;
+}
+
+func rows(int count): list<Shape> {
+    return [Shape()];
+}
+
+func rows(int count): list<Circle> {
+    return [];
+}
+
+async func load(int id): int {
+    return 1;
+}
+
+async func load(int id): ?int {
+    return null;
+}
+
+class Child extends donor.Factory {
+    func plain(): Shape {
+        Shape made = parent.make(1);
+        return made;
+    }
+
+    func maybe(): ?Shape {
+        return parent.make(1);
+    }
+}
+
+class ExactReturnOverloadTest extends test.Test {
+    @test
+    func functionReturningTheExactClassRuns(): void {
+        Shape shape = build(1);
+        Circle circle = build(1);
+        ?Shape maybe = build(1);
+        this.assertEquals("shape", shape.label);
+        this.assertEquals("circle", circle.label);
+        this.assertEquals("shape", maybe.label);
+    }
+
+    @test
+    func nullabilityTellsOverloadsApart(): void {
+        string text = find(1);
+        ?string maybe = find(1);
+        ?string named = find(id: 1);
+        this.assertEquals("found", text);
+        this.assertNull(maybe);
+        this.assertNull(named);
+    }
+
+    @test
+    func collectionElementsTellOverloadsApart(): void {
+        list<Shape> shapes = rows(1);
+        list<Circle> circles = rows(1);
+        this.assertEquals(1, shapes.length());
+        this.assertEquals(0, circles.length());
+    }
+
+    @test
+    func importedOverloadsFollowTheSameRule(): void {
+        donor.Shape shape = donor.make(1);
+        donor.Circle circle = donor.make(1);
+        this.assertEquals("shape", shape.label);
+        this.assertEquals("circle", circle.label);
+        this.assertEquals("shape", Child().plain().label);
+        this.assertNull(Child().maybe());
+    }
+
+    @test
+    func nestedAndAsyncOverloadsFollowTheSameRule(): void {
+        func pick(int a): int {
+            return 1;
+        }
+        func pick(int a): ?int {
+            return null;
+        }
+        int one = pick(1);
+        ?int none = pick(1);
+        this.assertEquals(1, one);
+        this.assertNull(none);
+        Task<int> loaded = load(1);
+        Task<?int> missing = load(1);
+        this.assertEquals(1, await loaded);
+        this.assertNull(await missing);
+    }
+
+    @test
+    func noExpectedTypeStaysAmbiguous(): void {
+        any size = 1;
+        this.assertThrows(func(): void {
+            build(size);
+        });
+    }
+}

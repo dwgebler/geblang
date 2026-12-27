@@ -1,0 +1,12 @@
+# limits: --max-value 1K --max-time 1m
+# want: 0 string.repeat: result exceeds 1 KiB
+module single_value;
+import io;
+
+export func main(): void {
+    try {
+        "x".repeat(1025);
+    } catch (ValueError e) {
+        io.println(e.message);
+    }
+}

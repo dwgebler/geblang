@@ -4,10 +4,10 @@ import (
 	"bufio"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 
 	"geblang/internal/ast"
+	"geblang/internal/limits"
 	"geblang/internal/runtime"
 
 	"github.com/mattn/go-isatty"
@@ -106,6 +106,6 @@ func (e *Evaluator) cliIsTerminal(call *ast.CallExpression, args []runtime.Value
 	if state.terminal != nil {
 		return runtime.Bool{Value: *state.terminal}, nil
 	}
-	file, ok := target.(*os.File)
-	return runtime.Bool{Value: ok && isatty.IsTerminal(file.Fd())}, nil
+	file := limits.FileOf(target)
+	return runtime.Bool{Value: file != nil && isatty.IsTerminal(file.Fd())}, nil
 }

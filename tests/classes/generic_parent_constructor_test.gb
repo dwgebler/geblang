@@ -1,0 +1,185 @@
+/**
+ * @title Constructors of generic parents
+ * @summary parent(...) into `extends Reading<float>` behaves as Reading<float>(...)
+ * does: the parameter is the written type, and an int argument is converted.
+ */
+import test;
+import generic_parent_constructor_donor as donor;
+
+class Reading<T> {
+    string kind = "";
+    list<T> all = [];
+
+    func Reading(T first, T second = 7) {
+        this.kind = "${T} ${typeof(first)} ${typeof(second)}";
+        this.all.push(first);
+    }
+}
+
+class Round {}
+
+class Slot<T> {
+    string picked = "";
+
+    func Slot(T held, int size) {
+        this.picked = "own";
+    }
+    func Slot(any held, any size) {
+        this.picked = "any";
+    }
+}
+
+class Positional extends Slot<Round> {
+    func Positional(any held) {
+        parent(held, 1);
+    }
+}
+
+class Labelled extends Slot<Round> {
+    func Labelled(any held) {
+        parent(size: 1, held: held);
+    }
+}
+
+class ImportedLabelled extends donor.Slot<Round> {
+    func ImportedLabelled(any held) {
+        parent(size: 1, held: held);
+    }
+}
+
+class Celsius extends Reading<float> {
+    func Celsius(any value) {
+        parent(value);
+    }
+}
+
+class Named extends Reading<decimal> {
+    func Named(int value) {
+        parent(second: value, first: value);
+    }
+}
+
+class Spread extends Reading<float> {
+    func Spread(int value) {
+        parent(...[value, value]);
+    }
+}
+
+class DictSpread extends Reading<float> {
+    func DictSpread(int value) {
+        parent(...{"first": value});
+    }
+}
+
+class Below extends Celsius {
+    func Below(int value) {
+        parent(value);
+    }
+}
+
+class Middle<U> extends Reading<U> {
+    func Middle(int value) {
+        parent(value);
+    }
+}
+
+class Last extends Middle<float> {
+    func Last(int value) {
+        parent(value);
+    }
+}
+
+class Imported extends donor.Reading<float> {
+    func Imported(any value) {
+        parent(value);
+    }
+}
+
+class ImportedMiddle<T> extends donor.Reading<T> {
+    func ImportedMiddle(int value) {
+        parent(first: value);
+    }
+}
+
+class GenericParentConstructorTest extends test.Test {
+    @test
+    func theDirectConstructionConverts(): void {
+        int value = 3;
+
+        this.assertEquals("float float float", Reading<float>(value).kind);
+        this.assertEquals("decimal decimal decimal", Reading<decimal>(first: value).kind);
+        this.assertEquals("float float float", donor.Reading<float>(value).kind);
+    }
+
+    @test
+    func theParentCallDoesTheSame(): void {
+        this.assertEquals("float float float", Celsius(3).kind);
+        this.assertEquals("decimal decimal decimal", Named(3).kind);
+        this.assertEquals("float float float", Spread(3).kind);
+        this.assertEquals("float float float", DictSpread(3).kind);
+        this.assertEquals("float float float", Imported(3).kind);
+    }
+
+    @test
+    func classesFurtherDownDoTheSame(): void {
+        this.assertEquals("float float float", Below(3).kind);
+        this.assertEquals("decimal decimal decimal", Middle<decimal>(3).kind);
+        this.assertEquals("float float float", Last(3).kind);
+        this.assertEquals("float float float", ImportedMiddle<float>(3).kind);
+    }
+
+    @test
+    func theObjectHoldsTheConvertedValue(): void {
+        this.assertEquals([3.0f], Celsius(3).all);
+        this.assertEquals([3.0], Named(3).all);
+    }
+
+    @test
+    func aValueThatDoesNotFitIsRefused(): void {
+        any text = "warm";
+
+        string fromParent = "";
+        string direct = "";
+        try {
+            Celsius(text);
+        } catch (TypeError e) {
+            fromParent = e.message;
+        }
+        try {
+            Reading<float>(text);
+        } catch (TypeError e) {
+            direct = e.message;
+        }
+
+        this.assertEquals("Reading expects float for parameter 'first', got string", direct);
+        this.assertEquals(direct, fromParent);
+    }
+
+    @test
+    func aDefaultThatDoesNotFitIsRefused(): void {
+        string message = "";
+        try {
+            Reading<string>("warm");
+        } catch (TypeError e) {
+            message = e.message;
+        }
+
+        this.assertEquals(
+            "Reading expects string for parameter 'second', got int as its default value",
+            message
+        );
+        this.assertEquals("string string int", Reading("warm").kind);
+    }
+
+    @test
+    func namesChooseTheOverloadThatPositionsDo(): void {
+        any text = "warm";
+
+        this.assertEquals("any", Slot<Round>(text, 1).picked);
+        this.assertEquals("any", Slot<Round>(size: 1, held: text).picked);
+        this.assertEquals("any", donor.Slot<Round>(size: 1, held: text).picked);
+        this.assertEquals("any", Positional(text).picked);
+        this.assertEquals("any", Labelled(text).picked);
+        this.assertEquals("any", ImportedLabelled(text).picked);
+    }
+}

@@ -90,8 +90,7 @@ func (ev *CaptureEvent) SetQuery(op, sql string, params []runtime.Value) {
 			recorded = &runtime.List{Elements: append([]runtime.Value(nil), p.Elements...)}
 		case runtime.Dict:
 			copied := runtime.NewDictHint(p.Len())
-			for _, k := range p.OrderedKeys() {
-				e, _ := p.GetEntry(k)
+			for k, e := range p.ForEachEntry {
 				copied.PutEntry(k, e)
 			}
 			recorded = copied

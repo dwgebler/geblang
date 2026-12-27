@@ -1,0 +1,3 @@
+import donors.aliased_constructor_facade_donor as facade;
+
+let request = facade.Request("x", 4);

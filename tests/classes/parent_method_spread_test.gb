@@ -1,0 +1,119 @@
+/**
+ * @title Spread arguments in parent method calls
+ * @summary parent.method() expands list and dict spreads as any other call
+ * does, also with overloads, defaults, variadics, async and generators.
+ */
+import test;
+
+interface Tagged {
+    func tag(string a, string b = "z"): string {
+        return a + b;
+    }
+}
+
+class Base implements Tagged {
+    func log(any message, any level = "info"): string {
+        return "${level}: ${message}";
+    }
+
+    func count(any ... values): int {
+        return values.length();
+    }
+
+    func area(int width, int height): int {
+        return width * height;
+    }
+
+    func area(int side): int {
+        return side * side;
+    }
+
+    func area(string size): string {
+        return "size " + size;
+    }
+
+    async func later(int a, int b = 3): int {
+        return a * 10 + b;
+    }
+
+    func each(int a, int b = 3): generator<int> {
+        yield a;
+        yield b;
+    }
+}
+
+class Middle extends Base {}
+
+class Child extends Middle {
+    func log(any message, any level = "info"): string {
+        return parent.log(...[message, level]);
+    }
+
+    func keyed(dict<string, any> options): string {
+        return parent.log(...options);
+    }
+
+    func mixed(list<any> values, dict<string, any> options): string {
+        return parent.log(...values, ...options);
+    }
+
+    func trailing(list<any> values): string {
+        return parent.log(...values, level: "warn");
+    }
+
+    func count(any ... values): int {
+        return parent.count(0, ...values);
+    }
+
+    func measure(list<any> values): any {
+        return parent.area(...values);
+    }
+
+    async func later(int a, int b = 3): int {
+        return await parent.later(...[a]);
+    }
+
+    func each(int a, int b = 3): generator<int> {
+        for (x in parent.each(...{"b": b, "a": a})) {
+            yield x + 1;
+        }
+    }
+
+    func tag(string a, string b = "z"): string {
+        return parent.tag(...[a]);
+    }
+}
+
+class ParentMethodSpreadTest extends test.Test {
+    @test
+    func spreadsFillParameters(): void {
+        Child child = Child();
+        this.assertEquals("2: 1", child.log(1, 2));
+        this.assertEquals("info: 5", child.keyed({"message": 5, "unused": 1}));
+        this.assertEquals("low: 6", child.mixed([6], {"level": "low"}));
+        this.assertEquals("warn: 7", child.trailing([7]));
+        this.assertEquals(4, child.count(1, 2, 3));
+        this.assertEquals("qz", child.tag("q", "r"));
+    }
+
+    @test
+    func spreadValuesChooseTheOverload(): void {
+        Child child = Child();
+        this.assertEquals(6, child.measure([2, 3]));
+        this.assertEquals(16, child.measure([4]));
+        this.assertEquals("size big", child.measure(["big"]));
+        this.assertThrowsOf(func(): void {
+            child.measure([true]);
+        }, "RuntimeError", "no matching overload for Middle.area");
+    }
+
+    @test
+    func asyncAndGeneratorMethods(): void {
+        this.assertEquals(13, await Child().later(1));
+        list<int> seen = [];
+        for (x in Child().each(1)) {
+            seen.push(x);
+        }
+        this.assertEquals([2, 4], seen);
+    }
+}

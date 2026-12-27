@@ -124,8 +124,7 @@ func httpHeadersFromValue(value runtime.Value) (runtime.HTTPHeaders, error) {
 		return copyHTTPHeaders(value), nil
 	case runtime.Dict:
 		out := runtime.HTTPHeaders{Values: map[string][]string{}}
-		for _, __dk := range value.EntryKeys() {
-			entry, _ := value.GetEntry(__dk)
+		for _, entry := range value.ForEachEntry {
 			key, ok := entry.Key.(runtime.String)
 			if !ok {
 				return out, native.OptionValueError("headers keys must be strings")
@@ -172,8 +171,7 @@ func headerSpellings(value runtime.Value) map[string]string {
 		return map[string]string{}
 	}
 	out := map[string]string{}
-	for _, k := range dict.EntryKeys() {
-		entry, _ := dict.GetEntry(k)
+	for _, entry := range dict.ForEachEntry {
 		if key, ok := entry.Key.(runtime.String); ok {
 			out[http.CanonicalHeaderKey(key.Value)] = key.Value
 		}

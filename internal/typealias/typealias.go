@@ -147,7 +147,7 @@ func newProgramScope(program *ast.Program, canonical string) *programScope {
 		case *ast.EnumStatement:
 			scope.declared[s.Name.Value] = true
 		case *ast.TypeAliasStatement:
-			if s.Name != nil && s.Type != nil {
+			if s.Name != nil && s.Type != nil && !s.ExportOnly {
 				scope.local[strings.ToLower(s.Name.Value)] = s.Type
 			}
 		}

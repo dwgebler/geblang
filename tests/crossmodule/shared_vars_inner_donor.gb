@@ -1,0 +1,6 @@
+module shared_vars_inner_donor;
+
+export int depth = 0;
+
+export func deepen(int n): int { depth = n; return depth; }
+export func depthNow(): int { return depth; }

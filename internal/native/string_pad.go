@@ -61,7 +61,7 @@ func padFill(label, pad string, width int, s string) (string, error) {
 }
 
 func checkPadSize(label, pad string, n, extra int) error {
-	if n/utf8.RuneCountInString(pad) >= (MaxValueBytes-extra)/len(pad) {
+	if n/utf8.RuneCountInString(pad) >= (valueBytes-extra)/len(pad) {
 		return SizeLimitError(label)
 	}
 	return nil

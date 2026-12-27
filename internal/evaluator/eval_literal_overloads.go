@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -78,13 +79,37 @@ func (e *Evaluator) callLiteralMask(call *ast.CallExpression) []bool {
 	return mask
 }
 
+// literalOverloads collects the overloads that take a call with the fewest integer literals converted.
+type literalOverloads struct {
+	fns   []runtime.Function
+	args  [][]runtime.Value
+	count int
+}
+
+func (o *literalOverloads) add(fn runtime.Function, args []runtime.Value, count int) {
+	if count == 0 || len(o.fns) > 0 && count > o.count {
+		return
+	}
+	if count != o.count {
+		o.fns, o.args, o.count = nil, nil, count
+	}
+	o.fns, o.args = append(o.fns, fn), append(o.args, args)
+}
+
+func (e *Evaluator) pickLiteralOverload(o literalOverloads, expected *ast.TypeRef) (runtime.Function, []runtime.Value, bool) {
+	pick := 0
+	if len(o.fns) != 1 {
+		pick = e.preferredOverload(o.fns, expected)
+	}
+	if pick < 0 {
+		return runtime.Function{}, nil, false
+	}
+	return o.fns[pick], o.args[pick], true
+}
+
 // overloadWithTypedLiterals retries with float/decimal-typed int literals, fewest conversions winning; false on none or a tie.
-func overloadWithTypedLiterals(overloads []runtime.Function, args []runtime.Value, mask []bool, this *runtime.Instance) (runtime.Function, []runtime.Value, bool) {
-	var best runtime.Function
-	var bestArgs []runtime.Value
-	bestCount, tied := -1, false
-	var tiedSet []runtime.Function
-	var tiedArgs [][]runtime.Value
+func (e *Evaluator) overloadWithTypedLiterals(overloads []runtime.Function, args []runtime.Value, mask []bool, this *runtime.Instance, expected *ast.TypeRef) (runtime.Function, []runtime.Value, bool) {
+	var closest literalOverloads
 	for _, fn := range overloads {
 		if !functionAcceptsPositionalArgs(fn, len(args)) {
 			continue
@@ -93,28 +118,165 @@ func overloadWithTypedLiterals(overloads []runtime.Function, args []runtime.Valu
 		count := typeLiteralArgs(fn, converted, mask, this)
 		bound := make([]runtime.Value, len(fn.CallParameters()))
 		copy(bound, converted)
-		if count == 0 || !functionArgumentsMatch(fn, bound) {
+		if functionArgumentsMatch(fn, bound) {
+			closest.add(fn, converted, count)
+		}
+	}
+	return e.pickLiteralOverload(closest, expected)
+}
+
+// overloadWithNamedLiterals is overloadWithTypedLiterals for a call with named arguments; literal marks them in call order.
+func (e *Evaluator) overloadWithNamedLiterals(overloads []runtime.Function, provided []evaluatedCallArg, literal []bool, this *runtime.Instance, expected *ast.TypeRef) (runtime.Function, []runtime.Value, bool) {
+	var closest literalOverloads
+	for _, fn := range overloads {
+		bound, _, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, provided)
+		if !ok {
 			continue
 		}
-		switch {
-		case bestCount < 0 || count < bestCount:
-			best, bestArgs, bestCount, tied = fn, converted, count, false
-			tiedSet, tiedArgs = []runtime.Function{fn}, [][]runtime.Value{converted}
-		case count == bestCount:
-			tied = true
-			tiedSet, tiedArgs = append(tiedSet, fn), append(tiedArgs, converted)
+		mask := make([]bool, len(bound))
+		for slot, position := range argumentSlots(fn, provided) {
+			mask[slot] = position >= 0 && literal[position]
+		}
+		if count := typeLiteralArgs(fn, bound, mask, this); functionArgumentsMatch(fn, bound) {
+			closest.add(fn, bound, count)
 		}
 	}
-	if tied {
-		if pick := mostDerivedOverload(tiedSet); pick >= 0 {
-			best, bestArgs, tied = tiedSet[pick], tiedArgs[pick], false
+	return e.pickLiteralOverload(closest, expected)
+}
+
+// argumentSlots is the position in the call of the argument each parameter of fn takes, -1 for a default.
+func argumentSlots(fn runtime.Function, provided []evaluatedCallArg) []int {
+	positions := slices.Clone(provided)
+	for i := range positions {
+		positions[i].value = runtime.SmallInt{Value: int64(i)}
+	}
+	bound, _, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, positions)
+	if !ok {
+		return nil
+	}
+	slots := make([]int, len(bound))
+	for slot, value := range bound {
+		slots[slot] = -1
+		if position, filled := value.(runtime.SmallInt); filled {
+			slots[slot] = int(position.Value)
 		}
 	}
-	return best, bestArgs, bestCount >= 0 && !tied
+	return slots
+}
+
+// writtenLiterals marks the arguments of a call without spreads that are integer literals, or branches that yielded one; nil when none is.
+func (e *Evaluator) writtenLiterals(call *ast.CallExpression) []bool {
+	literal, found := make([]bool, len(call.Arguments)), false
+	for i, arg := range call.Arguments {
+		if arg.Spread {
+			return nil
+		}
+		literal[i] = ast.IsIntegerLiteral(arg.Value) || e.branchLiterals.call == call && e.branchLiterals.taken != nil && e.branchLiterals.taken[i]
+		found = found || literal[i]
+	}
+	if !found {
+		return nil
+	}
+	return literal
+}
+
+// namesClass reports a call that names its class directly or as parent, not through a value that holds it.
+func namesClass(call *ast.CallExpression, class *runtime.Class) bool {
+	selector, ok := call.Callee.(*ast.SelectorExpression)
+	if !ok {
+		return false
+	}
+	object, ok := selector.Object.(*ast.Identifier)
+	return ok && (object.Value == "parent" || object.Value == class.Name)
+}
+
+// widenLiteralsForReturn types integer literals by the overload to run when no overload that takes them as ints returns a fitting type.
+func (e *Evaluator) widenLiteralsForReturn(class *runtime.Class, overloads []runtime.Function, call *ast.CallExpression, provided []evaluatedCallArg, expected *ast.TypeRef) []evaluatedCallArg {
+	literal := e.writtenLiterals(call)
+	named := literal != nil && namesClass(call, class)
+	if literal == nil {
+		literal = ast.SpreadIntegerLiterals(call.Arguments)
+	}
+	if literal == nil || len(provided) != len(literal) || !slices.ContainsFunc(overloads, func(fn runtime.Function) bool { return fn.DefinitionModule == e.currentModule }) {
+		return provided
+	}
+	var fitting []runtime.Function
+	for _, fn := range overloads {
+		args, _, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, provided)
+		if !ok || e.returnFit(fn, expected) == runtime.ReturnMisfit {
+			continue
+		}
+		if functionArgumentsFit(fn, args, false) {
+			return provided
+		}
+		if functionArgumentsFit(fn, args, true) {
+			fitting = append(fitting, fn)
+		}
+	}
+	if len(fitting) > 0 {
+		return widenLiteralsForSole(fitting, provided, literal)
+	}
+	if !named {
+		return provided
+	}
+	for ancestor := class.Parent; ancestor != nil; ancestor = ancestor.Parent {
+		if ancestor.DefinitionModule != e.currentModule && !runtime.IsBuiltinClass(ancestor) {
+			return provided
+		}
+	}
+	var closest []runtime.Function
+	fewest := len(provided) + 1
+	for _, fn := range overloads {
+		widened, count := widenLiteralsFor(fn, provided, literal)
+		if count == 0 || count > fewest {
+			continue
+		}
+		if args, _, ok := bindEvaluatedFunctionCallArgumentsDetail(fn, widened); !ok || !functionArgumentsFit(fn, args, true) {
+			continue
+		}
+		if count < fewest {
+			fewest, closest = count, nil
+		}
+		closest = append(closest, fn)
+	}
+	return widenLiteralsForSole(closest, provided, literal)
+}
+
+func widenLiteralsForSole(matches []runtime.Function, provided []evaluatedCallArg, literal []bool) []evaluatedCallArg {
+	if derived := mostDerivedOverloads(matches); len(derived) == 1 {
+		provided, _ = widenLiteralsFor(matches[derived[0]], provided, literal)
+	}
+	return provided
+}
+
+// widenLiteralsFor converts the marked arguments whose parameter in fn is float or decimal, and counts them.
+func widenLiteralsFor(fn runtime.Function, provided []evaluatedCallArg, literal []bool) ([]evaluatedCallArg, int) {
+	params := fn.CallParameters()
+	widened, count := slices.Clone(provided), 0
+	for slot, position := range argumentSlots(fn, provided) {
+		if position < 0 || !literal[position] || len(params) == 0 {
+			continue
+		}
+		target := ast.IntegerLiteralTarget(params[min(slot, len(params)-1)].Type)
+		if target != "float" && target != "decimal" {
+			continue
+		}
+		// An argument hint may have typed the literal already; it still counts as converted.
+		current := widened[position].value
+		if current.TypeName() == target {
+			count++
+		} else if target != "float" || runtime.IntFitsFloat(current) {
+			if converted, err := castValue(current, target); err == nil {
+				widened[position].value = converted
+				count++
+			}
+		}
+	}
+	return widened, count
 }
 
 // selectOverloadWithLiterals is selectOverload with integer literals typed by the chosen or fewest-conversion overload.
-func selectOverloadWithLiterals(label string, overloads []runtime.Function, args []runtime.Value, mask []bool, this *runtime.Instance) (runtime.Function, []runtime.Value, error) {
+func (e *Evaluator) selectOverloadWithLiterals(label string, overloads []runtime.Function, args []runtime.Value, mask []bool, this *runtime.Instance) (runtime.Function, []runtime.Value, error) {
 	fn, err := selectOverload(label, overloads, args)
 	if mask == nil {
 		if err != nil && strings.HasPrefix(err.Error(), "no matching overload") {
@@ -126,13 +288,13 @@ func selectOverloadWithLiterals(label string, overloads []runtime.Function, args
 		typeLiteralArgs(fn, args, mask, this)
 		return fn, args, nil
 	}
-	if !strings.HasPrefix(err.Error(), "no matching overload") {
-		return fn, args, err
-	}
-	if typed, converted, ok := overloadWithTypedLiterals(overloads, args, mask, this); ok {
+	if typed, converted, ok := e.overloadWithTypedLiterals(overloads, args, mask, this, nil); ok {
 		return typed, converted, nil
 	}
-	return fn, args, singleOverloadMismatch(overloads, args, this, err)
+	if strings.HasPrefix(err.Error(), "no matching overload") {
+		err = singleOverloadMismatch(overloads, args, this, err)
+	}
+	return fn, args, err
 }
 
 // singleOverloadMismatch replaces a no-match error with the lone candidate's precise parameter TypeError.

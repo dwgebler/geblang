@@ -1,0 +1,77 @@
+/**
+ * @title Imported classes of the same name keep their own members (1.55.0)
+ * @summary A class reached through a facade's alias is checked against its own
+ * declaration, also when another imported module or this file has a class of
+ * the same name.
+ */
+import facade;
+import test;
+import two;
+
+class Shape {
+    func corner(): string {
+        return "local";
+    }
+}
+
+class Mine extends facade.Request {
+    func Mine() {
+        parent("mine");
+    }
+
+    func go(): string {
+        return this.query("a") + ", " + this.inherited("b") + ", " + this.name;
+    }
+}
+
+func pick(facade.Request r): string {
+    return r.query("picked");
+}
+
+func pick(two.Request r): string {
+    return "second ${r.query()}";
+}
+
+class SameNamedClassTest extends test.Test {
+    @test
+    func aliasedClassKeepsItsMembers(): void {
+        facade.Request request = facade.make();
+        string name = request.name;
+
+        this.assertEquals("made", name);
+        this.assertEquals("made x", request.query("x"));
+        this.assertEquals("base y", request.inherited("y"));
+        this.assertEquals("p-one", request.label("p"));
+        this.assertEquals("built z", facade.Request.build("built").query("z"));
+        this.assertEquals(7, request.held);
+    }
+
+    @test
+    func otherClassKeepsItsOwn(): void {
+        let request = two.Request();
+
+        this.assertEquals(2, request.query());
+        this.assertEquals(5, two.Request.build(5));
+        this.assertEquals(4, request.shape().area());
+        this.assertEquals("local", Shape().corner());
+    }
+
+    @test
+    func subclassInheritsFromTheAliasedClass(): void {
+        this.assertEquals("mine a, base b, mine", Mine().go());
+        this.assertEquals("mine c", Mine().query("c"));
+    }
+
+    @test
+    func overloadsCastsAndChecksTellThemApart(): void {
+        any value = facade.make();
+
+        this.assertEquals("made picked", pick(facade.make()));
+        this.assertEquals("second 2", pick(two.Request()));
+        this.assertEquals("made cast", (value as facade.Request).query("cast"));
+        this.assertFalse(value instanceof two.Request);
+        if (value instanceof facade.Request) {
+            this.assertEquals("made narrowed", value.query("narrowed"));
+        }
+    }
+}

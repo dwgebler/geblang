@@ -1,0 +1,31 @@
+module overload_written_types_donor;
+
+export class Animal {}
+
+export class Dog extends Animal {}
+
+export func tag<T>(T a, int x): string {
+    return "int ${T}";
+}
+
+export func tag<T>(T a, string x): string {
+    return "string ${T}";
+}
+
+export class Tagger {
+    func tag<T>(T a, int x): string {
+        return "int ${T}";
+    }
+
+    func tag<T>(T a, string x): string {
+        return "string ${T}";
+    }
+
+    static func stamp<T>(T a, int x): string {
+        return "int ${T}";
+    }
+
+    static func stamp<T>(T a, string x): string {
+        return "string ${T}";
+    }
+}

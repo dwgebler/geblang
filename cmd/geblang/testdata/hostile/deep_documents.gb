@@ -1,0 +1,37 @@
+# limits: --max-memory 512M --max-time 1m
+# want: 0 all refused
+module deep_documents;
+import crypt;
+import html;
+import io;
+import json;
+import markdown;
+import re;
+import template;
+import toml;
+import xml;
+import yaml;
+
+export func main(): void {
+    string open = "[".repeat(1000000);
+    let accepted = [];
+    let attempts = {
+        "json": func(): any { return json.parse(open); },
+        "yaml": func(): any { return yaml.parse(open); },
+        "toml": func(): any { return toml.parse("a = " + open); },
+        "xml": func(): any { return xml.parse("<a>".repeat(500000)); },
+        "html": func(): any { return html.parse("<div>".repeat(200000)); },
+        "markdown": func(): any { return markdown.renderHtml("> ".repeat(50000)); },
+        "re": func(): any { return re.compile("(".repeat(100000)); },
+        "template": func(): any { return template.renderString("{{define `a`}}{{template `a`}}{{end}}{{template `a`}}", {}); },
+        "bcrypt": func(): any { return crypt.bcryptHash("x", 32); }
+    };
+    for (name in attempts) {
+        try {
+            attempts[name]();
+            accepted.push(name);
+        } catch (Error e) {
+        }
+    }
+    io.println(accepted.isEmpty() ? "all refused" : "accepted ${accepted}");
+}

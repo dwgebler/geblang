@@ -22,15 +22,13 @@ class CalcTest extends test.Test {
 }
 `
 
-// A named argument of dynamic type to two same-arity overloads: a VM parity gap the evaluator resolves at runtime.
+// dir() without an argument lists the names in scope on the evaluator only.
 const parityGapTestFile = `import test;
-func describe(int x): string { return "int:${x}"; }
-func describe(string x): string { return "str:${x}"; }
-class PartialTest extends test.Test {
+class ScopeTest extends test.Test {
     @test
-    func resolvesAtApplication(): void {
-        any v = 42;
-        this.assertEquals("int:42", describe(x: v));
+    func listsLocalNames(): void {
+        let answer = 42;
+        this.assertTrue(dir().contains("answer"));
     }
 }
 `
@@ -240,14 +238,11 @@ func TestValidateDivergences(t *testing.T) {
 }
 
 func TestVMTestCompileErrorHint(t *testing.T) {
-	src := "func describe(int x): string { return \"i\"; }\n" +
-		"func describe(string x): string { return \"s\"; }\n" +
-		"any v = 1;\n" +
-		"describe(x: v);\n"
+	src := "let answer = 42;\ndir();\n"
 	program := parser.New(lexer.New(src)).ParseProgram()
 	_, err := bytecode.Compile(program, []byte(src), "test")
 	if err == nil {
-		t.Fatal("expected a compile error for the named-argument ambiguous-overload snippet")
+		t.Fatal("expected a compile error for dir() without an argument")
 	}
 	if !bytecode.IsParityError(err) {
 		t.Fatalf("expected a parity error, got: %v", err)

@@ -1,6 +1,9 @@
 package runtime
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // Copies share this backing store through growth and map promotion.
 const dictInlineMax = 8
@@ -188,6 +191,17 @@ func (d *dictData) forEach(fn func(string, DictEntry) bool) {
 	}
 	for i := 0; i < len(d.items); i++ {
 		item := d.items[i]
+		if !fn(item.key, item.entry) {
+			return
+		}
+	}
+}
+
+func (d *dictData) visitItemsFrom(start int, fn func(string, DictEntry) bool) {
+	d.mu.Lock()
+	items := slices.Clone(d.items[min(start, len(d.items)):])
+	d.mu.Unlock()
+	for _, item := range items {
 		if !fn(item.key, item.entry) {
 			return
 		}

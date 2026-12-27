@@ -158,8 +158,7 @@ func singleArchiveEntries(args []runtime.Value, label string) ([]archiveEntry, e
 }
 
 func dictStringField(d runtime.Dict, field string) (string, error) {
-	for _, dk := range d.EntryKeys() {
-		entry, _ := d.GetEntry(dk)
+	for _, entry := range d.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok || key.Value != field {
 			continue
@@ -174,8 +173,7 @@ func dictStringField(d runtime.Dict, field string) (string, error) {
 }
 
 func dictDataField(d runtime.Dict, field string) ([]byte, error) {
-	for _, dk := range d.EntryKeys() {
-		entry, _ := d.GetEntry(dk)
+	for _, entry := range d.ForEachEntry {
 		key, ok := entry.Key.(runtime.String)
 		if !ok || key.Value != field {
 			continue

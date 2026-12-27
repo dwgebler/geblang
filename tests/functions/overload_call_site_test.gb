@@ -1,0 +1,46 @@
+import test;
+
+class SiteBase {
+    string made;
+
+    func SiteBase(string made) {
+        this.made = made;
+    }
+}
+
+class SiteSub extends SiteBase {
+    func SiteSub(string made) {
+        parent(made);
+    }
+}
+
+func siteMake(int a): SiteBase {
+    return SiteBase("int");
+}
+
+func siteMake(string a): SiteSub {
+    return SiteSub("string");
+}
+
+func siteMake(float a): SiteSub {
+    return SiteSub("float");
+}
+
+class OverloadCallSiteTest extends test.Test {
+    @test
+    func eachCallAndEachPlaceChoosesForItself(): void {
+        list<any> values = [1, "s", 2.5f, 1];
+        list<string> asBase = [];
+        list<string> asSub = [];
+
+        for (value in values) {
+            SiteBase b = siteMake(value);
+            SiteSub s = siteMake(value);
+            asBase.push(b.made);
+            asSub.push(s.made);
+        }
+
+        this.assertEquals(["int", "string", "float", "int"], asBase);
+        this.assertEquals(["float", "string", "float", "float"], asSub);
+    }
+}

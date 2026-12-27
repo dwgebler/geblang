@@ -17,6 +17,7 @@ import (
 	rootembed "geblang"
 	"geblang/internal/ast"
 	"geblang/internal/ffi"
+	"geblang/internal/limits"
 	"geblang/internal/native"
 	"geblang/internal/privdir"
 	"geblang/internal/version"
@@ -29,6 +30,8 @@ import (
 const ReservedNamespace = ast.ReservedModuleNamespace
 
 type Resolver struct {
+	// Importer is the file whose imports are resolved, or its folder; its package's own modules come first. "" applies no such rule.
+	Importer      string
 	ModulePaths   []string
 	StdlibPaths   []string
 	DisableStdlib bool
@@ -37,6 +40,9 @@ type Resolver struct {
 	stdlibNamesCache map[string]bool
 	// snapshot reads the file system through the process memo, for freshness checks that already treat it as fixed per run.
 	snapshot bool
+	// own memoises the importing file's package.
+	own   *importingPackage
+	reach *importReach
 }
 
 type Manifest struct {
@@ -49,7 +55,11 @@ type Manifest struct {
 	Resources    []string
 	Dependencies map[string]Dependency
 	Permissions  ManifestPermissions
-	Workspace    Workspace
+	// Restrict is the policy the restrict block asks for, or nil.
+	Restrict *native.Restriction
+	// Limits are the restrict block's limits.
+	Limits    limits.Set
+	Workspace Workspace
 }
 
 // ManifestPermissions is the geblang.yaml permissions block.
@@ -104,6 +114,7 @@ type manifestFile struct {
 		ProcessControl bool              `yaml:"processControl"`
 		Browser        bool              `yaml:"browser"`
 	} `yaml:"permissions"`
+	Restrict yamllib.Node `yaml:"restrict"`
 }
 
 type moduleRoot struct {
@@ -248,7 +259,7 @@ func (r *Resolver) searchPaths() []string {
 	if root := bundleRoot.Load(); root != nil {
 		return withinBundle(cleanExistingSearchPaths(paths), *root)
 	}
-	if env := os.Getenv("GEBLANG_PATH"); env != "" {
+	if env := environmentModulePath(); env != "" {
 		paths = append(paths, filepath.SplitList(env)...)
 	}
 	if r.snapshot {
@@ -326,13 +337,20 @@ var embeddedStdlibDigest = sync.OnceValues(func() (string, error) {
 	return embeddedStdlibHash(rootembed.StdlibFS)
 })
 
+func ownStdlibName() (string, error) {
+	hash, err := embeddedStdlibDigest()
+	if err != nil {
+		return "", err
+	}
+	return "stdlib-" + version.Geblang + "-" + hash[:16], nil
+}
+
 // ensureEmbeddedStdlib extracts the embedded stdlib to a private per-version dir once and returns its path (empty on failure).
 func ensureEmbeddedStdlib() string {
-	hash, err := embeddedStdlibDigest()
+	name, err := ownStdlibName()
 	if err != nil {
 		return ""
 	}
-	name := "stdlib-" + version.Geblang + "-" + hash[:16]
 	if root := privdir.UserRoot(); root != "" {
 		if dir := extractStdlibInto(root, name); dir != "" {
 			return dir
@@ -477,7 +495,7 @@ func (r *Resolver) collectRoots(searchPaths []string) ([]moduleRoot, error) {
 		if manifest == nil {
 			continue
 		}
-		if err := r.collectPackageModuleRoots(manifest, false, seenManifests, seenRoots, &roots); err != nil {
+		if err := r.collectPackageModuleRoots(manifest, r.fetchedFolder(manifest.Root) != "", seenManifests, seenRoots, &roots); err != nil {
 			return nil, err
 		}
 	}
@@ -588,6 +606,15 @@ func (r *Resolver) FindManifest(start string) (*Manifest, error) {
 }
 
 func (r *Resolver) findManifestFrom(current string) (*Manifest, error) {
+	path := nearestManifestPath(current)
+	if path == "" {
+		return nil, nil
+	}
+	return r.LoadManifest(path)
+}
+
+// nearestManifestPath is the first manifest file at or above current, or "".
+func nearestManifestPath(current string) string {
 	if info, err := os.Stat(current); err == nil && !info.IsDir() {
 		current = filepath.Dir(current)
 	}
@@ -595,12 +622,12 @@ func (r *Resolver) findManifestFrom(current string) (*Manifest, error) {
 		for _, name := range []string{"geblang.yaml", "geblang.yml", "geblang.json"} {
 			path := filepath.Join(current, name)
 			if info, err := os.Stat(path); err == nil && !info.IsDir() {
-				return r.LoadManifest(path)
+				return path
 			}
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return nil, nil
+			return ""
 		}
 		current = parent
 	}
@@ -631,6 +658,10 @@ func (r *Resolver) LoadManifest(path string) (*Manifest, error) {
 	if err := yamllib.Unmarshal(data, &parsed); err != nil {
 		return nil, fmt.Errorf("parse package manifest %s: %w", path, err)
 	}
+	restrict, restrictLimits, err := parseRestrict(parsed.Restrict)
+	if err != nil {
+		return nil, fmt.Errorf("package manifest %s: %w", path, err)
+	}
 	name := parsed.Name
 	if name == "" {
 		name = parsed.Package.Name
@@ -657,6 +688,8 @@ func (r *Resolver) LoadManifest(path string) (*Manifest, error) {
 			ProcessControl: parsed.Permissions.ProcessControl,
 			Browser:        parsed.Permissions.Browser,
 		},
+		Restrict: restrict,
+		Limits:   restrictLimits,
 	}
 	if manifest.Dependencies == nil {
 		manifest.Dependencies = map[string]Dependency{}

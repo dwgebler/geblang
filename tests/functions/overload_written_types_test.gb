@@ -1,0 +1,117 @@
+/**
+ * @title Overloaded calls with written type arguments
+ * @summary label<int>(1, v) chooses the overload by the value of v and binds
+ * the written type, for positional, named and spread arguments.
+ */
+import test;
+import overload_written_types_donor as donor;
+
+func label<T>(T a, int x): string {
+    return "int ${T} ${typeof(a)}";
+}
+
+func label<T>(T a, string x): string {
+    return "string ${T} ${typeof(a)}";
+}
+
+func adopt<T>(T a, int x): donor.Dog {
+    return donor.Dog();
+}
+
+func adopt<T>(T a, string x): donor.Animal {
+    return donor.Animal();
+}
+
+func both<T>(T a, any x): string {
+    return "first ${T}";
+}
+
+func both<T>(string a, T x): string {
+    return "second ${T}";
+}
+
+func single<T>(T a): string {
+    return "${a} as ${T}";
+}
+
+class Below extends donor.Tagger {
+    func up(any a, any x): any {
+        return parent.tag<string>(a, x);
+    }
+}
+
+func forward<U>(U a, any x): string {
+    return label<U>(a, x);
+}
+
+class OverloadWrittenTypesTest extends test.Test {
+    @test
+    func valueChoosesTheOverload(): void {
+        any number = 4;
+        any text = "q";
+        this.assertEquals("int int int", label<int>(1, number));
+        this.assertEquals("string int int", label<int>(1, text));
+        this.assertEquals("string any int", label<any>(x: text, a: 1));
+        this.assertEquals("int float float", label<float>(1, number));
+        this.assertEquals("string string string", forward<string>("a", text));
+    }
+
+    @test
+    func spreadArgumentsKeepTheWrittenType(): void {
+        this.assertEquals("int any int", label<any>(...[1, 4]));
+        this.assertEquals("string decimal decimal", label<decimal>(...{"a": 1, "x": "q"}));
+        this.assertThrowsOf(func(): void {
+            label<string>(...[1, 4]);
+        }, "TypeError", "expects string for parameter 'a', got int");
+    }
+
+    @test
+    func expectedImportedTypeDoesNotDecideAlone(): void {
+        any number = 4;
+        any text = "q";
+        donor.Animal first = adopt<int>(1, number);
+        donor.Animal second = adopt<int>(1, text);
+        this.assertTrue(first instanceof donor.Dog);
+        this.assertFalse(second instanceof donor.Dog);
+    }
+
+    @test
+    func writtenTypeBreaksATie(): void {
+        any text = "a";
+        any number = 4;
+        this.assertEquals("second int", both<int>(text, number));
+        this.assertEquals("first string", both<string>(text, number));
+    }
+
+    @test
+    func valueChoosesAnImportedOverload(): void {
+        any number = 4;
+        any text = "q";
+        this.assertEquals("string any", donor.tag<any>(number, text));
+        this.assertEquals("int string", Below().tag<string>(text, number));
+        this.assertEquals("string any", Below.stamp<any>(number, x: text));
+        let method = Below().tag;
+        this.assertEquals("int any", method<any>(number, number));
+        this.assertThrowsOf(func(): void {
+            donor.tag<string>(number, number);
+        }, "TypeError", "tag expects string for parameter 'a', got int");
+    }
+
+    @test
+    func spreadOfASingleFunctionIsChecked(): void {
+        this.assertEquals("1 as any", single<any>(...[1]));
+        this.assertThrowsOf(func(): void {
+            single<string>(...{"a": 1});
+        }, "TypeError", "single expects string for parameter 'a', got int");
+    }
+
+    @test
+    func parentCallIsChecked(): void {
+        any number = 4;
+        any text = "q";
+        this.assertEquals("int string", Below().up(text, number));
+        this.assertThrowsOf(func(): void {
+            Below().up(number, number);
+        }, "TypeError", "Tagger.tag expects string for parameter 'a', got int");
+    }
+}

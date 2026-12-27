@@ -1,0 +1,86 @@
+/**
+ * @title Return types of overloads called through a value
+ * @summary A class variable, a function value, an imported function and an
+ * object with __invoke choose between overloads as the direct call does.
+ */
+import test;
+import value_return_overload_donor as donor;
+
+func make(int size): string {
+    return "int";
+}
+
+func make(float size): decimal {
+    return 0.5;
+}
+
+class Maker {
+    func __invoke(int size): string {
+        return "int";
+    }
+
+    func __invoke(float size): decimal {
+        return 0.5;
+    }
+
+    static func build(int size): string {
+        return "int";
+    }
+
+    static func build(float size): decimal {
+        return 0.5;
+    }
+}
+
+class Child extends donor.Maker {
+    static func build(bool size): decimal {
+        return 1.5;
+    }
+}
+
+class ValueReturnOverloadTest extends test.Test {
+    @test
+    func literalFollowsTheExpectedTypeThroughAClassVariable(): void {
+        let Kind = Maker;
+        let Far = Child;
+        decimal positional = Kind.build(1);
+        decimal named = Kind.build(size: 1);
+        decimal spread = Kind.build(...[1]);
+        decimal byKey = Far.build(...{"size": 1});
+        this.assertEquals([0.5, 0.5, 0.5, 0.5], [positional, named, spread, byKey]);
+    }
+
+    @test
+    func literalFollowsTheExpectedTypeThroughAValue(): void {
+        let local = make;
+        let imported = donor.make;
+        let method = Maker.build;
+        let object = Maker();
+        decimal a = local(1);
+        decimal b = imported(size: 1);
+        decimal c = method(...[1]);
+        decimal d = object(-1);
+        decimal e = donor.make(1);
+        string s = local(1);
+        this.assertEquals([0.5, 0.5, 0.5, 0.5, 0.5], [a, b, c, d, e]);
+        this.assertEquals("int", s);
+    }
+
+    @test
+    func variableConvertsWhenOnlyThatOverloadFits(): void {
+        int size = 1;
+        let through = make;
+        decimal direct = make(size);
+        decimal viaValue = through(size);
+        this.assertEquals([0.5, 0.5], [direct, viaValue]);
+    }
+
+    @test
+    func variableKeepsTheIntOverloadOfAStaticMethod(): void {
+        int size = 1;
+        let Kind = Maker;
+        this.assertThrows(func(): void {
+            decimal d = Kind.build(size);
+        });
+    }
+}

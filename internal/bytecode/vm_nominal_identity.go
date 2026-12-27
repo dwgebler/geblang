@@ -228,6 +228,9 @@ func (vm *VM) boundOrScopeIdentity(written string, bound map[string]bool) (strin
 		id := canonicalNominalID(written)
 		return id.module, id.ok
 	}
+	if vm.frameTypeParams()[strings.ToLower(written)] {
+		return "", false
+	}
 	module, _, ok := vm.nominalIdentity(written)
 	return module, ok
 }

@@ -130,7 +130,7 @@ func (e *Evaluator) exportedTypeAlias(name string, env *runtime.Environment) (*a
 	return ref, true
 }
 
-// An alias naming a class, interface or enum is exported as that type so it can be constructed and imported.
+// An alias naming a class, interface, enum or native constructor is exported as that value so it can be constructed and imported.
 func (e *Evaluator) exportAliasedTypes(canonical string, exports map[string]runtime.Value, aliases map[string]string) {
 	for name, target := range aliases {
 		if _, taken := exports[name]; taken || strings.ContainsAny(target, "<>|&?") {
@@ -145,7 +145,8 @@ func (e *Evaluator) exportAliasedTypes(canonical string, exports map[string]runt
 func (e *Evaluator) aliasTargetValue(canonical, target string, exports map[string]runtime.Value) (runtime.Value, bool) {
 	prefix, member, qualified := cutLastDot(target)
 	if !qualified {
-		return nil, false
+		class, ok := runtime.BuiltinErrorClass(target)
+		return class, ok
 	}
 	var value runtime.Value
 	var found bool
@@ -154,6 +155,11 @@ func (e *Evaluator) aliasTargetValue(canonical, target string, exports map[strin
 	} else {
 		value = e.exportInModule(prefix, member)
 		found = value != nil
+	}
+	if !found && native.IsNativeModule(prefix) {
+		constructor, _ := e.NativeMemberValue(prefix, member)
+		_, found = constructor.(runtime.Function)
+		return constructor, found
 	}
 	return value, found && isTypeValue(value)
 }
@@ -165,18 +171,17 @@ func (e *Evaluator) resolveAliasedTypeValue(ref *ast.TypeRef, env *runtime.Envir
 	}
 	prefix, member, qualified := cutLastDot(target.Name)
 	if !qualified {
-		value, exists := env.Get(target.Name)
-		return value, exists && isTypeValue(value)
+		if value, exists := env.Get(target.Name); exists {
+			return value, isTypeValue(value)
+		}
+		class, ok := runtime.BuiltinErrorClass(target.Name)
+		return class, ok
 	}
 	value := e.exportInModule(e.typeModule(prefix, env), member)
 	return value, isTypeValue(value)
 }
 
-func (e *Evaluator) sourceTypeProgram(canonical string) (*ast.Program, bool) {
-	path, err := e.resolveModulePath(canonical)
-	if err != nil {
-		return nil, false
-	}
+func (e *Evaluator) sourceTypeProgram(path string) (*ast.Program, bool) {
 	if program, ok := e.modulePrograms[path]; ok {
 		return program, true
 	}

@@ -257,6 +257,13 @@ a key containing `-----BEGIN` (a PEM key is never an HMAC secret).
 `jwtVerify` returns `null` for an HS token when the secret is empty, and
 `jwtVerifyDetailed` reports `bad_signature`.
 
+An Ed25519 public key must be a usable point on the curve. For a few special
+keys (the points of small order) anyone can write a signature without a private
+key, so `jwtVerify` returns `null` for every token checked with one, whether it
+comes as a PEM, a JWK or part of a JWKS, and `jwtVerifyDetailed` reports
+`bad_signature`. Keys from `crypt.generateEd25519Key()` and other normal key
+generators are never affected.
+
 #### Symmetric example (HS256)
 
 ```gb
@@ -341,7 +348,8 @@ let claims = crypt.jwtVerify(token, set);
 ```
 
 `crypt.jwtSign` writes `opts.kid` into the token header for this
-purpose. Symmetric `oct` JWKs (`k` member) verify the HS family.
+purpose. Symmetric `oct` JWKs (`k` member) verify the HS family. A JWK whose RSA
+exponent is even or outside 3 to 2147483647 is refused.
 
 `jwtVerify` returns `null` for any invalid token - bad format, disallowed
 algorithm, wrong key, corrupted signature, or a time, issuer or audience check
@@ -447,7 +455,7 @@ takes the same options, and returns a dict:
 |----------|---------|
 | `malformed` | Not three base64url segments, or the header or payload is not JSON |
 | `algorithm_not_allowed` | The header's `alg` is outside the allowed list (or unsupported) |
-| `key_not_found` | A JWK set has no key for the token's `kid` |
+| `key_not_found` | A JWK set has no key for the token's `kid`, or the JWK is malformed |
 | `bad_signature` | The signature does not match, or the key cannot verify this algorithm |
 | `expired` | The current time is at or after `exp` (plus leeway) |
 | `not_yet_valid` | The current time is before `nbf` (minus leeway) |
@@ -500,6 +508,84 @@ The earlier per-algorithm API remains as a shim. Prefer the unified surface:
 | `crypt.jwtVerifyRS256(token, pub)` | `crypt.jwtVerify(token, pub, {"allowedAlgs": ["RS256"]})` |
 | `crypt.jwtSignES256(payload, priv)` | `crypt.jwtSign(payload, priv, {"alg": "ES256"})` |
 | `crypt.jwtVerifyES256(token, pub)` | `crypt.jwtVerify(token, pub, {"allowedAlgs": ["ES256"]})` |
+
+### Signing and verifying raw data
+
+`crypt.sign` and `crypt.verify` work on any string or bytes, for signatures
+that are not part of a JWT: WebAuthn assertions, webhooks, signed requests and
+signed files.
+
+```gb
+import crypt;
+import io;
+
+let priv = crypt.generateEcKey("P-256");
+let pub = crypt.publicKey(priv);
+let sig = crypt.sign("ES256", priv, "hello");
+
+io.println(crypt.verify("ES256", pub, "hello", sig));              # true
+io.println(crypt.verify("ES256", crypt.jwk(pub), "hello", sig));   # true
+io.println(crypt.verify("ES256", pub, "hellO", sig));              # false
+```
+
+| Function | Returns |
+|----------|---------|
+| `crypt.sign(alg, privateKey, data, opts?)` | the signature as `bytes` |
+| `crypt.verify(alg, key, data, signature, opts?)` | `bool` |
+
+`alg` is case-sensitive and one of:
+
+| `alg` | Key | Signature scheme |
+|-------|-----|------------------|
+| `ES256`, `ES384`, `ES512` | EC P-256, P-384, P-521 | ECDSA with SHA-256, SHA-384, SHA-512 |
+| `RS256`, `RS384`, `RS512` | RSA | PKCS#1 v1.5 |
+| `PS256`, `PS384`, `PS512` | RSA | PSS, with a salt as long as the hash |
+| `EdDSA` | Ed25519 | Ed25519 |
+
+`data` is a string, taken as its UTF-8 bytes, or `bytes`. Pass the data itself,
+not its hash. `signature` must be `bytes`: decode hex or Base64 text first, for
+example with `bytes.fromHex` or `bytes.fromBase64Url`.
+
+`crypt.sign` takes a private key PEM as a string or bytes. `crypt.verify` takes
+one of:
+
+- a public key PEM (`BEGIN PUBLIC KEY`), as a string or bytes;
+- a certificate PEM, as a string or bytes. Only its key is used. Its trust and
+  expiry are not checked; use `crypt.verifyCertChain` for that;
+- a JWK dict with `kty` `EC`, `RSA` or `OKP` (Ed25519). If it has an `alg`, that
+  must equal the `alg` argument, and a `use` must be `sig`. `crypt.jwk` writes
+  `RS256` for an RSA key unless you pass another `alg` in its options.
+
+A JWKS document, a private key and an `oct` JWK are rejected.
+
+#### ECDSA signature format
+
+For the ES algorithms, `opts.ecdsaFormat` says how the signature is written:
+
+| Value | Form | Used by |
+|-------|------|---------|
+| `"der"` (default) | ASN.1 DER | WebAuthn, X.509, TLS |
+| `"raw"` | both numbers side by side: 64, 96 or 132 bytes | JWT, WebCrypto |
+
+The format is never guessed: a signature in the other format does not verify.
+
+#### False or an error
+
+`crypt.verify` returns `false` for a signature that does not match, is
+malformed, has the wrong length or is empty. It raises `ValueError` when the
+call or the key is wrong, so an unusable key is never mistaken for a failed
+check:
+
+- an algorithm not in the table above, including `none` and the HS family;
+- a key that cannot be read, or whose type or curve does not fit `alg`;
+- an RSA key outside 2048 to 8192 bits, or whose exponent is not odd and from 3
+  to 2147483647;
+- an EC point that is not on its curve, or an Ed25519 key that is not a valid
+  point or has a small order, which would make its signatures forgeable;
+- an argument or option of the wrong type, or an unknown option.
+
+The same key rules apply to `crypt.sign`, which raises `ValueError` for every
+failure. Error messages do not contain key data.
 
 ### Key generation
 

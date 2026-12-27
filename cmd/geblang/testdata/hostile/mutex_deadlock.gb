@@ -1,0 +1,10 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module mutex_deadlock;
+import async.sync as sync;
+
+export func main(): void {
+    let m = sync.Mutex();
+    m.lock();
+    m.lock();
+}

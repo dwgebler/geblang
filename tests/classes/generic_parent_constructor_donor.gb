@@ -1,0 +1,22 @@
+module generic_parent_constructor_donor;
+
+export class Reading<T> {
+    string kind = "";
+    list<T> all = [];
+
+    func Reading(T first, T second = 7) {
+        this.kind = "${T} ${typeof(first)} ${typeof(second)}";
+        this.all.push(first);
+    }
+}
+
+export class Slot<T> {
+    string picked = "";
+
+    func Slot(T held, int size) {
+        this.picked = "own";
+    }
+    func Slot(any held, any size) {
+        this.picked = "any";
+    }
+}

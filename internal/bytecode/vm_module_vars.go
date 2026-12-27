@@ -124,23 +124,16 @@ func (vm *VM) importedVarValue(ref *runtime.ImportedVar) runtime.Value {
 	return ref.Initial
 }
 
-// slotHoldsImportedVar reports a from-imported variable binding, which a write-back must not replace.
-func (vm *VM) slotHoldsImportedVar(slot int64) bool {
-	if slot < 0 || int(slot) >= len(vm.curGlobals) {
-		return false
-	}
-	value := vm.curGlobals[slot]
-	if value.Kind != runtime.VMKindBoxed {
-		return false
-	}
-	_, ok := settledGlobal(value).Boxed.(*runtime.ImportedVar)
-	return ok
-}
-
-// settledGlobal returns a stored global with a deferred request copy made.
+// settledGlobal returns a stored global with a deferred request copy made, taken out of its shared variable.
 func settledGlobal(value runtime.VMValue) runtime.VMValue {
-	if lazy, ok := value.Boxed.(*runtime.LazyCopy); ok && value.Kind == runtime.VMKindBoxed {
-		return runtime.VMValueFromValue(lazy.Settle())
+	if value.Kind != runtime.VMKindBoxed {
+		return value
+	}
+	switch held := value.Boxed.(type) {
+	case *runtime.LazyCopy:
+		return runtime.VMValueFromValue(held.Settle())
+	case *runtime.SharedVar:
+		return held.Settle()
 	}
 	return value
 }
@@ -162,10 +155,10 @@ func (vm *VM) GlobalValue(slot int64) (runtime.Value, bool) {
 
 // GlobalSlotValue converts a stored global for reading without mutating the store.
 func GlobalSlotValue(value runtime.VMValue) (runtime.Value, bool) {
+	value = settledGlobal(value)
 	if value.Kind == runtime.VMKindUnset {
 		return nil, false
 	}
-	value = settledGlobal(value)
 	if value.Kind == runtime.VMKindBoxed {
 		if acc, ok := value.Boxed.(*runtime.StringAccumulator); ok {
 			return acc.Materialize(), true

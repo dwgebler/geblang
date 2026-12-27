@@ -62,6 +62,12 @@ for (v in gen()) { let _ = v; }
 		t.Fatalf("eval: %v", err)
 	}
 
+	// Awaiting a task returns before its thread reports the exit.
+	allExited := func() bool { mu.Lock(); defer mu.Unlock(); return len(exited) == len(started) }
+	for deadline := time.Now().Add(5 * time.Second); !allExited() && time.Now().Before(deadline); {
+		time.Sleep(time.Millisecond)
+	}
+
 	mu.Lock()
 	defer mu.Unlock()
 	if len(started) < 2 {
@@ -131,7 +137,7 @@ let _ = await t;
 }
 
 func TestDebugEvaluationCancellationStopsRunningLoop(t *testing.T) {
-	runDebugCancellationTest(t, `import io;
+	err := cancelledEvaluationError(t, `import io;
 func spin(): int {
     io.println("started");
     while (true) {}
@@ -139,10 +145,13 @@ func spin(): int {
 }
 let result = spin();
 `)
+	if !errors.Is(err, ErrDebugEvaluationCancelled) {
+		t.Fatalf("Eval error = %v, want cancellation", err)
+	}
 }
 
 func TestDebugEvaluationCancellationStopsAsyncWorker(t *testing.T) {
-	runDebugCancellationTest(t, `import async;
+	err := cancelledEvaluationError(t, `import async;
 import io;
 let task = async.run(func(): int {
     io.println("started");
@@ -151,9 +160,13 @@ let task = async.run(func(): int {
 });
 let result = await task;
 `)
+	if !errors.Is(err, ErrDebugEvaluationCancelled) {
+		t.Fatalf("Eval error = %v, want cancellation", err)
+	}
 }
 
-func runDebugCancellationTest(t *testing.T, src string) {
+// cancelledEvaluationError runs src until its first output, cancels it and returns the error it ends with.
+func cancelledEvaluationError(t *testing.T, src string) error {
 	t.Helper()
 	program := parseForTest(t, src)
 	writer := &notifyWriter{started: make(chan struct{})}
@@ -177,10 +190,9 @@ func runDebugCancellationTest(t *testing.T, src string) {
 
 	select {
 	case err := <-result:
-		if !errors.Is(err, ErrDebugEvaluationCancelled) {
-			t.Fatalf("Eval error = %v, want cancellation", err)
-		}
+		return err
 	case <-time.After(2 * time.Second):
 		t.Fatal("cancelled evaluation did not exit")
 	}
+	return nil
 }

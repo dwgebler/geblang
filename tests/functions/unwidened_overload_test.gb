@@ -1,0 +1,113 @@
+/**
+ * @title Overloads that take the arguments as they are
+ * @summary Such an overload runs before one that converts an int, also when the
+ * other one returns exactly the expected type.
+ */
+import test;
+import unwidened_overload_donor as donor;
+
+func find(int id): any {
+    return 5;
+}
+
+func find(float id): int {
+    return 1;
+}
+
+func half(int amount): int {
+    return amount;
+}
+
+func half(float amount): float {
+    return amount / 2.0f;
+}
+
+class Host {
+    func find(int id): any {
+        return 5;
+    }
+
+    func find(float id): int {
+        return 1;
+    }
+
+    func __invoke(int id): any {
+        return 5;
+    }
+
+    func __invoke(float id): int {
+        return 1;
+    }
+
+    static func make(int id): any {
+        return 5;
+    }
+
+    static func make(float id): int {
+        return 1;
+    }
+}
+
+class Child extends Host {
+    func up(int id): int {
+        int found = parent.find(id);
+        return found;
+    }
+}
+
+class FarChild extends donor.Host {
+    func up(int id): int {
+        int found = parent.find(id: id);
+        return found;
+    }
+}
+
+class UnwidenedOverloadTest extends test.Test {
+    @test
+    func functionsKeepTheIntOverload(): void {
+        int id = 3;
+        any late = 3;
+        int variable = find(id);
+        int named = find(id: id);
+        int literal = find(3);
+        int untyped = find(late);
+        int spread = find(...[id]);
+        int imported = donor.find(id);
+        this.assertEquals([5, 5, 5, 5, 5, 5], [variable, named, literal, untyped, spread, imported]);
+    }
+
+    @test
+    func valuesKeepTheIntOverload(): void {
+        int id = 3;
+        let local = find;
+        let imported = donor.find;
+        let method = Host().find;
+        let object = Host();
+        int a = local(id);
+        int b = imported(3);
+        int c = method(id: id);
+        int d = object(id);
+        this.assertEquals([5, 5, 5, 5], [a, b, c, d]);
+    }
+
+    @test
+    func methodsKeepTheIntOverload(): void {
+        int id = 3;
+        int method = Host().find(id);
+        int fixed = Host.make(3);
+        int far = donor.Host.make(id: id);
+        this.assertEquals([5, 5, 5], [method, fixed, far]);
+        this.assertEquals([5, 5], [Child().up(id), FarChild().up(id)]);
+    }
+
+    @test
+    func anIntAnswersAFloat(): void {
+        int amount = 3;
+        any late = 3;
+        float variable = half(amount);
+        float untyped = half(late);
+        float named = half(amount: amount);
+        float asFloat = half(amount as float);
+        this.assertEquals([3.0f, 3.0f, 3.0f, 1.5f], [variable, untyped, named, asFloat]);
+    }
+}

@@ -508,8 +508,7 @@ func applyProcessOptions(call *ast.CallExpression, spec *processSpec, options ru
 			return fmt.Errorf("%s options.env must be dict<string, string>", call.Callee.String())
 		}
 		spec.env = map[string]string{}
-		for _, __dk := range env.EntryKeys() {
-			entry, _ := env.GetEntry(__dk)
+		for _, entry := range env.ForEachEntry {
 			key, keyOK := entry.Key.(runtime.String)
 			value, valueOK := entry.Value.(runtime.String)
 			if !keyOK || !valueOK {
@@ -906,8 +905,7 @@ func (e *Evaluator) procSpawn(call *ast.CallExpression, args []runtime.Value) (r
 		}
 		if value, found := dictField(opts, "env"); found {
 			if d, ok := value.(runtime.Dict); ok {
-				for _, __dk := range d.EntryKeys() {
-					entry, _ := d.GetEntry(__dk)
+				for _, entry := range d.ForEachEntry {
 					k, kok := entry.Key.(runtime.String)
 					v, vok := entry.Value.(runtime.String)
 					if !kok || !vok {

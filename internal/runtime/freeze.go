@@ -45,6 +45,7 @@ func FreezeShallowCopy(v Value) Value {
 				frozen.TypeBindings[name] = bound
 			}
 		}
+		frozen.scopes = val.scopes
 		for name, locked := range val.LockedFields {
 			if locked {
 				frozen.LockField(name)

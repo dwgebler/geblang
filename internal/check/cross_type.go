@@ -119,7 +119,7 @@ func (c *crossTypeCollector) moduleProgram(alias importAlias) *ast.Program {
 	if c.opts.Resolver == nil {
 		return nil
 	}
-	path, err := c.opts.Resolver.Resolve(alias.canonical)
+	path, err := c.opts.Resolver.Chosen(alias.canonical)
 	if err != nil {
 		return nil
 	}

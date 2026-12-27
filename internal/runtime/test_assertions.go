@@ -228,8 +228,7 @@ func valuesEqualIn(left Value, right Value, guard *EqualityGuard, depth int) boo
 		if !ok || leftValue.Len() != rightValue.Len() {
 			return false
 		}
-		for _, key := range leftValue.EntryKeys() {
-			entry, _ := leftValue.GetEntry(key)
+		for key, entry := range leftValue.ForEachEntry {
 			other, ok := rightValue.GetEntry(key)
 			if !ok || !valuesEqualIn(entry.Key, other.Key, guard, depth+1) || !valuesEqualIn(entry.Value, other.Value, guard, depth+1) {
 				return false
@@ -314,8 +313,7 @@ func containsValue(haystack Value, needle Value) bool {
 		}
 		return false
 	case Dict:
-		for _, key := range value.EntryKeys() {
-			entry, _ := value.GetEntry(key)
+		for _, entry := range value.ForEachEntry {
 			if ValuesEqual(entry.Key, needle) {
 				return true
 			}

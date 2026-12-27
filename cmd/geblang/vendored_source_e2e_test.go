@@ -80,3 +80,85 @@ func TestRun_VendoredPackageGitDependencyThroughALinkedVendor_IsRefusedOnBothRun
 		}
 	}
 }
+
+func TestFetchedPackage_ImportThroughALinkOutIsRefusedInEveryLane(t *testing.T) {
+	bin := buildGeblangBinary(t, false)
+	const secret = "module secret;\nexport func who(): string { return \"loaded\"; }\n"
+	for name, body := range map[string]string{
+		"top level":         "import secret;\nexport func who(): string { return secret.who(); }\n",
+		"alias":             "import secret as s;\nexport func who(): string { return s.who(); }\n",
+		"from":              "from secret import who as told;\nexport func who(): string { return told(); }\n",
+		"inside a function": "export func who(): string { import secret; return secret.who(); }\n",
+		"folder":            "import sub.secret;\nexport func who(): string { return secret.who(); }\n",
+	} {
+		for _, inside := range []bool{true, false} {
+			t.Run(name, func(t *testing.T) {
+				// Arrange
+				root := writeProject(t, map[string]string{
+					"app/geblang.yaml":              "name: app\nsource: src\ndependencies:\n  auth:\n    git: https://example.invalid/auth.git\n",
+					"app/src/main.gb":               printsTotp,
+					"app/vendor/auth/geblang.yaml":  "name: auth\nsource: src\n",
+					"app/vendor/auth/src/totp.gb":   "module auth.totp;\n" + body,
+					"app/vendor/auth/lib/copy.gb":   "module copy;\n",
+					"app/vendor/auth/lib/secret.gb": secret,
+					"outside/secret.gb":             secret,
+				})
+				app := filepath.Join(root, "app")
+				target := filepath.Join(root, "outside")
+				if inside {
+					target = filepath.Join(app, "vendor", "auth", "lib")
+				}
+				for link, to := range map[string]string{"secret.gb": filepath.Join(target, "secret.gb"), "sub": target} {
+					if err := os.Symlink(to, filepath.Join(app, "vendor", "auth", "src", link)); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				// Act
+				lanes := laneOutputs(t, bin, app)
+
+				// Assert
+				for lane, got := range lanes {
+					if inside && got != "loaded\n" {
+						t.Errorf("%s: got %q", lane, got)
+					}
+					if !inside && (strings.Contains(got, "loaded") || !strings.Contains(got, "vendored package auth: module ") || !strings.Contains(got, "is outside the package")) {
+						t.Errorf("%s: got %q, want the refusal", lane, got)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestFetchedPackage_FileReplacedByALinkOutIsRefusedOnACachedRun(t *testing.T) {
+	bin := buildGeblangBinary(t, false)
+	for _, flags := range [][]string{{"-m", "main"}, {"--disable-vm", "-m", "main"}} {
+		// Arrange
+		isolatedBytecodeCache(t)
+		root := writeProject(t, map[string]string{
+			"app/geblang.yaml":             "name: app\nsource: src\ndependencies:\n  auth:\n    git: https://example.invalid/auth.git\n",
+			"app/src/main.gb":              printsTotp,
+			"app/vendor/auth/geblang.yaml": "name: auth\nsource: src\n",
+			"app/vendor/auth/src/totp.gb":  "module auth.totp;\nimport codec;\nexport func who(): string { return codec.who(); }\n",
+			"app/vendor/auth/src/codec.gb": "module codec;\nexport func who(): string { return \"loaded\"; }\n",
+		})
+		app := filepath.Join(root, "app")
+		codec := filepath.Join(app, "vendor", "auth", "src", "codec.gb")
+		first, _ := runIn(app, bin, flags...)
+		if err := os.Rename(codec, filepath.Join(root, "codec.gb")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(root, "codec.gb"), codec); err != nil {
+			t.Fatal(err)
+		}
+
+		// Act
+		second, code := runIn(app, bin, flags...)
+
+		// Assert
+		if first != "loaded\n" || code == 0 || !strings.Contains(second, "outside the package") {
+			t.Errorf("%v: first %q, then exit %d %q", flags, first, code, second)
+		}
+	}
+}

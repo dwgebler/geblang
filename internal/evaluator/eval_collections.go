@@ -161,7 +161,11 @@ func collectionsJoin(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 			parts = append(parts, element.Inspect())
 		}
 	}
-	return runtime.String{Value: strings.Join(parts, sep.Value)}, nil
+	joined, err := native.JoinStrings("collections.join", parts, sep.Value)
+	if err != nil {
+		return nil, err
+	}
+	return runtime.String{Value: joined}, nil
 }
 
 type collectionsIterator struct {

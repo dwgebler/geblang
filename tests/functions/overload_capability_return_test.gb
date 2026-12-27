@@ -1,0 +1,93 @@
+/**
+ * @title Overloads returning iterable and callable values
+ * @summary An overload returning a collection, an iterator class or an object
+ * with __invoke answers a call that expects an iterable or a callable, and one
+ * returning an int answers a call that expects a float or a decimal.
+ */
+import test;
+
+class Other {}
+
+class Doubler {
+    func __invoke(int value): int {
+        return value * 2;
+    }
+}
+
+class Pair {
+    func __iter(): any {
+        return [1, 2];
+    }
+}
+
+func pick(int key): dict<string, int> {
+    return {"key": key};
+}
+
+func pick(string key): Other {
+    return Other();
+}
+
+func act(int key): Other {
+    return Other();
+}
+
+func act(int key): Doubler {
+    return Doubler();
+}
+
+func walk(int key): Pair {
+    return Pair();
+}
+
+func walk(string key): Other {
+    return Other();
+}
+
+func count(int key): int {
+    return key;
+}
+
+func count(string key): Other {
+    return Other();
+}
+
+func total(iterable<any> values): int {
+    int sum = 0;
+    for (any value in values) {
+        sum += value as int;
+    }
+    return sum;
+}
+
+class OverloadCapabilityReturnTest extends test.Test {
+    @test
+    func iterableTakesACollection(): void {
+        iterable picked = pick(1);
+
+        this.assertEquals("dict", typeof(picked));
+    }
+
+    @test
+    func iterableTakesAnIteratorClass(): void {
+        this.assertEquals(3, total(walk(1)));
+    }
+
+    @test
+    func callableTakesAnObjectWithInvoke(): void {
+        callable run = act(1);
+        Other other = act(1);
+
+        this.assertEquals(8, run(4));
+        this.assertTrue(other instanceof Other);
+    }
+
+    @test
+    func floatAndDecimalTakeAnInt(): void {
+        float real = count(2);
+        decimal exact = count(3);
+
+        this.assertEquals(2.5f, real + 0.5f);
+        this.assertEquals(3.5, exact + 0.5);
+    }
+}

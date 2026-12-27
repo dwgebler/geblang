@@ -21,6 +21,7 @@ import (
 	"geblang/internal/idehost"
 	"geblang/internal/lexer"
 	"geblang/internal/modules"
+	"geblang/internal/native"
 	"geblang/internal/parser"
 	"geblang/internal/wslpath"
 )
@@ -805,6 +806,19 @@ func (s *Server) runScript() {
 		return
 	}
 
+	launch, _, err := modules.CombineRestriction(modules.Launch{}, []string{s.scriptPath}, nil)
+	if err == nil && launch.Policy != nil {
+		err = native.InstallRestriction(launch.Policy)
+	}
+	if launch.Limits.Any() {
+		s.sendEvent("output", OutputEventBody{Category: "console", Output: "limits are not applied while debugging: " + launch.Limits.String() + "\n"})
+	}
+	if err != nil {
+		s.sendEvent("output", OutputEventBody{Category: "stderr", Output: err.Error() + "\n"})
+		s.terminatedCh <- err
+		return
+	}
+
 	if _, diags := embedfold.Fold(program, s.scriptPath, embedfold.Inline); len(diags) > 0 {
 		d := diags[0]
 		s.sendEvent("output", OutputEventBody{Category: "stderr", Output: fmt.Sprintf("%s:%d:%d: %s\n", s.scriptPath, d.Line, d.Column, d.Message)})
@@ -814,11 +828,12 @@ func (s *Server) runScript() {
 
 	// Pre-flight static checks so a real error aborts before executing partway.
 	hasSemanticError := false
-	modulePaths := []string{}
+	var roots []string
 	if s.cwd != "" {
-		modulePaths = append(modulePaths, s.cwd)
+		roots = append(roots, s.cwd)
 	}
-	opts := check.Options{Resolver: modules.NewResolver(modulePaths), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: check.NewModuleCache()}
+	modulePaths := modules.NestedPaths(s.scriptPath, roots)
+	opts := check.Options{Resolver: modules.NewImportResolver(s.scriptPath, modulePaths), CrossModule: true, NativeSymbols: evaluator.CachedNativeModuleSymbols(), ModuleCache: check.NewModuleCache()}
 	for _, diag := range check.CrossModuleAnalysis(s.scriptPath, program, opts) {
 		prefix := "error: "
 		if diag.Severity == check.SeverityWarning {
@@ -838,7 +853,7 @@ func (s *Server) runScript() {
 		return
 	}
 	// Secondary static-check pass; parity gaps are not real errors and proceed.
-	compileOpts := bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: check.TypeAliasLookup(program, opts.Resolver, opts.ModuleCache)}
+	compileOpts := bytecode.CompileOptions{NativeSymbols: opts.NativeSymbols, TypeAliasLookup: check.TypeAliasLookup(program, opts.Resolver, opts.ModuleCache), ClassRelations: check.ClassRelations(program, opts.Resolver, opts.ModuleCache)}
 	if _, compileErr := bytecode.CompileWithOptions(program, src, s.scriptPath, compileOpts); compileErr != nil && !bytecode.IsParityError(compileErr) {
 		s.sendEvent("output", OutputEventBody{Category: "stderr", Output: compileErr.Error() + "\n"})
 		s.terminatedCh <- compileErr

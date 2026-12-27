@@ -1,0 +1,131 @@
+import test;
+
+interface Shape {
+    func area(): int;
+}
+
+class Item implements Shape {
+    func area(): int {
+        return 1;
+    }
+    func label(): string {
+        return "item";
+    }
+}
+
+enum Tone implements Shape {
+    Low;
+    func area(): int {
+        return 2;
+    }
+}
+
+class Rock {
+    func label(): string {
+        return "rock";
+    }
+}
+
+class Box<Item> {
+    Item value;
+    ?Shape kept = null;
+
+    func Box(Item value) {
+        this.value = value;
+    }
+    func read(): any {
+        Shape s = this.value;
+        return s;
+    }
+    func keep(): void {
+        this.kept = this.value;
+    }
+}
+
+func hold<Item>(Item u): any {
+    Shape s = u;
+    return s;
+}
+
+func holdEnum<Tone>(Tone u): any {
+    ?Shape s = u;
+    return s;
+}
+
+func holdError<ValueError>(ValueError u): any {
+    Error e = u;
+    return e;
+}
+
+func holdLater<Item>(Item u): any {
+    let read = func(): any {
+        Shape s = u;
+        return s;
+    };
+    return read();
+}
+
+func give<Item>(Item u): Shape {
+    return u;
+}
+
+func area(Shape s): int {
+    return s.area();
+}
+
+func pass<Item>(Item u): int {
+    return area(u);
+}
+
+func label<Item>(Item u): string {
+    return u.label();
+}
+
+func isShape<Item>(Item u): bool {
+    return u instanceof Shape;
+}
+
+class ShadowedTypeParameterTest extends test.Test {
+    @test
+    func unrelatedObjectIsNotStored(): void {
+        this.assertThrowsOf(func(): any { return hold(Rock()); }, "TypeError");
+        this.assertThrowsOf(func(): any { return holdEnum(Rock()); }, "TypeError");
+        this.assertThrowsOf(func(): any { return holdError(Rock()); }, "TypeError");
+        this.assertThrowsOf(func(): any { return holdLater(Rock()); }, "TypeError");
+    }
+
+    @test
+    func unrelatedObjectIsNotReturnedOrPassed(): void {
+        this.assertThrowsOf(func(): any { return give(Rock()); }, "TypeError");
+        this.assertThrowsOf(func(): any { return pass(Rock()); }, "TypeError");
+    }
+
+    @test
+    func classTypeParameterIsChecked(): void {
+        let box = Box(Rock());
+
+        this.assertThrowsOf(func(): any { return box.read(); }, "TypeError");
+        this.assertThrowsOf(func(): any {
+            box.keep();
+            return null;
+        }, "TypeError");
+        this.assertEquals(1, Box(Item()).read().area());
+    }
+
+    @test
+    func fittingObjectsAreAccepted(): void {
+        this.assertEquals(1, hold(Item()).area());
+        this.assertEquals(2, hold(Tone.Low).area());
+        this.assertEquals(2, holdEnum(Tone.Low).area());
+        this.assertEquals("bad", holdError(ValueError("bad")).message);
+        this.assertEquals(1, pass(Item()));
+    }
+
+    @test
+    func callsUseTheActualObject(): void {
+        this.assertEquals("rock", label(Rock()));
+        this.assertEquals("item", label(Item()));
+        this.assertFalse(isShape(Rock()));
+        this.assertTrue(isShape(Item()));
+    }
+}

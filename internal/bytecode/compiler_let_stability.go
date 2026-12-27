@@ -23,6 +23,8 @@ type letRegion struct {
 	typed  map[*ast.Identifier]*ast.TypeRef
 	decls  map[string]int
 	dels   map[string]bool
+	// typeParams holds the lowered type parameters declared inside the region, whose names mean nothing at the let itself.
+	typeParams map[string]bool
 }
 
 // letBinding is a name introduced inside a region; ref is its annotated type, nil when untyped.
@@ -84,7 +86,7 @@ func (s *letStability) region(root ast.Node, program *ast.Program) *letRegion {
 	if r, ok := s.regions[root]; ok {
 		return r
 	}
-	r := &letRegion{writes: map[string][]letWrite{}, bindings: map[string][]letBinding{}, exempt: map[*ast.Identifier]bool{}, typed: map[*ast.Identifier]*ast.TypeRef{}, decls: map[string]int{}, dels: map[string]bool{}}
+	r := &letRegion{writes: map[string][]letWrite{}, bindings: map[string][]letBinding{}, exempt: map[*ast.Identifier]bool{}, typed: map[*ast.Identifier]*ast.TypeRef{}, decls: map[string]int{}, dels: map[string]bool{}, typeParams: map[string]bool{}}
 	s.regions[root] = r
 	if root == ast.Node(program) {
 		for _, stmt := range program.Statements {
@@ -107,6 +109,10 @@ func (s *letStability) region(root ast.Node, program *ast.Program) *letRegion {
 			}
 			if n.Type != nil && n.Name != nil {
 				r.typed[n.Name] = n.Type
+			}
+		case *ast.TypeParam:
+			if n.Name != nil {
+				r.typeParams[strings.ToLower(n.Name.Value)] = true
 			}
 		case *ast.DelStatement:
 			if n.Target != nil {
@@ -307,7 +313,7 @@ func (c *Compiler) letTypeStable(stmt *ast.DeclarationStatement, typ string) boo
 			}
 			continue
 		}
-		if w.value == nil || !c.letWriteKeepsType(w.value, typ, name, later) {
+		if w.value == nil || !c.letWriteKeepsType(w.value, typ, name, later, r.typeParams) {
 			return false
 		}
 	}
@@ -315,7 +321,7 @@ func (c *Compiler) letTypeStable(stmt *ast.DeclarationStatement, typ string) boo
 }
 
 // letWriteKeepsType types value as at its write site: a name bound after the declaration takes its annotated type.
-func (c *Compiler) letWriteKeepsType(value ast.Expression, typ, name string, later map[string]string) bool {
+func (c *Compiler) letWriteKeepsType(value ast.Expression, typ, name string, later map[string]string, nested map[string]bool) bool {
 	overlay := map[string]binding{}
 	ok := true
 	ast.Inspect(value, func(node any) {
@@ -345,7 +351,7 @@ func (c *Compiler) letWriteKeepsType(value ast.Expression, typ, name string, lat
 		defer c.popScope()
 	}
 	actual := c.provenStaticType(value)
-	if actual == "" || actual == "null" || strings.HasPrefix(actual, "?") || strings.EqualFold(actual, "any") {
+	if actual == "" || actual == "null" || strings.HasPrefix(actual, "?") || strings.EqualFold(actual, "any") || mentionsTypeName(actual, nested) {
 		return false
 	}
 	return c.staticTypeProven(typ, actual)

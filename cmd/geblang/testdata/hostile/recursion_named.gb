@@ -1,0 +1,11 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_named;
+
+func down(int n): int {
+    return down(n + 1) + 1;
+}
+
+export func main(): void {
+    down(0);
+}

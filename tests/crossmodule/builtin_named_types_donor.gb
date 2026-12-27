@@ -1,0 +1,33 @@
+module builtin_named_types_donor;
+
+export class Range {
+    func low(): int {
+        return 1;
+    }
+}
+
+export class NumRange extends Range {
+    func low(): int {
+        return 2;
+    }
+}
+
+export class List {}
+
+export class SubList extends List {}
+
+export class Request {}
+
+export class SubRequest extends Request {}
+
+export class IoError {
+    func tag(): string {
+        return "mine";
+    }
+}
+
+export class SubIoError extends IoError {}
+
+export class Decimal {}
+
+export class Unrelated {}

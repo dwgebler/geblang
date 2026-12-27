@@ -1,0 +1,27 @@
+module unwidened_overload_donor;
+
+export func find(int id): any {
+    return 5;
+}
+
+export func find(float id): int {
+    return 1;
+}
+
+export class Host {
+    func find(int id): any {
+        return 5;
+    }
+
+    func find(float id): int {
+        return 1;
+    }
+
+    static func make(int id): any {
+        return 5;
+    }
+
+    static func make(float id): int {
+        return 1;
+    }
+}

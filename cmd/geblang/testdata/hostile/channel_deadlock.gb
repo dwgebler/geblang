@@ -1,0 +1,9 @@
+# limits: --max-time 700ms
+# want: 120 time limit exceeded (700ms)
+module channel_deadlock;
+import async.channel as ch;
+
+export func main(): void {
+    let c = ch.Channel<int>(0);
+    c.recv();
+}

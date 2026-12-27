@@ -1,0 +1,185 @@
+/**
+ * @title Signing and verifying raw data
+ * @summary `crypt.sign` and `crypt.verify` cover ECDSA, RSA PKCS#1 v1.5, RSA
+ * PSS and Ed25519. A wrong or malformed signature is false; an unsupported
+ * algorithm, an unusable key or a wrong argument raises ValueError.
+ */
+import test;
+import bytes;
+import crypt;
+import encoding;
+import crypt_signature_callers as callers;
+
+const list<string> EC = ["ES256", "ES384", "ES512"];
+const list<string> RSA = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"];
+
+class CryptSignatureTest extends test.Test {
+    dict<string, string> keys = {};
+
+    func setUp(): void {
+        let rsa = crypt.generateRsaKey(2048);
+        this.keys = {
+            "ES256": crypt.generateEcKey("P-256"),
+            "ES384": crypt.generateEcKey("P-384"),
+            "ES512": crypt.generateEcKey("P-521"),
+            "EdDSA": crypt.generateEd25519Key(),
+        };
+        for (alg in RSA) {
+            this.keys[alg] = rsa;
+        }
+    }
+
+    func raises(callable f, string part): void {
+        try {
+            f();
+        } catch (ValueError e) {
+            this.assertTrue(e.message.contains(part));
+            this.assertFalse(e.message.contains("BEGIN"));
+            return;
+        }
+        this.fail("expected a ValueError containing \"${part}\"");
+    }
+
+    func flip(bytes data, int index): bytes {
+        let hex = data.toHex();
+        let digit = hex.substring(index * 2, index * 2 + 1);
+        let other = digit == "0" ? "1" : "0";
+        return bytes.fromHex(hex.substring(0, index * 2) + other + hex.substring(index * 2 + 1));
+    }
+
+    @test
+    func everyAlgorithmRoundTripsWithEveryKeyForm(): void {
+        for (alg, priv in this.keys) {
+            let pub = crypt.publicKey(priv);
+            let cert = crypt.generateSelfSignedCert({"subject": {"commonName": "x"}, "key": priv})["cert"];
+            let jwk = crypt.jwk(pub, {"alg": alg});
+            let sig = crypt.sign(alg, priv, "hello");
+
+            for (key in [pub, bytes.fromString(pub), cert, bytes.fromString(cert), jwk]) {
+                this.assertTrue(crypt.verify(alg, key, "hello", sig));
+                this.assertTrue(crypt.verify(alg, key, bytes.fromString("hello"), sig));
+                this.assertFalse(crypt.verify(alg, key, "hellO", sig));
+                this.assertFalse(crypt.verify(alg, key, "hello", this.flip(sig, sig.length - 1)));
+                this.assertFalse(crypt.verify(alg, key, "hello", bytes.fromHex("")));
+            }
+            this.assertTrue(crypt.verify(alg, pub, "", crypt.sign(alg, bytes.fromString(priv), "")));
+        }
+    }
+
+    @test
+    func ecdsaFormatIsExplicitAndNeverGuessed(): void {
+        let sizes = {"ES256": 64, "ES384": 96, "ES512": 132};
+        for (alg in EC) {
+            let priv = this.keys[alg];
+            let pub = crypt.publicKey(priv);
+            let raw = crypt.sign(alg, priv, "hello", {"ecdsaFormat": "raw"});
+            let der = crypt.sign(alg, priv, "hello", {"ecdsaFormat": "der"});
+
+            this.assertEquals(sizes[alg], raw.length);
+            this.assertTrue(crypt.verify(alg, pub, "hello", raw, {"ecdsaFormat": "raw"}));
+            this.assertTrue(crypt.verify(alg, pub, "hello", der));
+            this.assertFalse(crypt.verify(alg, pub, "hello", raw));
+            this.assertFalse(crypt.verify(alg, pub, "hello", der, {"ecdsaFormat": "raw"}));
+            this.assertFalse(crypt.verify(alg, pub, "hello", bytes.fromHex(der.toHex() + "00")));
+            this.assertFalse(crypt.verify(alg, pub, "hello", bytes.fromHex(raw.toHex() + "00"), {"ecdsaFormat": "raw"}));
+            let half = "0".repeat(sizes[alg]);
+            this.assertFalse(crypt.verify(alg, pub, "hello", bytes.fromHex(half + raw.toHex().substring(sizes[alg])), {"ecdsaFormat": "raw"}));
+            this.assertFalse(crypt.verify(alg, pub, "hello", bytes.fromHex(raw.toHex().substring(0, sizes[alg]) + half), {"ecdsaFormat": "raw"}));
+        }
+    }
+
+    @test
+    func aRawSignatureIsTheOneJwtsUse(): void {
+        let priv = this.keys["ES256"];
+        let parts = crypt.jwtSign({"sub": "ada"}, priv, {"alg": "ES256"}).split(".");
+        let sig = bytes.fromBase64Url(parts[2]);
+
+        this.assertTrue(crypt.verify("ES256", crypt.publicKey(priv), parts[0] + "." + parts[1], sig, {"ecdsaFormat": "raw"}));
+    }
+
+    @test
+    func everyAlgorithmRejectsEveryOtherKeyType(): void {
+        for (alg, priv in this.keys) {
+            let sig = crypt.sign(alg, priv, "hello");
+            for (other, otherPriv in this.keys) {
+                if (other == alg || (RSA.contains(alg) && RSA.contains(other))) {
+                    continue;
+                }
+                this.raises(func(): any { return crypt.verify(alg, crypt.publicKey(otherPriv), "hello", sig); }, "crypt.verify: ${alg} needs a key of type");
+                this.raises(func(): any { return crypt.sign(alg, otherPriv, "hello"); }, "crypt.sign: ${alg} needs a key of type");
+            }
+        }
+    }
+
+    @test
+    func unsupportedAlgorithmsAreNamed(): void {
+        let pub = crypt.publicKey(this.keys["ES256"]);
+        let sig = bytes.fromHex("00");
+        for (alg in ["none", "HS256", "RS1", "ES256K", "Ed448", "es256", ""]) {
+            this.raises(func(): any { return crypt.verify(alg, pub, "x", sig); }, "alg \"${alg}\" is not supported");
+            this.raises(func(): any { return crypt.sign(alg, this.keys["ES256"], "x"); }, "alg \"${alg}\" is not supported");
+        }
+    }
+
+    @test
+    func unusableKeysRaise(): void {
+        let priv = this.keys["ES256"];
+        let jwk = crypt.jwk(priv);
+        let sig = crypt.sign("ES256", priv, "x");
+        let verify = func(any key): callable {
+            return func(): any { return crypt.verify("ES256", key, "x", sig); };
+        };
+
+        this.raises(verify(priv), "private key");
+        this.raises(verify("not a key"), "not a valid public key");
+        this.raises(verify(null), "crypt.verify key must be");
+        this.raises(verify(crypt.jwks([priv])), "JWKS document");
+        this.raises(verify({...jwk, "d": "AA"}), "private JWK");
+        this.raises(verify({...jwk, "alg": "ES384"}), "JWK is for alg \"ES384\", not ES256");
+        this.raises(verify({...jwk, "use": "enc"}), "JWK use must be \"sig\"");
+        this.raises(verify({...jwk, "x": jwk["y"], "y": jwk["x"]}), "not on curve P-256");
+        this.raises(verify({"kty": "oct", "k": "c2VjcmV0"}), "kty \"oct\" is not supported");
+        this.raises(verify({}), "kty \"\" is not supported");
+        this.raises(func(): any { return crypt.sign("ES256", crypt.publicKey(priv), "x"); }, "not a valid private key PEM");
+        this.raises(func(): any { return crypt.sign("RS256", crypt.generateRsaKey(1024), "x"); }, "2048 to 8192 bits, got 1024");
+    }
+
+    @test
+    func anExponentOver64BitsIsNotTruncated(): void {
+        let priv = this.keys["RS256"];
+        let sig = crypt.sign("RS256", priv, "x");
+        /* 2^64 + 65537 has the same low 64 bits as the real exponent. */
+        let jwk = {...crypt.jwk(priv), "e": encoding.base64UrlEncode(bytes.fromHex("010000000000010001"))};
+
+        this.raises(func(): any { return crypt.verify("RS256", jwk, "x", sig); }, "RSA exponent");
+    }
+
+    @test
+    func wrongArgumentsAndOptionsRaise(): void {
+        let priv = this.keys["ES256"];
+        let pub = crypt.publicKey(priv);
+        let sig = crypt.sign("ES256", priv, "x");
+        any hexText = sig.toHex();
+
+        this.raises(func(): any { return crypt.verify("ES256", pub, "x", hexText); }, "signature must be bytes");
+        this.raises(func(): any { return crypt.verify("ES256", pub, 42, sig); }, "data must be a string or bytes");
+        this.raises(func(): any { return crypt.verify("ES256", pub, "x", sig, {"format": "raw"}); }, "unknown option \"format\"");
+        this.raises(func(): any { return crypt.verify("ES256", pub, "x", sig, {"ecdsaFormat": "p1363"}); }, "must be \"der\" or \"raw\"");
+        this.raises(func(): any { return crypt.sign("ES256", priv, "x", {"ecdsaFormat": 1}); }, "must be \"der\" or \"raw\"");
+        this.raises(func(): any { return crypt.sign("EdDSA", this.keys["EdDSA"], "x", {"ecdsaFormat": "der"}); }, "not EdDSA");
+    }
+
+    @test
+    func worksThroughEveryCallPath(): void {
+        let priv = this.keys["EdDSA"];
+        let pub = crypt.publicKey(priv);
+        let sign = crypt.sign;
+        let verify = crypt.verify;
+        let remote = callers.RemoteSubSigner("EdDSA", priv);
+
+        this.assertTrue(verify("EdDSA", pub, "x", sign("EdDSA", priv, "x")));
+        this.assertTrue(remote.verify(pub, "x", remote.sign("x")));
+        this.assertTrue(crypt.verify(alg: "EdDSA", key: pub, data: "x", signature: remote.sign("x")));
+        this.assertFalse(remote.verify(pub, "y", remote.sign("x")));
+    }
+}

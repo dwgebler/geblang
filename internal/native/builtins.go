@@ -59,6 +59,7 @@ func registerAllBuiltins(r *Registry) {
 	registerCryptPKI(r)
 	registerCryptX509(r)
 	registerCryptJWK(r)
+	registerCryptSignature(r)
 	registerDatetime(r)
 	registerCalendarNative(r)
 	registerResourcesNative(r)

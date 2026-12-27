@@ -1,0 +1,13 @@
+# limits: --max-time 1m --max-memory 1G
+# want: 1 maximum call depth exceeded (10000)
+module recursion_nested;
+
+export func main(): void {
+    func outer(int n): int {
+        func inner(int m): int {
+            return outer(m + 1) + 1;
+        }
+        return inner(n) + 1;
+    }
+    outer(0);
+}

@@ -1,0 +1,44 @@
+/**
+ * @title Named calls below an imported parent
+ * @summary A named call chooses the overload that takes an int as it is, also
+ * when it is declared by an imported parent and the subclass has a float one.
+ */
+import test;
+import overload_ancestor_donor as older;
+
+class Gauge extends older.Old {
+    func mark(float at): string {
+        return "float";
+    }
+
+    static func make(float at, float gap = 1.0f): string {
+        return "float";
+    }
+}
+
+class Dial extends Gauge {
+    func up(int at): string {
+        return parent.mark(at: at);
+    }
+}
+
+class NamedCallAncestorOverloadTest extends test.Test {
+    @test
+    func methodCalls(): void {
+        Gauge gauge = Gauge();
+        int at = 2;
+        this.assertEquals("old 2", gauge.mark(at: at));
+        this.assertEquals("old 2", gauge.mark(at: 2));
+        this.assertEquals("old 2", gauge.mark(...{"at": at}));
+        this.assertEquals("old 2", Dial().up(2));
+        this.assertEquals("float", gauge.mark(at: 2.0f));
+    }
+
+    @test
+    func staticCalls(): void {
+        int at = 2;
+        this.assertEquals("made 2", Gauge.make(at: at));
+        this.assertEquals("made 2", Gauge.make(2));
+        this.assertEquals("float", Dial.make(at: 2.0f));
+    }
+}

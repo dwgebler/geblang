@@ -9,7 +9,6 @@ int hits = 0;
 export func reply(any to, string text): any {
     if (to instanceof dict && (to as dict<string, any>).contains("stream")) {
         io.write(to["stream"], text);
-        io.close(to["stream"]);
         return null;
     }
     if (to instanceof dict) {
