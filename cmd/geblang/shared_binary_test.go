@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -49,17 +50,38 @@ func buildGeblangBinary(t testing.TB, raceDetector bool) string {
 	}
 	sub := "plain"
 	args := []string{"build"}
+	env := os.Environ()
 	if raceDetector {
+		requireCCompiler(t)
 		sub = "race"
 		args = append(args, "-race")
+		// The race detector needs cgo, which make test turns off.
+		env = append(env, "CGO_ENABLED=1")
 	}
 	bin := filepath.Join(sharedBinDir, sub, "geblang")
 	args = append(args, "-o", bin, ".")
-	if out, err := exec.Command("go", args...).CombinedOutput(); err != nil {
+	build := exec.Command("go", args...)
+	build.Env = env
+	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build geblang: %v\n%s", err, out)
 	}
 	sharedBins[raceDetector] = bin
 	return bin
+}
+
+func requireCCompiler(t testing.TB) {
+	t.Helper()
+	out, err := exec.Command("go", "env", "CC").Output()
+	if err != nil {
+		t.Fatalf("go env CC: %v", err)
+	}
+	command := strings.Fields(string(out))
+	if len(command) == 0 {
+		t.Skip("the race detector needs a C compiler and none is configured")
+	}
+	if _, err := exec.LookPath(command[0]); err != nil {
+		t.Skipf("the race detector needs a C compiler: %v", err)
+	}
 }
 
 // isolatedBytecodeCache gives this test's geblang runs their own user cache and returns its bytecode root.
