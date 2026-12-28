@@ -3,7 +3,7 @@
 This chapter is a map of the protections the language runtime and standard
 library apply, organised by attack. Each entry says what is on by default,
 which option changes it (with a link to the reference section that documents
-the option), and what is left to your program. It describes Geblang 1.55.2.
+the option), and what is left to your program. It describes Geblang 1.55.3.
 
 Nothing here is a sandbox. A Geblang program can read and write any file,
 open any network connection and run any program the operating-system user

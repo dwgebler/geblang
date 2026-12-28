@@ -1,5 +1,17 @@
 # Release Notes
 
+## 1.55.3
+
+### Fixed
+
+- `geblang install` finds an exact version whether or not its tag starts with `v`,
+  in `geblang.yaml` and on the command line. `v1.4.0` failed when the package was
+  tagged `1.4.0`, and the other way round. `latest` already accepted both.
+- `geblang check` reports wrong arguments in calls on an object that a function
+  returned, such as `let box = make(); box.size("text");`, when the function always
+  constructs its declared class. It reported only unknown methods, and nothing
+  at all when a function in the checked file returned an imported class.
+
 ## 1.55.2
 
 ### Added

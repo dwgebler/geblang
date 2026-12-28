@@ -75,6 +75,8 @@ func Install(manifestPath, lockPath string, update bool) error {
 			}
 			resolvedVersion = tag
 			fmt.Printf("  %s: latest resolved to %s\n", name, tag)
+		} else {
+			resolvedVersion = publishedVersion(dep.Git, dep.Version)
 		}
 		fmt.Printf("  %s: fetching %s", name, dep.Git)
 		if resolvedVersion != "" {
@@ -218,6 +220,37 @@ func resolveLatestSemverTag(gitURL string) (string, error) {
 		return "", fmt.Errorf("%s: %w", gitURL, err)
 	}
 	return tag, nil
+}
+
+// publishedVersion returns version as written if the remote has that branch or tag, else the tag differing only in "v".
+func publishedVersion(gitURL, version string) string {
+	if !semver.IsValid(canonicalSemver(version)) {
+		return version
+	}
+	other, hadPrefix := strings.CutPrefix(version, "v")
+	if !hadPrefix {
+		other = "v" + version
+	}
+	asWritten, otherTag, otherBranch := "refs/tags/"+version, "refs/tags/"+other, "refs/heads/"+other
+	out, err := exec.Command("git", "ls-remote", "--refs", "--", gitURL, "refs/heads/"+version, asWritten, otherTag, otherBranch).Output()
+	if err != nil {
+		// The clone that follows reports why the remote cannot be read.
+		return version
+	}
+	tagged, shadowed := false, false
+	for _, line := range strings.Split(string(out), "\n") {
+		_, ref, _ := strings.Cut(line, "\t")
+		if ref == asWritten || ref == "refs/heads/"+version {
+			return version
+		}
+		tagged = tagged || ref == otherTag
+		shadowed = shadowed || ref == otherBranch
+	}
+	// git clone --branch prefers a branch over a tag of the same name.
+	if tagged && !shadowed {
+		return other
+	}
+	return version
 }
 
 // pickLatestSemverTag parses ls-remote output and returns the highest stable

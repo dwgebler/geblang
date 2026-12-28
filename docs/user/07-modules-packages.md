@@ -1029,6 +1029,9 @@ A scheme-less `git` value such as `github.com/acme/httplib` is treated as
 `https://github.com/acme/httplib`. Explicit schemes (`https://`, `ssh://`) and
 the scp-like `git@github.com:acme/httplib.git` form are used unchanged.
 
+The leading `v` of a version is optional: `v1.4.0` and `1.4.0` both find the tag,
+whichever way the package spells it. If both tags exist, the one you wrote is used.
+
 `geblang install` clones every git dependency into `vendor/<name>` beside the
 manifest and pins the resolved commit in `geblang.lock`:
 

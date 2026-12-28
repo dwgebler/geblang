@@ -1,0 +1,74 @@
+/**
+ * @title Calls on objects that factory functions return
+ * @summary `geblang check` checks arguments only when a function always
+ * constructs its declared class; a subclass that takes more arguments or adds
+ * methods, a shadowed class name and a replaced variable all still run.
+ */
+import test;
+import pathlib;
+
+class Box {
+    func size(int extra = 0): int {
+        return extra;
+    }
+}
+
+class Wide extends Box {
+    func size(int extra = 0, int more = 0): int {
+        return extra + more;
+    }
+
+    func own(): string {
+        return "wide";
+    }
+}
+
+func box(): Box {
+    return Box();
+}
+
+func wide(): Box {
+    return Wide();
+}
+
+func either(bool plain): Box {
+    if (plain) {
+        return Box();
+    }
+    return Wide();
+}
+
+func hidden(func Box): Box {
+    return Box();
+}
+
+func path(): pathlib.Path {
+    return pathlib.Path("/tmp/a.txt");
+}
+
+class FactoryResultCallsTest extends test.Test {
+    @test
+    func argumentsReachTheConstructedClass(): void {
+        let made = box();
+        this.assertEquals(0, made.size());
+        this.assertEquals(2, made.size(extra: 2));
+        this.assertEquals("a.txt", path().base());
+    }
+
+    @test
+    func aSubclassMayTakeMoreThanTheDeclaredClass(): void {
+        let made = wide();
+        this.assertEquals(3, made.size(1, 2));
+        this.assertEquals("wide", made.own());
+        this.assertEquals(3, either(false).size(1, more: 2));
+        this.assertEquals(3, hidden(wide).size(1, 2));
+    }
+
+    @test
+    func aReplacedVariableKeepsItsNewMethods(): void {
+        any other = Wide();
+        let made = box();
+        made = other;
+        this.assertEquals("wide", made.own());
+    }
+}

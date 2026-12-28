@@ -1997,7 +1997,7 @@ func (a *Analyzer) checkPrimitiveMethodCall(call *ast.CallExpression) {
 	isPrimitive, exists := primitiveMethodLookup(recv.name, selector.Name.Value)
 	if !isPrimitive {
 		if !elementsKnown {
-			a.checkCertainObjectMethod(recv, selector)
+			a.checkCertainObjectMethod(call, recv, selector)
 		}
 		return
 	}
@@ -2133,8 +2133,8 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 	}
 }
 
-// checkCertainObjectMethod flags a method missing from an object only certainReceiver types.
-func (a *Analyzer) checkCertainObjectMethod(recv typeInfo, selector *ast.SelectorExpression) {
+// checkCertainObjectMethod flags a method missing from an object only certainReceiver types, and arguments the method cannot take.
+func (a *Analyzer) checkCertainObjectMethod(call *ast.CallExpression, recv typeInfo, selector *ast.SelectorExpression) {
 	if a.classSurface == nil || selector.Parenthesized {
 		return
 	}
@@ -2142,8 +2142,11 @@ func (a *Analyzer) checkCertainObjectMethod(recv typeInfo, selector *ast.Selecto
 	if !resolvable {
 		members, resolvable = a.classSurface(recv.name)
 	}
-	if _, present := members[strings.ToLower(selector.Name.Value)]; resolvable && !present {
+	isMethod, present := members[strings.ToLower(selector.Name.Value)]
+	if resolvable && !present {
 		a.errorAt(selector.Name.Token, "%s has no method %s", recv.name, selector.Name.Value)
+	} else if isMethod && !recv.nullable && !a.receiverTypeName(selector.Object).known {
+		a.checkMethodCallArgs(call, selector, recv, a.classMethodSigs)
 	}
 }
 

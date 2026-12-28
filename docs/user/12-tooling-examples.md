@@ -296,6 +296,18 @@ method's declared return type. Calls on `this` stay conservative: a missing
 method on `this` is not flagged (a subclass may provide it), while the
 arguments of a method that does exist are still validated.
 
+Calls on an object that a function returned are checked too. When every
+`return` in the function constructs the declared class, as in
+`func make(): Box { return Box(); }`, both the method name and the arguments are
+checked. The class may be one the checked file imports. Calls are not checked when
+the function itself is imported and its own file imports the class. Any other
+function may return a subclass with more methods or parameters, so give the
+variable a type to have its calls checked:
+
+```gb
+Shape shape = pick();
+```
+
 A typo on a built-in type's method - for example `"x".fooBar()` or
 `(42).nope()` - is also an error, checked against the authoritative
 built-in method set for each type:
