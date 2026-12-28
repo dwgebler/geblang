@@ -1,6 +1,7 @@
 package native
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdsa"
@@ -624,7 +625,7 @@ func registerCryptPKI(r *Registry) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("crypt.jwtSignRS256 expects payload and privatePem")
 		}
-		return jwtSignWithAlg(args[0], args[1], "RS256", nil, "", "crypt.jwtSignRS256")
+		return jwtSignWithAlg(args[0], args[1], "RS256", nil, "", "JWT", "crypt.jwtSignRS256")
 	})
 	r.Register("crypt", "jwtVerifyRS256", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
@@ -640,7 +641,7 @@ func registerCryptPKI(r *Registry) {
 		if len(args) != 2 {
 			return nil, fmt.Errorf("crypt.jwtSignES256 expects payload and privatePem")
 		}
-		return jwtSignWithAlg(args[0], args[1], "ES256", nil, "", "crypt.jwtSignES256")
+		return jwtSignWithAlg(args[0], args[1], "ES256", nil, "", "JWT", "crypt.jwtSignES256")
 	})
 	r.Register("crypt", "jwtVerifyES256", func(args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
@@ -963,7 +964,13 @@ func sha256Sum(input string) []byte {
 	return h.Sum(nil)
 }
 
-func jwtBuildSigInput(payloadVal runtime.Value, alg string, kid string) (string, error) {
+type jwtHeader struct {
+	Alg string `json:"alg"`
+	Kid string `json:"kid,omitempty"`
+	Typ string `json:"typ"`
+}
+
+func jwtBuildSigInput(payloadVal runtime.Value, head jwtHeader) (string, error) {
 	payloadJSON, err := ValueToJSON(payloadVal)
 	if err != nil {
 		return "", fmt.Errorf("payload: %w", err)
@@ -972,11 +979,13 @@ func jwtBuildSigInput(payloadVal runtime.Value, alg string, kid string) (string,
 	if err != nil {
 		return "", fmt.Errorf("payload encoding: %w", err)
 	}
-	headerJSON := fmt.Sprintf(`{"alg":%q,"typ":"JWT"}`, alg)
-	if kid != "" {
-		headerJSON = fmt.Sprintf(`{"alg":%q,"kid":%q,"typ":"JWT"}`, alg, kid)
+	var headerJSON bytes.Buffer
+	encoder := json.NewEncoder(&headerJSON)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(head); err != nil {
+		return "", fmt.Errorf("header encoding: %w", err)
 	}
-	header := base64.RawURLEncoding.EncodeToString([]byte(headerJSON))
+	header := base64.RawURLEncoding.EncodeToString(bytes.TrimSuffix(headerJSON.Bytes(), []byte("\n")))
 	payload := base64.RawURLEncoding.EncodeToString(payloadBytes)
 	return header + "." + payload, nil
 }
@@ -1056,7 +1065,7 @@ func jwtKeyPEM(key runtime.Value, label string) (string, error) {
 // nil means "default policy" (everything except "none"). Pass
 // []string{"none"} (or include "none" in your list) to explicitly
 // produce an unsigned token.
-func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, allowedAlgs []string, kid string, label string) (runtime.Value, error) {
+func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, allowedAlgs []string, kid, typ, label string) (runtime.Value, error) {
 	if !jwtAlgIsAllowed(alg, allowedAlgs) {
 		if alg == "none" {
 			return nil, OptionValueError("%s: alg \"none\" rejected by default; pass opts.allowedAlgs containing \"none\" to opt in", label)
@@ -1067,7 +1076,7 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}
-	sigInput, err := jwtBuildSigInput(payloadVal, alg, kid)
+	sigInput, err := jwtBuildSigInput(payloadVal, jwtHeader{Alg: alg, Kid: kid, Typ: typ})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}

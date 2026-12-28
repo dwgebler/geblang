@@ -41,9 +41,18 @@ func syslogSeverity(level string) int {
 	}
 }
 
+const (
+	syslogRedialTimeout = 2 * time.Second
+	syslogRedialPause   = 5 * time.Second
+)
+
 type syslogSink struct {
-	mu       sync.Mutex
-	conn     net.Conn
+	mu     sync.Mutex
+	conn   net.Conn
+	dial   func(timeout time.Duration) (net.Conn, syslogFraming, error)
+	closed bool
+	// retryAt holds back redials, which block every request that logs, while the collector is down.
+	retryAt  time.Time
 	facility int
 	app      string
 	host     string
@@ -73,17 +82,46 @@ func (s *syslogSink) framed(level, line string) string {
 
 // WriteLevel sends line; send failures are swallowed (best-effort).
 func (s *syslogSink) WriteLevel(level, line string) error {
-	payload := s.framed(level, line)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_, _ = s.conn.Write([]byte(payload))
+	if s.closed {
+		return nil
+	}
+	if s.conn == nil {
+		if time.Now().Before(s.retryAt) {
+			return nil
+		}
+		conn, framing, err := s.dial(syslogRedialTimeout)
+		if err != nil {
+			s.retryAt = time.Now().Add(syslogRedialPause)
+			return nil
+		}
+		s.conn, s.framing = conn, framing
+	}
+	_, _ = s.conn.Write([]byte(s.framed(level, line)))
 	return nil
+}
+
+func (s *syslogSink) rest() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = s.release()
 }
 
 func (s *syslogSink) Close() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.conn.Close()
+	s.closed = true
+	return s.release()
+}
+
+func (s *syslogSink) release() error {
+	if s.conn == nil {
+		return nil
+	}
+	err := s.conn.Close()
+	s.conn = nil
+	return err
 }
 
 func (e *Evaluator) logSyslog(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -119,28 +157,33 @@ func (e *Evaluator) logSyslog(call *ast.CallExpression, args []runtime.Value) (r
 		return nil, err
 	}
 
-	var conn net.Conn
-	framing := framingDatagram
+	var dial func(timeout time.Duration) (net.Conn, syslogFraming, error)
 	switch network {
 	case "udp", "tcp":
 		if address == "" {
 			return nil, fmt.Errorf("%s %s requires an address (host:port)", call.Callee.String(), network)
 		}
-		conn, err = net.Dial(network, address)
+		framing := framingDatagram
 		if network == "tcp" {
 			framing = framingOctet
 		}
+		dial = func(timeout time.Duration) (net.Conn, syslogFraming, error) {
+			conn, err := net.DialTimeout(network, address, timeout)
+			return conn, framing, err
+		}
 	case "local":
-		conn, framing, err = dialLocalSyslog()
+		dial = func(time.Duration) (net.Conn, syslogFraming, error) { return dialLocalSyslog() }
 	default:
 		return nil, fmt.Errorf("%s unknown syslog network %q (use udp, tcp, or local)", call.Callee.String(), network)
 	}
+	conn, framing, err := dial(0)
 	if err != nil {
 		return nil, fmt.Errorf("%s connect failed: %w", call.Callee.String(), err)
 	}
 
 	sink := &syslogSink{
 		conn:     conn,
+		dial:     dial,
 		facility: facility,
 		app:      syslogField(app),
 		host:     syslogField(host),

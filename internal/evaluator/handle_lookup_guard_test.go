@@ -40,7 +40,7 @@ func TestHandleLookups_PlainInts_AreRejected(t *testing.T) {
 		"extHandle":       func(v runtime.Value) error { _, err := e.extHandle(v); return err },
 		"ffiLibByHandle":  func(v runtime.Value) error { _, _, err := e.ffiLibByHandle(v); return err },
 		"ffiStructLayout": func(v runtime.Value) error { _, err := e.ffiStructLayout(v); return err },
-		"logHandleID":     func(v runtime.Value) error { _, err := logHandleID(v); return err },
+		"loggerHandle":    func(v runtime.Value) error { _, err := e.loggerHandle(v); return err },
 		"streamSourceReader": func(v runtime.Value) error {
 			_, err := e.streamSourceReader(syntheticCall("json.reader"), v)
 			return err

@@ -4,7 +4,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"net/http/cookiejar"
 	neturl "net/url"
 	"strings"
 	"time"
@@ -18,42 +17,20 @@ import (
 )
 
 func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
-	resolveURL := func(base, rel string) string {
-		if base == "" || strings.HasPrefix(rel, "http://") || strings.HasPrefix(rel, "https://") {
-			return rel
-		}
-		return strings.TrimRight(base, "/") + "/" + strings.TrimLeft(rel, "/")
-	}
-
-	applyDefaultHeaders := func(h *httpClientHandle, req *http.Request) {
-		applyDefaultUserAgent(req)
-		for key, vals := range h.headers {
-			for i, v := range vals {
-				if i == 0 {
-					req.Header.Set(key, v)
-				} else {
-					req.Header.Add(key, v)
-				}
-			}
-		}
-	}
-
 	getClientHandle := func(this *runtime.Instance) (*httpClientHandle, error) {
-		id, ok := handleField(this, native.HTTPClientHandle)
+		h, ok := handlePayload[*httpClientHandle](this, native.HTTPClientHandle)
 		if !ok {
 			return nil, fmt.Errorf("invalid client handle")
-		}
-		e.httpClientMu.Lock()
-		defer e.httpClientMu.Unlock()
-		h, ok := e.lookupHTTPClient(id)
-		if !ok {
-			return nil, fmt.Errorf("client handle not found")
 		}
 		return h, nil
 	}
 
-	newJarInst := func(id int64) *runtime.Instance {
-		return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": native.HTTPCookieJarHandle.Value(id)})
+	getJar := func(this *runtime.Instance) (*cookieJarHandle, error) {
+		jar, ok := handlePayload[*cookieJarHandle](this, native.HTTPCookieJarHandle)
+		if !ok {
+			return nil, fmt.Errorf("invalid jar handle")
+		}
+		return jar, nil
 	}
 
 	// CookieJar class
@@ -70,15 +47,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, native.OptionValueError("CookieJar.cookies url must be string")
 		}
-		id, ok := handleField(this, native.HTTPCookieJarHandle)
-		if !ok {
-			return nil, fmt.Errorf("invalid jar handle")
-		}
-		e.httpCookieJarMu.Lock()
-		jar, ok := e.lookupCookieJar(id)
-		e.httpCookieJarMu.Unlock()
-		if !ok {
-			return nil, fmt.Errorf("jar handle not found")
+		jar, err := getJar(this)
+		if err != nil {
+			return nil, err
 		}
 		parsedURL, err := neturl.Parse(urlStr.Value)
 		if err != nil {
@@ -110,15 +81,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, fmt.Errorf("CookieJar.setCookies expects a list of cookies")
 		}
-		id, ok := handleField(this, native.HTTPCookieJarHandle)
-		if !ok {
-			return nil, fmt.Errorf("invalid jar handle")
-		}
-		e.httpCookieJarMu.Lock()
-		jar, found := e.lookupCookieJar(id)
-		e.httpCookieJarMu.Unlock()
-		if !found {
-			return nil, fmt.Errorf("jar handle not found")
+		jar, err := getJar(this)
+		if err != nil {
+			return nil, err
 		}
 		parsedURL, err := neturl.Parse(urlStr.Value)
 		if err != nil {
@@ -209,14 +174,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return runtime.Null{}, nil
 	}}}
 	cookieJarClass.Methods["clear"] = []runtime.Function{{Name: "clear", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		id, ok := handleField(this, native.HTTPCookieJarHandle)
-		if !ok {
-			return nil, fmt.Errorf("invalid jar handle")
+		jar, err := getJar(this)
+		if err != nil {
+			return nil, err
 		}
-		newJar, _ := cookiejar.New(nil)
-		e.httpCookieJarMu.Lock()
-		ensureMap(&e.httpCookieJars)[id] = newJar
-		e.httpCookieJarMu.Unlock()
+		jar.clear()
 		return runtime.Null{}, nil
 	}}}
 
@@ -238,17 +200,16 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(http.MethodGet, resolveURL(h.baseURL, urlStr.Value), nil)
+		req, err := h.newRequest(http.MethodGet, urlStr.Value, nil)
 		if err != nil {
 			return nil, err
 		}
-		applyDefaultHeaders(h, req)
 		if len(args) == 2 {
 			if err := applyRequestHeaders("Client.get", req, args[1]); err != nil {
 				return nil, err
 			}
 		}
-		return h.do(h.client, req)
+		return h.do(h.requestClient(), req)
 	}}}
 	clientClass.Methods["post"] = []runtime.Function{{Name: "post", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 2 || len(args) > 3 {
@@ -266,17 +227,16 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(http.MethodPost, resolveURL(h.baseURL, urlStr.Value), strings.NewReader(body.Value))
+		req, err := h.newRequest(http.MethodPost, urlStr.Value, strings.NewReader(body.Value))
 		if err != nil {
 			return nil, err
 		}
-		applyDefaultHeaders(h, req)
 		if len(args) == 3 {
 			if err := applyRequestHeaders("Client.post", req, args[2]); err != nil {
 				return nil, err
 			}
 		}
-		return h.do(h.client, req)
+		return h.do(h.requestClient(), req)
 	}}}
 	clientClass.Methods["request"] = []runtime.Function{{Name: "request", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -304,23 +264,20 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(method, resolveURL(h.baseURL, urlStr), strings.NewReader(body))
+		req, err := h.newRequest(method, urlStr, strings.NewReader(body))
 		if err != nil {
 			return nil, err
 		}
-		applyDefaultHeaders(h, req)
 		if hdrs, ok := dictField(opts, "headers"); ok {
 			if err := applyRequestHeaders("Client.request", req, hdrs); err != nil {
 				return nil, err
 			}
 		}
-		client := h.client
+		client := h.requestClient()
 		if ms, ok, err := optionNonNegativeInt(opts, "timeoutMs", "Client.request options.timeoutMs"); err != nil {
 			return nil, err
 		} else if ok {
-			configured := *h.client
-			configured.Timeout = time.Duration(ms) * time.Millisecond
-			client = &configured
+			client.Timeout = time.Duration(ms) * time.Millisecond
 		}
 		client, err = httpClientWithRedirectOptions(client, opts, "Client.request")
 		if err != nil {
@@ -353,7 +310,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
 		h.client.Timeout = time.Duration(ms) * time.Millisecond
+		h.mu.Unlock()
 		return runtime.Null{}, nil
 	}}}
 	clientClass.Methods["setbaseurl"] = []runtime.Function{{Name: "setBaseUrl", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -368,7 +327,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
 		h.baseURL = urlStr.Value
+		h.mu.Unlock()
 		return runtime.Null{}, nil
 	}}}
 	clientClass.Methods["setdefaultheader"] = []runtime.Function{{Name: "setDefaultHeader", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -387,7 +348,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
 		h.headers.Set(name.Value, val.Value)
+		h.mu.Unlock()
 		return runtime.Null{}, nil
 	}}}
 	clientClass.Methods["attachcookiejar"] = []runtime.Function{{Name: "attachCookieJar", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -398,21 +361,17 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, native.OptionValueError("Client.attachCookieJar argument must be a CookieJar instance")
 		}
-		jarIDVal, ok := handleField(jarInst, native.HTTPCookieJarHandle)
+		jar, ok := handlePayload[*cookieJarHandle](jarInst, native.HTTPCookieJarHandle)
 		if !ok {
 			return nil, fmt.Errorf("Client.attachCookieJar invalid jar instance")
-		}
-		e.httpCookieJarMu.Lock()
-		jar, ok := e.lookupCookieJar(jarIDVal)
-		e.httpCookieJarMu.Unlock()
-		if !ok {
-			return nil, fmt.Errorf("Client.attachCookieJar jar not found")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
 			return nil, err
 		}
+		h.mu.Lock()
 		h.client.Jar = jar
+		h.mu.Unlock()
 		return runtime.Null{}, nil
 	}}}
 	clientClass.Methods["cookiejar"] = []runtime.Function{{Name: "cookieJar", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
@@ -420,18 +379,14 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		e.httpCookieJarMu.Lock()
-		defer e.httpCookieJarMu.Unlock()
-		for id, jar := range e.httpCookieJars {
-			if jar == h.client.Jar {
-				return newJarInst(id), nil
-			}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		jar, ok := h.client.Jar.(*cookieJarHandle)
+		if !ok {
+			jar = e.newCookieJarHandle()
+			h.client.Jar = jar
 		}
-		jar, _ := cookiejar.New(nil)
-		h.client.Jar = jar
-		id := e.newHandleID()
-		ensureMap(&e.httpCookieJars)[id] = jar
-		return newJarInst(id), nil
+		return e.cookieJarInstance(jar)
 	}}}
 
 	// Helpers for async and batch operations
@@ -468,14 +423,14 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		urlStr := urlText.Value
 		resolvedURL := urlStr
 		if h != nil {
-			resolvedURL = resolveURL(h.baseURL, urlStr)
+			resolvedURL = h.resolve(urlStr)
 		}
 		req, err := http.NewRequest(method, resolvedURL, strings.NewReader(body))
 		if err != nil {
 			return nil, resolvedURL, err
 		}
 		if h != nil {
-			applyDefaultHeaders(h, req)
+			h.applyDefaultHeaders(req)
 		}
 		if hdrs, ok := dictField(spec, "headers"); ok {
 			if err := applyRequestHeaders(label, req, hdrs); err != nil {
@@ -497,17 +452,16 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(http.MethodGet, resolveURL(h.baseURL, urlStr.Value), nil)
+		req, err := h.newRequest(http.MethodGet, urlStr.Value, nil)
 		if err != nil {
 			return nil, err
 		}
-		applyDefaultHeaders(h, req)
 		if len(args) == 2 {
 			if err := applyRequestHeaders("Client.getAsync", req, args[1]); err != nil {
 				return nil, err
 			}
 		}
-		return doHTTPRequestAsync(h, h.client, req, h.phase), nil
+		return doHTTPRequestAsync(h, h.requestClient(), req, h.phase), nil
 	}}}
 	clientClass.Methods["postasync"] = []runtime.Function{{Name: "postAsync", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 2 || len(args) > 3 {
@@ -525,17 +479,16 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequest(http.MethodPost, resolveURL(h.baseURL, urlStr.Value), strings.NewReader(body.Value))
+		req, err := h.newRequest(http.MethodPost, urlStr.Value, strings.NewReader(body.Value))
 		if err != nil {
 			return nil, err
 		}
-		applyDefaultHeaders(h, req)
 		if len(args) == 3 {
 			if err := applyRequestHeaders("Client.postAsync", req, args[2]); err != nil {
 				return nil, err
 			}
 		}
-		return doHTTPRequestAsync(h, h.client, req, h.phase), nil
+		return doHTTPRequestAsync(h, h.requestClient(), req, h.phase), nil
 	}}}
 	clientClass.Methods["requestasync"] = []runtime.Function{{Name: "requestAsync", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -556,13 +509,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		client := h.client
+		client := h.requestClient()
 		if ms, ok, err := optionNonNegativeInt(opts, "timeoutMs", "Client.requestAsync options.timeoutMs"); err != nil {
 			return nil, err
 		} else if ok {
-			configured := *h.client
-			configured.Timeout = time.Duration(ms) * time.Millisecond
-			client = &configured
+			client.Timeout = time.Duration(ms) * time.Millisecond
 		}
 		client, err = httpClientWithRedirectOptions(client, opts, "Client.requestAsync")
 		if err != nil {
@@ -690,7 +641,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 				var result runtime.Value
 				var doErr error
 				if h != nil {
-					result, doErr = h.do(h.client, req)
+					result, doErr = h.do(h.requestClient(), req)
 				} else {
 					result, doErr = doHTTPRequest(defaultHTTPClient, req)
 				}
@@ -727,11 +678,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			switch v := el.(type) {
 			case runtime.Dict:
 				req, _, reqErr := buildRequestFromSpec(h, v, "Client.fetchAll request spec")
-				return req, h.client, reqErr
+				return req, h.requestClient(), reqErr
 			case *runtime.Instance:
 				if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
 					req, _, reqErr := httpRequestFromBuilder(v)
-					return req, h.client, reqErr
+					return req, h.requestClient(), reqErr
 				}
 			}
 			return nil, nil, native.OptionValueError("request must be a dict spec or a request Builder")

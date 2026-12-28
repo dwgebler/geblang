@@ -295,7 +295,7 @@ func (e *Evaluator) logFile(call *ast.CallExpression, args []runtime.Value) (run
 	if !ok {
 		return nil, fmt.Errorf("%s path must be string", call.Callee.String())
 	}
-	file, err := os.OpenFile(path.Value, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o666)
+	file, err := openLogFile(path.Value)
 	if err != nil {
 		return nil, err
 	}
@@ -445,32 +445,25 @@ func (e *Evaluator) logClose(call *ast.CallExpression, args []runtime.Value) (ru
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects exactly one argument", call.Callee.String())
 	}
-	handle, err := logHandleID(args[0])
+	logger, err := e.loggerHandle(args[0])
 	if err != nil {
 		return nil, err
 	}
-	e.logMu.Lock()
-	logger, ok := e.loggers[handle]
-	if ok {
-		delete(e.loggers, handle)
-		e.releaseHandle(handle)
-	}
-	e.logMu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("unknown logger handle %d", handle)
+	if !logger.closed.CompareAndSwap(false, true) {
+		return nil, unknownLoggerError(args[0])
 	}
 	if logger.closer != nil {
+		e.forgetResting(args[0].(runtime.NativeObject).ID)
 		return runtime.Null{}, logger.closer.Close()
 	}
 	return runtime.Null{}, nil
 }
 
 func (e *Evaluator) registerLogger(owner *Evaluator, logger *loggerHandle) runtime.Value {
-	e.logMu.Lock()
-	defer e.logMu.Unlock()
-	hid := e.newHandleIDFor(owner)
-	ensureMap(&e.loggers)[hid] = logger
-	return runtime.NativeObject{Kind: "Logger", ID: hid}
+	if logger.closer == nil {
+		return e.payloadHandle(loggerKind, logger)
+	}
+	return restingHandle(e, owner, loggerKind, logger, logger.closer.rest)
 }
 
 // loggerMethod runs logger.info(...) and friends as the matching log module function with the logger first.
@@ -519,25 +512,22 @@ func (e *Evaluator) loggerMethod(caller any, logger runtime.NativeObject, name s
 	return nil, fmt.Errorf("Logger has no method %s", name)
 }
 
+var loggerKind = native.HandleKind{Module: "log", Name: "Logger"}
+
 func (e *Evaluator) loggerHandle(value runtime.Value) (*loggerHandle, error) {
-	handle, err := logHandleID(value)
-	if err != nil {
-		return nil, err
+	obj, ok := value.(runtime.NativeObject)
+	if !ok || obj.Kind != loggerKind.Name {
+		return nil, fmt.Errorf("logger must be a Logger")
 	}
-	e.logMu.Lock()
-	logger, ok := e.loggers[handle]
-	e.logMu.Unlock()
-	if !ok {
-		return nil, fmt.Errorf("unknown logger handle %d", handle)
+	logger, ok := obj.Payload.(*loggerHandle)
+	if !ok || logger.closed.Load() {
+		return nil, unknownLoggerError(value)
 	}
 	return logger, nil
 }
 
-func logHandleID(value runtime.Value) (int64, error) {
-	if logger, ok := value.(runtime.NativeObject); ok && logger.Kind == "Logger" {
-		return logger.ID, nil
-	}
-	return 0, fmt.Errorf("logger must be a Logger")
+func unknownLoggerError(value runtime.Value) error {
+	return fmt.Errorf("unknown logger handle %d", value.(runtime.NativeObject).ID)
 }
 
 func formatLogLine(ctx native.ConversionContext, level string, message string, fields runtime.Dict) (string, error) {

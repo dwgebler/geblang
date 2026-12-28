@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
-	"net/http"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -37,8 +36,6 @@ type handleStore struct {
 	streams              map[int64]*ioStreamHandle
 	processMu            sync.Mutex
 	processes            map[int64]*processHandle
-	logMu                sync.Mutex
-	loggers              map[int64]*loggerHandle
 	metricsMu            sync.Mutex
 	metrics              map[string]float64
 	metricRegistry       map[string]*metricsEntry
@@ -65,10 +62,8 @@ type handleStore struct {
 	httpStopping         map[int64]*httpServerHandle
 	httpStreamMu         sync.Mutex
 	httpStreams          map[int64]*httpStreamHandle
-	httpClientMu         sync.Mutex
-	httpClientHandles    map[int64]*httpClientHandle
-	httpCookieJarMu      sync.Mutex
-	httpCookieJars       map[int64]http.CookieJar
+	restMu               sync.Mutex
+	resting              map[int64]func()
 	httpFetchStreamMu    sync.Mutex
 	httpFetchStreams     map[int64]*httpFetchStreamHandle
 	httpResponseStreamMu sync.Mutex
@@ -124,11 +119,11 @@ func (e *Evaluator) newHandleIDFor(owner *Evaluator) int64 {
 	return id
 }
 
-func (e *Evaluator) releaseHandle(id int64) {
-	e.ownersMu.Lock()
-	owner := e.owners[id]
-	delete(e.owners, id)
-	e.ownersMu.Unlock()
+func (s *handleStore) releaseHandle(id int64) {
+	s.ownersMu.Lock()
+	owner := s.owners[id]
+	delete(s.owners, id)
+	s.ownersMu.Unlock()
 	if owner != nil {
 		owner.ownedMu.Lock()
 		delete(owner.owned, id)
@@ -249,4 +244,14 @@ func (e *Evaluator) nativeScopeCaller() scopedNativeCaller {
 func handleField(instance *runtime.Instance, kind native.HandleKind) (int64, bool) {
 	obj, ok := instance.Field("handle").(runtime.NativeObject)
 	return obj.ID, ok && obj.Kind == kind.Name
+}
+
+func handlePayload[T any](instance *runtime.Instance, kind native.HandleKind) (T, bool) {
+	var none T
+	obj, ok := instance.Field("handle").(runtime.NativeObject)
+	if !ok || obj.Kind != kind.Name {
+		return none, false
+	}
+	payload, ok := obj.Payload.(T)
+	return payload, ok
 }

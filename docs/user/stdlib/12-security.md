@@ -232,8 +232,8 @@ defence" below).
 `leewaySeconds`, `now`, `issuer` and `audience`. Any other key raises
 `ValueError` naming the function and the key, for example
 `crypt.jwtVerify: unknown option "audiance"`, so a misspelled option cannot
-silently drop a check. `jwtSign` reads `alg`, `allowedAlgs` and `kid` and
-rejects any other key the same way, so a misspelled `alg` cannot fall back to
+silently drop a check. `jwtSign` reads `alg`, `allowedAlgs`, `kid` and
+`typ` and rejects any other key the same way, so a misspelled `alg` cannot fall back to
 HS256. A value of the wrong type for one of these options, such as
 `issuer: null` or `leewaySeconds: "30"`, raises `ValueError` too.
 
@@ -363,7 +363,17 @@ A key whose `use` is anything but `"sig"` is skipped. When several keys share a
 does not fit its `kty`, or is `none`, verifies nothing.
 
 `crypt.jwtSign` writes `opts.kid` into the token header for this
-purpose. Symmetric `oct` JWKs (`k` member) verify the HS family. A JWK whose RSA
+purpose. It writes `opts.typ` too, a non-empty string that defaults to `JWT`.
+Set it for token types that name themselves there, such as OAuth access tokens
+(`at+jwt`, RFC 9068) and OpenID Connect logout tokens (`logout+jwt`):
+
+```gb
+let accessToken = crypt.jwtSign(payload, currentKey, {"alg": "RS256", "typ": "at+jwt"});
+io.println(crypt.jwtDecode(accessToken)["header"]["typ"]);   # at+jwt
+```
+
+`jwtVerify` does not check `typ`. A service that accepts one type of token should
+compare the header itself after verifying. Symmetric `oct` JWKs (`k` member) verify the HS family. A JWK whose RSA
 exponent is even or outside 3 to 2147483647 is refused.
 
 `jwtVerify` returns `null` for any invalid token - bad format, disallowed

@@ -1,0 +1,138 @@
+/**
+ * @title Lifetime of loggers
+ * @summary A logger made while serving a request works for as long as the
+ * program keeps it, and stops only when it is closed.
+ */
+import http;
+import io;
+import json;
+import log;
+import logger_lifetime_donor as donor;
+import net;
+import path;
+import test;
+
+class Collector implements log.LogInterface {
+    list<string> messages = [];
+
+    func handle(string level, string message, dict<string, any> fields): void {
+        this.messages.push(message);
+    }
+}
+
+class LoggerLifetimeTest extends test.Test {
+    string dir = "";
+
+    func setUp(): void {
+        this.dir = io.tempDir("logger-lifetime-");
+    }
+
+    func tearDown(): void {
+        io.remove(this.dir);
+    }
+
+    /* Calls `use` in three requests to a real server. */
+    func requests(callable use): list<string> {
+        let server = http.listen("127.0.0.1:0", func(dict<string, any> request): any {
+            try {
+                use();
+                return {"status": 200, "body": "ok"};
+            } catch (Error e) {
+                return {"status": 200, "body": "error: " + e.message};
+            }
+        }, {"shareHandler": true});
+        defer http.close(server);
+        string url = "http://" + http.serverAddr(server) + "/";
+        return [http.get(url).text(), http.get(url).text(), http.get(url).text()];
+    }
+
+    func messages(string file): list<string> {
+        list<string> out = [];
+        for (line in io.readText(file).trim().split("\n")) {
+            out.push(json.parse(line)["message"] as string);
+        }
+        return out;
+    }
+
+    @test
+    func fileLoggerMadeInARequestServesLaterRequests(): void {
+        let trail = donor.AuditTrail(path.join(this.dir, "audit.log"));
+        this.assertEquals(["ok", "ok", "ok"], this.requests(func(): void {
+            trail.record("seen");
+        }));
+        trail.record("after");
+        this.assertEquals(["seen", "seen", "seen", "after"], this.messages(trail.path));
+    }
+
+    @test
+    func customAndStreamLoggersMadeInARequestServeLaterRequests(): void {
+        let collector = Collector();
+        dict<string, any> kept = {};
+        let capture = io.memory();
+        let answers = this.requests(func(): void {
+            if (!kept.contains("custom")) {
+                kept["custom"] = log.custom(collector);
+                kept["stream"] = log.toStream(capture);
+            }
+            kept["custom"].info("custom");
+            log.warn(kept["stream"], "stream");
+        });
+        this.assertEquals(["ok", "ok", "ok"], answers);
+        this.assertEquals(["custom", "custom", "custom"], collector.messages);
+        this.assertEquals(3, io.toString(capture).trim().split("\n").length());
+    }
+
+    @test
+    func levelSetInARequestIsKept(): void {
+        let file = path.join(this.dir, "level.log");
+        dict<string, any> kept = {};
+        this.requests(func(): void {
+            if (!kept.contains("log")) {
+                kept["log"] = log.file(file);
+                kept["log"].setLevel("error");
+            }
+            kept["log"].info("dropped");
+            kept["log"].error("kept");
+        });
+        this.assertEquals("error", kept["log"].level());
+        this.assertEquals(["kept", "kept", "kept"], this.messages(file));
+    }
+
+    @test
+    func closedLoggerStaysClosed(): void {
+        let trail = donor.AuditTrail(path.join(this.dir, "closed.log"));
+        this.requests(func(): void {
+            trail.record("seen");
+        });
+        let logger = trail.logger as log.Logger;
+        logger.close();
+        this.assertThrows(func(): void {
+            logger.info("late");
+        }, "unknown logger handle");
+        this.assertThrows(func(): void {
+            log.close(logger);
+        }, "unknown logger handle");
+        this.assertEquals(["seen", "seen", "seen"], this.messages(trail.path));
+    }
+
+    @test
+    func syslogLoggerMadeInARequestServesLaterRequests(): void {
+        let sink = net.listenTcp("127.0.0.1:0");
+        string address = net.localAddr(sink);
+        dict<string, any> kept = {};
+        this.assertEquals(["ok", "ok", "ok"], this.requests(func(): void {
+            if (!kept.contains("log")) {
+                kept["log"] = log.syslog({"network": "tcp", "address": address});
+            }
+            kept["log"].info("over the wire");
+        }));
+        for (i in 1..2) {
+            let peer = net.accept(sink);
+            net.setDeadline(peer, 5000);
+            this.assertContains(net.read(peer, 4096) as string, "over the wire");
+            net.close(peer);
+        }
+        kept["log"].close();
+        net.close(sink);
+    }
+}

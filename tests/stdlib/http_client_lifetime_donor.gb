@@ -1,0 +1,17 @@
+module http_client_lifetime_donor;
+import http;
+
+/** Keeps a client and a jar it makes on first use, as a shared service does. */
+export class Service {
+    ?http.Client client = null;
+
+    ?http.CookieJar jar = null;
+
+    func fetch(string url): string {
+        if (this.client == null) {
+            this.jar = http.newCookieJar();
+            this.client = http.newClient({"cookieJar": this.jar, "maxIdleConns": 2});
+        }
+        return (this.client as http.Client).get(url).text();
+    }
+}

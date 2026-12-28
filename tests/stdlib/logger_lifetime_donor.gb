@@ -1,0 +1,20 @@
+module logger_lifetime_donor;
+import log;
+
+/** Opens its log on first use, as a shared service does. */
+export class AuditTrail {
+    ?log.Logger logger = null;
+
+    string path;
+
+    func AuditTrail(string path) {
+        this.path = path;
+    }
+
+    func record(string message): void {
+        if (this.logger == null) {
+            this.logger = log.file(this.path, {"level": "info"});
+        }
+        (this.logger as log.Logger).info(message);
+    }
+}

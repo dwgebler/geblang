@@ -385,7 +385,7 @@ func registerCrypt(r *Registry) {
 			return nil, fmt.Errorf("crypt.jwtSign expects payload, key, and optional opts")
 		}
 		alg := "HS256"
-		kid := ""
+		kid, typ := "", "JWT"
 		var allowed []string
 		if len(args) == 3 {
 			if opts, ok := args[2].(runtime.Dict); ok {
@@ -416,9 +416,16 @@ func registerCrypt(r *Registry) {
 					}
 					kid = s.Value
 				}
+				if v, found := dictLookup(opts, "typ"); found {
+					s, isString := v.(runtime.String)
+					if !isString || s.Value == "" {
+						return nil, OptionValueError("crypt.jwtSign opts.typ must be a non-empty string")
+					}
+					typ = s.Value
+				}
 			}
 		}
-		return jwtSignWithAlg(args[0], args[1], alg, allowed, kid, "crypt.jwtSign")
+		return jwtSignWithAlg(args[0], args[1], alg, allowed, kid, typ, "crypt.jwtSign")
 	})
 	r.Register("crypt", "jwtVerify", func(args []runtime.Value) (runtime.Value, error) {
 		return jwtVerifyValue(jwtVerifyArgs(args, "crypt.jwtVerify"))
@@ -897,7 +904,7 @@ func bytesLike(v runtime.Value, label string) ([]byte, error) {
 	return nil, fmt.Errorf("%s must be string or bytes", label)
 }
 
-var jwtSignOptionKeys = []string{"alg", "allowedAlgs", "kid"}
+var jwtSignOptionKeys = []string{"alg", "allowedAlgs", "kid", "typ"}
 
 var jwtVerifyOptionKeys = []string{"allowedAlgs", "leewaySeconds", "now", "issuer", "audience"}
 

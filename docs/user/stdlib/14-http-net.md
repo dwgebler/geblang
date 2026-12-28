@@ -702,7 +702,8 @@ for (c in jar.cookies("https://api.example.com")) {
 `CookieJar.cookies(url)` returns a `list<dict>` with `name`, `value`,
 `domain`, `path`, `secure`, and `httpOnly`. `CookieJar.setCookies(url, list)`
 populates the jar from a saved list (useful for reusing a session across
-process restarts). `CookieJar.clear()` empties the jar.
+process restarts). `CookieJar.clear()` empties the jar,
+including for every client that uses it.
 
 `CookieJar.receiveCookies(url, headers)` ingests response `Set-Cookie` headers
 when a response came from an in-process adapter rather than a network client.
@@ -1081,6 +1082,17 @@ the handler returns is closed then, including handles opened by tasks the
 handler started. Open long-lived resources such as a database pool or a
 listener outside the handler, at module level or in startup code, and pass
 them in.
+
+An `http.Client`, an `http.CookieJar` and a `log.Logger` are not tied to a
+request. They work for as long as your program keeps them, so a service can
+create one on first use and reuse it. When the request that created it ends, a
+client closes its idle connections, and a file or syslog logger its file or
+socket. The next use opens them again. (A `log.toStream` logger still needs its
+stream to be open.)
+
+Requests and tasks can share a client. `setDefaultHeader`, `setBaseUrl`,
+`setTimeout` and `attachCookieJar` change it for every user of the client, from
+the next request it sends.
 
 ### Server request and response objects
 

@@ -1,0 +1,158 @@
+/**
+ * @title Lifetime of HTTP clients and cookie jars
+ * @summary A client or jar made while serving a request works for as long as
+ * the program keeps it, and clearing a jar reaches the clients that use it.
+ */
+import async;
+import async.channel as channel;
+import http;
+import test;
+import http_client_lifetime_donor as donor;
+
+class HttpClientLifetimeTest extends test.Test {
+    list<http.ServerHandle> servers = [];
+
+    string target = "";
+
+    func setUp(): void {
+        this.servers = [];
+        this.target = this.serve(func(dict<string, any> request): any {
+            let headers = request["headers"] as dict<string, any>;
+            return {
+                "status": 200,
+                "headers": {"Set-Cookie": "sid=1"},
+                "body": "cookie " + ((headers["Cookie"] ?? "none") as string),
+            };
+        });
+    }
+
+    func tearDown(): void {
+        for (server in this.servers) {
+            http.close(server);
+        }
+    }
+
+    func serve(callable handler, bool share = true): string {
+        let server = http.listen("127.0.0.1:0", handler, {"shareHandler": share});
+        this.servers.push(server);
+        return "http://" + http.serverAddr(server) + "/";
+    }
+
+    /* Calls `use` in three requests to a real server. */
+    func requests(callable use): list<string> {
+        string url = this.serve(func(dict<string, any> request): any {
+            try {
+                return {"status": 200, "body": use() as string};
+            } catch (Error e) {
+                return {"status": 200, "body": "error: " + e.message};
+            }
+        });
+        return [http.get(url).text(), http.get(url).text(), http.get(url).text()];
+    }
+
+    @test
+    func clientMadeInARequestServesLaterRequests(): void {
+        dict<string, any> kept = {};
+        string target = this.target;
+        let answers = this.requests(func(): string {
+            if (!kept.contains("client")) {
+                kept["client"] = http.newClient();
+            }
+            return kept["client"].get(target).text();
+        });
+        this.assertEquals(["cookie none", "cookie none", "cookie none"], answers);
+    }
+
+    @test
+    func serviceInAnotherModuleKeepsItsClientAndCookies(): void {
+        let service = donor.Service();
+        string target = this.target;
+        let answers = this.requests(func(): string { return service.fetch(target); });
+        this.assertEquals(["cookie none", "cookie sid=1", "cookie sid=1"], answers);
+        this.assertEquals(1, (service.jar as http.CookieJar).cookies(target).length());
+    }
+
+    @test
+    func clientMadeByATaskOfARequestServesLaterRequests(): void {
+        dict<string, any> kept = {};
+        string target = this.target;
+        let answers = this.requests(func(): string {
+            if (!kept.contains("client")) {
+                kept["client"] = async.await(async.run(func(): any { return http.newClient(); }));
+            }
+            return kept["client"].get(target).text();
+        });
+        this.assertEquals(["cookie none", "cookie none", "cookie none"], answers);
+    }
+
+    @test
+    func clientOfAnIsolatedHandlerOutlivesItsRequest(): void {
+        let made = channel.Channel<any>(1);
+        string url = this.serve(func(dict<string, any> request): any {
+            made.send(http.newClient());
+            return {"status": 200, "body": "ok"};
+        }, false);
+        http.get(url);
+        this.assertEquals("cookie none", made.recv().get(this.target).text());
+    }
+
+    @test
+    func clearingAJarReachesTheClientsThatUseIt(): void {
+        let jar = http.newCookieJar();
+        let given = http.newClient({"cookieJar": jar});
+        let attached = http.newClient();
+        attached.attachCookieJar(jar);
+        this.assertTrue(given.cookieJar() == jar);
+        this.assertTrue(attached.cookieJar() == jar);
+        this.assertFalse(jar == http.newCookieJar());
+        for (client in [given, attached]) {
+            client.get(this.target);
+            this.assertEquals("cookie sid=1", client.get(this.target).text());
+            jar.clear();
+            this.assertEquals([], jar.cookies(this.target));
+            this.assertEquals("cookie none", client.get(this.target).text());
+        }
+    }
+
+    @test
+    func clientReturnsTheJarItUses(): void {
+        for (client in [http.newClient(), http.newClient({"cookieJar": true})]) {
+            let jar = client.cookieJar();
+            client.get(this.target);
+            this.assertEquals(1, jar.cookies(this.target).length());
+            this.assertTrue(client.cookieJar() == jar);
+            client.cookieJar().clear();
+            this.assertEquals("cookie none", client.get(this.target).text());
+        }
+    }
+
+    @test
+    func settingsCanChangeWhileOtherTasksUseTheClient(): void {
+        let client = http.newClient();
+        string target = this.target;
+        list<any> tasks = [];
+        for (worker in 1..3) {
+            tasks.push(async.run(func(): any {
+                for (i in 1..3000) {
+                    client.setDefaultHeader("X-H${i % 40}", "v");
+                    client.setBaseUrl(target);
+                    client.setTimeout(5000);
+                    client.cookieJar();
+                }
+                return 0;
+            }));
+            tasks.push(async.run(func(): any {
+                int answered = 0;
+                for (i in 1..60) {
+                    answered += client.get(target).status() == 200 ? 1 : 0;
+                }
+                return answered;
+            }));
+        }
+        int answered = 0;
+        for (task in tasks) {
+            answered += async.await(task) as int;
+        }
+        this.assertEquals(180, answered);
+    }
+}

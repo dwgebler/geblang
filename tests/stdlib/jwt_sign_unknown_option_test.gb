@@ -29,8 +29,8 @@ class JwtSignUnknownOptionTest extends test.Test {
     func functionValueAndMethodRaise(): void {
         let sign = crypt.jwtSign;
         this.assertThrowsOf(func(): void {
-            sign({"sub": "a"}, "k", {"alg": "HS256", "typ": "JWT"});
-        }, ValueError, "crypt.jwtSign: unknown option \"typ\"");
+            sign({"sub": "a"}, "k", {"alg": "HS256", "cty": "JWT"});
+        }, ValueError, "crypt.jwtSign: unknown option \"cty\"");
         this.assertThrowsOf(func(): void {
             LocalSigner({"header": {}}).sign();
         }, ValueError, "crypt.jwtSign: unknown option \"header\"");

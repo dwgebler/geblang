@@ -12,7 +12,7 @@ class Signer {
     func sign(dict<string, any> claims): string { return crypt.jwtSign(claims, "k", this.opts); }
 }
 let sign = crypt.jwtSign;
-for (opts in [{"algo": "RS256"}, {"alg": "HS256", "typ": "JWT"}, {7: 1}]) {
+for (opts in [{"algo": "RS256"}, {"alg": "HS256", "cty": "JWT"}, {7: 1}]) {
     try {
         sign({"sub": "a"}, "k", opts);
         io.println("accepted");
@@ -35,7 +35,7 @@ io.println(crypt.jwtDecode(token)["header"]);
 io.println(crypt.jwtVerify(crypt.jwtSign({"sub": "a"}, "k", {}), "k")["sub"]);
 `
 	want := `crypt.jwtSign: unknown option "algo"
-crypt.jwtSign: unknown option "typ"
+crypt.jwtSign: unknown option "cty"
 crypt.jwtSign: unknown option 7
 crypt.jwtSign: unknown option "header"
 crypt.jwtSign: unknown option "audience"

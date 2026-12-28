@@ -1,0 +1,66 @@
+/**
+ * @title Header type of signed JWTs
+ * @summary crypt.jwtSign writes opts.typ into the token header, "JWT" by
+ * default, and always writes a header that verifies.
+ */
+import crypt;
+import jwt_sign_donor as donor;
+import test;
+
+class JwtSignTypTest extends test.Test {
+    func header(string token): dict<string, any> {
+        return crypt.jwtDecode(token)["header"] as dict<string, any>;
+    }
+
+    @test
+    func typDefaultsToJwt(): void {
+        this.assertEquals("JWT", this.header(crypt.jwtSign({"sub": "a"}, "k"))["typ"]);
+        this.assertEquals(
+            "JWT",
+            this.header(donor.KeyedSigner("k1").sign({"sub": "a"}, "k"))["typ"]
+        );
+    }
+
+    @test
+    func typIsWrittenForEveryAlgorithmFamily(): void {
+        let rsa = crypt.generateRsaKey();
+        let ec = crypt.generateEcKey();
+        list<any> cases = [
+            ["HS256", "k", "k"],
+            ["RS256", rsa, crypt.publicKey(rsa)],
+            ["ES256", ec, crypt.publicKey(ec)],
+        ];
+        for (parts in cases) {
+            let token = donor.TokenSigner({"alg": parts[0], "typ": "at+jwt"}).sign(
+                {"sub": "a"},
+                parts[1]
+            );
+            this.assertEquals("at+jwt", this.header(token)["typ"]);
+            this.assertEquals("a", crypt.jwtVerify(token, parts[2])["sub"]);
+        }
+    }
+
+    @test
+    func typThatIsNotANonEmptyStringRaises(): void {
+        for (value in ["", null, 5]) {
+            this.assertThrowsOf(
+                func(): void {
+                    crypt.jwtSign({"sub": "a"}, "k", {"typ": value});
+                },
+                ValueError,
+                "crypt.jwtSign opts.typ must be a non-empty string"
+            );
+        }
+    }
+
+    @test
+    func anyTextInTheHeaderStillVerifies(): void {
+        for (text in ["quote\" and \\", "bell \u{7} and \u{0}", "<a&b>", "caf\u{e9} \u{1F600}"]) {
+            let token = crypt.jwtSign({"sub": "a"}, "k", {"kid": text, "typ": text});
+            let header = this.header(token);
+            this.assertEquals(text, header["kid"]);
+            this.assertEquals(text, header["typ"]);
+            this.assertEquals("a", crypt.jwtVerify(token, "k")["sub"]);
+        }
+    }
+}

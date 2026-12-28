@@ -10,7 +10,6 @@ import (
 	"io"
 	mrand "math/rand"
 	"net/http"
-	"net/http/cookiejar"
 	neturl "net/url"
 	"os"
 	"slices"
@@ -1240,14 +1239,11 @@ func (e *Evaluator) httpNewClient(call *ast.CallExpression, args []runtime.Value
 	} else if transportChanged {
 		h.client.Transport = transport
 	}
-	e.httpClientMu.Lock()
-	id := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.httpClientHandles)[id] = h
-	e.httpClientMu.Unlock()
 	if e.httpClientClass == nil {
 		return nil, fmt.Errorf("Client class is not initialized")
 	}
-	return runtime.NewInstance(e.httpClientClass, map[string]runtime.Value{"handle": native.HTTPClientHandle.Value(id)}), nil
+	handle := restingHandle(e, e.callOwner(call), native.HTTPClientHandle, h, transport.CloseIdleConnections)
+	return runtime.NewInstance(e.httpClientClass, map[string]runtime.Value{"handle": handle}), nil
 }
 
 // cookieJarFromValue resolves a cookieJar argument: either a CookieJar
@@ -1258,36 +1254,28 @@ func (e *Evaluator) cookieJarFromValue(v runtime.Value, label string) (http.Cook
 		if !b.Value {
 			return nil, nil
 		}
-		jar, _ := cookiejar.New(nil)
-		return jar, nil
+		return e.newCookieJarHandle(), nil
 	}
 	inst, ok := v.(*runtime.Instance)
 	if !ok || inst.Class == nil || inst.Class.Name != "CookieJar" {
 		return nil, native.OptionValueError("%s cookieJar must be an http.CookieJar instance or true", label)
 	}
-	id, ok := handleField(inst, native.HTTPCookieJarHandle)
+	jar, ok := handlePayload[*cookieJarHandle](inst, native.HTTPCookieJarHandle)
 	if !ok {
 		return nil, native.OptionValueError("%s cookieJar handle invalid", label)
-	}
-	e.httpCookieJarMu.Lock()
-	jar, found := e.lookupCookieJar(id)
-	e.httpCookieJarMu.Unlock()
-	if !found {
-		return nil, native.OptionValueError("%s cookieJar handle not found", label)
 	}
 	return jar, nil
 }
 
-func (e *Evaluator) httpNewCookieJar(call *ast.CallExpression, _ []runtime.Value) (runtime.Value, error) {
-	jar, _ := cookiejar.New(nil)
-	e.httpCookieJarMu.Lock()
-	id := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.httpCookieJars)[id] = jar
-	e.httpCookieJarMu.Unlock()
+func (e *Evaluator) httpNewCookieJar(_ *ast.CallExpression, _ []runtime.Value) (runtime.Value, error) {
+	return e.cookieJarInstance(e.newCookieJarHandle())
+}
+
+func (e *Evaluator) cookieJarInstance(jar *cookieJarHandle) (runtime.Value, error) {
 	if e.httpCookieJarClass == nil {
 		return nil, fmt.Errorf("CookieJar class is not initialized")
 	}
-	return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": native.HTTPCookieJarHandle.Value(id)}), nil
+	return runtime.NewInstance(e.httpCookieJarClass, map[string]runtime.Value{"handle": runtime.NativeObject{Kind: native.HTTPCookieJarHandle.Name, ID: jar.id, Payload: jar}}), nil
 }
 
 func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

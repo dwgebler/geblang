@@ -1,5 +1,28 @@
 # Release Notes
 
+## 1.55.2
+
+### Added
+
+- `crypt.jwtSign` takes `typ`, the token type written to the header, for tokens
+  such as `at+jwt` and `logout+jwt`. It defaults to `JWT`.
+
+### Fixed
+
+- An `http.Client` or `http.CookieJar` created while serving a request works in
+  later requests. Every use after the first request failed with
+  `client handle not found`. They now live as long as the program keeps them. See
+  [Request-scoped handles](stdlib/14-http-net.md#request-scoped-handles).
+- The same for a logger created while serving a request, which failed with
+  `unknown logger handle`.
+- `CookieJar.clear()` also clears the jar for the clients that use it. They went
+  on sending the old cookies.
+- Changing a client with `setDefaultHeader` while another task or request used it
+  could end the whole program with `concurrent map writes`. All client setters are
+  now safe to call at any time.
+- `crypt.jwtSign` writes a valid token header for any `kid`. One with control
+  characters could give a token that no one can verify.
+
 ## 1.55.1
 
 ### Added

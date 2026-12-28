@@ -219,6 +219,8 @@ type MethodDispatcher interface {
 }
 
 type httpClientHandle struct {
+	// mu guards client, baseURL and headers, which the setters change while requests run.
+	mu               sync.RWMutex
 	client           *http.Client
 	baseURL          string
 	headers          http.Header
@@ -450,13 +452,20 @@ type leveledSink interface {
 	WriteLevel(level, line string) error
 }
 
+// restingSink reopens itself when written to after rest, but not after Close.
+type restingSink interface {
+	io.Closer
+	rest()
+}
+
 type loggerHandle struct {
 	target   string
 	writer   io.Writer
-	closer   io.Closer
+	closer   restingSink
 	handler  *runtime.Instance
 	leveled  leveledSink
 	minLevel atomic.Int32
+	closed   atomic.Bool
 }
 
 type deferredCall struct {
@@ -1079,18 +1088,6 @@ func (e *Evaluator) lookupWebApp(id int64) (*webApp, bool) {
 	return app, ok
 }
 
-// lookupHTTPClient requires the caller to hold httpClientMu.
-func (e *Evaluator) lookupHTTPClient(id int64) (*httpClientHandle, bool) {
-	v, ok := e.httpClientHandles[id]
-	return v, ok
-}
-
-// lookupCookieJar requires the caller to hold httpCookieJarMu.
-func (e *Evaluator) lookupCookieJar(id int64) (http.CookieJar, bool) {
-	v, ok := e.httpCookieJars[id]
-	return v, ok
-}
-
 func (e *Evaluator) Eval(program *ast.Program) (result Result, err error) {
 	defer func() {
 		sweepCode, sweepClass, sweepExited := e.sweepDestructors(true)
@@ -1430,19 +1427,7 @@ func (e *Evaluator) Cleanup() error {
 	takeHandles(e, &e.httpFetchStreams, ids)
 	e.httpFetchStreamMu.Unlock()
 
-	e.httpClientMu.Lock()
-	clientHandles := takeHandles(e, &e.httpClientHandles, ids)
-	e.httpClientMu.Unlock()
-	for _, h := range clientHandles {
-		if h.client != nil {
-			h.client.CloseIdleConnections()
-		}
-	}
-
 	if !root {
-		e.httpCookieJarMu.Lock()
-		takeHandles(e, &e.httpCookieJars, ids)
-		e.httpCookieJarMu.Unlock()
 		e.webMu.Lock()
 		takeHandles(e, &e.webApps, ids)
 		e.webMu.Unlock()
@@ -1479,13 +1464,11 @@ func (e *Evaluator) Cleanup() error {
 		record(h.close())
 	}
 
-	e.logMu.Lock()
-	loggers := takeHandles(e, &e.loggers, ids)
-	e.logMu.Unlock()
-	for _, logger := range loggers {
-		if logger.closer != nil {
-			record(logger.closer.Close())
-		}
+	e.restMu.Lock()
+	resting := takeHandles(e, &e.resting, ids)
+	e.restMu.Unlock()
+	for _, rest := range resting {
+		rest()
 	}
 
 	e.processMu.Lock()

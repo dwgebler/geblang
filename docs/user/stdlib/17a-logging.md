@@ -200,6 +200,13 @@ Call `log.close(logger)` when a logger is no longer needed. File loggers close
 their underlying file handle. Stdout/stderr/custom loggers unregister the
 runtime handle.
 
+A logger works for as long as your program keeps it, including one created while
+serving a request and used by later ones. A file logger from a request closes its
+file when that request ends and opens the same path again on the next message.
+
+A syslog logger reconnects the same way. If the collector is down then, messages
+are dropped and the logger tries again after five seconds.
+
 ```gb
 let file = log.file("app.log");
 defer log.close(file);
