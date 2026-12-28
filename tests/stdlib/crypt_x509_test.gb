@@ -5,6 +5,7 @@
  * extensions, and asn1Decode walks DER.
  */
 import test;
+import bytes;
 import crypt;
 
 class CryptX509Test extends test.Test {
@@ -66,5 +67,36 @@ class CryptX509Test extends test.Test {
         let decoded = crypt.asn1Decode(der);
         /* decoding succeeds for a primitive (bytes) or a constructed (list) value */
         this.assertTrue(decoded != null);
+    }
+
+    /* n nested containers with the given tag, the innermost empty. */
+    func nested(int n, string tag): bytes {
+        let parts = [];
+        int size = 0;
+        for (i in 1..n) {
+            /* DER wants the shortest length form. */
+            let spec = size < 128 ? "%02x" : size < 256 ? "81%02x" : "82%04x";
+            let header = tag + spec.format(size);
+            parts.push(header);
+            size += header.length() // 2;
+        }
+        return bytes.fromHex(parts.reversed().join(""));
+    }
+
+    @test
+    func asn1DecodeLimitsNesting(): void {
+        /* SEQUENCE, SET and context-tagged */
+        for (tag in ["30", "31", "a0"]) {
+            this.assertTrue(crypt.asn1Decode(this.nested(512, tag)) != null);
+            for (n in [513, 5000]) {
+                string message = "";
+                try {
+                    crypt.asn1Decode(this.nested(n, tag));
+                } catch (Error e) {
+                    message = e.message;
+                }
+                this.assertEquals("crypt.asn1Decode: maximum nesting depth exceeded", message);
+            }
+        }
     }
 }

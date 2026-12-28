@@ -1,0 +1,161 @@
+/**
+ * @title crypt.verifyCertChain allowCritical (1.55.1)
+ * @summary A critical extension the caller checked is accepted on the leaf only.
+ * Valid from 2026 to 2126. LEAF is shaped like a TPM attestation certificate:
+ * empty subject, and a critical name extension holding a directory name.
+ */
+import test;
+import crypt;
+
+let ROOT = """-----BEGIN CERTIFICATE-----
+MIIBWzCCAQGgAwIBAgIBATAKBggqhkjOPQQDAjAUMRIwEAYDVQQDEwlUZXN0IFJv
+b3QwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMBQxEjAQBgNVBAMT
+CVRlc3QgUm9vdDBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABMdKy/G12LbF2Lkn
+gMtppCmpvhugUK5cCsKeKYN+Plm7cUpNAGmaf82MraCIy6Y+ClVGOt+HjUHkzdmX
+mVZJ4nqjQjBAMA4GA1UdDwEB/wQEAwICBDAPBgNVHRMBAf8EBTADAQH/MB0GA1Ud
+DgQWBBRADi85/ycHtO6k584r80rUmgUtKjAKBggqhkjOPQQDAgNIADBFAiASEJT6
+R6lZ57dqLAse/q3uKo74vIjrQGw4PDq69EYb2wIhAMXekYr3eqqrp77LTB39HD7t
+kc/Wi2/Bf4BvWdAMT+zv
+-----END CERTIFICATE-----
+""";
+
+let INTERMEDIATE = """-----BEGIN CERTIFICATE-----
+MIIBhTCCASqgAwIBAgIBAjAKBggqhkjOPQQDAjAUMRIwEAYDVQQDEwlUZXN0IFJv
+b3QwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMBwxGjAYBgNVBAMT
+EVRlc3QgSW50ZXJtZWRpYXRlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAED01r
+NnWagyn3w1CkoNW/K6Mmrgc627oFqVgowneA5Gu7xY23WfCnyhNuoU44U6uoNygU
+UFYV/pf4mrirAExMvqNjMGEwDgYDVR0PAQH/BAQDAgIEMA8GA1UdEwEB/wQFMAMB
+Af8wHQYDVR0OBBYEFLOfWZKwzzbYjiCGtEyhB6u0CY8eMB8GA1UdIwQYMBaAFEAO
+Lzn/Jwe07qTnzivzStSaBS0qMAoGCCqGSM49BAMCA0kAMEYCIQDUrGzwvKcaZ2aw
+kjOK0sJJmgNSt8Vgve4ecbSj/RDyswIhAKhK4cEVWtkZduCFWfN9WrblSxt0gb+B
+gakDE/60SYlX
+-----END CERTIFICATE-----
+""";
+
+let ODD_INTERMEDIATE = """-----BEGIN CERTIFICATE-----
+MIIBkTCCATegAwIBAgIBAzAKBggqhkjOPQQDAjAUMRIwEAYDVQQDEwlUZXN0IFJv
+b3QwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMBsxGTAXBgNVBAMT
+EE9kZCBJbnRlcm1lZGlhdGUwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAAQPTWs2
+dZqDKffDUKSg1b8royauBzrbugWpWCjCd4Dka7vFjbdZ8KfKE26hTjhTq6g3KBRQ
+VhX+l/iauKsATEy+o3EwbzAOBgNVHQ8BAf8EBAMCAgQwDwYDVR0TAQH/BAUwAwEB
+/zAdBgNVHQ4EFgQUs59ZkrDPNtiOIIa0TKEHq7QJjx4wHwYDVR0jBBgwFoAUQA4v
+Of8nB7TupOfOK/NK1JoFLSowDAYDKgMEAQH/BAIFADAKBggqhkjOPQQDAgNIADBF
+AiEAy8AYPuMdjvewLWijrUsxNlFEceKn+phqUTyahC0zMcQCIC2fPqEviW39/+PC
+22CAEt7hpFrywhgdPC8tnlPmRKIH
+-----END CERTIFICATE-----
+""";
+
+let LEAF = """-----BEGIN CERTIFICATE-----
+MIIBUDCB9qADAgECAgEEMAoGCCqGSM49BAMCMBwxGjAYBgNVBAMTEVRlc3QgSW50
+ZXJtZWRpYXRlMCAXDTI2MDEwMTAwMDAwMFoYDzIxMjYwMTAxMDAwMDAwWjAAMFkw
+EwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEApLgA3+a7npZx1m0M6Gyg9V5VTeLianX
+xXJl8mShCTIAjva4QlKEdKMKRaw4Zqf+ArBiKtlKY9fT+BO0gjhPQaNDMEEwHwYD
+VR0jBBgwFoAUs59ZkrDPNtiOIIa0TKEHq7QJjx4wHgYDVR0RAQH/BBQwEqQQMA4x
+DDAKBgNVBAMTA1RQTTAKBggqhkjOPQQDAgNJADBGAiEAh95Xs40Y7vi2q5DDW+AJ
+vcN6HKTqviRW3B9tZ2aQjL8CIQCvIIjml4p5qiqxtPSbGnPk1ohZm7foGIVzp37b
+gZmHkg==
+-----END CERTIFICATE-----
+""";
+
+let ODD_LEAF = """-----BEGIN CERTIFICATE-----
+MIIBTTCB9aADAgECAgEFMAoGCCqGSM49BAMCMBsxGTAXBgNVBAMTEE9kZCBJbnRl
+cm1lZGlhdGUwIBcNMjYwMTAxMDAwMDAwWhgPMjEyNjAxMDEwMDAwMDBaMAAwWTAT
+BgcqhkjOPQIBBggqhkjOPQMBBwNCAAQCkuADf5ruelnHWbQzobKD1XlVN4uJqdfF
+cmXyZKEJMgCO9rhCUoR0owpFrDhmp/4CsGIq2Upj19P4E7SCOE9Bo0MwQTAfBgNV
+HSMEGDAWgBSzn1mSsM822I4ghrRMoQertAmPHjAeBgNVHREBAf8EFDASpBAwDjEM
+MAoGA1UEAxMDVFBNMAoGCCqGSM49BAMCA0cAMEQCIAyW4fFw+MXLZvDUhEM69x3q
+B8z13PMr/z26+D7531hcAiAhp30jATcHa/Xm4N1ptSG+JXgh9rJN0LNNBmbGIU+W
+TA==
+-----END CERTIFICATE-----
+""";
+
+let TWO_LEAF = """-----BEGIN CERTIFICATE-----
+MIIBXjCCAQSgAwIBAgIBBjAKBggqhkjOPQQDAjAcMRowGAYDVQQDExFUZXN0IElu
+dGVybWVkaWF0ZTAgFw0yNjAxMDEwMDAwMDBaGA8yMTI2MDEwMTAwMDAwMFowADBZ
+MBMGByqGSM49AgEGCCqGSM49AwEHA0IABAKS4AN/mu56WcdZtDOhsoPVeVU3i4mp
+18VyZfJkoQkyAI72uEJShHSjCkWsOGan/gKwYirZSmPX0/gTtII4T0GjUTBPMB8G
+A1UdIwQYMBaAFLOfWZKwzzbYjiCGtEyhB6u0CY8eMB4GA1UdEQEB/wQUMBKkEDAO
+MQwwCgYDVQQDEwNUUE0wDAYDKgMEAQH/BAIFADAKBggqhkjOPQQDAgNIADBFAiEA
+9GF9OMQIfgYCV0r9wG9ZCunGFHHf3SLnGGTOxQZ3xk4CID9hz19aAxkIvvMgS/59
+emTh2l8zeCVgcDdVDGOkhw9K
+-----END CERTIFICATE-----
+""";
+
+const string NAME = "2.5.29.17";
+
+class CryptAllowCriticalTest extends test.Test {
+    func attempt(string leaf, list<string> intermediates, dict<string, any> opts): string {
+        try {
+            let chain = crypt.verifyCertChain({
+                "leaf": leaf,
+                "intermediates": intermediates,
+                "roots": [ROOT],
+                "time": "2030-01-01T00:00:00Z",
+                ...opts,
+            });
+            return "chain of ${chain.length()}";
+        } catch (Error e) {
+            return e.message;
+        }
+    }
+
+    @test
+    func leafExtensionNeedsTheOption(): void {
+        let unhandled = "crypt.verifyCertChain: x509: unhandled critical extension";
+        this.assertEquals(unhandled, this.attempt(LEAF, [INTERMEDIATE], {}));
+        this.assertEquals(unhandled, this.attempt(LEAF, [INTERMEDIATE], {"allowCritical": []}));
+        this.assertEquals(
+            unhandled,
+            this.attempt(LEAF, [INTERMEDIATE], {"allowCritical": ["1.2.3.4"]})
+        );
+        this.assertEquals(
+            "chain of 3",
+            this.attempt(LEAF, [INTERMEDIATE], {"allowCritical": [NAME]})
+        );
+    }
+
+    @test
+    func everyCriticalExtensionMustBeListed(): void {
+        this.assertContains(
+            this.attempt(TWO_LEAF, [INTERMEDIATE], {"allowCritical": [NAME]}),
+            "unhandled critical extension"
+        );
+        this.assertEquals(
+            "chain of 3",
+            this.attempt(TWO_LEAF, [INTERMEDIATE], {"allowCritical": [NAME, "1.2.3.4"]})
+        );
+    }
+
+    @test
+    func otherCertificatesOfTheChainStayStrict(): void {
+        this.assertNotContains(
+            this.attempt(ODD_LEAF, [ODD_INTERMEDIATE], {"allowCritical": [NAME, "1.2.3.4"]}),
+            "chain of"
+        );
+    }
+
+    @test
+    func trustAndExpiryAreStillChecked(): void {
+        this.assertContains(this.attempt(LEAF, [], {"allowCritical": [NAME]}), "unknown authority");
+        this.assertContains(
+            this.attempt(LEAF, [INTERMEDIATE], {
+                "allowCritical": [NAME],
+                "time": "2200-01-01T00:00:00Z",
+            }),
+            "expired"
+        );
+    }
+
+    @test
+    func badValuesRaiseValueError(): void {
+        for (value in [NAME, null, 5, [5], ["name"], [""], ["2.5.29.17 "], ["02.5.29.17"]]) {
+            string got = "";
+            try {
+                crypt.verifyCertChain({"leaf": LEAF, "roots": [ROOT], "allowCritical": value});
+            } catch (ValueError e) {
+                got = e.message;
+            }
+            this.assertContains(got, "crypt.verifyCertChain allowCritical");
+        }
+    }
+}

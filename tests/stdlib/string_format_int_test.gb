@@ -1,0 +1,49 @@
+/**
+ * @title string.format with integers of every size (1.55.1)
+ * @summary A computed int, a literal and one beyond 64 bits format alike.
+ */
+import test;
+
+class StringFormatIntTest extends test.Test {
+    @test
+    func computedIntsFormatLikeLiterals(): void {
+        int sum = 0;
+        sum += 300;
+        for (n in [300, sum, 150 * 2, 2 ** 8 + 44, "300" as int]) {
+            this.assertEquals(
+                "300|  300|00300|12c|00012C|454|100101100",
+                "%d|%5d|%05d|%x|%06X|%o|%b".format(n, n, n, n, n, n, n)
+            );
+            this.assertEquals("300|  300|300  |30", "%s|%5s|%-5s|%.2s".format(n, n, n, n));
+            this.assertEquals("300", "%v".format(n));
+        }
+    }
+
+    @test
+    func bigIntsFormatByValue(): void {
+        int big = 2 ** 70;
+        this.assertEquals("1180591620717411303424 400000000000000000", "%d %x".format(big, big));
+        this.assertEquals("1180591620717411303424", "%s".format(big));
+        this.assertEquals("-400000000000000000|-1180591620717411303424", "%x|%d".format(-big, -big));
+        this.assertEquals("  1180591620717411303424", "%24d".format(big));
+        this.assertEquals("7fffffffffffffff 8000000000000000", "%x %x".format(2 ** 63 - 1, 2 ** 63));
+    }
+
+    @test
+    func mixedArgumentsAndStarWidth(): void {
+        int width = 0;
+        width += 4;
+        this.assertEquals("a 5    7 1.50", "%s %s %*d %.2f".format("a", 5, width, 7, 1.5));
+    }
+
+    @test
+    func wrongPlaceholdersStillRaise(): void {
+        for (n in [5, 2 ** 70]) {
+            for (spec in ["%f", "%t", "%d %d", "none"]) {
+                this.assertThrows(func(): void {
+                    spec.format(n);
+                });
+            }
+        }
+    }
+}

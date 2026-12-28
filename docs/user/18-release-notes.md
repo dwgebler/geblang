@@ -1,5 +1,46 @@
 # Release Notes
 
+## 1.55.1
+
+### Added
+
+- `crypt.jwtSign`, `crypt.jwtVerify` and `crypt.jwtVerifyDetailed` support
+  `PS256`, `PS384` and `PS512`. An RSA key accepts them by default; list the
+  algorithms you want in `allowedAlgs`, or declare `alg` in the JWK, to narrow it.
+- `crypt.verifyCertChain` takes `allowCritical`, a list of OIDs of critical
+  extensions of the leaf certificate that your program has checked itself. TPM
+  attestation certificates need it. See
+  [Verifying a certificate chain](stdlib/12-security.md#verifying-a-certificate-chain).
+- `crypt.sha384`.
+
+### Changed
+
+- **Breaking:** JWT functions require RSA keys of 2048 to 8192 bits, as
+  `crypt.sign` and `crypt.verify` do. With another size `jwtSign` raises
+  `ValueError`, `jwtVerify` returns `null` and `jwtVerifyDetailed` gives the new
+  reason `weak_key`. Replace shorter keys, for example with
+  `crypt.generateRsaKey()`.
+
+### Fixed
+
+- `string.format` formats an `int` of any size. An `int` beyond 64 bits gave wrong
+  digits with `%x` and raised an error with `%d`; without the VM (`--disable-vm`),
+  many smaller ones did too. `%s` now accepts every `int`.
+- `crypt.asn1Decode` raises an error for data nested more than 512 levels deep,
+  as the JSON and XML parsers do. Very deep data ended the whole program with a
+  stack overflow that `catch` could not stop.
+- The JWT verify functions refuse a token with a `crit` header, which the JWT
+  standard requires, instead of ignoring it. `jwtVerifyDetailed` gives the new
+  reason `unsupported_critical_header`.
+- `crypt.jweDecrypt` throws for a token with a `crit` or `zip` header. It ignored
+  both, and returned the data of a `zip` token still compressed.
+- A JWK with `"alg": "none"` no longer makes the JWT verify functions accept
+  unsigned tokens. Only `none` in `allowedAlgs` does.
+- The JWT verify functions skip a JWK whose `use` is not `sig`, and one whose
+  `alg` does not fit its `kty`.
+- When keys of a JWK set share a `kid`, the first one that fits the token's `alg`
+  is used, instead of the first one of any type.
+
 ## 1.55.0
 
 ### Added

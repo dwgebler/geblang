@@ -1981,7 +1981,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 			}
 			return runtime.NewInt64(int64(runes[idx])), nil
 		case "format":
-			formatted, err := formatString(value.Value, args)
+			formatted, err := native.FormatString(value.Value, args)
 			if err != nil {
 				return nil, err
 			}

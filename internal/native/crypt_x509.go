@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"slices"
 	"time"
 
 	"geblang/internal/runtime"
@@ -13,6 +14,9 @@ import (
 
 // androidAttestationOID identifies the Android Key Attestation extension.
 const androidAttestationOID = "1.3.6.1.4.1.11129.2.1.17"
+
+// maxASN1Depth matches the JSON and XML limits; unbounded nesting overflows the Go stack, which nothing can catch.
+const maxASN1Depth = maxJSONDepth
 
 func registerCryptX509(r *Registry) {
 	r.Register("crypt", "verifyCertChain", func(args []runtime.Value) (runtime.Value, error) {
@@ -27,6 +31,9 @@ func registerCryptX509(r *Registry) {
 		leaf, err := parseCertPEM(leafPEM, "leaf")
 		if err != nil {
 			return nil, fmt.Errorf("crypt.verifyCertChain: %w", err)
+		}
+		if err := allowCriticalOnLeaf(leaf, opts); err != nil {
+			return nil, err
 		}
 		rootPEMs, err := dictPEMList(opts, "roots")
 		if err != nil {
@@ -91,7 +98,7 @@ func registerCryptX509(r *Registry) {
 		if _, err := asn1.Unmarshal(b.Value, &raw); err != nil {
 			return nil, fmt.Errorf("crypt.asn1Decode: %w", err)
 		}
-		return decodeASN1Value(raw)
+		return decodeASN1Value(raw, 0)
 	})
 
 	r.Register("crypt", "parseAndroidAttestation", func(args []runtime.Value) (runtime.Value, error) {
@@ -188,6 +195,33 @@ func parseCertPEM(pemStr, label string) (*x509.Certificate, error) {
 	return x509.ParseCertificate(block.Bytes)
 }
 
+// allowCriticalOnLeaf covers the leaf alone: a caller has not seen the other certificates of the chain Go picks.
+func allowCriticalOnLeaf(leaf *x509.Certificate, opts runtime.Dict) error {
+	value, found := dictLookup(opts, "allowCritical")
+	if !found {
+		return nil
+	}
+	list, ok := value.(*runtime.List)
+	if !ok {
+		return OptionValueError("crypt.verifyCertChain allowCritical must be a list of extension OIDs")
+	}
+	allowed := make([]string, 0, len(list.Elements))
+	for _, el := range list.Elements {
+		text, ok := el.(runtime.String)
+		if !ok {
+			return OptionValueError("crypt.verifyCertChain allowCritical must be a list of extension OIDs")
+		}
+		if oid, err := x509.ParseOID(text.Value); err != nil || oid.String() != text.Value {
+			return OptionValueError("crypt.verifyCertChain allowCritical: %q is not an OID such as \"2.5.29.17\"", text.Value)
+		}
+		allowed = append(allowed, text.Value)
+	}
+	leaf.UnhandledCriticalExtensions = slices.DeleteFunc(leaf.UnhandledCriticalExtensions, func(id asn1.ObjectIdentifier) bool {
+		return slices.Contains(allowed, id.String())
+	})
+	return nil
+}
+
 func dictPEMList(opts runtime.Dict, key string) ([]string, error) {
 	entry, ok := opts.GetEntry(DictKey(runtime.String{Value: key}))
 	if !ok {
@@ -211,7 +245,10 @@ func dictPEMList(opts runtime.Dict, key string) ([]string, error) {
 	return out, nil
 }
 
-func decodeASN1Sequence(data []byte) ([]runtime.Value, error) {
+func decodeASN1Sequence(data []byte, depth int) ([]runtime.Value, error) {
+	if depth > maxASN1Depth {
+		return nil, fmt.Errorf("crypt.asn1Decode: maximum nesting depth exceeded")
+	}
 	out := []runtime.Value{}
 	rest := data
 	for len(rest) > 0 {
@@ -221,7 +258,7 @@ func decodeASN1Sequence(data []byte) ([]runtime.Value, error) {
 		if err != nil {
 			return nil, err
 		}
-		v, err := decodeASN1Value(raw)
+		v, err := decodeASN1Value(raw, depth)
 		if err != nil {
 			return nil, err
 		}
@@ -230,7 +267,7 @@ func decodeASN1Sequence(data []byte) ([]runtime.Value, error) {
 	return out, nil
 }
 
-func decodeASN1Value(raw asn1.RawValue) (runtime.Value, error) {
+func decodeASN1Value(raw asn1.RawValue, depth int) (runtime.Value, error) {
 	if raw.Class != asn1.ClassUniversal {
 		entries := map[string]runtime.DictEntry{}
 		put := func(k string, v runtime.Value) {
@@ -240,7 +277,7 @@ func decodeASN1Value(raw asn1.RawValue) (runtime.Value, error) {
 		put("tag", runtime.NewInt64(int64(raw.Tag)))
 		put("constructed", runtime.Bool{Value: raw.IsCompound})
 		if raw.IsCompound {
-			children, err := decodeASN1Sequence(raw.Bytes)
+			children, err := decodeASN1Sequence(raw.Bytes, depth+1)
 			if err != nil {
 				return nil, err
 			}
@@ -270,7 +307,7 @@ func decodeASN1Value(raw asn1.RawValue) (runtime.Value, error) {
 	case asn1.TagNull:
 		return runtime.Null{}, nil
 	case asn1.TagSequence, asn1.TagSet:
-		children, err := decodeASN1Sequence(raw.Bytes)
+		children, err := decodeASN1Sequence(raw.Bytes, depth+1)
 		if err != nil {
 			return nil, err
 		}

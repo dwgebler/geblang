@@ -181,7 +181,7 @@ type jwkVerifyKey struct {
 
 // jwkResolve selects the verification key from a JWK or JWKS dict: by
 // kid when the token header carries one, otherwise the sole key.
-func jwkResolve(dict runtime.Dict, kid string) (*jwkVerifyKey, bool) {
+func jwkResolve(dict runtime.Dict, kid, alg string) (*jwkVerifyKey, bool) {
 	candidates := []runtime.Dict{}
 	if keysValue, ok := dictLookup(dict, "keys"); ok {
 		list, ok := keysValue.(*runtime.List)
@@ -196,21 +196,32 @@ func jwkResolve(dict runtime.Dict, kid string) (*jwkVerifyKey, bool) {
 	} else {
 		candidates = append(candidates, dict)
 	}
-	var match *runtime.Dict
-	if kid != "" {
-		for i := range candidates {
-			if dictString(candidates[i], "kid") == kid {
-				match = &candidates[i]
-				break
-			}
-		}
-	} else if len(candidates) == 1 {
-		match = &candidates[0]
-	}
-	if match == nil {
+	if kid == "" && len(candidates) != 1 {
 		return nil, false
 	}
-	return jwkToVerifyKey(*match)
+	var first *jwkVerifyKey
+	for _, candidate := range candidates {
+		if kid != "" && dictString(candidate, "kid") != kid {
+			continue
+		}
+		if use, found := dictLookup(candidate, "use"); found {
+			if text, ok := use.(runtime.String); !ok || text.Value != "sig" {
+				continue
+			}
+		}
+		key, ok := jwkToVerifyKey(candidate)
+		if !ok {
+			continue
+		}
+		if jwkFitsAlg(key, alg) {
+			return key, true
+		}
+		if first == nil {
+			first = key
+		}
+	}
+	// No key fits alg: the first match lets the caller report why.
+	return first, first != nil
 }
 
 func jwkToVerifyKey(jwk runtime.Dict) (*jwkVerifyKey, bool) {
@@ -277,22 +288,33 @@ func jwkToVerifyKey(jwk runtime.Dict) (*jwkVerifyKey, bool) {
 	return key, true
 }
 
-// jwkAllowedAlgs pins verification to the JWK's declared alg, or to
-// the family its key type supports.
-func jwkAllowedAlgs(key *jwkVerifyKey) []string {
-	if key.alg != "" {
-		return []string{key.alg}
+func jwkFitsAlg(key *jwkVerifyKey, alg string) bool {
+	if pub, ok := key.pub.(*ecdsa.PublicKey); ok && jwtCheckECCurveForAlg(alg, pub.Curve, "") != nil {
+		return false
 	}
+	return stringInSlice(alg, jwkAllowedAlgs(key))
+}
+
+// jwkAllowedAlgs is the family the key type supports, cut down to the JWK's declared alg when it has one.
+func jwkAllowedAlgs(key *jwkVerifyKey) []string {
+	var family []string
 	switch key.pub.(type) {
 	case *rsa.PublicKey:
-		return []string{"RS256", "RS384", "RS512"}
+		family = jwtRSAAlgs
 	case *ecdsa.PublicKey:
-		return []string{"ES256", "ES384", "ES512"}
+		family = []string{"ES256", "ES384", "ES512"}
 	case ed25519.PublicKey:
-		return []string{"EdDSA"}
+		family = []string{"EdDSA"}
+	default:
+		if key.secret != nil {
+			family = []string{"HS256", "HS384", "HS512"}
+		}
 	}
-	if key.secret != nil {
-		return []string{"HS256", "HS384", "HS512"}
+	if key.alg == "" {
+		return family
+	}
+	if stringInSlice(key.alg, family) {
+		return []string{key.alg}
 	}
 	return []string{}
 }

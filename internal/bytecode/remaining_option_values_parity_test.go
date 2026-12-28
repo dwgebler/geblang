@@ -58,8 +58,8 @@ io.println(crypt.bcryptHash("pw", 4).startsWith("$2a$04$"));
 		"ValueError crypt.generateSelfSignedCert unsupported keyType \"dsa\"; use RSA2048, RSA4096, EC-P256, EC-P384, EC-P521, or Ed25519\n" +
 		"ValueError crypt.generateSelfSignedCert notBefore must be an RFC 3339 time such as 2026-01-02T15:04:05Z, got \"yesterday\"\n" +
 		"ValueError crypt.generateSelfSignedCert notBefore must be before the end of the validity period\n" +
-		"ValueError crypt.jwtSign opts.alg \"hs256\" is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384, ES512 or EdDSA, spelled exactly\n" +
-		"ValueError crypt.jwtSign opts.alg \"HS1024\" is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384, ES512 or EdDSA, spelled exactly\n" +
+		"ValueError crypt.jwtSign opts.alg \"hs256\" is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 or EdDSA, spelled exactly\n" +
+		"ValueError crypt.jwtSign opts.alg \"HS1024\" is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 or EdDSA, spelled exactly\n" +
 		"ValueError crypt.passwordHash: bcrypt cost must be at least 4\n" +
 		"ValueError crypt.bcryptHash: bcrypt cost must be at least 4\n" +
 		"ValueError http.newClient tls.caCertsOnly needs tls.caCerts\n" +

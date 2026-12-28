@@ -27,6 +27,7 @@ import io;
 io.println(crypt.sha256("hello"));
 # 2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824
 
+io.println(crypt.sha384("hello"));
 io.println(crypt.sha512("hello"));
 io.println(crypt.sha3_256("hello"));
 io.println(crypt.blake2b("hello"));
@@ -46,6 +47,7 @@ io.println(crypt.crc32("hello"));   # 907060870
 | Algorithm | Output | Use when |
 |---|---|---|
 | `sha256` | 64 hex chars | General-purpose signatures, content addressing |
+| `sha384` | 96 hex chars | A protocol fixes it, such as ES384 tokens |
 | `sha512` | 128 hex chars | Larger security margin needed |
 | `sha3_256` | 64 hex chars | Post-SHA-2 hardening, NIST standard |
 | `blake2b` | 64 hex chars | High-speed hashing, file integrity |
@@ -236,7 +238,7 @@ HS256. A value of the wrong type for one of these options, such as
 `issuer: null` or `leewaySeconds: "30"`, raises `ValueError` too.
 
 Supported algorithms: `HS256`, `HS384`, `HS512`, `RS256`, `RS384`, `RS512`,
-`ES256`, `ES384`, `ES512`, `EdDSA` (Ed25519), plus `none` (only when
+`PS256`, `PS384`, `PS512`, `ES256`, `ES384`, `ES512`, `EdDSA` (Ed25519), plus `none` (only when
 explicitly opted in - see "The `none` algorithm" below). Algorithm names are
 case-sensitive, as in the JWT standard: `jwtSign` with any other `alg`, such
 as `"hs256"`, raises `ValueError` naming it. Write `{"alg": "HS256"}`. The default
@@ -249,6 +251,7 @@ The key shape depends on the algorithm:
 |------------------|--------------|----------------|
 | HS256 / HS384 / HS512 | shared secret (string or bytes, not empty, not a PEM) | same shared secret |
 | RS256 / RS384 / RS512 | RSA private key PEM | RSA public key PEM (or certificate PEM) |
+| PS256 / PS384 / PS512 | RSA private key PEM | RSA public key PEM (or certificate PEM) |
 | ES256 / ES384 / ES512 | EC private key PEM (P-256 / P-384 / P-521 respectively) | EC public key PEM (or certificate PEM) |
 | EdDSA | Ed25519 private key PEM | Ed25519 public key PEM |
 
@@ -256,6 +259,14 @@ The key shape depends on the algorithm:
 a key containing `-----BEGIN` (a PEM key is never an HMAC secret).
 `jwtVerify` returns `null` for an HS token when the secret is empty, and
 `jwtVerifyDetailed` reports `bad_signature`.
+
+An RSA key must be 2048 to 8192 bits. With any other size `jwtSign` raises
+`ValueError`, `jwtVerify` returns `null` for every token, and
+`jwtVerifyDetailed` reports `weak_key`.
+
+A token whose header has a `crit` member is refused, as the JWT standard
+requires: it names extensions that a reader must understand, and these functions
+support none. `jwtVerifyDetailed` reports `unsupported_critical_header`.
 
 An Ed25519 public key must be a usable point on the curve. For a few special
 keys (the points of small order) anyone can write a signature without a private
@@ -298,8 +309,8 @@ let claims = crypt.jwtVerify(token, pub);
 
 The verify policy is always pinned to the key type: a raw secret
 verifies only the HS family, an RSA public key (a PEM given as a string
-or as bytes) only RS256/384/512, an EC public key only ES256/384/512, an
-Ed25519 key only EdDSA, and a JWK or JWKS key only its own `alg` or key
+or as bytes) only RS256/384/512 and PS256/384/512, an EC public key only
+ES256/384/512, an Ed25519 key only EdDSA, and a JWK or JWKS key only its own `alg` or key
 type (`none` is excluded unless listed in `opts.allowedAlgs`). A token
 whose header names an algorithm outside the key's family fails
 verification, which closes the classic forgery where an HS token is
@@ -346,6 +357,10 @@ family), so key rotation and alg pinning come together:
 let token = crypt.jwtSign(payload, currentKey, {"alg": "RS256", "kid": "2026-06"});
 let claims = crypt.jwtVerify(token, set);
 ```
+
+A key whose `use` is anything but `"sig"` is skipped. When several keys share a
+`kid`, the first one that fits the token's `alg` is used. A key whose own `alg`
+does not fit its `kty`, or is `none`, verifies nothing.
 
 `crypt.jwtSign` writes `opts.kid` into the token header for this
 purpose. Symmetric `oct` JWKs (`k` member) verify the HS family. A JWK whose RSA
@@ -454,8 +469,10 @@ takes the same options, and returns a dict:
 | `reason` | Meaning |
 |----------|---------|
 | `malformed` | Not three base64url segments, or the header or payload is not JSON |
+| `unsupported_critical_header` | The header has a `crit` member |
 | `algorithm_not_allowed` | The header's `alg` is outside the allowed list (or unsupported) |
-| `key_not_found` | A JWK set has no key for the token's `kid`, or the JWK is malformed |
+| `key_not_found` | A JWK set has no signing key for the token's `kid`, or the JWK is malformed or not for signatures |
+| `weak_key` | The RSA key is not 2048 to 8192 bits |
 | `bad_signature` | The signature does not match, or the key cannot verify this algorithm |
 | `expired` | The current time is at or after `exp` (plus leeway) |
 | `not_yet_valid` | The current time is before `nbf` (minus leeway) |
@@ -781,8 +798,8 @@ if (expiry < datetime.nowUnix()) {
 root and **throws** on any failure (untrusted anchor, broken signature, or
 expiry), so a verified result cannot be silently ignored. Options: `leaf`
 (PEM), `roots` (list of trusted-anchor PEM, required), `intermediates` (list of
-PEM), `time` (RFC3339, default now), and `skipExpiry` (verify as of the leaf's
-issuance). On success it returns the validated chain, leaf to root, as subject
+PEM), `time` (RFC3339, default now), `skipExpiry` (verify as of the leaf's
+issuance), and `allowCritical` (below). On success it returns the validated chain, leaf to root, as subject
 dicts. There is no hostname check; these are not assumed to be TLS certificates.
 
 ```gb
@@ -794,12 +811,35 @@ let chain = crypt.verifyCertChain({
 io.println(chain[0]["commonName"]);   # the leaf's subject
 ```
 
+A certificate can mark an extension as critical, and a chain with one that
+Geblang does not process is refused with `unhandled critical extension`. If your
+code checks such an extension of the leaf itself, list its OID in
+`allowCritical`. TPM attestation certificates need this, as their critical
+subject alternative name (`2.5.29.17`) holds a directory name:
+
+```gb
+let names = (crypt.parseCert(leafPem)["extensions"] as list<any>).filter(
+    func(any e): bool { return (e as dict<string, any>)["oid"] == "2.5.29.17"; }
+);
+checkTpmName(names);   # your own check: throws if the name is wrong
+crypt.verifyCertChain({
+    "leaf":          leafPem,
+    "roots":         [trustedRootPem],
+    "allowCritical": ["2.5.29.17"],
+});
+```
+
+It applies to the leaf only: an unknown critical extension of any other
+certificate in the chain still fails. A value that is not a list of OIDs raises
+`ValueError`.
+
 #### Decoding ASN.1 and Android Key Attestation
 
 `crypt.asn1Decode(der)` walks a DER-encoded value into a nested structure:
 sequences and sets become lists, integers become ints, octet strings and bit
 strings become bytes, OIDs become dotted strings, and context-tagged values
-become `{tag, constructed, value}` dicts. Read raw extensions from
+become `{tag, constructed, value}` dicts. Data nested more than 512 levels deep
+raises an error. Read raw extensions from
 `parseCert(...)["extensions"]` and decode the ones you need.
 
 `crypt.parseAndroidAttestation(pem)` parses the Android Key Attestation
@@ -875,7 +915,9 @@ The CEK is generated automatically per token and wrapped with the supplied
 RSA public key. Decryption uses the matching private key.
 
 A tampered token (modified ciphertext, IV, or tag) fails the AES-GCM
-authentication check and `jweDecrypt` throws.
+authentication check and `jweDecrypt` throws. It also throws for a token whose
+header has `crit` or `zip`, as it supports neither critical extensions nor
+compression.
 
 ### Symmetric encryption
 

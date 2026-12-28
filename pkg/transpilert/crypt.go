@@ -45,6 +45,11 @@ func CryptSha256(v any) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func CryptSha384(v any) string {
+	sum := sha512.Sum384(cryptHashInput(v, "crypt.sha384"))
+	return hex.EncodeToString(sum[:])
+}
+
 func CryptSha512(v any) string {
 	sum := sha512.Sum512(cryptHashInput(v, "crypt.sha512"))
 	return hex.EncodeToString(sum[:])

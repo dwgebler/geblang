@@ -5407,22 +5407,6 @@ func newErrorValue(class string, args []runtime.Value) (runtime.Value, error) {
 	return runtime.Error{Class: class, Message: message.Value}, nil
 }
 
-func formatArgs(args []runtime.Value) []any {
-	out := make([]any, len(args))
-	for i, arg := range args {
-		out[i] = formatArg(arg)
-	}
-	return out
-}
-
-func formatString(format string, args []runtime.Value) (string, error) {
-	formatted := fmt.Sprintf(format, formatArgs(args)...)
-	if strings.Contains(formatted, "%!") {
-		return "", fmt.Errorf("invalid string.format arguments for %q", format)
-	}
-	return formatted, nil
-}
-
 func decimalFormatScale(value runtime.Value) (int, error) {
 	scale, err := indexInt(value)
 	if err != nil {
@@ -5432,31 +5416,6 @@ func decimalFormatScale(value runtime.Value) (int, error) {
 		return 0, fmt.Errorf("decimal scale must be between 0 and 10000")
 	}
 	return scale, nil
-}
-
-func formatArg(value runtime.Value) any {
-	switch value := value.(type) {
-	case runtime.Null:
-		return nil
-	case runtime.Bool:
-		return value.Value
-	case runtime.Int:
-		if value.Value.IsInt64() {
-			return value.Value.Int64()
-		}
-		return value.Value.String()
-	case runtime.Decimal:
-		f, _ := value.Value.Float64()
-		return f
-	case runtime.Float:
-		return value.Value
-	case runtime.String:
-		return value.Value
-	case runtime.Bytes:
-		return value.Value
-	default:
-		return value.Inspect()
-	}
 }
 
 func (e *Evaluator) evalMethodCallExpression(receiver runtime.Value, name string, call *ast.CallExpression, env *runtime.Environment, expected *ast.TypeRef) (runtime.Value, error) {

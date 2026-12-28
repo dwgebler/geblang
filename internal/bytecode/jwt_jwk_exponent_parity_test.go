@@ -17,8 +17,8 @@ for (exponent in ["010001", "00010001", "010000000000010001", "0100010001", "800
     let fromSet = crypt.jwtVerifyDetailed(token, {"keys": [jwk]});
     io.println("${exponent} ${single["valid"]} ${single["reason"]} ${fromSet["reason"]} ${crypt.jwtVerify(token, jwk) == null}");
 }
-let small = crypt.generateRsaKey(1024);
-io.println(crypt.jwtVerify(crypt.jwtSign({"sub": "small"}, small, {"alg": "RS256"}), crypt.jwk(small)) != null);
+let small = crypt.jwk(crypt.generateRsaKey(1024), {"kid": "k"});
+io.println(crypt.jwtVerifyDetailed(token, small)["reason"]);
 `
 	want := `010001 true null null false
 00010001 true null null false
@@ -28,7 +28,7 @@ io.println(crypt.jwtVerify(crypt.jwtSign({"sub": "small"}, small, {"alg": "RS256
 010000 false key_not_found key_not_found true
 01 false key_not_found key_not_found true
 00 false key_not_found key_not_found true
-true
+weak_key
 `
 
 	// Act

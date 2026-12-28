@@ -52,6 +52,14 @@ func registerCrypt(r *Registry) {
 		sum := sha256.Sum256(data)
 		return runtime.String{Value: hex.EncodeToString(sum[:])}, nil
 	})
+	r.Register("crypt", "sha384", func(args []runtime.Value) (runtime.Value, error) {
+		data, err := singleHashInput(args, "crypt.sha384")
+		if err != nil {
+			return nil, err
+		}
+		sum := sha512.Sum384(data)
+		return runtime.String{Value: hex.EncodeToString(sum[:])}, nil
+	})
 	r.Register("crypt", "sha512", func(args []runtime.Value) (runtime.Value, error) {
 		data, err := singleHashInput(args, "crypt.sha512")
 		if err != nil {
@@ -392,8 +400,8 @@ func registerCrypt(r *Registry) {
 			if a != "" {
 				alg = a
 			}
-			if _, _, err := jwtHashForAlg(alg); err != nil {
-				return nil, OptionValueError("crypt.jwtSign opts.alg %q is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, ES256, ES384, ES512 or EdDSA, spelled exactly", alg)
+			if _, err := jwtHashForAlg(alg); err != nil {
+				return nil, OptionValueError("crypt.jwtSign opts.alg %q is not supported; use HS256, HS384, HS512, RS256, RS384, RS512, PS256, PS384, PS512, ES256, ES384, ES512 or EdDSA, spelled exactly", alg)
 			}
 			al, err := jwtOptsAllowedAlgs(args[2], "crypt.jwtSign")
 			if err != nil {

@@ -350,8 +350,8 @@ func signatureCheckPublicKey(pub crypto.PublicKey, alg string, scheme signatureS
 	}
 	switch key := pub.(type) {
 	case *rsa.PublicKey:
-		if bits := key.N.BitLen(); bits < signatureMinRSABits || bits > signatureMaxRSABits {
-			return OptionValueError("%s RSA key must be %d to %d bits, got %d", label, signatureMinRSABits, signatureMaxRSABits, bits)
+		if err := signatureCheckRSASize(key, label); err != nil {
+			return err
 		}
 		if key.N.Bit(0) == 0 {
 			return OptionValueError("%s RSA modulus must be odd", label)
@@ -363,6 +363,13 @@ func signatureCheckPublicKey(pub crypto.PublicKey, alg string, scheme signatureS
 		if !ed25519UsablePoint(key) {
 			return OptionValueError("%s Ed25519 key is not a usable curve point", label)
 		}
+	}
+	return nil
+}
+
+func signatureCheckRSASize(key *rsa.PublicKey, label string) error {
+	if bits := key.N.BitLen(); bits < signatureMinRSABits || bits > signatureMaxRSABits {
+		return OptionValueError("%s RSA key must be %d to %d bits, got %d", label, signatureMinRSABits, signatureMaxRSABits, bits)
 	}
 	return nil
 }

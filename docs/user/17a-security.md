@@ -3,7 +3,7 @@
 This chapter is a map of the protections the language runtime and standard
 library apply, organised by attack. Each entry says what is on by default,
 which option changes it (with a link to the reference section that documents
-the option), and what is left to your program. It describes Geblang 1.55.0.
+the option), and what is left to your program. It describes Geblang 1.55.1.
 
 Nothing here is a sandbox. A Geblang program can read and write any file,
 open any network connection and run any program the operating-system user
@@ -944,7 +944,8 @@ that family, never widen it. `exp` and `nbf` are checked with no leeway.
 `iss` and `aud` are checked only when you pass `issuer` or `audience`.
 `crypt.jwtSign` raises `ValueError` for an empty HMAC secret or a PEM key used
 as one, and `jwtVerify` returns `null` for an HS token when the secret is
-empty.
+empty. RSA keys must be 2048 to 8192 bits. A token with a `crit` header is
+refused, and a JWK whose `use` is not `sig` is skipped.
 
 **Configure.** `allowedAlgs`, `leewaySeconds`, `issuer`, `audience` and JWKS
 key selection. Any other option key, or an empty `issuer` or `audience`,

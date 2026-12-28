@@ -31,7 +31,7 @@ var restrictRules = []restrictRule{
 	{module: "compress", members: "gzip"},
 	{module: "compress", need: GroupFS, members: "gunzip"},
 	{module: "cron", members: "isValid nextAfter nextN parse"},
-	{module: "crypt", members: "aesDecrypt aesEncrypt argon2idHash argon2idVerify asn1Decode base64Decode base64Encode bcryptHash bcryptVerify blake2b chacha20Decrypt chacha20Encrypt crc32 generateCsr generateEcKey generateEd25519Key generateRsaKey generateSelfSignedCert hmac hmacBytes hmacSha256 hmacSha256Bytes jweDecrypt jweEncrypt jwk jwks jwtDecode jwtSign jwtSignES256 jwtSignRS256 jwtVerify jwtVerifyDetailed jwtVerifyES256 jwtVerifyRS256 md5 parseAndroidAttestation parseCert passwordHash passwordVerify pkcs12Decode publicKey randomHex sha1 sha256 sha3_256 sha512 sign signCertificate verify verifyCertChain"},
+	{module: "crypt", members: "aesDecrypt aesEncrypt argon2idHash argon2idVerify asn1Decode base64Decode base64Encode bcryptHash bcryptVerify blake2b chacha20Decrypt chacha20Encrypt crc32 generateCsr generateEcKey generateEd25519Key generateRsaKey generateSelfSignedCert hmac hmacBytes hmacSha256 hmacSha256Bytes jweDecrypt jweEncrypt jwk jwks jwtDecode jwtSign jwtSignES256 jwtSignRS256 jwtVerify jwtVerifyDetailed jwtVerifyES256 jwtVerifyRS256 md5 parseAndroidAttestation parseCert passwordHash passwordVerify pkcs12Decode publicKey randomHex sha1 sha256 sha384 sha3_256 sha512 sign signCertificate verify verifyCertChain"},
 	{module: "csv", members: "CsvReader CsvStreamInterface", inert: true},
 	{module: "csv", members: "parse parseDict reader stream stringify"},
 	{module: "dataframe", members: "DataFrame Expr GroupBy Series", inert: true},

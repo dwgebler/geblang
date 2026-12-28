@@ -562,6 +562,7 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"md5":                     e.registryBuiltin("crypt", "md5"),
 			"sha1":                    e.registryBuiltin("crypt", "sha1"),
 			"sha256":                  e.registryBuiltin("crypt", "sha256"),
+			"sha384":                  e.registryBuiltin("crypt", "sha384"),
 			"sha512":                  e.registryBuiltin("crypt", "sha512"),
 			"sha3_256":                e.registryBuiltin("crypt", "sha3_256"),
 			"blake2b":                 e.registryBuiltin("crypt", "blake2b"),

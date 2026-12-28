@@ -167,7 +167,7 @@ io.println("report.txt".removeSuffix(".txt")); # report
 |--------|---------|-------------|
 | `split(separator)` | `list<string>` | Split on `separator`; returns list of parts |
 | `lines()` | `list<string>` | Split on line boundaries (LF and CRLF); no trailing empty line |
-| `format(...)` | `string` | `printf`-style formatting with `%` placeholders (`%s`, `%d`, `%.2f`) |
+| `format(...)` | `string` | `printf`-style formatting with `%` placeholders (`%s`, `%d`, `%x`, `%.2f`). An `int` of any size works with `%s`, `%d`, `%x`, `%o` and `%b` |
 
 ```gb
 import io;

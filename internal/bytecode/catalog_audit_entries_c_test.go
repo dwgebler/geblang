@@ -217,6 +217,7 @@ func init() {
 		"fn:crypt.sha1":                   {probes: []string{`crypt.sha1("x")`}},
 		"fn:crypt.sha256":                 {probes: []string{`crypt.sha256("x")`, `crypt.sha256(bytes.fromString("x"))`}, uses: []string{"bytes"}},
 		"fn:crypt.sha3_256":               {probes: []string{`crypt.sha3_256("x")`}},
+		"fn:crypt.sha384":                 {probes: []string{`crypt.sha384("x")`}},
 		"fn:crypt.sha512":                 {probes: []string{`crypt.sha512("x")`}},
 		"fn:crypt.hmac":                   {probes: []string{`crypt.hmac("sha256", "k", "m")`, `crypt.hmac("sha1", bytes.fromString("k"), bytes.fromString("m"))`}, uses: []string{"bytes"}},
 		"fn:crypt.hmacBytes":              {probes: []string{`crypt.hmacBytes("sha512", "k", "m")`}},

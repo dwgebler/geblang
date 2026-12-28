@@ -1,0 +1,203 @@
+/**
+ * @title JWT header and key rules (1.55.1)
+ * @summary Critical headers, RSA-PSS, RSA key sizes, and which JWK of a set
+ * may verify a token.
+ */
+import test;
+import bytes;
+import crypt;
+import encoding;
+import json;
+
+func tokenWith(dict<string, any> header, string alg, string priv): string {
+    let input = encoding.base64UrlEncode(json.stringify(header)) + "." + encoding.base64UrlEncode("{\"sub\":\"ada\"}");
+    return input + "." + encoding.base64UrlEncode(crypt.sign(alg, priv, input, alg.startsWith("ES") ? {"ecdsaFormat": "raw"} : {}));
+}
+
+func unsignedToken(): string {
+    return encoding.base64UrlEncode("{\"alg\":\"none\"}") + "." + encoding.base64UrlEncode("{\"sub\":\"forged\"}") + ".";
+}
+
+class JwtKeyAndHeaderRulesTest extends test.Test {
+    func reason(string token, any key, dict<string, any> opts = {}): any {
+        let result = crypt.jwtVerifyDetailed(token, key, opts);
+        let payload = crypt.jwtVerify(token, key, opts);
+        this.assertEquals(result["valid"], payload != null);
+        this.assertEquals(result["payload"], payload);
+        return result["reason"];
+    }
+
+    @test
+    func criticalHeadersAreRefused(): void {
+        let rsa = crypt.generateRsaKey();
+        let ec = crypt.generateEcKey("P-256");
+        for (crit in [["foo"], ["b64"], [], null, "foo"]) {
+            let token = tokenWith({"alg": "RS256", "crit": crit, "b64": false}, "RS256", rsa);
+            this.assertEquals(
+                "unsupported_critical_header",
+                this.reason(token, crypt.publicKey(rsa))
+            );
+            this.assertNull(crypt.jwtVerifyRS256(token, crypt.publicKey(rsa)));
+        }
+        let es = tokenWith({"alg": "ES256", "crit": ["foo"], "foo": 1}, "ES256", ec);
+        this.assertEquals("unsupported_critical_header", this.reason(es, crypt.jwk(ec)));
+        this.assertNull(crypt.jwtVerifyES256(es, crypt.publicKey(ec)));
+        this.assertNull(
+            this.reason(tokenWith({"alg": "ES256", "foo": 1}, "ES256", ec), crypt.publicKey(ec))
+        );
+    }
+
+    @test
+    func jweWithCriticalOrZipHeaderThrows(): void {
+        let key = crypt.randomHex(16);
+        let parts = crypt.jweEncrypt("data", key).split(".");
+        for (name in ["crit", "zip"]) {
+            let header = encoding.base64UrlEncode(
+                json.stringify({"alg": "dir", "enc": "A256GCM", name: "x"})
+            );
+            let token = [header, parts[1], parts[2], parts[3], parts[4]].join(".");
+            string message = "";
+            try {
+                crypt.jweDecrypt(token, key);
+            } catch (Error e) {
+                message = e.message;
+            }
+            this.assertContains(message, "(" + name + ") are not supported");
+        }
+    }
+
+    @test
+    func pssRoundTripsAndStaysInsideTheKeysAlgorithms(): void {
+        let priv = crypt.generateRsaKey();
+        let pub = crypt.publicKey(priv);
+        for (alg in ["PS256", "PS384", "PS512"]) {
+            let token = crypt.jwtSign({"sub": "ada"}, priv, {"alg": alg});
+            this.assertNull(this.reason(token, pub));
+            this.assertNull(this.reason(token, crypt.jwk(pub, {"alg": alg})));
+            this.assertNull(
+                this.reason(tokenWith({"alg": alg}, alg, priv), pub, {"allowedAlgs": [alg]})
+            );
+            this.assertEquals(
+                "algorithm_not_allowed",
+                this.reason(token, pub, {"allowedAlgs": ["RS256"]})
+            );
+            this.assertEquals("algorithm_not_allowed", this.reason(token, crypt.jwk(pub)));
+            this.assertEquals(
+                "bad_signature",
+                this.reason(token, crypt.publicKey(crypt.generateRsaKey()))
+            );
+            this.assertEquals(
+                "bad_signature",
+                this.reason(tokenWith({"alg": alg}, "RS256", priv), pub)
+            );
+        }
+        this.assertEquals(
+            "bad_signature",
+            this.reason(tokenWith({"alg": "RS256"}, "PS256", priv), pub)
+        );
+    }
+
+    @test
+    func rsaKeysOutsideTheSizeLimitsAreRefused(): void {
+        let priv = crypt.generateRsaKey(1024);
+        let pub = crypt.publicKey(priv);
+        let shape = tokenWith({"alg": "RS256", "kid": "k"}, "RS256", crypt.generateRsaKey());
+        this.assertEquals("weak_key", this.reason(shape, pub));
+        this.assertEquals("weak_key", this.reason(shape, crypt.jwk(pub, {"kid": "k"})));
+        this.assertEquals("weak_key", this.reason(shape, {"keys": [crypt.jwk(pub, {"kid": "k"})]}));
+        for (alg in ["RS256", "PS256"]) {
+            string message = "";
+            try {
+                crypt.jwtSign({"sub": "ada"}, priv, {"alg": alg});
+            } catch (ValueError e) {
+                message = e.message;
+            }
+            this.assertEquals("crypt.jwtSign RSA key must be 2048 to 8192 bits, got 1024", message);
+        }
+    }
+
+    @test
+    func onlySigningJwksVerify(): void {
+        let priv = crypt.generateRsaKey();
+        let token = crypt.jwtSign({"sub": "ada"}, priv, {"alg": "RS256", "kid": "k"});
+        let key = crypt.jwk(priv, {"kid": "k"});
+        for (use in ["enc", "", "SIG", null, 1]) {
+            this.assertEquals("key_not_found", this.reason(token, {...key, "use": use}));
+            this.assertEquals("key_not_found", this.reason(token, {"keys": [{...key, "use": use}]}));
+            this.assertNull(this.reason(token, {"keys": [{...key, "use": use}, key]}));
+        }
+        dict<string, any> noUse = {...key};
+        noUse.delete("use");
+        this.assertNull(this.reason(token, noUse));
+    }
+
+    @test
+    func duplicateKidPicksTheFirstKeyThatFits(): void {
+        let rsa = crypt.generateRsaKey();
+        let ec = crypt.generateEcKey("P-256");
+        let rsaKey = crypt.jwk(rsa, {"kid": "k"});
+        let ecKey = crypt.jwk(ec, {"kid": "k"});
+        dict<string, any> unknown = {
+            "kty": "EC",
+            "crv": "secp256k1",
+            "kid": "k",
+            "x": "AA",
+            "y": "AA",
+        };
+        let rs = crypt.jwtSign({"sub": "ada"}, rsa, {"alg": "RS256", "kid": "k"});
+        let es = crypt.jwtSign({"sub": "ada"}, ec, {"alg": "ES256", "kid": "k"});
+        for (keys in [[ecKey, rsaKey], [rsaKey, ecKey], [unknown, ecKey, rsaKey]]) {
+            this.assertNull(this.reason(rs, {"keys": keys}));
+            this.assertNull(this.reason(es, {"keys": keys}));
+        }
+        this.assertEquals("algorithm_not_allowed", this.reason(rs, {"keys": [ecKey]}));
+        let other = crypt.jwk(crypt.generateRsaKey(), {"kid": "k"});
+        this.assertEquals("bad_signature", this.reason(rs, {"keys": [other, rsaKey]}));
+        let noKid = crypt.jwtSign({"sub": "ada"}, rsa, {"alg": "RS256"});
+        this.assertEquals("key_not_found", this.reason(noKid, {"keys": [ecKey, rsaKey]}));
+        this.assertNull(this.reason(noKid, {"keys": [rsaKey]}));
+    }
+
+    @test
+    func duplicateKidPicksTheEcKeyOnTheTokensCurve(): void {
+        let small = crypt.generateEcKey("P-256");
+        let large = crypt.generateEcKey("P-384");
+        list<dict<string, any>> keys = [];
+        for (key in [small, large]) {
+            let jwk = crypt.jwk(key, {"kid": "k"});
+            jwk.remove("alg");
+            keys.push(jwk);
+        }
+        let token = crypt.jwtSign({"sub": "ada"}, large, {"alg": "ES384", "kid": "k"});
+        this.assertNull(this.reason(token, {"keys": keys}));
+        this.assertNull(this.reason(token, {"keys": keys.reversed()}));
+        this.assertEquals("bad_signature", this.reason(token, {"keys": [keys[0]]}));
+    }
+
+    @test
+    func jwkAlgNeverWidensWhatTheKeyAccepts(): void {
+        let priv = crypt.generateRsaKey();
+        dict<string, any> none = {...crypt.jwk(priv), "alg": "none"};
+        this.assertEquals("algorithm_not_allowed", this.reason(unsignedToken(), none));
+        this.assertEquals("algorithm_not_allowed", this.reason(unsignedToken(), {"keys": [none]}));
+        this.assertNull(this.reason(unsignedToken(), none, {"allowedAlgs": ["none"]}));
+        dict<string, any> secret = {
+            "kty": "oct",
+            "k": encoding.base64UrlEncode("secret"),
+            "alg": "RS256",
+        };
+        let token = crypt.jwtSign({"sub": "ada"}, priv, {"alg": "RS256"});
+        this.assertEquals("algorithm_not_allowed", this.reason(token, secret));
+        this.assertEquals(
+            "algorithm_not_allowed",
+            this.reason(crypt.jwtSign({"sub": "a"}, "secret"), {...crypt.jwk(priv), "alg": "HS256"})
+        );
+    }
+
+    @test
+    func sha384MatchesTheKnownDigest(): void {
+        let want = "59e1748777448c69de6b800d7a33bbfb9ff1b463e44354c3553bcdb9c666fa90125a3c79f90397bdf5f6a13de828684f";
+        this.assertEquals(want, crypt.sha384("hello"));
+        this.assertEquals(want, crypt.sha384(bytes.fromString("hello")));
+    }
+}

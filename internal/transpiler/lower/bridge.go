@@ -258,7 +258,7 @@ func (b *NativeBridge) registerEncodingDefaults() {
 }
 
 // registerCryptDefaults bridges only the Go-stdlib-backed crypt functions
-// (md5/sha1/sha256/sha512, crc32, hmacSha256[Bytes], base64Encode/Decode).
+// (md5/sha1/sha256/sha384/sha512, crc32, hmacSha256[Bytes], base64Encode/Decode).
 // sha3_256/blake2b/bcrypt*/argon2*/password*/aes*/chacha20*/jwt*/pki* need
 // non-stdlib libs (golang.org/x/crypto) and are left to diagnose.
 func (b *NativeBridge) registerCryptDefaults() {
@@ -268,6 +268,7 @@ func (b *NativeBridge) registerCryptDefaults() {
 	b.Register("crypt", "md5", transpilertCall("CryptMd5", str))
 	b.Register("crypt", "sha1", transpilertCall("CryptSha1", str))
 	b.Register("crypt", "sha256", transpilertCall("CryptSha256", str))
+	b.Register("crypt", "sha384", transpilertCall("CryptSha384", str))
 	b.Register("crypt", "sha512", transpilertCall("CryptSha512", str))
 	b.Register("crypt", "crc32", transpilertCall("CryptCrc32", intT))
 	b.Register("crypt", "hmacSha256", transpilertCall("CryptHmacSha256", str))

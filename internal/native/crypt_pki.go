@@ -1,7 +1,6 @@
 package native
 
 import (
-	gocrypto "crypto"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/ecdsa"
@@ -565,9 +564,18 @@ func registerCryptPKI(r *Registry) {
 		var hdr struct {
 			Alg string `json:"alg"`
 			Enc string `json:"enc"`
+			// Raw values, so a member that is present but null still counts.
+			Crit json.RawMessage `json:"crit"`
+			Zip  json.RawMessage `json:"zip"`
 		}
 		if err := json.Unmarshal(headerBytes, &hdr); err != nil {
 			return nil, fmt.Errorf("crypt.jweDecrypt header json: %w", err)
+		}
+		if hdr.Crit != nil {
+			return nil, fmt.Errorf("crypt.jweDecrypt: critical headers (crit) are not supported")
+		}
+		if hdr.Zip != nil {
+			return nil, fmt.Errorf("crypt.jweDecrypt: compressed tokens (zip) are not supported")
 		}
 		if hdr.Enc != "A256GCM" {
 			return nil, fmt.Errorf("crypt.jweDecrypt unsupported enc %q (supported: A256GCM)", hdr.Enc)
@@ -985,23 +993,22 @@ func jwtDecodePayload(b64 string) (runtime.Value, error) {
 	return value, nil
 }
 
-// jwtHashForAlg returns the digest algorithm + bytes the supplied alg
-// signs over. EdDSA and "none" do not parameterise a hash function;
+// jwtHashForAlg returns the digest the supplied alg signs over. EdDSA and "none" do not parameterise a hash function;
 // the caller handles them through dedicated code paths.
-func jwtHashForAlg(alg string) (gocrypto.Hash, func() hash.Hash, error) {
+func jwtHashForAlg(alg string) (func() hash.Hash, error) {
 	switch alg {
-	case "HS256", "RS256", "ES256":
-		return gocrypto.SHA256, sha256.New, nil
-	case "HS384", "RS384", "ES384":
-		return gocrypto.SHA384, sha512.New384, nil
-	case "HS512", "RS512", "ES512":
-		return gocrypto.SHA512, sha512.New, nil
+	case "HS256", "RS256", "PS256", "ES256":
+		return sha256.New, nil
+	case "HS384", "RS384", "PS384", "ES384":
+		return sha512.New384, nil
+	case "HS512", "RS512", "PS512", "ES512":
+		return sha512.New, nil
 	case "EdDSA":
-		return 0, nil, nil
+		return nil, nil
 	case "none":
-		return 0, nil, nil
+		return nil, nil
 	default:
-		return 0, nil, fmt.Errorf("unsupported alg %q", alg)
+		return nil, fmt.Errorf("unsupported alg %q", alg)
 	}
 }
 
@@ -1056,7 +1063,7 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 		}
 		return nil, OptionValueError("%s: alg %q not in opts.allowedAlgs", label, alg)
 	}
-	hashID, newHash, err := jwtHashForAlg(alg)
+	newHash, err := jwtHashForAlg(alg)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", label, err)
 	}
@@ -1084,7 +1091,7 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 		mac := hmac.New(newHash, secret)
 		mac.Write([]byte(sigInput))
 		sig = mac.Sum(nil)
-	case strings.HasPrefix(alg, "RS"):
+	case strings.HasPrefix(alg, "RS"), strings.HasPrefix(alg, "PS"):
 		pem, err := jwtKeyPEM(key, label)
 		if err != nil {
 			return nil, err
@@ -1097,9 +1104,11 @@ func jwtSignWithAlg(payloadVal runtime.Value, key runtime.Value, alg string, all
 		if !ok {
 			return nil, fmt.Errorf("%s key must be RSA for %s", label, alg)
 		}
-		h := newHash()
-		h.Write([]byte(sigInput))
-		sig, err = rsa.SignPKCS1v15(rand.Reader, rsaKey, hashID, h.Sum(nil))
+		if err := signatureCheckRSASize(&rsaKey.PublicKey, label); err != nil {
+			return nil, err
+		}
+		scheme, _ := signatureSchemeFor(alg)
+		sig, err = scheme.sign(rsaKey, []byte(sigInput), false)
 		if err != nil {
 			return nil, fmt.Errorf("%s sign: %w", label, err)
 		}
@@ -1158,6 +1167,8 @@ func jwtNarrowAllowedAlgs(allowed, family []string) []string {
 	return out
 }
 
+var jwtRSAAlgs = []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512"}
+
 // jwtDefaultAllowedAlgs pins the algorithm family to the key type: PEM keys
 // never verify HMAC tokens (closes the HS-with-public-PEM alg-confusion
 // forgery), raw secrets verify only the HMAC family.
@@ -1171,17 +1182,17 @@ func jwtDefaultAllowedAlgs(key runtime.Value) []string {
 	if err != nil {
 		// Unparseable PEM: keep the loud per-family parse errors but
 		// never fall back to HMAC.
-		return []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"}
+		return []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 	}
 	switch pub.(type) {
 	case *rsa.PublicKey:
-		return []string{"RS256", "RS384", "RS512"}
+		return jwtRSAAlgs
 	case *ecdsa.PublicKey:
 		return []string{"ES256", "ES384", "ES512"}
 	case ed25519.PublicKey:
 		return []string{"EdDSA"}
 	}
-	return []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "EdDSA"}
+	return []string{"RS256", "RS384", "RS512", "PS256", "PS384", "PS512", "ES256", "ES384", "ES512", "EdDSA"}
 }
 
 // jwtVerifyWithAlg checks a token's signature, returning its payload or the reason it failed; allowedAlgs only narrows the key's own family.
@@ -1197,15 +1208,20 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 	var header struct {
 		Alg string `json:"alg"`
 		Kid string `json:"kid"`
+		// Raw, so a crit that is present but null still counts.
+		Crit json.RawMessage `json:"crit"`
 	}
 	if err := json.Unmarshal(headerBytes, &header); err != nil {
 		return runtime.Null{}, "malformed", nil
+	}
+	if header.Crit != nil {
+		return runtime.Null{}, "unsupported_critical_header", nil
 	}
 	// A dict key is a JWK or JWKS document: resolve the verification
 	// key (by kid when the token names one) and pin to its algorithm.
 	var jwkKey *jwkVerifyKey
 	if jwksDict, ok := key.(runtime.Dict); ok {
-		resolved, found := jwkResolve(jwksDict, header.Kid)
+		resolved, found := jwkResolve(jwksDict, header.Kid, header.Alg)
 		if !found {
 			return runtime.Null{}, "key_not_found", nil
 		}
@@ -1227,7 +1243,7 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		// verification failure, same shape as a bad signature.
 		return runtime.Null{}, "algorithm_not_allowed", nil
 	}
-	hashID, newHash, err := jwtHashForAlg(header.Alg)
+	newHash, err := jwtHashForAlg(header.Alg)
 	if err != nil {
 		return runtime.Null{}, "algorithm_not_allowed", nil
 	}
@@ -1267,7 +1283,7 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		if !hmac.Equal(sigBytes, mac.Sum(nil)) {
 			return runtime.Null{}, "bad_signature", nil
 		}
-	case strings.HasPrefix(header.Alg, "RS"):
+	case strings.HasPrefix(header.Alg, "RS"), strings.HasPrefix(header.Alg, "PS"):
 		pub, err := jwtAsymmetricKey(key, jwkKey, label)
 		if err != nil {
 			return nil, "", err
@@ -1276,9 +1292,11 @@ func jwtVerifyWithAlg(token string, key runtime.Value, allowedAlgs []string, lab
 		if !ok {
 			return runtime.Null{}, "bad_signature", nil
 		}
-		h := newHash()
-		h.Write([]byte(sigInput))
-		if err := rsa.VerifyPKCS1v15(rsaPub, hashID, h.Sum(nil), sigBytes); err != nil {
+		if signatureCheckRSASize(rsaPub, label) != nil {
+			return runtime.Null{}, "weak_key", nil
+		}
+		scheme, _ := signatureSchemeFor(header.Alg)
+		if valid, err := scheme.verify(rsaPub, []byte(sigInput), sigBytes, false); err != nil || !valid {
 			return runtime.Null{}, "bad_signature", nil
 		}
 	case strings.HasPrefix(header.Alg, "ES"):
