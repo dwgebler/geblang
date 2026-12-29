@@ -278,7 +278,7 @@ sys.onSignal("SIGTERM", func(string sig): void {
 http.wait(server);
 ```
 
-See [stdlib/14-http-net.md](../stdlib/14-http-net.md) and
+See [HTTP server](../stdlib/14c-http-server.md) and
 [11-web-development.md](../11-web-development.md).
 
 ### The web router
@@ -477,7 +477,7 @@ hello+world
 https://api.example.com/v1/users
 ```
 
-See [stdlib/14-http-net.md](../stdlib/14-http-net.md#url-parsing-and-manipulation).
+See [stdlib/14-http-net.md](../stdlib/14e-net-url.md#url-parsing-and-manipulation).
 
 ### Schema validation
 
@@ -636,7 +636,7 @@ let responses = await http.fetchAll([createUser, listTeams]);
 ```
 
 See [stdlib/14-http-net.md](../stdlib/14-http-net.md#parallel-requests) and
-[09-async-generators.md](../09-async-generators.md).
+[Tasks and async](../09-async-generators.md).
 
 ### Concurrent request handling and shared state
 
@@ -672,7 +672,7 @@ variables instead. Changes are then kept, but requests running at the same time
 can overwrite each other's, so do not mutate a plain `dict`, `list` or `set`
 there.
 
-See [Isolated and shared handlers](../11-web-development.md#isolated-and-shared-handlers).
+See [Isolated and shared handlers](../11a-requests-state.md#isolated-and-shared-handlers).
 
 ## Gotchas
 
@@ -717,17 +717,20 @@ block comments, and `/** ... */` for doc blocks.
 
 - [Web development](../11-web-development.md) - routing, middleware, sessions,
   auth, SSE, WebSockets, SSR, and application layout
-- [HTTP and networking](../stdlib/14-http-net.md) - full client/server reference,
-  TLS, trusted proxies, concurrency limits, URL parsing
+- [HTTP client](../stdlib/14-http-net.md) and
+  [HTTP server](../stdlib/14c-http-server.md) - full references, with TLS, trusted
+  proxies and concurrency limits
+- [Networks and URLs](../stdlib/14e-net-url.md) - URL parsing, TCP, UDP and IP
+  addresses
 - [Web modules](../stdlib/15-web-router.md) - `web.router`, `web.http`,
   `web.validation`, `web.session`, `web.auth`, `web.middleware`, `web.sse`,
   `web.websocket`
 - [Data formats](../stdlib/07-data-formats.md) - JSON, YAML, TOML, CSV,
   schema validation, streaming readers
-- [Types](../03-types.md) - the type system, generics, union types, nullable
-  values, casts
-- [Async and generators](../09-async-generators.md) - tasks, `await`,
-  `async.all`, `async.race`, generators
+- [Types](../03-types.md) - the built-in types and nullable values, then
+  [unions and casts](../03b-unions-casts.md) and [generics](../03a-generics.md)
+- [Tasks and async](../09-async-generators.md) - tasks, `await`, `async.all`,
+  `async.race`, then [generators](../09b-generators.md)
 - [examples/http_client.gb](https://github.com/dwgebler/geblang/blob/main/examples/http_client.gb) - HTTP client
   patterns
 - [examples/http_server.gb](https://github.com/dwgebler/geblang/blob/main/examples/http_server.gb) - server example

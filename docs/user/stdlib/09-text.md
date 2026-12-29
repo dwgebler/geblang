@@ -1,6 +1,20 @@
 # Text, Regex, Markdown, And Templates
 
-<!-- docsite:nav-after 08-collections.md -->
+<!-- docsite:nav-after 08a-collection-modules.md -->
+
+Strings have methods for everyday work, and need no import. The modules on this
+page cover the rest: regular expressions, templates, Markdown and Unicode.
+
+| You want to | Use |
+|---|---|
+| Search, cut, change or check a string | [String methods](#string-methods) |
+| Build a long string piece by piece | [`strings.StringBuilder`](#builder-stringsstringbuilder) |
+| Match, find or replace by pattern | [`re`](#regex-re) |
+| Use lookahead, lookbehind or back-references | [`pcre`](#pcre-compatible-regex-pcre) |
+| Turn Markdown into HTML | [`markdown`](#markdown-markdown) |
+| Fill values into a text or HTML template | [`template`](#templates-template) |
+| Compare text that can be written in more than one way, such as accented letters | [`unicode`](#unicode-normalisation-unicode-160) |
+| Know what "length" counts | [Character and byte lengths](#character-and-byte-lengths) |
 
 ## String Methods
 
@@ -302,7 +316,7 @@ Geblang has no separate `chr` / `ord`: `string.fromCodePoint(n)` is
 (character to codepoint). `s.codePoints()` and `string.fromCodePoints`
 convert a whole string to and from a `list<int>` of codepoints.
 
-For *timing-attack-safe* string equality (HMAC verification, token comparison, etc.) use `secrets.constantTimeEqual(a, b)` from the `secrets` module - see [Security modules: crypt, secrets and secureRandom](12-security.md#constant-time-comparison). `string.equalsFold` and `string.compare` are **not** constant-time.
+For *timing-attack-safe* string equality (HMAC verification, token comparison, etc.) use `secrets.constantTimeEqual(a, b)` from the `secrets` module - see [Security modules: crypt, secrets and secureRandom](12a-secrets-random.md#constant-time-comparison). `string.equalsFold` and `string.compare` are **not** constant-time.
 
 ---
 

@@ -5,6 +5,18 @@ resulting file runs on any machine with the same OS and architecture as the
 machine that built it. No Geblang installation, no stdlib directory, and no
 `geblang.yaml` manifest are required on the target machine.
 
+| You want to | See |
+|---|---|
+| Build a program | [Running geblang build](#running-geblang-build) |
+| Include templates, images or other files | [Embedding resources](#embedding-resources) |
+| Build for another operating system | [Cross-platform builds](#cross-platform-builds) |
+| Build a server | [Server binaries](#server-binaries) |
+| Limit what the program can do | [Restricted binaries](#restricted-binaries) |
+| Put the program in a container | [Docker output](#docker-output) |
+| Follow a complete example | [A CLI tool](#full-example-a-cli-tool), [A web server](#full-example-a-web-server) |
+| See what a binary contains | [Inspecting a bundle](#inspecting-a-bundle) |
+| Compile through Go instead | [Native compilation](#native-compilation-experimental) (experimental) |
+
 ## How Bundling Works
 
 A Geblang bundle is a standard executable with a zip archive appended to it.
@@ -314,7 +326,7 @@ directly:
 ### Server binaries
 
 `--serve` builds an entry written for
-[serve mode](11-web-development.md#serve-mode): the entry exports
+[serve mode](11b-serve-mode.md#serve-mode): the entry exports
 `handle` and no `main`, and the build fails otherwise. The binary takes the
 `geblang serve` flags, except `--dev`, and passes arguments after `--` to the
 program:
@@ -326,7 +338,7 @@ geblang build --serve --entry site --out dist/site .
 ```
 
 Without `--entry`, `--serve` builds the folder given as the package directory
-as a [folder of pages](11-web-development.md#serving-a-folder). The pages and
+as a [folder of pages](11b-serve-mode.md#serving-a-folder). The pages and
 the shared `_` modules are compiled into the binary, and every file that
 `geblang serve` would send as-is is bundled too, including files in linked
 folders inside it; project manifests (`geblang.yaml`, `geblang.yml`, `geblang.json`) and `geblang.lock` files are not. The folder layout is kept, so a folder that holds only

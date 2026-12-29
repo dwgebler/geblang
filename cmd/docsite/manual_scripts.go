@@ -14,7 +14,7 @@ const (
 const themeScript = `try{var t=localStorage.getItem("theme");if(t==="light"||t==="dark")document.documentElement.dataset.theme=t;}catch(e){}
 `
 
-const manualScript = `(function () {
+const manualScript = movedSectionScript + `(function () {
   const controlKeywords = new Set(["if","else","while","for","return","break","continue","match","case","try","catch","finally","throw","yield","await","in","by","as","instanceof"]);
   const declarationKeywords = new Set(["func","class","interface","enum","module","import","export","let","const","type","async","static","extends","implements"]);
   const constants = new Set(["true","false","null","this","super"]);

@@ -154,6 +154,7 @@ blockquote > :last-child { margin-bottom: 0; }
 .content h1, .content h2, .content h3 { scroll-margin-top: 5rem; }
 .content h1 { margin-bottom: 1rem; }
 .content h2 { margin-top: 2rem; padding-top: .5rem; border-top: 1px solid var(--m-border-soft); }
+.page-parent { margin-bottom: 1rem; font-size: .9rem; }
 .toc-wrap { position: sticky; top: 5rem; max-height: calc(100vh - 6rem); overflow: auto; }
 .toc-title { font-size: .78rem; text-transform: uppercase; letter-spacing: .04em; color: var(--m-muted); font-weight: 600; margin-bottom: .5rem; }
 .toc-list { list-style: none; padding-left: 0; margin: 0; border-left: 1px solid var(--m-border); }

@@ -6,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"geblang/internal/native"
 )
 
 const maxHTTPRedirects = 10
@@ -28,6 +30,7 @@ func safeRedirects(req *http.Request, via []*http.Request) error {
 	if len(via) >= maxHTTPRedirects {
 		return errors.New("stopped after 10 redirects")
 	}
+	req.URL.RawQuery = native.EncodeQuery(req.URL.RawQuery)
 	origin := via[0].URL
 	leaves := leavesOrigin(origin, req.URL)
 	for _, hop := range via[1:] {

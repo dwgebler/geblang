@@ -555,13 +555,14 @@ func (p *Page) Navigate(url, event string, timeout time.Duration) (*Request, err
 	if r.ErrorText != "" {
 		return nil, fmt.Errorf("navigating to %s: %s", url, r.ErrorText)
 	}
-	if r.LoaderID != "" {
-		if err := p.waitLifecycle(r.LoaderID, event, time.Now().Add(timeout)); err != nil {
+	loaderID := r.LoaderID
+	if loaderID != "" {
+		if loaderID, err = p.waitLifecycle(loaderID, event, time.Now().Add(timeout)); err != nil {
 			return nil, err
 		}
 	}
 	p.markNavigated()
-	return p.documentRequest(r.LoaderID), nil
+	return p.documentRequest(loaderID), nil
 }
 
 // documentRequest returns the main document's request, which shares its id with the loader.
@@ -614,7 +615,7 @@ func (p *Page) waitNavigationAfter(since int64, event string, timeout time.Durat
 		p.mu.Unlock()
 		if ok {
 			if !found.sameDoc {
-				if err := p.waitLifecycle(found.loaderID, event, deadline); err != nil {
+				if _, err := p.waitLifecycle(found.loaderID, event, deadline); err != nil {
 					return err
 				}
 			}
@@ -628,19 +629,42 @@ func (p *Page) waitNavigationAfter(since int64, event string, timeout time.Durat
 	}
 }
 
-func (p *Page) waitLifecycle(loaderID, event string, deadline time.Time) error {
+// waitLifecycle returns the loader of the document that reached event: a document replaced before that never does, so the wait moves to its successor.
+func (p *Page) waitLifecycle(loaderID, event string, deadline time.Time) (string, error) {
 	for {
 		p.mu.Lock()
+		for !p.lifecycle[loaderID][event] {
+			next := p.successor(loaderID)
+			if next == "" {
+				break
+			}
+			loaderID = next
+		}
 		done := p.lifecycle[loaderID][event]
 		p.mu.Unlock()
 		if done {
-			return nil
+			return loaderID, nil
 		}
 		if time.Now().After(deadline) {
-			return timeoutf("page did not reach %s in time", event)
+			return "", timeoutf("page did not reach %s in time", event)
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+}
+
+// successor returns the loader that replaced loaderID in the main frame, or "" while it is current. The caller holds mu.
+func (p *Page) successor(loaderID string) string {
+	next := ""
+	for _, nav := range slices.Backward(p.navs) {
+		if nav.sameDoc {
+			continue
+		}
+		if nav.loaderID == loaderID {
+			return next
+		}
+		next = nav.loaderID
+	}
+	return ""
 }
 
 // Reload reloads the page and waits for the lifecycle event.

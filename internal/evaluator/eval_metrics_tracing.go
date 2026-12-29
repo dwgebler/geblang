@@ -10,7 +10,6 @@ import (
 	"geblang/internal/version"
 	"math"
 	"math/big"
-	"net/http"
 	goruntime "runtime"
 	"sort"
 	"strconv"
@@ -763,7 +762,7 @@ func (e *Evaluator) traceExportOtlp(call *ast.CallExpression, args []runtime.Val
 		return nil, err
 	}
 	url := strings.TrimRight(endpoint.Value, "/") + "/v1/traces"
-	req, err := http.NewRequest("POST", url, strings.NewReader(string(body)))
+	req, err := newHTTPRequest("POST", url, strings.NewReader(string(body)))
 	if err != nil {
 		return nil, err
 	}

@@ -1,6 +1,23 @@
 # Data formats
 
-Geblang includes native parsers and serializers for common data formats.
+Geblang reads and writes the common data formats without extra packages. For most
+of them the pattern is the same: `parse` turns text into dicts and lists,
+`stringify` does the opposite, and `parseAs` fills a class of yours and checks the
+values on the way.
+
+| You want to | Use |
+|---|---|
+| Read or write JSON | [JSON](#json) |
+| Handle one JSON record per line | [JSON Lines](#json-lines) |
+| Read a configuration file | [YAML](#yaml) or [TOML](#toml) |
+| Read or write a spreadsheet export | [CSV](#csv) |
+| Exchange XML | [XML](#xml) |
+| Read a web page | [HTML](#html-1280) |
+| Send compact binary data | [MessagePack](#messagepack-160) |
+| Turn parsed data into objects of your class | [Class instances](#class-instances-stringify-and-parseas) |
+| Process a file too large for memory | [Streaming readers](#streaming-readers) |
+| Check that data has the right shape | [Schema validation](#schema-validation) |
+| Handle malformed input | [Parse errors](#parse-errors) |
 
 ## Parse errors
 
@@ -88,7 +105,7 @@ is checked and keeps that type, so `reflect.typeBindings` reports it and later
 writes are checked. A cast such as `as dict<string, int>` checks every entry
 and throws `TypeError` on a mismatch. An untyped result has empty type bindings
 but still passes `instanceof dict<string, any>`. See
-[Generic type parameters and built-in collections](../03-types.md#generic-type-parameters-and-built-in-collections).
+[Generic type parameters and built-in collections](../03a-generics.md#generic-type-parameters-and-built-in-collections).
 To build class instances, use
 [`parseAs`](#class-instances-stringify-and-parseas).
 

@@ -354,7 +354,7 @@ Descriptive stats over lists: `math.median(xs)`, `math.percentile(xs, p)`,
 Combinatorics: `math.factorial(n)`, `math.comb(n, k)`, `math.perm(n, k)`,
 `math.gcd(a, b)`, `math.lcm(a, b)`.
 
-See [stdlib/11-math-datetime.md](../stdlib/11-math-datetime.md).
+See [Maths](../stdlib/11-math-datetime.md) and [Dates and times](../stdlib/11a-dates-times.md).
 
 ## Gotchas
 
@@ -400,7 +400,7 @@ single-quoted strings `'like this'` do not interpolate.
 - [physics reference](../stdlib/33-physics.md) - constants and unit conversion
 - [complex reference](../stdlib/34-complex.md) - complex arithmetic
 - [geo reference](../stdlib/35-geo.md) - geodetic functions
-- [math and datetime](../stdlib/11-math-datetime.md) - special functions, rounding, combinatorics
+- [maths](../stdlib/11-math-datetime.md) and [dates and times](../stdlib/11a-dates-times.md) - special functions, rounding, combinatorics
 - [data formats](../stdlib/07-data-formats.md) - CSV, JSON, YAML, TOML, schema validation
 - [examples/ndarray.gb](https://github.com/dwgebler/geblang/blob/main/examples/ndarray.gb) - runnable array examples
 - [examples/dataframe.gb](https://github.com/dwgebler/geblang/blob/main/examples/dataframe.gb) - runnable dataframe examples

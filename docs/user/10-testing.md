@@ -6,6 +6,18 @@ and mark methods with the `@test` decorator. The CLI command `geblang test`
 discovers `*_test.gb` files, instantiates each test class, and runs every
 `@test` method.
 
+| You want to | See |
+|---|---|
+| Write a first test | [A first test](#a-first-test) |
+| Compare values | [Assertions](#assertions) |
+| Check that code throws | [Asserting that code raises](#asserting-that-code-raises) |
+| Prepare and clean up around each test | [Setup and teardown](#setup-and-teardown) |
+| Replace a function during a test | [Mocking and patching](#mocking-and-patching) |
+| Run one test with many inputs | [Data-driven tests](#data-driven-tests) |
+| Run only some tests | [Tags and selective runs](#tags-and-selective-runs) |
+| Test code that is private to a module | [Testing private module members](#testing-private-module-members) |
+| Run tests in CI, or faster | [Running tests in CI](#running-tests-in-ci), [Parallel test files](#parallel-test-files) |
+
 ## Which classes and methods run
 
 `geblang test` runs every class declared in a test file that descends from

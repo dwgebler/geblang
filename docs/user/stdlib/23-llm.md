@@ -26,6 +26,17 @@ io.println(resp["content"]);
 io.println("tokens: " + ((resp["usage"] as dict<string, any>)["totalTokens"] as string));
 ```
 
+| You want to | See |
+|---|---|
+| Choose a provider and set its credentials | [Picking a provider](#picking-a-provider) |
+| See what each provider supports | [Capability matrix](#capability-matrix) |
+| Show an answer as it arrives | [Streaming](#streaming) |
+| Let the model call your functions | [Tool calling](#tool--function-calling), [Conversations](#conversations-running-tools-in-a-loop) |
+| Turn text into vectors for search | [Embeddings](#embeddings) |
+| Read or create images | [Image analysis](#image-analysis), [Image generation](#image-generation) |
+| Test without calling a real service | [Testing with a fake client](#testing-with-a-fake-client) |
+| Handle failures and rate limits | [Errors and retries](#errors-and-retries) |
+
 ## Client interface
 
 Every provider implements the `llm.Client` interface (an alias of

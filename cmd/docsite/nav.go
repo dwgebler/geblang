@@ -144,7 +144,7 @@ func navHTML(pages []page, current page) string {
 		}
 	}
 	for _, p := range pages {
-		if isAgentsPage(p) {
+		if isAgentsPage(p) || p.Parent != "" {
 			continue
 		}
 		if p.NavGroup != open {
@@ -159,7 +159,7 @@ func navHTML(pages []page, current page) string {
 			}
 		}
 		class := "list-group-item list-group-item-action"
-		if p.Output == current.Output {
+		if p.Output == current.Output || p.Output == current.Parent {
 			class += " active"
 		}
 		if p.Depth > 0 && len(p.NavGroups) == 0 {
@@ -169,4 +169,25 @@ func navHTML(pages []page, current page) string {
 	}
 	closeGroup()
 	return nav.String()
+}
+
+// inParentGroup keeps the sidebar open at the parent while one of its hidden pages is shown.
+func inParentGroup(hidden, pages []page) []page {
+	for i := range hidden {
+		for _, p := range pages {
+			if p.Output == hidden[i].Parent {
+				hidden[i].NavGroup = p.NavGroup
+			}
+		}
+	}
+	return hidden
+}
+
+func parentLinkHTML(pages []page, current page) string {
+	for _, p := range pages {
+		if current.Parent != "" && p.Output == current.Parent {
+			return `<div class="page-parent"><a href="` + relHref(current.Output, p.Output) + `">&larr; ` + html.EscapeString(p.Title) + `</a></div>`
+		}
+	}
+	return ""
 }

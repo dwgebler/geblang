@@ -12,6 +12,17 @@ loops and library bindings where every microsecond matters; pick
 `ext` for long-running services or untrusted code that must run
 isolated from the script.
 
+| You want to | See |
+|---|---|
+| Turn FFI on for a project | [Capability gating](#capability-gating) |
+| See a complete small example | [A first example](#a-first-example-libm) |
+| Match C types to Geblang types | [Type table](#type-table) |
+| Release C resources reliably | [The recommended pattern](#the-recommended-pattern-handle-wrapper-with-with) |
+| Pass structs or arrays | [C structs](#c-structs), [Typed arrays](#typed-arrays) |
+| Let C code call your function | [Callbacks](#callbacks-geblang-as-a-c-function-pointer) |
+| Know who frees what | [Memory ownership rules](#memory-ownership-rules) |
+| Generate a wrapper instead of writing one | [Generating bindings](#generating-bindings-geblang-bind) |
+
 ## Capability gating
 
 FFI is off by default. A project enables it in `geblang.yaml`:

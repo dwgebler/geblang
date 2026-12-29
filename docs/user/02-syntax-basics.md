@@ -1,5 +1,15 @@
 # Syntax basics
 
+This chapter covers what every program uses: comments, variables, strings, numbers,
+collections and operators. If you know another language, much of it will look
+familiar. These are the points that differ most often:
+
+- `#` starts a comment. `//` is whole-number division.
+- `3.5` is an exact decimal number. Write `3.5f` for a floating-point one.
+- Double quotes fill in values (`"Hello ${name}"`); single quotes do not.
+- A variable has a type, even when you write only `let`.
+- A value is never `null` unless its type says so, as in `?string`.
+
 ## Comments
 
 ```gb
@@ -75,7 +85,7 @@ dict<string, any> payload = json.parse(text);
 
 The typed declaration checks the parsed value and tags it as
 `dict<string, any>`; see [Generic type parameters and built-in
-collections](03-types.md#generic-type-parameters-and-built-in-collections).
+collections](03a-generics.md#generic-type-parameters-and-built-in-collections).
 
 ### Scope and shadowing
 
@@ -152,7 +162,7 @@ let buffer = [];      # allowed: the earlier binding was deleted
 ```
 
 Two functions with the same name in one scope are not a redeclaration;
-they are overloads (see [Functions and callables](05-functions-callables.md)).
+they are overloads (see [Function overloading](05-functions-callables.md#function-overloading)).
 
 ### The `any` type
 

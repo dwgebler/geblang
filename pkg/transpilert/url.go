@@ -30,24 +30,8 @@ func URLParse(raw string) *OrderedDict[string, any] {
 		panic(NewError("RuntimeError", "url.parse: "+err.Error()))
 	}
 	requireASCIIHost(parsed, "url.parse")
-	d := NewOrderedDict[string, any]()
-	parts := map[string]any{
-		"scheme":   parsed.Scheme,
-		"host":     parsed.Hostname(),
-		"port":     parsed.Port(),
-		"path":     parsed.Path,
-		"fragment": parsed.Fragment,
-		"query":    urlQueryDict(parsed.Query()),
-	}
-	keys := make([]string, 0, len(parts))
-	for k := range parts {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	for _, k := range keys {
-		d.Set(k, parts[k])
-	}
-	return d
+	keepSpaces(parsed, raw)
+	return urlPartsDict(parsed)
 }
 
 // urlQueryDict renders url.Values as an OrderedDict; a single value stays a
@@ -82,6 +66,7 @@ func URLJoinPath(base string, rest ...string) string {
 		panic(NewError("RuntimeError", "url.joinPath: "+err.Error()))
 	}
 	requireASCIIHost(u, "url.joinPath")
+	u.RawQuery = encodeQuery(u.RawQuery)
 	if len(rest) == 0 {
 		return u.String()
 	}

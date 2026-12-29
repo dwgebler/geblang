@@ -52,4 +52,42 @@ class HtmlTest extends test.Test {
     func innerHtml(): void {
         this.assertEquals("<li>a</li><li>b</li>", this.sample().selectFirst("ul").html());
     }
+
+    func thread(): html.Node {
+        return html.parse(
+            "<div class='c' id='a'><p>one</p><div class='c' id='b'><div class='c' id='d'></div></div><div class='c' id='e'></div></div>"
+        );
+    }
+
+    func ids(list<html.Node> nodes): list<any> {
+        return nodes.map((html.Node n) => n.attr("id"));
+    }
+
+    @test
+    func selectLeavesOutTheElementItself(): void {
+        let outer = this.thread().selectFirst("#a");
+        this.assertEquals(["b", "d", "e"], this.ids(outer.select("div")));
+        this.assertEquals("b", outer.selectFirst("div").attr("id"));
+        this.assertEquals(0, outer.selectFirst("#e").select("div").length());
+        this.assertTrue(outer.selectFirst("#e").selectFirst("div") == null);
+        this.assertTrue(outer.matches("div"));
+    }
+
+    @test
+    func selectorsMayNameParentsOutsideTheElement(): void {
+        let inner = this.thread().selectFirst("#b");
+        this.assertEquals(["d"], this.ids(inner.select("#a > .c > .c")));
+        this.assertEquals(["d"], this.ids(inner.select(".c, p")));
+        this.assertEquals("d", inner.selectFirst("#a .c").attr("id"));
+    }
+
+    @test
+    func aRecursiveWalkEnds(): void {
+        this.assertEquals("a(b(d()),e())", this.outline(this.thread().selectFirst(".c")));
+    }
+
+    func outline(html.Node node): string {
+        let replies = node.select(".c").filter((html.Node n) => n.parent() == node);
+        return "${node.attr("id")}(" + replies.map((html.Node n) => this.outline(n)).join(",") + ")";
+    }
 }

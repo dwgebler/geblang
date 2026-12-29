@@ -121,7 +121,7 @@ REPL, and all other tooling to work.
 The binary is self-contained: it embeds the standard library, so copying just
 the `geblang` file anywhere is enough - no extra files and no environment
 variables. (To develop against a stdlib checkout instead, point `GEBLANG_STDLIB`
-at it; see [Modules and Packages](07-modules-packages.md).)
+at it; see [Modules](07-modules-packages.md).)
 
 The copy commands below assume the current directory contains the extracted or
 locally built binary. For a Docker source build, use `build/geblang` instead.
@@ -388,7 +388,7 @@ geblang -m http.server 8080
 
 Serve a file's exported `handle(http.Request): http.Response` function over HTTP,
 without writing a server, with `geblang serve` (see
-[Serve mode](11-web-development.md#serve-mode)):
+[Serve mode](11b-serve-mode.md#serve-mode)):
 
 ```sh
 geblang serve app.gb --port 8080

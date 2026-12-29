@@ -1,0 +1,116 @@
+import http;
+import test;
+
+class HttpCookieJarAttributesTest extends test.Test {
+    func received(string url, list<string> lines): http.CookieJar {
+        let jar = http.newCookieJar();
+        jar.receiveCookies(url, {"Set-Cookie": lines});
+        return jar;
+    }
+
+    @test
+    func cookiesReportHowTheyWereSet(): void {
+        let jar = this.received("https://www.example.test/a/login", [
+            "sid=1; Domain=.Example.test; Path=/; Secure; HttpOnly",
+            "area=2",
+        ]);
+        let found = jar.cookies("https://www.example.test/a/x");
+        this.assertEquals(
+            {
+                "name": "area",
+                "value": "2",
+                "domain": "",
+                "path": "/a",
+                "secure": false,
+                "httpOnly": false,
+            },
+            found[0]
+        );
+        this.assertEquals(
+            {
+                "name": "sid",
+                "value": "1",
+                "domain": "example.test",
+                "path": "/",
+                "secure": true,
+                "httpOnly": true,
+            },
+            found[1]
+        );
+    }
+
+    @test
+    func savedCookiesKeepTheirProtection(): void {
+        let jar = this.received("https://www.example.test/", [
+            "sid=1; Path=/; Secure",
+            "wide=2; Domain=example.test; Path=/",
+            "deep=3; Path=/a",
+        ]);
+        let restored = http.newCookieJar();
+        restored.setCookies("https://www.example.test/", jar.cookies("https://www.example.test/a"));
+        this.assertEquals(3, restored.cookies("https://www.example.test/a").length());
+        this.assertEquals(1, restored.cookies("http://www.example.test/").length());
+        this.assertEquals("wide", restored.cookies("https://other.example.test/a")[0]["name"]);
+        this.assertEquals(1, restored.cookies("https://other.example.test/a").length());
+    }
+
+    @test
+    func sameNameAndValueOnTwoPathsStayApart(): void {
+        let jar = this.received("https://example.test/a/x", ["t=1; Path=/; Secure", "t=1; Path=/a"]);
+        let found = jar.cookies("https://example.test/a/x");
+        this.assertEquals("/a", found[0]["path"]);
+        this.assertEquals(false, found[0]["secure"]);
+        this.assertEquals("/", found[1]["path"]);
+        this.assertEquals(true, found[1]["secure"]);
+    }
+
+    @test
+    func plainHttpListsOnlyWhatItSends(): void {
+        let jar = this.received("https://example.test/a/x", ["t=1; Path=/a; Secure", "t=1; Path=/"]);
+        let found = jar.cookies("http://example.test/a/x");
+        this.assertEquals(1, found.length());
+        this.assertEquals("/", found[0]["path"]);
+        this.assertEquals(false, found[0]["secure"]);
+    }
+
+    @test
+    func hostsUnderOneShortDomainStayApart(): void {
+        let jar = this.received("https://app.localhost/", ["s=1; Domain=localhost; Path=/; Secure"]);
+        jar.receiveCookies("https://api.localhost/", {
+            "Set-Cookie": "s=2; Domain=localhost; Path=/",
+        });
+        jar.setCookies("ftp://app.localhost/", [
+            {"name": "s", "value": "3", "domain": "localhost", "path": "/"},
+        ]);
+        let found = jar.cookies("https://app.localhost/")[0];
+        this.assertEquals("1", found["value"]);
+        this.assertEquals(true, found["secure"]);
+    }
+
+    @test
+    func replacedDeletedAndClearedCookiesAreForgotten(): void {
+        let jar = this.received("https://example.test/", ["t=1; Path=/; Secure"]);
+        jar.receiveCookies("https://example.test/", {"Set-Cookie": "t=1; Path=/"});
+        this.assertEquals(false, jar.cookies("https://example.test/")[0]["secure"]);
+        jar.receiveCookies("https://example.test/", {"Set-Cookie": "t=; Path=/; Max-Age=0"});
+        this.assertEquals(0, jar.cookies("https://example.test/").length());
+        jar.receiveCookies("https://example.test/", {"Set-Cookie": "t=1; Path=/; HttpOnly"});
+        this.assertEquals(true, jar.cookies("https://example.test/")[0]["httpOnly"]);
+        jar.clear();
+        this.assertEquals(0, jar.cookies("https://example.test/").length());
+    }
+
+    @test
+    func clientCookiesKeepTheirAttributes(): void {
+        let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
+            return http.response("ok").withHeader("Set-Cookie", "sid=1; Path=/x; HttpOnly");
+        });
+        string base = "http://" + http.serverAddr(server);
+        let jar = http.newCookieJar();
+        http.newClient({"cookieJar": jar}).get(base + "/");
+        http.close(server);
+        let found = jar.cookies(base + "/x")[0];
+        this.assertEquals("/x", found["path"]);
+        this.assertEquals(true, found["httpOnly"]);
+    }
+}

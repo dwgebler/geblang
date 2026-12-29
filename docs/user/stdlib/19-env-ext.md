@@ -1,5 +1,16 @@
 # Environment and Extensions
 
+This page covers three unrelated modules: `dotenv` reads `.env` files, `secrets`
+makes random values, and `ext` calls programs written in other languages.
+
+| You want to | See |
+|---|---|
+| Keep settings in a `.env` file | [Dotenv](#dotenv) |
+| Use different settings for development and production | [Layered environments](#layered-environments) |
+| Stop at startup if a setting is missing | [Requiring variables](#requiring-variables) |
+| Make a random token | [Secrets](#secrets) |
+| Call Python, Go, Node or PHP code from Geblang | [Extensions](#extensions) |
+
 ## Dotenv
 
 Import `dotenv` for `.env`-style environment files.

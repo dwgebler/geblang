@@ -235,8 +235,9 @@ let b = Box<string>("hello");
 io.println(b.get());
 ```
 
-See [Classes, Interfaces, and Enums](../06-classes-interfaces.md) and
-[Types - Generics](../03-types.md).
+See [Classes](../06-classes-interfaces.md),
+[Inheritance and interfaces](../06a-inheritance-interfaces.md) and
+[Generics](../03a-generics.md).
 
 ### Modules and packages
 
@@ -253,7 +254,7 @@ io.println(sqrt(16.0));
 ```
 
 Export declarations with `export` in your own modules; unexported names are
-private. See [Modules and Packages](../07-modules-packages.md).
+private. See [Modules](../07-modules-packages.md).
 
 ### Error handling
 
@@ -325,7 +326,8 @@ for (n in countdown(3)) {
 }
 ```
 
-See [Async and Generators](../09-async-generators.md).
+See [Tasks and async](../09-async-generators.md) and
+[Generators](../09b-generators.md).
 
 ## Gotchas
 
@@ -476,16 +478,18 @@ one. Iterate over characters with `.chars()` on a string.
 
 - [Syntax Basics](../02-syntax-basics.md) - variables, strings, numbers,
   operators, and collections in detail.
-- [Types](../03-types.md) - the full type system: primitives, nullability,
-  unions, generics, and casts.
-- [Functions and Callables](../05-functions-callables.md) - defaults, named
-  arguments, overloads, closures, and the pipe operator.
-- [Classes, Interfaces, and Enums](../06-classes-interfaces.md) - inheritance,
-  interfaces, static members, decorators, and enums.
-- [Modules and Packages](../07-modules-packages.md) - imports, exports, and
-  project structure.
+- [Types](../03-types.md) - the built-in types and nullability, then
+  [unions and casts](../03b-unions-casts.md) and [generics](../03a-generics.md).
+- [Functions](../05-functions-callables.md) - defaults, named arguments and
+  overloads, then [closures and callables](../05a-closures-callables.md).
+- [Classes](../06-classes-interfaces.md), then
+  [inheritance and interfaces](../06a-inheritance-interfaces.md),
+  [enums](../06d-enums.md) and [decorators](../06b-decorators.md).
+- [Modules](../07-modules-packages.md) - imports and exports, then
+  [packages and projects](../07a-packages.md).
 - [Errors](../08-errors.md) - the error hierarchy and custom error classes.
-- [Async and Generators](../09-async-generators.md) - tasks, channels, and
-  lazy generators.
+- [Tasks and async](../09-async-generators.md), then
+  [channels and shared state](../09a-channels-shared-state.md) and
+  [generators](../09b-generators.md).
 - [examples/](https://github.com/dwgebler/geblang/tree/main/examples) - runnable example programs covering the full
   language surface.

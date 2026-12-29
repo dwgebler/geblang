@@ -1,11 +1,19 @@
 # Utility modules
 
-Small general-purpose modules that do not belong to a larger area:
-immutability (`freeze`), deep copies (`clone`), dict-like objects (`maps`),
-explicit success and optional values (`result`, `option`), seeded random
-numbers (`random`), function composition (`functools`) and version comparison
-(`semver`). Some are native and some are written in Geblang under `stdlib/`; all
-are imported by name.
+Small general-purpose modules that do not belong to a larger area. Import each by
+its name.
+
+| You want to | Use |
+|---|---|
+| Stop a list, dict or object from being changed | [`freeze`](#freeze---immutability) |
+| Copy a value and everything inside it | [`clone`](#clone---deep-copies) |
+| Make your own class behave like a dict | [`maps`](#maps---dict-like-objects) |
+| Return a success or a failure without throwing | [`result`](#result---explicit-successfailure-values) |
+| Represent a value that may be absent | [`option`](#option---optional-values) |
+| Check data against rules you can reuse | [`schema.Validator`](#schemavalidator---reusable-validators) |
+| Get random numbers you can repeat | [`random`](#random---deterministic-pseudo-random-number-generation) |
+| Combine small functions into larger ones | [`functools`](#functools---functional-composition) |
+| Compare version numbers | [`semver`](#semver---version-comparison) |
 
 ---
 
@@ -215,7 +223,7 @@ A class can finish its copies with a `__clone` hook, which runs on every
 copied object once the whole value is copied, children first; throwing from it
 refuses the copy. A copy of an object whose class has a destructor is destroyed
 like a constructed one. See
-[Copy Hook](../06-classes-interfaces.md#copy-hook---clone).
+[Copy Hook](../06c-special-methods.md#copy-hook---clone).
 
 A copy of an instance of an error class is still an error of that class: it
 keeps its message and fields, matches `instanceof` and `catch` for its
@@ -458,7 +466,7 @@ shuffling, procedural generation, fuzz inputs, and tests where
 reproducibility matters. **It is not cryptographically secure**. For
 security tokens, session IDs, salts, OTPs, and anything an attacker
 shouldn't be able to predict, use the `secrets` module instead (see
-[Secure random values](12-security.md#secure-random-values)).
+[Secure random values](12a-secrets-random.md#secure-random-values)).
 
 ### Module-level helpers
 
@@ -562,7 +570,7 @@ collection-of-primitive arguments. For non-serialisable args (instances
 of classes, generators, callables) write a thin wrapper that converts
 to a key explicitly.
 
-For binding arguments in any position (not just leading), use the native `_` placeholder syntax described in the [Functions and Callables](../05-functions-callables.md#partial-application) chapter.
+For binding arguments in any position (not just leading), use the native `_` placeholder syntax described in the [Functions and Callables](../05a-closures-callables.md#partial-application) chapter.
 
 ---
 

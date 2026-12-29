@@ -15,6 +15,16 @@ io.println(sys.platform());
 io.println(sys.cwd());
 ```
 
+| You want to | See |
+|---|---|
+| Read an environment variable | [Environment variables](#environment-variables) |
+| Read command-line arguments | [Script arguments](#script-arguments) |
+| Wait, or end the program | [Sleep and exit](#sleep-and-exit) |
+| Run another program and get its output | [Running subprocesses](#running-subprocesses) or the [`process` module](#process-module) |
+| Read another program's output as it arrives | [Streaming handles](#streaming-subprocess-handles) or [`proc`](02a-proc.md) |
+| Clean up when the program is told to stop | [Intercepting signals](#intercepting-signals) |
+| Inspect or control other processes | [Other processes](#inspecting-other-processes), [Privileged operations](#privileged-operations) |
+
 ## Module Boundaries
 
 | Need | Module |
@@ -88,7 +98,7 @@ collection off entirely.
 
 `sys.goroutineId()` identifies the thread of execution that calls it. Each
 async task, server request and callback such as a signal or watch handler runs
-on its own one (see [Async and generators](../09-async-generators.md)).
+on its own one (see [Tasks and async](../09-async-generators.md)).
 The id is stable while that work runs and unique among work running at the same
 time; an id may be reused after the work that held it has finished. It is an
 advanced primitive for building task-local or request-scoped state: key a

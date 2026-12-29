@@ -50,8 +50,8 @@ export class TaskGroup {
 /**
  * Runs `body` inside a fresh TaskGroup, awaiting every child task
  * before returning. If `body` throws or any child task throws, the
- * remaining children are cancelled and the first error is rethrown
- * once the wait completes.
+ * remaining children are cancelled and the first error is rethrown.
+ * Cancelled children may still be running their cleanup at that point.
  *
  * Usage:
  *

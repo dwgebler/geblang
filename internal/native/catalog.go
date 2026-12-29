@@ -1024,7 +1024,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"CookieJar": {
 				"setCookies":     Fn([]string{"string url", "list<dict<string, any>> cookies"}, "void", "Stores cookies scoped to the URL."),
 				"receiveCookies": Fn([]string{"string url", "dict<string, any> headers"}, "void", "Stores Set-Cookie headers using cookie expiry, deletion, domain, path and Secure rules."),
-				"cookies":        Fn([]string{"string url"}, "list<dict<string, any>>", "Returns cookies that match the URL."),
+				"cookies":        Fn([]string{"string url"}, "list<dict<string, any>>", "Returns the cookies a request to the URL would send, with domain (empty when only the exact host gets it), path, secure and httpOnly."),
 				"clear":          Fn([]string{}, "void", "Removes every cookie."),
 			},
 		}}
@@ -3119,8 +3119,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"url": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse":     Fn([]string{"string text"}, "dict<string, any>", "Parses a URL string into a plain dictionary of URL parts."),
-			"stringify": Fn([]string{"dict<string, any> parts"}, "string", "Serialises a dictionary of URL parts."),
+			"parse":     Fn([]string{"string text"}, "dict<string, any>", "Parses a URL string into a plain dictionary of URL parts, with username and password only when the address has them."),
+			"stringify": Fn([]string{"dict<string, any> parts"}, "string", "Serialises a dictionary of URL parts, including username and password. port may be an int; a part of the wrong type raises ValueError."),
 			"encode":    Fn([]string{"string text"}, "string", "URL-encodes a string."),
 			"decode":    Fn([]string{"string text"}, "string", "URL-decodes a string."),
 			"joinPath":  Fn([]string{"string base", "...string parts"}, "string", "Joins URL path segments."),
@@ -3129,18 +3129,20 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"scheme":       Fn([]string{}, "string", "Returns the URL scheme."),
 				"host":         Fn([]string{}, "string", "Returns the host without port."),
 				"port":         Fn([]string{}, "string", "Returns the port (empty when default)."),
+				"username":     Fn([]string{}, "?string", "Returns the decoded user name before the host, or null when there is none."),
+				"password":     Fn([]string{}, "?string", "Returns the decoded password before the host, or null when there is none."),
 				"path":         Fn([]string{}, "string", "Returns the path component."),
 				"query":        Fn([]string{}, "dict<string, string>", "Returns the query parameters as a dict."),
 				"fragment":     Fn([]string{}, "string", "Returns the fragment after #."),
 				"toString":     Fn([]string{}, "string", "Returns the full URL as a string."),
-				"toDict":       Fn([]string{}, "dict<string, any>", "Returns a dict with scheme/host/port/path/query/fragment keys."),
+				"toDict":       Fn([]string{}, "dict<string, any>", "Returns a dict with scheme/host/port/path/query/fragment keys, plus username and password when the address has them."),
 				"withScheme":   Fn([]string{"string scheme"}, "URL", "Returns a new URL with the scheme replaced."),
 				"withHost":     Fn([]string{"string host"}, "URL", "Returns a new URL with the host replaced."),
 				"withPath":     Fn([]string{"string path"}, "URL", "Returns a new URL with the path replaced."),
 				"withQuery":    Fn([]string{"dict<string, any>|string query"}, "URL", "Returns a new URL with the query replaced (dict or raw string)."),
 				"withFragment": Fn([]string{"string fragment"}, "URL", "Returns a new URL with the fragment replaced."),
 				"resolve":      Fn([]string{"URL|string ref"}, "URL", "Resolves a reference URL against this base."),
-				"normalize":    Fn([]string{}, "URL", "Cleans the path and re-encodes the query string."),
+				"normalize":    Fn([]string{}, "URL", "Cleans the path, then sorts and re-encodes the query. A part that cannot be decoded is kept as written, at the end."),
 			},
 		}}
 	}),

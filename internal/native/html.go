@@ -215,13 +215,14 @@ func htmlSelect(recv *runtime.HtmlNode, n *html.Node, args []runtime.Value, firs
 	if err != nil {
 		return nil, err
 	}
-	matches := sel.MatchAll(n)
 	if first {
-		if len(matches) == 0 {
+		match := cascadia.Query(n, sel)
+		if match == nil {
 			return runtime.Null{}, nil
 		}
-		return wrapHTMLNode(matches[0], recv.Document), nil
+		return wrapHTMLNode(match, recv.Document), nil
 	}
+	matches := cascadia.QueryAll(n, sel)
 	elements := make([]runtime.Value, len(matches))
 	for i, m := range matches {
 		elements[i] = wrapHTMLNode(m, recv.Document)

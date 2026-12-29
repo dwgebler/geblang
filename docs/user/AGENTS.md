@@ -33,9 +33,9 @@ language (the string-cast hook is `__string`, not `toString`).
 
 | Topic | Page |
 |---|---|
-| Syntax, types, control flow | [syntax-basics](02-syntax-basics.md), [types](03-types.md), [control-flow](04-control-flow.md) |
-| Functions, classes, modules | [functions-callables](05-functions-callables.md), [classes-interfaces](06-classes-interfaces.md), [modules-packages](07-modules-packages.md) |
-| Errors, async, generators | [errors](08-errors.md), [async-generators](09-async-generators.md) |
+| Syntax, types, control flow | [syntax-basics](02-syntax-basics.md), [types](03-types.md), [unions-casts](03b-unions-casts.md), [generics](03a-generics.md), [control-flow](04-control-flow.md) |
+| Functions, classes, modules | [functions-callables](05-functions-callables.md), [closures-callables](05a-closures-callables.md), [classes-interfaces](06-classes-interfaces.md), [inheritance-interfaces](06a-inheritance-interfaces.md), [enums](06d-enums.md), [special-methods](06c-special-methods.md), [decorators](06b-decorators.md), [modules-packages](07-modules-packages.md), [packages](07a-packages.md) |
+| Errors, async, generators | [errors](08-errors.md), [async-generators](09-async-generators.md), [channels-shared-state](09a-channels-shared-state.md), [generators](09b-generators.md) |
 | Testing, tooling, building | [testing](10-testing.md), [tooling-examples](12-tooling-examples.md), [bundling](13-bundling.md), [deployment](16-deployment.md) |
 | Reflection | [reflection](17-reflection.md) |
 | Standard library | [stdlib index](stdlib/00-index.md), one page per module group |
@@ -593,7 +593,8 @@ ab
 - Arrow functions take no defaults or variadics. Use `func(...)` literals for
   those.
 
-Manual: [functions-callables](05-functions-callables.md)
+Manual: [functions-callables](05-functions-callables.md),
+[closures-callables](05a-closures-callables.md)
 
 ### Generics
 
@@ -664,7 +665,7 @@ generic code `T` can be used wherever a class reference is accepted
 (`json.parseAs(text, T)`, `T(...)`). Constraints combine interface, class and
 primitive leaves with `|` and `&`: `<T implements string|int>`.
 
-Manual: [types](03-types.md)
+Manual: [generics](03a-generics.md)
 
 ### Classes
 
@@ -777,7 +778,7 @@ Dunders: arithmetic `__add __sub __mul __div __intdiv __mod __pow`; ordering
 `__clone`; casts `__string __int __float __bool __decimal __bytes` (driving
 `as T`, printing and interpolation). The string hook is `__string`, not `toString`.
 
-Manual: [classes-interfaces](06-classes-interfaces.md)
+Manual: [special-methods](06c-special-methods.md)
 
 ### Interfaces and enums
 
@@ -841,7 +842,8 @@ Status.Closed
 Enums can declare methods and implement interfaces. `geblang check` warns when
 a `match` over an enum misses a variant and has no `default`.
 
-Manual: [classes-interfaces](06-classes-interfaces.md)
+Manual: [inheritance-interfaces](06a-inheritance-interfaces.md),
+[enums](06d-enums.md)
 
 ### Errors
 
@@ -940,7 +942,7 @@ io.println("");
 Every yielded value is checked against `T`. `return;` ends a generator early.
 `iterable<T>` accepts anything `for-in` accepts.
 
-Manual: [async-generators](09-async-generators.md)
+Manual: [generators](09b-generators.md)
 
 ### Async and concurrency
 
@@ -998,6 +1000,7 @@ io.println(got);
   so their errors surface.
 
 Manual: [async-generators](09-async-generators.md),
+[channels-shared-state](09a-channels-shared-state.md),
 [async](stdlib/05-async.md)
 
 ### Context managers and decorators
@@ -1045,7 +1048,8 @@ decorator is metadata that `reflect.decorators(target)` reads. Decorator
 arguments may be literals, lists and dicts of literals, class / interface /
 enum references, or function literals.
 
-Manual: [functions-callables](05-functions-callables.md),
+Manual: [special-methods](06c-special-methods.md),
+[decorators](06b-decorators.md),
 [reflection](17-reflection.md)
 
 ### Reflection
@@ -1266,9 +1270,9 @@ geblang build --entry app.main --out build/app --native     # experimental
 | `process` | own pid/uid; inspect other processes; `kill`/`signal`/`setuid` behind `--allow-process-control` | [sys](stdlib/02-sys.md) |
 | `path`, `pathlib` | join, split, normalise, glob; object-style paths | [path](stdlib/03-path.md) |
 | `watch` | filesystem change notifications | [watch](stdlib/04-watch.md) |
-| `time` | wall-clock ms, monotonic clocks, `sleep` | [math-datetime](stdlib/11-math-datetime.md) |
-| `datetime` | `Instant`, `Duration`, `Zone`, parse/format, calendar arithmetic | [math-datetime](stdlib/11-math-datetime.md) |
-| `uuid`, `cron` | UUID generation; cron schedule expressions | [math-datetime](stdlib/11-math-datetime.md) |
+| `time` | wall-clock ms, monotonic clocks, `sleep` | [dates-times](stdlib/11a-dates-times.md) |
+| `datetime` | `Instant`, `Duration`, `Zone`, parse/format, calendar arithmetic | [dates-times](stdlib/11a-dates-times.md) |
+| `uuid`, `cron` | UUID generation; cron schedule expressions | [uuid](stdlib/11b-uuid.md), [dates-times](stdlib/11a-dates-times.md) |
 
 ### Data formats, text and bytes
 
@@ -1290,9 +1294,9 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `collections` | `groupBy`, `chunk`, `sortBy`, `maxBy`, lazy `lazyMap`/`lazyFilter` over any list | [collections](stdlib/08-collections.md) |
-| `streams`, `seq` | lazy fluent pipelines | [collections](stdlib/08-collections.md) |
-| `deque`, `lrucache`, `priorityq` | double-ended queue; LRU cache; priority queue | [collections](stdlib/08-collections.md) |
+| `collections` | `groupBy`, `chunk`, `sortBy`, `maxBy`, lazy `lazyMap`/`lazyFilter` over any list | [collection-modules](stdlib/08a-collection-modules.md) |
+| `streams`, `seq` | lazy fluent pipelines | [collection-modules](stdlib/08a-collection-modules.md) |
+| `deque`, `lrucache`, `priorityq` | double-ended queue; LRU cache; priority queue | [collection-modules](stdlib/08a-collection-modules.md) |
 | `freeze`, `clone` | deep immutability (safe to share across tasks); deep copies | [utilities](stdlib/20-utilities.md) |
 | `option`, `result` | explicit absence / failure values | [utilities](stdlib/20-utilities.md) |
 | `maps`, `functools`, `random` | dict-like objects; function composition; seeded pseudo-random numbers | [utilities](stdlib/20-utilities.md) |
@@ -1302,9 +1306,9 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `crypt` | hashing, HMAC, AES, bcrypt/argon passwords, JWT (`jwtSign(payload, key, {alg})`, `jwtVerify`), JWK, X.509 | [security modules](stdlib/12-security.md) |
-| `secrets` | random tokens, constant-time compare, `requireEnv(name)` | [security modules](stdlib/12-security.md) |
-| `secureRandom` | provably-fair audited random draws | [security modules](stdlib/12-security.md) |
+| `crypt` | hashing, HMAC, AES, bcrypt/argon passwords, JWT (`jwtSign(payload, key, {alg})`, `jwtVerify`), JWK, X.509 | [cryptography](stdlib/12-security.md) |
+| `secrets` | random tokens, constant-time compare, `requireEnv(name)` | [secrets-random](stdlib/12a-secrets-random.md) |
+| `secureRandom` | provably-fair audited random draws | [secrets-random](stdlib/12a-secrets-random.md) |
 | `dotenv` | `.env` files; applying never overwrites variables already set, so load the most specific file first | [env-ext](stdlib/19-env-ext.md) |
 | `config` | layered configuration from files and the environment | [config](stdlib/16-data-stores/03-config.md) |
 
@@ -1312,8 +1316,8 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `http` | HTTP client (`get`, `post`, the `request(url)` builder, clients, streaming) and server (`serve`, `listen`, TLS, limits) | [http-net](stdlib/14-http-net.md) |
-| `url`, `net`, `websocket` | URL parsing; TCP/UDP and IP helpers; WebSocket client/server | [http-net](stdlib/14-http-net.md) |
+| `http` | HTTP client (`get`, `post`, the `request(url)` builder, clients, streaming) and server (`serve`, `listen`, TLS, limits) | [http-net](stdlib/14-http-net.md), [http-server](stdlib/14c-http-server.md) |
+| `url`, `net`, `websocket` | URL parsing; TCP/UDP and IP helpers; WebSocket client/server | [net-url](stdlib/14e-net-url.md), [websocket](stdlib/14d-websocket.md) |
 | `web.*` | router, middleware, validation, forms, sessions, SSE, WebSockets | [web-router](stdlib/15-web-router.md) |
 | `sockets`, `ssh` | low-level sockets; SSH client | [sockets](stdlib/14a-sockets.md), [ssh](stdlib/14b-ssh.md) |
 | `mailer`, `smtp` | sending mail | [mailer-smtp](stdlib/15-mailer-smtp.md) |
@@ -1345,7 +1349,7 @@ geblang build --entry app.main --out build/app --native     # experimental
 
 | Module | Purpose | Page |
 |---|---|---|
-| `math` | trig, logs, rounding, primes, special functions | [math-datetime](stdlib/11-math-datetime.md) |
+| `math` | trig, logs, rounding, primes, special functions | [maths](stdlib/11-math-datetime.md) |
 | `ndarray` | N-dimensional arrays, broadcasting, reductions, linear algebra | [ndarray](stdlib/30-ndarray.md) |
 | `dataframe` | columnar frames, expressions, `groupBy().agg()`, joins, pivot, CSV/JSON/SQL IO | [dataframe](stdlib/31-dataframe.md) |
 | `stats`, `complex`, `physics`, `geo` | statistics; complex numbers; units and constants; geodesy | [stats](stdlib/32-stats.md), [complex](stdlib/34-complex.md), [physics](stdlib/33-physics.md), [geo](stdlib/35-geo.md) |

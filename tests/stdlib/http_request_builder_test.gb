@@ -63,7 +63,7 @@ class HttpRequestBuilderTest extends test.Test {
         let results = await http.getAll(["http://127.0.0.1:1/nope"]);
         let r = results[0];
 
-        this.assertTrue(r instanceof Response);
+        this.assertTrue(r instanceof http.Response);
         this.assertTrue(r.isError());
         this.assertFalse(r.ok());
         this.assertEquals(0, r.status());
@@ -103,5 +103,32 @@ class HttpRequestBuilderTest extends test.Test {
         this.assertThrows(func(): void {
             builder.send();
         });
+    }
+
+    @tag("integration")
+    @test
+    func withQueryKeepsTheQueryAlreadyThere(): void {
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(http.Request req): http.Response { return http.response(req.query); }
+        );
+        let base = "http://" + http.serverAddr(server) + "/";
+        let cases = {
+            "?z=100%&b=1&a=%20": "z=100%&b=1&a=%20&k=v+1",
+            "?flag": "flag&k=v+1",
+            "?k=0&": "k=0&k=v+1",
+            "?": "k=v+1",
+            "": "k=v+1",
+            "?q=é#part": "q=%C3%A9&k=v+1",
+        };
+        dict<string, string> got = {};
+        for (query in cases.keys()) {
+            got[query] = http.request(base + query).withQuery("k", "v 1").send().text();
+        }
+        let several = http.request(base + "?x=;").withQuery("b", "2").withQuery("a", "1").withQuery("b", "3").send();
+        http.close(server);
+
+        this.assertEquals(cases, got);
+        this.assertEquals("x=;&a=1&b=2&b=3", several.text());
     }
 }

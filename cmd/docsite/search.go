@@ -33,7 +33,7 @@ type searchEntry struct {
 func buildSearchIndex(pages []page) []searchEntry {
 	var entries []searchEntry
 	for _, p := range pages {
-		if strings.EqualFold(path.Base(p.Output), "AGENTS.html") || p.Output == functionIndexFile {
+		if strings.EqualFold(path.Base(p.Output), "AGENTS.html") || p.Output == functionIndexFile || p.NoSearch {
 			continue
 		}
 		body := p.HTML

@@ -80,7 +80,7 @@ func isFileName(name string) bool {
 func documentsSymbols(p page) bool {
 	base := path.Base(p.Output)
 	dir, _, _ := strings.Cut(p.Output, "/")
-	return !isAgentsPage(p) && base != "release-notes.html" && base != "internals.html" && base != functionIndexFile && !strings.HasPrefix(base, "tutorial-") && dir != "api" && dir != "examples" && dir != "guides"
+	return !isAgentsPage(p) && base != "release-notes.html" && base != "internals.html" && base != functionIndexFile && !strings.HasPrefix(base, "tutorial-") && dir != "api" && dir != "releases" && dir != "examples" && dir != "guides"
 }
 
 type symbolUse struct {

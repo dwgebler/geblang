@@ -11,6 +11,18 @@ running it can. [Restricted mode](#restricted-mode) takes those functions away
 from a program, but is not by itself a safe way to run hostile code. Run code
 you do not trust under operating-system isolation.
 
+Start with the part that matches what your program does:
+
+| You want to | See |
+|---|---|
+| Read documents that strangers send | [Untrusted data](#untrusted-data) |
+| Run a web server | [HTTP servers](#http-servers), [Cookies, sessions and CSRF](#cookies-sessions-and-csrf-in-the-web-modules) |
+| Request addresses that users supply | [Outbound requests](#outbound-requests) |
+| Put user input in HTML, SQL or a command | [Cross-site scripting](#cross-site-scripting), [Injection](#injection) |
+| Store passwords, or sign and encrypt data | [Secrets and cryptography](#secrets-and-cryptography) |
+| Limit what a program may do | [Capabilities](#capabilities) |
+| Trust the packages you install | [Packages and the toolchain](#packages-and-the-toolchain) |
+
 ## Untrusted data
 
 ### Deeply nested and oversized documents
@@ -173,7 +185,7 @@ memory before the depth limit stops it.
 
 The options below are keys of the options dict passed to `http.serve` and
 `http.listen`. They are documented in
-[Server request and response objects](stdlib/14-http-net.md#server-request-and-response-objects)
+[Server request and response objects](stdlib/14c-http-server.md#server-request-and-response-objects)
 and the sections after it.
 
 ### Request bodies and headers
@@ -188,7 +200,7 @@ it, `json()` throws `ParseError` (`json: document has more than 1000000
 values`). Request headers larger than 1 MiB are answered `431 Request Header Fields Too Large`.
 
 **Configure.** `maxBodyBytes` and `maxBodyValues` (`0` for no limit); see
-[Request body limits](stdlib/14-http-net.md#request-body-limits), which also
+[Request body limits](stdlib/14c-http-server.md#request-body-limits), which also
 describes the header limit. The header limit is fixed.
 
 **Not covered.** The body is read into memory before the handler runs, so the
@@ -206,7 +218,7 @@ Timeout`); an idle keep-alive connection is closed after 120 seconds
 (`idleTimeoutMs`); a response that makes no progress for 60 seconds
 (`writeTimeoutMs`) is abandoned.
 
-**Configure.** See [Read and write timeouts](stdlib/14-http-net.md#read-and-write-timeouts);
+**Configure.** See [Read and write timeouts](stdlib/14c-http-server.md#read-and-write-timeouts);
 `0` disables a timeout.
 
 **Not covered.** Nothing limits how long a handler runs.
@@ -226,8 +238,8 @@ file-descriptor limit, on every server that the public internet can reach. A
 request takes its `maxConcurrent` slot before its body is read, so the cap
 also bounds how many bodies are buffered at once. An `ipBlocklist` (a
 `net.IpSet`) drops listed addresses as soon as they connect. See
-[Concurrency limits](stdlib/14-http-net.md#concurrency-limits) and
-[Connection blocklist](stdlib/14-http-net.md#connection-blocklist-1422).
+[Concurrency limits](stdlib/14c-http-server.md#concurrency-limits) and
+[Connection blocklist](stdlib/14c-http-server.md#connection-blocklist-1422).
 
 **Not covered.** The standard library has no per-client rate limiter.
 
@@ -242,7 +254,7 @@ charset=utf-8` (strings, streams and other values written as text) or
 response carries `X-Content-Type-Options: nosniff`.
 
 **Configure.** Set `Content-Type` on the response to send another type. See
-[Server request and response objects](stdlib/14-http-net.md#server-request-and-response-objects).
+[Server request and response objects](stdlib/14c-http-server.md#server-request-and-response-objects).
 
 **Not covered.** A response you label `text/html` is sent as HTML; escape
 what goes into it (see [Cross-site scripting](#cross-site-scripting)).
@@ -259,7 +271,7 @@ invalid cookie names and values, and `;` or control characters in cookie
 attributes.
 
 **Configure.** Nothing to configure. See
-[Server request and response objects](stdlib/14-http-net.md#server-request-and-response-objects)
+[Server request and response objects](stdlib/14c-http-server.md#server-request-and-response-objects)
 and [Cookies and repeated headers](stdlib/15-web-router.md#cookies-and-repeated-headers).
 
 **Not covered.** Header values are not otherwise validated; a value you build
@@ -281,7 +293,7 @@ the scheme and host come from the rightmost `X-Forwarded-Proto` and
 than `http` or `https`, or a host that is not a hostname (letters, digits,
 hyphens and underscores), IPv4 address or bracketed IPv6 address with an
 optional port, is ignored and the connection's value is kept. See
-[Trusted proxies](stdlib/14-http-net.md#trusted-proxies).
+[Trusted proxies](stdlib/14c-http-server.md#trusted-proxies).
 
 **Not covered.** The standard `Forwarded` header is not read. A proxy missing
 from the list makes every client appear to come from the proxy's address.
@@ -299,8 +311,8 @@ the error to stderr. A handler that returns a status outside 100 to 999 gets a
 **Configure.** `debug: true` sends the full stack trace in the 500 body; use
 it only on your own machine. `GEBLANG_DEBUG=1` writes the full trace to stderr
 while clients still get the generic body. See
-[Handler errors and debug mode](stdlib/14-http-net.md#handler-errors-and-debug-mode)
-and [Server error logging](stdlib/14-http-net.md#server-error-logging).
+[Handler errors and debug mode](stdlib/14c-http-server.md#handler-errors-and-debug-mode)
+and [Server error logging](stdlib/14c-http-server.md#server-error-logging).
 
 **Not covered.** A response your handler builds is sent as written, including
 any error text you put in it. The server log can contain error messages with
@@ -336,7 +348,7 @@ listings.
 when its real location, after following symbolic links and Windows
 junctions, lies inside `dir`; otherwise the answer is `404`. See
 [Serving files](stdlib/15-web-router.md#serving-files) and
-[Static file server](stdlib/14-http-net.md#static-file-server).
+[Static file server](stdlib/14c-http-server.md#static-file-server).
 
 **Not covered.** The check is made when the request is served. Anyone who can
 write inside `root` is trusted: a link created between the check and the read
@@ -353,7 +365,7 @@ skips it.
 one request cannot see another request's changes to module variables.
 
 **Configure.** `shareHandler: true` shares one state across requests; see
-[Handler isolation](stdlib/14-http-net.md#handler-isolation-sharehandler).
+[Handler isolation](stdlib/14c-http-server.md#handler-isolation-sharehandler).
 
 **Not covered.** Files, databases and other external resources are shared as
 usual.
@@ -369,8 +381,8 @@ accepted. Incoming messages are limited to 1 MiB.
 
 **Configure.** `webSocketAllowedOrigins` adds origins, and
 `maxWebSocketMessageBytes` changes the message limit; see
-[Allowed origins](stdlib/14-http-net.md#allowed-origins) and
-[Message size limit](stdlib/14-http-net.md#message-size-limit).
+[Allowed origins](stdlib/14d-websocket.md#allowed-origins) and
+[Message size limit](stdlib/14d-websocket.md#message-size-limit).
 
 **Not covered.** Authenticate the connection in the handler; the origin check
 does not identify the user.
@@ -394,9 +406,9 @@ offer only TLS 1.2; any value other than `"1.2"` or `"1.3"` raises
 on mutual TLS, and `req.clientCert()` returns the verified certificate. A
 key the `tls` block does not accept raises `ValueError`, so a misspelled
 `minVersion` or `clientCa` stops the server from starting. See
-[TLS (HTTPS)](stdlib/14-http-net.md#tls-https),
-[Mutual TLS](stdlib/14-http-net.md#mutual-tls-server-side-client-certificates)
-and [Automatic certificates](stdlib/14-http-net.md#automatic-certificates-acme--lets-encrypt).
+[TLS (HTTPS)](stdlib/14c-http-server.md#tls-https),
+[Mutual TLS](stdlib/14c-http-server.md#mutual-tls-server-side-client-certificates)
+and [Automatic certificates](stdlib/14c-http-server.md#automatic-certificates-acme--lets-encrypt).
 
 **Not covered.** Cipher suites cannot be chosen. The server does not redirect
 plain HTTP to HTTPS or send `Strict-Transport-Security`; do both in your
@@ -417,7 +429,7 @@ options dict of `http.get`, `http.post`, `http.postJson` and `http.request`.
 The `tls` settings of `net.connectTcp`, `net.dial`, `sockets.dial` and
 `redis.connect`, and the dict form of `tls` or `startTLS` in `smtp.send`, take
 `minVersion` too. Each of these `tls` dicts raises `ValueError` for a key it
-does not accept. See [TLS (HTTPS)](stdlib/14-http-net.md#tls-https) and
+does not accept. See [TLS (HTTPS)](stdlib/14c-http-server.md#tls-https) and
 [Encryption](stdlib/15-mailer-smtp.md#encryption).
 
 **Not covered.** A PostgreSQL connection uses `sslmode=prefer` unless the URL
@@ -900,8 +912,8 @@ debugger prints that it does not apply them.
 module is a seedable generator for simulations and tests, not for tokens or
 keys.
 
-**Configure.** See [Secure random values](stdlib/12-security.md#secure-random-values)
-and [random vs secrets](stdlib/12-security.md#random-vs-secrets-which-one-do-i-use).
+**Configure.** See [Secure random values](stdlib/12a-secrets-random.md#secure-random-values)
+and [random vs secrets](stdlib/12a-secrets-random.md#random-vs-secrets-which-one-do-i-use).
 
 ### Comparing secrets
 
@@ -911,7 +923,7 @@ reveal how much of a guessed token was right.
 **Configure.** Compare tokens, signatures and API keys with
 `secrets.constantTimeEqual(a, b)`, whose timing does not depend on where the
 values differ or on their lengths. See
-[Constant-time comparison](stdlib/12-security.md#constant-time-comparison).
+[Constant-time comparison](stdlib/12a-secrets-random.md#constant-time-comparison).
 
 ### Password hashing
 
@@ -971,7 +983,7 @@ instead of decrypting to altered data.
 
 **Not covered.** Key storage and rotation are your program's job; read keys
 with `secrets.requireEnv` or `secrets.readFile` (see
-[Reading secrets](stdlib/12-security.md#reading-secrets)) rather than writing
+[Reading secrets](stdlib/12a-secrets-random.md#reading-secrets)) rather than writing
 them into source.
 
 ## Packages and the toolchain
@@ -990,7 +1002,7 @@ install refuses a fetched package whose `geblang.lock`, `vendor` or
 replaces the bundled standard library.
 
 **Configure.** Commit `geblang.lock`; `geblang install --update` re-pins. See
-[Dependencies](07-modules-packages.md#dependencies).
+[Dependencies](07a-packages.md#dependencies).
 
 **Not covered.** Integrity rests on git commit ids; packages are not signed,
 and `git` runs with your own git configuration. A dependency's code runs with
@@ -1030,4 +1042,4 @@ on loopback or behind a tunnel.
 ## See also
 
 - [Production checklist](16-deployment.md#production-checklist)
-- [Security modules: crypt, secrets and secureRandom](stdlib/12-security.md)
+- [Cryptography](stdlib/12-security.md) and [Secrets and secure random values](stdlib/12a-secrets-random.md)

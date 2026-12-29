@@ -1,25 +1,26 @@
 # Web modules
 
-The native `web` module provides a small router. Source modules split higher
-level web application support by responsibility:
+These modules are the parts of a web application: routing, sessions, forms,
+validation and so on. You can use each one alone. For how they fit together, with
+a running server, read [Web development](../11-web-development.md) first.
 
-- `web.http`: request/response/context helpers, cookies, JSON, HTML, redirects.
-- `web.router`: route groups, middleware registration, decorator mounting, and dispatch.
-- `web.session`: signed cookie sessions, Redis, file, database, memory and
-  encrypted-cookie session stores, and flash messages.
-- `web.cache`: Redis/file/database cache stores.
-- `web.auth`: login/logout/current user helpers, role/permission helpers, and CSRF.
-- `web.validation`: request JSON/form validation and validation error responses.
-- `web.forms`: SSR form binding, field errors, CSRF, and flash redirects.
-- `web.middleware`: CORS, security headers, request IDs, and access logging.
-- `web.sse`: server-sent event formatting and typed event-stream responses.
-- `web.websocket`: WebSocket upgrades, clients, and typed connection helpers.
-- `web.testing`: a small dispatch client and response predicates for route tests.
+| You want to | Use |
+|---|---|
+| Send each address to a function | `web.router`: route groups, middleware, decorator routes and dispatch. The native [`web`](#native-web) module is a smaller router underneath. |
+| Read a request, or send JSON, HTML, a cookie or a redirect | [`web.http`](#routing-and-http-helpers) |
+| Run code before or after every request | [Middleware contracts](#middleware-contracts) |
+| Add CORS, security headers, request IDs or an access log | [`web.middleware`](#middleware) |
+| Check submitted JSON or form data | [`web.validation`](#validation) |
+| Show a form again with its errors | [`web.forms`](#forms): binding, field errors, CSRF and flash redirects |
+| Remember a visitor between requests | `web.session`: [signed cookie, encrypted cookie, Redis, file, database and memory stores](#sessions-auth-cache), and flash messages |
+| Log users in, and check roles and permissions | [`web.auth`](#sessions-auth-cache), which also has CSRF helpers |
+| Keep results for later requests | [`web.cache`](#cache-webcache): Redis, file and database stores |
+| Send updates to the browser | [`web.sse`](#server-sent-events) |
+| Exchange messages both ways | [`web.websocket`](#websockets) |
+| Test routes without a server | [`web.testing`](#route-testing) |
 
-Fragments on this page assume this setup:
-
-Shared setup fragment: combine it with one routing example below in the same
-script. It creates a router but does not start a server.
+The short examples on this page assume this setup, which creates a router but does
+not start a server:
 
 ```gb
 import web.http as wh;
@@ -142,7 +143,7 @@ past a check for `/admin`. It is `request["routePath"]` in a dict middleware,
 `Request` or `Context`. The query string is not changed. `rawPath()` on a
 `web.http` `Request` or `Context` returns the path as the client sent it, still
 percent-encoded, or `path()` for a request built by hand without one; see
-[Server request and response objects](14-http-net.md#server-request-and-response-objects).
+[Server request and response objects](14c-http-server.md#server-request-and-response-objects).
 
 `query()` on a `web.http` `Request` or `Context` returns the decoded query
 values as a dict, and `queryParam(name)` one of them or `""`. A request from a
@@ -547,7 +548,7 @@ Available helpers are `upgrade`, `upgradeWithHeaders`, `connect`,
 `Connection`; the same operations are also available as `Connection` methods.
 `connect` and `connectWithHeaders` take an optional last `opts` dict of client
 limits (`maxMessageBytes`, `idleTimeoutMs`, `writeTimeoutMs`,
-`pingIntervalMs`); see [Client limits](14-http-net.md#client-limits).
+`pingIntervalMs`); see [Client limits](14d-websocket.md#client-limits).
 
 ## Sessions, Auth, Cache
 
@@ -697,7 +698,7 @@ The session cookie defaults to `Path=/`, `Max-Age=<ttl>`, `HttpOnly` and
 `SameSite=Lax`, plus `Secure` when the `request` passed in has `scheme` set
 to `"https"`. The server sets `scheme` to `"https"` for a TLS connection, or
 from `X-Forwarded-Proto` when the peer is a
-[trusted proxy](14-http-net.md#trusted-proxies). This applies to `withSession`
+[trusted proxy](14c-http-server.md#trusted-proxies). This applies to `withSession`
 and to every store's `save` and `regenerate`, including through
 `session.regenerate`, `withFlash` and `clearFlashes`. A call without a
 `request` gets no `Secure` default. Keys in `options` (`path`, `domain`,

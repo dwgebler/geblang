@@ -16,7 +16,7 @@ func (h *httpClientHandle) resolve(rel string) string {
 }
 
 func (h *httpClientHandle) newRequest(method, rel string, body io.Reader) (*http.Request, error) {
-	req, err := http.NewRequest(method, h.resolve(rel), body)
+	req, err := newHTTPRequest(method, h.resolve(rel), body)
 	if err != nil {
 		return nil, err
 	}

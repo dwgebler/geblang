@@ -1,0 +1,105 @@
+import test;
+import url;
+
+class UrlPartsTest extends test.Test {
+    @test
+    func portIsAnIntOrText(): void {
+        for (port in [8080, "8080"]) {
+            this.assertEquals(
+                "https://a.com:8080/x",
+                url.stringify({"scheme": "https", "host": "a.com", "port": port, "path": "/x"})
+            );
+        }
+        this.assertEquals(
+            "http://[::1]:0/",
+            url.URL({"scheme": "http", "host": "::1", "port": 0, "path": "/"}).toString()
+        );
+    }
+
+    @test
+    func wrongTypesRaise(): void {
+        for (key in ["scheme", "username", "password", "host", "path", "fragment", "port", "query"]) {
+            this.assertThrowsOf(func(): void {
+                url.stringify({key: true});
+            }, "ValueError");
+        }
+        for (port in [-1, 65536, 99999999999999999999, 1.5]) {
+            this.assertThrowsOf(func(): void {
+                url.URL({"scheme": "https", "host": "a.com", "port": port});
+            }, "ValueError");
+        }
+        this.assertThrowsOf(func(): void {
+            url.stringify({"scheme": "https", "host": "a.com", "query": {"q": 1}});
+        }, "ValueError");
+    }
+
+    @test
+    func nullPartsAreLeftOut(): void {
+        let u = url.URL("https://a.com/x");
+        this.assertEquals(
+            "https://a.com/x",
+            url.stringify({
+                "scheme": "https",
+                "username": u.username(),
+                "password": u.password(),
+                "host": "a.com",
+                "port": null,
+                "path": "/x",
+                "query": null,
+                "fragment": null,
+            })
+        );
+    }
+
+    @test
+    func addressesWithoutSlashesSurvive(): void {
+        for (address in [
+            "mailto:x@y.com",
+            "mailto:a%2Cb@y.com?subject=Hi%20you",
+            "tel:+44-20-7946",
+            "mailto:?subject=Hi%20you",
+            "mailto:x@y.com?subject=C%2B%2B",
+            "urn:isbn:0451450523",
+            "data:text/plain,hi%20there",
+            "sqlite:///app.db",
+            "file:///etc/hosts",
+        ]) {
+            this.assertEquals(address, url.stringify(url.parse(address)));
+            this.assertEquals(address, url.URL(address).normalize().toString());
+        }
+        this.assertEquals("x@y.com", url.parse("mailto:x@y.com")["path"]);
+        this.assertEquals("https://a.com/x", url.stringify({"scheme": "https", "path": "a.com/x"}));
+        this.assertEquals("/x", url.stringify({"path": "/x"}));
+    }
+
+    @test
+    func changingAnAddressWithoutSlashes(): void {
+        let u = url.URL("mailto:x@y.com");
+        this.assertEquals("x@y.com", u.path());
+        this.assertEquals("mailto:z@y.com", u.withPath("z@y.com").toString());
+        this.assertEquals(
+            "mailto:x@y.com?subject=1%2B1%20is%202",
+            u.withQuery({"subject": "1+1 is 2"}).toString()
+        );
+        this.assertEquals("C++", url.URL("mailto:x@y.com?subject=C++").query()["subject"]);
+        this.assertEquals(
+            "mailto:x@y.com?subject=C%2B%2B",
+            url.URL("mailto:x@y.com?subject=C++").normalize().toString()
+        );
+        this.assertEquals(
+            "mailto:?subject=Hi%20you",
+            url.stringify({"scheme": "mailto", "query": {"subject": "Hi you"}})
+        );
+        this.assertEquals("a b", url.URL("http://h/?q=a+b").query()["q"]);
+        this.assertEquals("a b", url.URL("app://?q=a+b").query()["q"]);
+        this.assertEquals("a b", url.parse("app://?q=a+b")["query"]["q"]);
+        this.assertEquals(
+            "mailto:a%3Fb%23c%20d@y.com",
+            url.stringify({"scheme": "mailto", "path": "a?b#c d@y.com"})
+        );
+        this.assertEquals(
+            "http://h/a?q=1+1",
+            url.URL("http://h/x").withPath("/a").withQuery({"q": "1 1"}).toString()
+        );
+    }
+}

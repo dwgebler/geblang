@@ -1,56 +1,158 @@
-# Async and generators
+# Tasks and async
 
-## Async Functions
+A task lets your program do several things at once. You start a slow job, carry
+on with something else, and collect the result when you need it. Use tasks to
+fetch several pages together, to read files while you calculate, or to spread
+heavy work over every CPU core.
 
-Async functions use `async func`. Calling one starts it and returns a `Task`.
-The call itself does not block; the program only waits when it reaches `await`
-or `task.await()`.
+Two related chapters follow this one:
+[Channels and shared state](09a-channels-shared-state.md) covers tasks that work
+together, and [Generators](09b-generators.md) covers producing a sequence one
+value at a time.
 
+Here is where to look for a particular job:
+
+| You want to | Use |
+|---|---|
+| Run a function in the background and get its result later | [`async func` and `await`](#your-first-task) |
+| Wait for several tasks, or for the first of them | [`async.all` and `async.race`](#waiting-for-several-tasks) |
+| Give up on something slow | [`async.timeout`](#timeouts) |
+| Stop a task | [`task.cancel()`](#cancellation) |
+| Run a group that succeeds or fails together | [`async.scope`](#tasks-that-belong-together-asyncscope) |
+| Run a function over a whole list, a few at a time | [`async.tasks`](#ready-made-helpers-asynctasks) |
+| Read files or call services without waiting for each in turn | [Async I/O](#async-io) |
+| Pass values from one task to another | [Channels](09a-channels-shared-state.md#channels) |
+| Change the same data from several tasks | [Sharing mutable state safely](09a-channels-shared-state.md#sharing-mutable-state-safely) |
+| Loop over values as they are produced | [Generators](09b-generators.md) |
+
+<a id="async-functions"></a>
+
+## Your first task
+
+Put `async` in front of `func`, and calling the function starts it and returns
+at once. What you get back is a **task**: a receipt for a result that may not
+exist yet. `await` hands in the receipt and waits for the result.
+
+<!-- doctest:run -->
 ```gb
+import async;
 import io;
 
-async func double(int x): int {
-    return x * 2;
+async func fetchReport(): string {
+    await async.sleep(100);   # stands in for slow work
+    return "report ready";
 }
 
-let task = double(21);
-io.println("calculation has started");
-io.println(await task);
+let task = fetchReport();     # starts now, and does not wait
+io.println("started the report");
+io.println("doing something else");
+io.println(await task);       # waits here
 ```
 
-The declared return type describes the awaited value; the call itself is a
-`Task` of that type. `Task<int> task = double(21);` is valid, and `geblang check`
-rejects `int n = double(21);` (await it instead) and a `Task<string>` for an
-`int` result. An async function containing `yield` is a generator, not a task:
-calling it returns a `generator` that runs its body lazily as values are taken,
-and the body may `await`. This holds for async methods, static methods, enum
-methods, function literals and decorated async functions too.
+```text
+started the report
+doing something else
+report ready
+```
 
-Each task runs independently of the code that started it, in parallel on any
-available CPU core; the runtime schedules many tasks over a small pool of
-operating-system threads (Go goroutines). A blocking call, such as a file read
-or `time.sleep`, pauses only its own task. Server request handlers and
-callbacks such as `watch.start` handlers run the same way, so the
-[shared-state rules](#sharing-mutable-state-safely) below apply to them too.
+Starting a task never holds up the code that started it. Your program waits
+only where it says `await`, or `task.await()`, which does the same thing.
 
-Tasks can also be inspected:
+<a id="doing-work-while-a-task-runs"></a>
+
+### Start early, await late
+
+The gap between starting a task and awaiting it is where you gain time. Awaiting
+straight away is valid, but leaves no gap, so nothing overlaps:
 
 ```gb
+let report = await fetchReport();   # waits before doing anything else
+```
+
+With two independent jobs, start both before you await either. Each job here
+takes 100 milliseconds, and so does the pair:
+
+```gb
+let salesTask = fetchSales();
+let stockTask = fetchStock();       # both are now running
+
+let sales = await salesTask;
+let stock = await stockTask;
+```
+
+When the second job needs the result of the first, await in between. The work
+cannot overlap, and code that says so is clearer than code that pretends
+otherwise:
+
+```gb
+let config = await readConfig();
+let template = await readTemplateFor(config);
+```
+
+### A task is an ordinary value
+
+You can keep a task in a variable, put it in a list, pass it to a function or
+await it much later:
+
+```gb
+func awaitAll(list<Task<string>> tasks): list<string> {
+    list<string> results = [];
+    for (task in tasks) {
+        results.push(await task);
+    }
+    return results;
+}
+```
+
+The return type you declare describes the result, and the call gives a `Task` of
+that type. So with `async func double(int x): int`:
+
+- `Task<int> task = double(21);` is correct.
+- `int n = double(21);` is rejected by `geblang check`, because `n` would be the
+  receipt. Await it instead.
+- `Task<string> task = double(21);` is rejected too, because the result is an
+  `int`.
+
+To look at a task without waiting, ask whether it has finished with
+`task.done()` or `async.done(task)`. That suits a progress display:
+
+```gb
+let task = fetchReport();
+while (!async.done(task)) {
+    io.print(".");
+    await async.sleep(25);
+}
+io.println(async.await(task));   # another spelling of `await task`
+```
+
+<a id="async-module"></a>
+
+### Running an ordinary function as a task
+
+`async.run` turns any function that takes no arguments into a task. Use it when
+the function is not `async`, or to run a few lines without naming them:
+
+<!-- doctest:run -->
+```gb
+import async;
 import io;
 
-io.println(task.done());
-io.println(task.await());
+let worker = async.run(func(): int { return 42; });
+io.println(await worker);
+```
+
+```text
+42
 ```
 
 ### Async methods
 
-Methods can be async too. Calling one starts it and returns a `Task`, however
-the method is reached: on an instance, through `this`, inherited, as a bound
-method value, or on a class from another module. A static method is written
-`static async func`:
+Methods can be `async` as well. A static method is written `static async func`:
 
+<!-- doctest:run -->
 ```gb
 import async;
+import io;
 
 class Rates {
     async func refresh(): int {
@@ -62,121 +164,201 @@ class Rates {
 }
 
 let pending = [Rates.fetch(code) for code in ["GBP", "EUR"]];
-let rates = await async.all(pending);
+io.println(await async.all(pending));
+io.println(await Rates().refresh());
 ```
 
-Enum methods can be async as well (`async func` inside the enum's method
-block); calling one on a variant returns a `Task`.
+```text
+[1.0, 1.17]
+1
+```
 
-An async call made inside another async function or method also returns a
-`Task`, so fan-out inside async code runs concurrently.
+A call returns a `Task` however you reach the method: on an instance, through
+`this`, inherited, as a method stored in a variable, or on a class from another
+module. Enum methods can be `async` too. An async call made inside another async
+function also returns a `Task`, so async code can start several jobs at once.
 
-## Async Module
+### What runs where
 
+Tasks run in parallel, on as many CPU cores as are free, so they speed up
+calculations as well as waiting. They are light: the runtime shares many tasks
+between a few operating-system threads (they are Go goroutines), and starting
+thousands is normal.
+
+A call that blocks, such as a file read or `time.sleep`, pauses only the task
+that made it. You do not have to avoid blocking calls inside a task.
+
+Server request handlers, and callbacks such as those given to `watch.start`, run
+in the same way as tasks. So the rules in
+[Sharing mutable state safely](09a-channels-shared-state.md#sharing-mutable-state-safely) apply to them even
+if you never write `async` yourself.
+
+<a id="capturing-the-loop-variable"></a>
+
+### Starting tasks in a loop
+
+Each pass of a `for-in` loop has its own loop variable, and so does each item of
+a comprehension. A task started there keeps the value it was started with:
+
+<!-- doctest:run -->
 ```gb
 import async;
 import io;
 
-let worker = async.run(func(): int { return 42; });
-
-io.println(async.await(worker));
-await async.sleep(100);
+let tasks = [async.run(() => n * n) for n in [2, 3, 4]];
+io.println(await async.all(tasks));
 ```
 
-`async.done(task)` reports completion.
+```text
+[4, 9, 16]
+```
 
-### Combining tasks
+A C-style `for` loop has a single counter for the whole loop, so a task that
+reads the counter may see a later value. Copy it first:
 
-`async.all([tasks])` returns a new task that completes when every input task
-has completed. The result is a list of values in the original order. If any
-input fails, the returned task fails immediately with the first error and the
-remaining tasks are cancelled.
+```gb
+for (let i = 1; i <= 3; i += 1) {
+    let n = i;
+    async.run(func(): int { return n; });   # each task sees its own n
+}
+```
 
+The [`async.tasks` helpers](#ready-made-helpers-asynctasks) take care of this for
+you.
+
+<a id="combining-tasks"></a>
+
+## Waiting for several tasks
+
+| Call | Finishes when | Gives you | The other tasks |
+|---|---|---|---|
+| `async.all(tasks)` | all have finished, or one fails | their results, in the order you listed them | cancelled as soon as one fails |
+| `async.race(tasks)` | the first one finishes | its result, or its error if it failed | cancelled |
+| `async.waitAny(tasks, timeoutMs)` | the first one finishes, or time runs out | its position in the list, or `-1` | left running |
+
+`async.all` and `async.race` return a task themselves, so you await them.
+
+<!-- doctest:run -->
 ```gb
 import async;
 import io;
 
-let pageA = async.run(func(): string {
-    await async.sleep(40);
-    return "A";
-});
-let pageB = async.run(func(): string {
-    await async.sleep(60);
-    return "B";
-});
+async func after(int ms, string name): string {
+    await async.sleep(ms);
+    return name;
+}
 
-let pages = await async.all([pageA, pageB]);
-io.println(pages[0]);  # "A"
-io.println(pages[1]);  # "B"
+io.println(await async.all([after(60, "A"), after(20, "B")]));
+io.println(await async.race([after(400, "slow"), after(20, "fast")]));
 ```
 
-`async.race([tasks])` returns a task that completes with the first finisher's
-value. The rest are cancelled.
-
-```gb
-import async;
-import io;
-
-let fast = async.run(func(): string {
-    await async.sleep(20);
-    return "fast";
-});
-let slow = async.run(func(): string {
-    await async.sleep(200);
-    return "slow";
-});
-
-io.println(await async.race([fast, slow]));  # "fast"
+```text
+["A", "B"]
+fast
 ```
 
-For fan-out that must complete as a unit (all-or-nothing, with the rest
-cancelled on the first failure), see Structured Concurrency below.
+`B` finished first, but `async.all` keeps your order. If any task fails, the
+task from `async.all` fails at once with that first error, whatever the failed
+task's position in the list.
 
 ### Timeouts
 
-`async.timeout(task, ms)` wraps a task with a deadline. If the task does not
-complete within the given milliseconds, the wrapping task fails with a
-`TimeoutError` (an `IOError` subclass) and the inner task is cancelled.
+`async.timeout(task, ms)` gives a task a deadline. When the deadline passes, the
+task is cancelled and awaiting the wrapper raises `TimeoutError`, which is a kind
+of `IOError`:
 
+<!-- doctest:run -->
 ```gb
 import async;
+import io;
 
-let slow = async.run(func(): string {
-    await async.sleep(500);
+async func slow(): string {
+    await async.sleep(5000);
     return "never";
-});
+}
 
-# Awaiting the timeout wrapper raises TimeoutError when the deadline expires:
-let result = await async.timeout(slow, 50);   # TimeoutError after 50ms
+try {
+    io.println(await async.timeout(slow(), 50));
+} catch (TimeoutError e) {
+    io.println("gave up waiting");
+}
 ```
+
+```text
+gave up waiting
+```
+
+### Waiting without cancellation
+
+`async.waitAny` is for code that supervises long-running tasks: it wakes when
+something finishes, and keeps its own deadlines for a heartbeat or a shutdown.
+It blocks the caller and returns the position of a finished task, counted from
+zero, or `-1` when the timeout passes first.
+
+It only watches. It cancels nothing and collects no results, so you must still
+await every task and deal with its failure.
+
+- The timeout is in milliseconds and cannot be negative. Zero checks once,
+  without waiting.
+- An empty list waits for the timeout and nothing else.
+- It accepts at most 65535 tasks.
+
+<a id="error-handling-in-tasks"></a>
+
+## When a task fails
+
+An error thrown inside a task waits with the result. It is raised again where
+you await the task, so you handle it there with an ordinary `try`:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+async func loadRequired(string path): string {
+    if (!io.exists(path)) {
+        throw IOError("missing file: " + path);
+    }
+    return io.readText(path);
+}
+
+let task = loadRequired("no-such-file.json");
+
+try {
+    io.println(await task);
+} catch (IOError e) {
+    io.println("could not load settings: " + e.message);
+}
+```
+
+```text
+could not load settings: missing file: no-such-file.json
+```
+
+You can start work early and still deal with its failure at the point where the
+result matters. The other side of that: a task nobody awaits fails in silence.
+
+Two cases behave differently:
+
+- **`FatalError`** is raised again in the same way, from `await`,
+  `task.await()`, `async.all`, `async.race` or a helper such as `tasks.map`, but
+  no `catch` stops it. The program ends with one report, whose trace runs from
+  the task to the line that awaited it.
+- **`sys.exit`** inside an async function, or in anything it calls, does not end
+  the program. It fails the task with a `RuntimeError`, "async function attempted
+  to exit with code N", which is raised where the task is awaited. If the task is
+  never awaited, the exit is lost. To end the program because of async work,
+  return a status and call `sys.exit` in the synchronous code that awaits it.
 
 ### Cancellation
 
-A task can be cancelled explicitly with `async.cancel(task)` or `task.cancel()`.
-Cancelling completes the task at once with a `CancelledError` ("task
-cancelled", a `RuntimeError` subclass), so any pending or later `await` of it
-raises that error. Use `task.cancelled` to check the state without awaiting.
+Cancel a task you no longer need with `task.cancel()` or `async.cancel(task)`.
+From outside, the task is over at once: `task.cancelled` is `true`, and awaiting
+it raises `CancelledError` ("task cancelled", a kind of `RuntimeError`).
 
-Inside the cancelled task, the `await` it is blocked in raises
-`CancelledError`, and so does every later `await` it reaches, including an
-`await` (or `async.await`) of a plain value that is not a task. The body unwinds
-through its `catch`, `finally` and `defer` blocks, so it can release what it
-holds. Work that never awaits, such as a long calculation, runs until it
-finishes; await something (`await async.sleep(0)`) between steps to give
-cancellation a place to stop it. Tasks that the cancelled task started keep
-running unless they belong to the same scope (see below).
-
-An `await` in a generator body counts as one in the task that is stepping or
-closing the generator at that moment, whichever task started it. When that task
-is cancelled, the `CancelledError` unwinds the generator first and then reaches
-the code that asked for the value.
-
-Channel `send` and `recv`, a `for` loop over a channel, and `select` are
-cancellation points as well; see [Channels](#channels).
-
-`cancel()` does not wait for the task's cleanup, and a program that ends stops
-tasks that are still unwinding. When the cleanup matters, have the task report
-when it is done:
+Inside the task, cancellation is a request it notices when it next waits. The
+`await` it is stopped at raises `CancelledError`, and so does every later one.
+The task then unwinds through its `catch`, `finally` and `defer` blocks, so it
+can release whatever it holds.
 
 <!-- doctest:run -->
 ```gb
@@ -200,260 +382,220 @@ io.println(job.cancelled);
 io.println(report.recv());
 ```
 
-Output:
-
 ```text
 true
 stopped: task cancelled
 ```
 
-`async.all`, `async.race`, `async.timeout` and scopes cancel the tasks they
-no longer need, which stops those tasks in the same way: `async.all` cancels
-the others as soon as one fails, whatever its position in the list.
+The example uses a [channel](09a-channels-shared-state.md#channels) to hear when the cleanup is done, because
+`cancel()` does not wait for it. A program that ends stops tasks that are still
+unwinding, so have the task report back when its cleanup matters.
 
-## Structured Concurrency (`async.scope`)
+Points to know:
 
-`async.run` starts a task and hands you a handle; awaiting it is then your job,
-and the task keeps running even if the function that
-started it has already returned. That flexibility is useful, but when you fan
-work out it leaves three questions open: who waits for all of it, what happens
-if one task fails, and what stops a task from outliving the work it was meant
-for?
+- **Code that never waits cannot be interrupted.** A long calculation runs to
+  its end. Add `await async.sleep(0)` between its steps to give cancellation a
+  place to act.
+- **Any `await` counts**, even one on a plain value that is not a task.
+  `async.await` counts too, as do channel `send` and `recv`, a `for` loop over a
+  channel, and `select`.
+- **Tasks it started keep running**, unless they belong to the same
+  [scope](#tasks-that-belong-together-asyncscope).
+- **`async.all`, `async.race`, `async.timeout` and scopes** cancel the tasks they
+  no longer need in exactly this way.
+- **An `await` inside a generator** belongs to the task that is taking a value
+  from the generator, or closing it, at that moment, whichever task started it.
+  If that task is cancelled, the `CancelledError` unwinds the generator first and
+  then reaches the code that asked for the value.
 
-`async.scope(body)` answers all three. It runs `body` with a task group and
-guarantees that every task spawned inside is awaited before the scope returns
-(nothing leaks past it), and that if the body or any child task throws, the
-remaining children are cancelled and the first error is rethrown. The tasks
-belong to the block:
+<a id="structured-concurrency-asyncscope"></a>
 
-Fragment: supply `fetchUser(int id)` from your application. It may return any
-user value or throw; `scope` waits for the two calls and propagates failures.
+## Tasks that belong together: `async.scope`
 
+Suppose a page needs the current user and their recent orders. You can fetch
+both at once, so the page takes as long as the slower fetch instead of the two
+added together. But the page needs both: if one fails, the other is wasted work. With separate tasks you would have to wait for them all, notice a failure
+and stop the rest yourself.
+
+`async.scope` does that for you. You give it a function, and it hands that
+function a group to start tasks in:
+
+<!-- doctest:run -->
 ```gb
 import async;
 import async.scope as ascope;
+import io;
 
-let users = ascope.scope(func(any group): list<any> {
-    let a = group.spawn(func(): any { return fetchUser(1); });
-    let b = group.spawn(func(): any { return fetchUser(2); });
-    return [async.await(a), async.await(b)];
+func fetchUser(int id): string {
+    await async.sleep(20);
+    return "user ${id}";
+}
+
+func fetchOrders(int id): list<string> {
+    await async.sleep(20);
+    return ["order 7", "order 9"];
+}
+
+let page = ascope.scope(func(any group): dict<string, any> {
+    let user = group.spawn(func(): string { return fetchUser(1); });
+    let orders = group.spawn(func(): list<string> { return fetchOrders(1); });
+    return {"user": async.await(user), "orders": async.await(orders)};
 });
-# Both fetches have finished here. If either threw, the other was cancelled
-# and the error propagated out of scope() - no half-finished state, nothing
-# still running in the background.
+io.println(page["user"]);
+io.println(page["orders"]);
 ```
 
-Because the first failure is rethrown out of `scope()`, you handle it with an
-ordinary `try`/`catch` around the call - no per-task error plumbing:
+```text
+user 1
+["order 7", "order 9"]
+```
 
+When `scope` returns normally, every task started in the group has finished; none
+is left running behind your back. If the function or any of its tasks throws, the
+scope cancels the rest and throws the first error, so one `try` around the whole
+group is enough. It does not wait for the [cancelled](#cancellation) tasks to finish
+their cleanup:
+
+<!-- doctest:run -->
 ```gb
+import async;
+import async.scope as ascope;
+import io;
+
+func fetchUser(int id): string {
+    if (id == 2) {
+        throw IOError("user 2 is unavailable");
+    }
+    await async.sleep(20);
+    return "user ${id}";
+}
+
 try {
-    let users = ascope.scope(func(any group): list<any> {
-        let a = group.spawn(func(): any { return fetchUser(1); });
-        let b = group.spawn(func(): any { return fetchUser(2); });
+    let users = ascope.scope(func(any group): list<string> {
+        let a = group.spawn(func(): string { return fetchUser(1); });
+        let b = group.spawn(func(): string { return fetchUser(2); });
         return [async.await(a), async.await(b)];
     });
-    render(users);
-} catch (RuntimeError e) {
-    # Reached as soon as either fetch fails; the other task has already been
-    # cancelled. e carries the first error that occurred.
+    io.println(users);
+} catch (Error e) {
     io.println("fetch failed: " + e.message);
 }
 ```
 
-`group.spawn(fn)` starts a task (the same `Task` you get from `async.run`) and
-`group.cancel()` signals every child. Cancellation is cooperative: a task that
-never checks its cancel signal runs to completion.
+```text
+fetch failed: user 2 is unavailable
+```
+
+`group.spawn(fn)` starts a task, the same kind `async.run` gives you.
+`group.cancel()` asks every task in the group to stop. As always, a task that
+never waits [runs to its end](#cancellation).
 
 ### Which one do I use?
 
-- Reach for `async.scope` when a set of parallel tasks must finish together as a
-  unit and a failure in one should stop the rest: parallel fetches in a request
-  handler, concurrent file reads, assembling a batch of results where any single
-  failure should abort the others. The scope makes sure they all complete (or all
-  stop) before you continue, and that none keep running afterward.
-- Reach for plain `async.run` (with `async.await` / `async.all`) for tasks you
-  manage individually, or for genuine fire-and-forget background work meant to
-  outlive the current call (warming a cache, emitting a metric).
+- **`async.scope`** when parallel tasks form one piece of work, and a failure in
+  one should stop the rest: the fetches behind one page, several files read
+  together, a batch where every result is needed.
+- **`async.run`**, with `await` or `async.all`, for tasks you manage one by one,
+  and for background work meant to outlive the current call, such as warming a
+  cache or sending a metric.
 
-To make the request-handler case concrete: say a page needs the current user,
-their recent orders, and some recommendations. In PHP you would fetch the three
-one after another, each call blocking, so the handler takes as long as the three
-added together. Fetching them in parallel makes the handler as slow as the
-single slowest call instead - but you still cannot render the page until all
-three have arrived, and if any one fails there is no page to build, so the other
-two are wasted work. "Execute as a unit" is exactly that: `async.scope` starts
-the three together, hands you every result once they are all in, and cancels the
-rest the moment one fails.
+This choice matters more in a server than in a script. A Geblang server is one
+long-lived process: a task started during a request keeps running after the
+response has gone, until it finishes. If you come from PHP, where everything is
+discarded after each request, a scope gives you back that tidiness for a block of
+parallel work.
 
-Coming from PHP, this is worth pinning down. A handler passed directly to
-`http.serve`, `http.listen`, or `net.serve` gets an isolated copy of its
-captured state for each request. Router and framework applications instead
-share their application graph so services and connection pools persist; shared
-mutable values must use `store.Store` or another concurrency-safe handle. PHP
-discards the whole process state after every request, but a Geblang server is
-long-lived, so a task you spawn keeps running until it
-finishes. `async.scope` gives a block of parallel work the tidy "everything is
-done when this returns" guarantee: wait for the tasks, stop them all if one
-fails, and never let them outlive the scope.
+How much a request shares with others depends on the server. A handler passed
+directly to `http.serve`, `http.listen` or `net.serve` gets its own copy of the
+state it captured for each request. Router and framework applications share one
+set of application objects, so that services and connection pools persist. Values
+those applications change need a `store.Store` or another
+[safe way to share](09a-channels-shared-state.md#sharing-mutable-state-safely).
 
-## High-Level Task Helpers (`async.tasks`)
+<a id="high-level-task-helpers-asynctasks"></a>
 
-`async.tasks` is a thin layer over the async core for callers who would rather
-hand off a function and some data than wire up tasks, channels, and semaphores
-by hand. Import it with an alias:
+## Ready-made helpers: `async.tasks`
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
+Most parallel work follows a few patterns: do this to every item, try again if it
+fails, run these three things together. `async.tasks` provides them, so you do
+not have to manage the tasks yourself.
 
-```gb
-import async.tasks as task;
-```
+These helpers wait for the work and return the results, so there is nothing to
+await:
 
-- `task.map(items, fn, opts?)` runs `fn` over each item concurrently and returns
-  the results in input order. `opts.concurrency` (an int) caps how many run at
-  once; omit it for unbounded parallelism. It fails fast: the first error is
-  rethrown and the remaining tasks are cancelled.
-- `task.forEach(items, fn, opts?)` is `map` for side effects; it returns null.
-- `task.retry(fn, opts?)` calls `fn`, retrying on error with exponential
-  backoff. `opts`: `attempts` (default 3), `delayMs` (0), `factor` (2.0),
-  `maxDelayMs` (0 = uncapped), `jitter` (false), and `retryIf(error): bool` to
-  decide whether a given error is retryable.
-- `task.settle(tasks)` awaits every task without failing fast, returning one
-  dict per task: `{"ok": true, "value": ...}` or `{"ok": false, "error": ...}`.
-- `task.any(tasks)` returns the result of the first task, in list order, that
-  succeeds, and throws if every task fails.
-- `task.parallel(fns)` runs a list or dict of zero-argument callables at once; a
-  list returns results in order, a dict returns a result dict with the same keys.
-
-Fragments: provide `list<string> urls`, `int id`, and the application
-functions `fetch`, `loadUser` and `loadOrders`. The three calls illustrate
-separate task helpers.
-
-```gb
-import async.tasks as task;
-
-let bodies = task.map(urls, func(string u): string { return fetch(u); }, {"concurrency": 8});
-
-let user = task.retry(func(): any { return loadUser(id); }, {"attempts": 5, "delayMs": 100});
-
-let data = task.parallel({
-    "user": func(): any { return loadUser(1); },
-    "orders": func(): any { return loadOrders(1); },
-});
-```
-
-### Capturing the loop variable
-
-Each pass of a `for-in` loop has its own loop variable, so tasks spawned in the
-loop each see their own value:
-
+<!-- doctest:run -->
 ```gb
 import async;
-
-for (i in 1..3) {
-    async.run(func(): int { return i; });   # each task sees its own i
-}
-```
-
-A C-style `for` loop has one counter for the whole loop, so tasks that read it
-may see a later value. Copy it into a local in the body instead:
-
-```gb
-import async;
-
-for (let i = 1; i <= 3; i += 1) {
-    let n = i;
-    async.run(func(): int { return n; });   # each task sees its own value
-}
-```
-
-A comprehension also binds its variable afresh for each item:
-
-```gb
-import async;
+import async.tasks as tasks;
 import io;
 
-let tasks = [async.run(() => n * n) for n in [2, 3, 4]];
-io.println(await async.all(tasks));   # [4, 9, 16]
-```
+func fetch(int id): string {
+    await async.sleep(10);
+    return "page ${id}";
+}
 
-The `async.tasks` helpers handle this for you too; the note matters only when
-you spawn tasks in a C-style `for` loop by hand.
+# Every item, at most two at a time.
+io.println(tasks.map([1, 2, 3], func(int id): string { return fetch(id); }, {"concurrency": 2}));
 
-## Doing Work While A Task Runs
+# Different jobs at once, collected by name.
+let data = tasks.parallel({
+    "home": func(): string { return fetch(1); },
+    "about": func(): string { return fetch(2); },
+});
+io.println(data["about"]);
 
-A common mistake is to start a task and immediately await it. That is valid, but
-it gives the program no opportunity to do useful work concurrently.
-
-This version blocks straight away:
-
-```gb
-let result = await fetchReport();
+# Up to five attempts, waiting longer between them each time.
+let attempts = 0;
+let result = tasks.retry(func(): string {
+    attempts += 1;
+    if (attempts < 3) {
+        throw IOError("not yet");
+    }
+    return "worked on attempt ${attempts}";
+}, {"attempts": 5, "delayMs": 5});
 io.println(result);
 ```
 
-This version starts the work, continues with local work, then waits only when
-the result is actually needed:
-
-```gb
-import async;
-import io;
-
-async func fetchReport(): string {
-    await async.sleep(100);
-    return "report ready";
-}
-
-let reportTask = fetchReport();
-
-io.println("started report");
-io.println("loading local config");
-io.println("rendering progress indicator");
-
-let report = await reportTask;
-io.println(report);
+```text
+["page 1", "page 2", "page 3"]
+page 2
+worked on attempt 3
 ```
 
-For polling-style workflows, use `async.done`:
+| Helper | What it does |
+|---|---|
+| `tasks.map(items, fn, opts?)` | Runs `fn` on every item at once and returns the results in the order of the items. `opts.concurrency` (an int) limits how many run together; without it there is no limit. The first error is thrown and the rest are cancelled. |
+| `tasks.forEach(items, fn, opts?)` | The same, when you do not need results. Returns `null`. |
+| `tasks.parallel(fns)` | Runs a list or dict of functions that take no arguments. A list gives results in order; a dict gives a dict with the same keys. |
+| `tasks.retry(fn, opts?)` | Calls `fn` until it succeeds or runs out of attempts, waiting longer after each failure (exponential backoff). The options are below. |
+| `tasks.settle(tasks)` | Waits for every task, failed or not, and returns one dict for each: `{"ok": true, "value": ...}` or `{"ok": false, "error": ...}`. |
+| `tasks.any(tasks)` | Returns the result of the first task, in list order, that succeeds. Throws if they all fail. |
 
-```gb
-import async;
-import io;
+The options of `tasks.retry`:
 
-async func background(): string {
-    await async.sleep(150);
-    return "background result";
-}
+| Option | Default | Meaning |
+|---|---|---|
+| `attempts` | `3` | How many times to try. |
+| `delayMs` | `0` | The wait after the first failure. |
+| `factor` | `2.0` | How much longer each wait is than the one before. |
+| `maxDelayMs` | `0` | The longest wait; `0` means no limit. |
+| `jitter` | `false` | Varies the waits, so that many clients do not all retry together. |
+| `retryIf` | | `retryIf(error): bool` decides whether an error is worth another try. |
 
-let task = background();
+<a id="concurrent-io-shape"></a>
 
-while (!async.done(task)) {
-    io.println("tick");
-    await async.sleep(25);
-}
+## Async I/O
 
-io.println(async.await(task));
-```
+Waiting for files and networks is where tasks help most, and the standard library
+has task-returning versions of the usual operations. Use them instead of wrapping
+the ordinary calls in an `async func` of your own:
 
-The important rule is that a task value is just a value. Store it in a variable,
-put it in a list, pass it to another function, or await it later.
+- `async.io`: reading and writing files and handles.
+- `async.http`: HTTP requests.
+- `async.net`: TCP and UDP sockets.
+- `async.stream`: reading JSON, YAML, XML and CSV as a stream.
 
-```gb
-func awaitAll(list<Task<string>> tasks): list<string> {
-    list<string> results = [];
-    for (task in tasks) {
-        results.push(await task);
-    }
-    return results;
-}
-```
-
-## Concurrent I/O Shape
-
-Async is most useful around I/O, timers, HTTP calls, sockets, and work that can
-run independently. Prefer the async stdlib wrappers for I/O instead of writing
-your own `async func` around synchronous calls:
+Each call starts its work in a task and returns the task:
 
 ```gb
 import async.io as aio;
@@ -468,35 +610,16 @@ let config = await configTask;
 let page = await templateTask;
 ```
 
-If the second operation depends on the first result, await between them:
+Here a server and its client run in one program. The server waits in its own
+task, which leaves the main code free to connect to it:
 
-```gb
-let config = await readConfig();
-let template = await readTemplateFor(config);
-```
-
-That sequential form is clearer and avoids pretending dependent work is
-parallel.
-
-Async modules currently include:
-
-- `async.io`: file and handle reads/writes.
-- `async.http`: HTTP client calls.
-- `async.net`: TCP/UDP socket operations.
-- `async.stream`: JSON, YAML, XML, and CSV streaming parser work.
-
-These APIs return `Task` values: each call starts the I/O in its own task, and
-`await` returns the result. See [Async I/O](stdlib/06-async-io.md) for
-signatures.
-
-Example socket workflow:
-
+<!-- doctest:run -->
 ```gb
 import async;
 import async.net as anet;
 import bytes;
-import net;
 import io;
+import net;
 
 let listener = await anet.listenTcp("127.0.0.1:0");
 let address = net.localAddr(listener);
@@ -515,932 +638,19 @@ io.println(bytes.toString(await anet.read(client, 4)));
 io.println(await server);
 ```
 
-## Error Handling In Tasks
-
-Errors thrown inside an async task are re-raised when the task is awaited:
-
-```gb
-import io;
-
-async func loadRequired(string path): string {
-    if (!io.exists(path)) {
-        throw IOError("missing file: " + path);
-    }
-    return io.readText(path);
-}
-
-let task = loadRequired("settings.json");
-
-try {
-    io.println(await task);
-} catch (IOError e) {
-    io.println("could not load settings: " + e.message);
-}
-```
-
-Use this pattern to start work early, then handle the failure at the point where
-the result becomes necessary.
-
-A `FatalError` inside a task is re-raised the same way, from `await`,
-`task.await()`, `async.all`, `async.race` or a helper such as `tasks.map`, and
-no `catch` intercepts it. The program ends with a single report whose trace
-runs from the task's frames to the line that awaited it.
-
-`sys.exit` inside an async function, or in anything it calls, does not end the
-program. It fails the task with a `RuntimeError` whose message is
-`async function attempted to exit with code N`, raised where the task is
-awaited like any other task error. A task that is never awaited drops it. To
-end the program from async work, return a status and call `sys.exit` from the
-synchronous code that awaits it. A generator body is not a task: `sys.exit`
-there ends the program as usual.
-
-## Generators
-
-Generator functions use `yield` and return lazy `generator` values:
-
-```gb
-import io;
-
-func numbers(): generator<int> {
-    yield 1;
-    yield 2;
-    yield 3;
-}
-
-for (n in numbers()) {
-    io.println(n);
-}
-```
-
-For a one-line transform of a source, a generator comprehension such as
-`(x * 2 for x in xs if x > 0)` builds the same kind of value (see
-[Control flow](04-control-flow.md)).
-
-The element type in `generator<T>` (or `iterable<T>`) is checked for every
-value the generator yields, just as a return type is checked for the value a
-function returns. Yielding a value of the wrong type raises a `TypeError` at
-the point the value is produced; values yielded before it have already been
-delivered. `geblang check` reports the mismatch when it can see it statically.
-An `int` literal widens to `float` or `decimal`, and `generator<any>` or a bare
-`generator` leaves yields unchecked:
-
-```gb
-import io;
-
-func words(list raw): generator<string> {
-    for (x in raw) {
-        yield x;
-    }
-}
-
-for (w in words(["a", 1])) {   # prints a, then raises
-    io.println(w);             # TypeError: words expects string yield, got int
-}
-```
-
-When the element type mentions a type parameter, the message shows the
-declared type followed by its binding: a `func each<T>(list raw):
-generator<T>` called as `each<string>([1])` raises
-`each expects T (string) yield, got int`.
-
-A bare `return;` ends a generator early; `finally` blocks and `with` cleanup
-still run. A generator cannot return a value, because the consumer never
-sees it, so `geblang check` rejects `return value;` inside one:
-
-```gb
-func upTo(int limit): generator<int> {
-    for (n in [1, 2, 3, 4]) {
-        if (n > limit) {
-            return;
-        }
-        yield n;
-    }
-}
-```
-
-Any function whose body contains `yield` is a generator, including a `yield`
-inside `if`, loops, `try`, `match`, `with` or `select`.
-
-Function literals can be generators:
-
-```gb
-let upTo = func(int max): generator<int> {
-    for (let int i = 1; i <= max; i++) {
-        yield i;
-    }
-};
-```
-
-### Manual stepping
-
-Generators can be stepped by hand instead of (or mixed with) `for-in`.
-`next()` advances and returns the next value, or `null` once
-the generator is exhausted; `done()` reports exhaustion without
-consuming a value (it peeks ahead, and the peeked value is returned by
-the following `next()`); `close()` ends iteration early and releases
-the producer:
-
-```gb
-let g = numbers();
-while (!g.done()) {
-    io.println(g.next());
-}
-
-let h = upTo(10);
-let first = h.next();     # take one by hand...
-for (n in h) {            # ...then hand the rest to for-in
-    io.println(n);
-}
-h.close();
-```
-
-For generators of nullable elements, prefer `done()` over checking
-`next()` for `null`.
-
-## Iterable Parameters
-
-Use `iterable<T>` when an API accepts anything a `for-in` loop can walk:
-generators, lists, sets, ranges, dicts, strings, streams, and classes that
-implement the iterator protocol:
-
-```gb
-func sum(iterable<int> values): int {
-    int total = 0;
-    for (n in values) {
-        total += n;
-    }
-    return total;
-}
-
-sum([1, 2, 3]);        # 6
-sum(1..4);             # 10
-sum(numbers());        # 6
-```
-
-For an eager collection, every element is checked against `T` at the call,
-as for a `list<T>` parameter: a list of strings passed as `iterable<int>` is
-a `TypeError`, and `geblang check` reports it when it can see the types. A
-range satisfies `iterable<int>`, a string `iterable<string>`, and a dict
-yields `[key, value]` pairs. Generators and user-defined iterables are lazy,
-so their values are checked as they are produced, if at all; `generator<T>`
-accepts only generators.
-
-`v instanceof iterable`, a `case iterable it` match pattern and `v as
-iterable` accept exactly the values an `iterable` parameter accepts, so a
-check on an `any` value narrows it for a `for-in` loop:
-
-```gb
-func count(any v): int {
-    int n = 0;
-    if (v instanceof iterable) {
-        for (x in v) {
-            n += 1;
-        }
-    }
-    return n;
-}
-
-count([1, 2, 3]);      # 3
-count(7);              # 0
-```
-
-`instanceof iterable<T>` also checks the elements of an eager collection
-against `T`; a generator or user-defined iterable is not walked.
-
-Generators are lazy. Breaking out of a `for-in` loop closes the producer so
-unbounded streams do not continue running.
-
-A generator body reads module variables as they are when each value is
-requested, like an ordinary function call, and an assignment it makes is
-visible to the consumer as soon as the value it yields next arrives:
-
-```gb
-import io;
-
-int limit = 1;
-
-func window(): generator<int> {
-    yield limit;
-    yield limit;
-}
-
-let w = window();
-limit = 5;
-io.println(w.next());   # 5
-limit = 6;
-io.println(w.next());   # 6
-```
-
-```gb
-import io;
-
-func lines(list<string> paths): generator<string> {
-    for (path in paths) {
-        for (line in io.readText(path).split("\n")) {
-            yield line;
-        }
-    }
-}
-
-for (line in lines(["a.log", "b.log"])) {
-    if (line.contains("ERROR")) {
-        io.println(line);
-        break;
-    }
-}
-```
-
-A generator body only runs while its consumer is waiting for a value, so its
-output never interleaves with the consumer's. Its `finally` blocks, `with`
-cleanup and deferred calls run before the consumer continues: when the
-consumer asks for the value after the last one, and when the generator is
-closed. A `for-in` loop closes its generator when it is left early by
-`break`, `return`, a thrown error or `sys.exit`, and `close()` does the same.
-A `catch` in the generator does not see the close. A generator that is
-neither finished nor closed never runs its cleanup; once nothing refers to it,
-its memory is reclaimed without running any more of its body. A generator that
-its own body can reach, such as one kept in a field of the object whose method
-it is, holds on to itself: call `close()` when you stop before its end:
-
-```gb
-import io;
-
-func numbered(): generator<int> {
-    defer io.println("cleanup");
-    yield 1;
-    yield 2;
-}
-
-for (n in numbered()) {
-    io.println(n);
-    break;
-}
-io.println("after");
-# prints 1, then cleanup, then after
-```
-
-The generator's cleanup behaves like a `finally` block at the point where the
-generator is closed. If it throws, the error is raised by the `close()` call,
-or where the `for-in` loop is left; it replaces a pending error, `return` or
-`sys.exit` and a surrounding `try` can catch it. If it calls `sys.exit`, the
-program exits with that code. A `FatalError` leaving the loop closes nothing.
-
-A generator closed while it is running a step, by a function it calls or by
-another task, ends at its next `yield`. Its cleanup finishes before that step
-returns, and an error from the cleanup is raised where the step was made.
-
-```gb
-import io;
-
-func guarded(): generator<int> {
-    try {
-        yield 1;
-    } finally {
-        throw IOError("flush failed");
-    }
-}
-
-try {
-    for (n in guarded()) {
-        break;
-    }
-} catch (IOError e) {
-    io.println(e.message);   # flush failed
-}
-```
-
-Generators and async solve different problems. Generators avoid building a full
-collection before iteration. Async tasks allow other work to continue while a
-result is pending. For a large remote dataset, an API should usually combine
-both ideas: fetch or read chunks asynchronously, then yield records lazily.
-
-## Channels
-
-Typed message-passing between tasks. `import async.channel`
-exposes the `Channel<T>` class.
-
-```gb
-import async;
-import async.channel as ch;
-import io;
-
-let c = ch.Channel<int>(0);   # 0 = unbuffered handoff
-async.run(func(): void {
-    for (let int i = 0; i < 5; i++) {
-        c.send(i);
-    }
-    c.close();
-});
-for (v in c) {
-    io.println(v);
-}
-```
-
-Constructor: `Channel<T>(buffer = 0)`. With `buffer = 0` send blocks
-until a receiver is ready (synchronous handoff); a positive buffer
-lets up to that many values sit pending before sends block.
-
-| Method | Returns | Description |
-|--------|---------|-------------|
-| `send(value)` | `void` | Sends value; blocks if the buffer is full. Throws on send-after-close. |
-| `recv()` | `?T` | Receives the next value; blocks until one is available. Returns `null` once the channel is closed and drained. |
-| `trySend(value)` | `bool` | Non-blocking send. Returns `true` if completed, `false` if it would have blocked. Throws on send-after-close. |
-| `tryRecv()` | `?T` | Non-blocking receive. Returns the next value or `null` if none is immediately available. Pair with `isClosed()` to distinguish "no value pending" from "closed and drained". |
-| `close()` | `void` | Halts further sends and lets recvs drain to the end. Double-close throws. |
-| `isClosed()` | `bool` | Reports closed state. Cheap atomic load. |
-
-Channels implement the iterator protocol, so `for (x in channel)`
-blocks on each recv and exits when the channel is closed and
-drained. This is the idiomatic consumer pattern:
-
-```gb
-for (msg in incoming) {
-    handle(msg);
-}
-```
-
-### Cancellation and channels
-
-`send`, `recv`, a `for` loop over a channel and `select` (with or without
-`default`) are cancellation points. A task blocked in one of them raises
-`CancelledError` when it is cancelled. A task that has already been cancelled
-raises `CancelledError` before it sends or receives anything, even when the
-operation could complete at once.
-
-Cancellation always wins over a value: a cancelled task never takes a value
-from a channel and never hands one over, so no value is lost. If the task is
-cancelled before another task sends, the value stays in the channel for the
-next receiver. Cancellation is also checked before a closed channel, so in a
-cancelled task `recv()` on a closed channel raises `CancelledError` rather than
-returning `null`, and `send()` raises `CancelledError` rather than the
-send-after-close error.
-
-Cancelling a task has no effect on the other tasks that use a channel. Their
-messages still arrive in the order they were sent, and `close()` still lets
-receivers take every message sent before it.
-
-`trySend` and `tryRecv` never raise `CancelledError`. Cleanup code in a
-cancelled task, such as a `catch (CancelledError e)` block that reports back,
-can still use `trySend` on a buffered channel:
-
-```gb
-import async;
-import async.channel as ch;
-import io;
-
-let jobs = ch.Channel<int>(0);
-let report = ch.Channel<string>(1);
-let worker = async.run(func(): void {
-    try {
-        for (job in jobs) {
-            io.println("job ${job}");
-        }
-    } catch (CancelledError e) {
-        report.trySend("worker stopped");
-    }
-});
-worker.cancel();
-io.println(report.recv());   # worker stopped
-```
-
-A `send` that is blocked when its channel is closed still delivers its value
-to a later receiver; `close()` does not wait for it. A blocked `select` send
-case raises the send-after-close error instead.
-
-### Typical patterns
-
-**Producer / consumer**: producer task closes the channel when
-done; consumer's `for-in` exits naturally.
-
-**Fan-in to one consumer**: many producers share one channel;
-close it from a coordinator once a WaitGroup observes the
-producers are done.
-
-Fragment: implement `produceInto(c)` and `consume(v)` for your application.
-Each producer must finish sending before returning; use `finally` to mark it
-done if it can throw.
-
-```gb
-import async;
-import async.channel as ch;
-import async.sync as sync;
-
-let c = ch.Channel<int>(16);
-let wg = sync.WaitGroup();
-for (let int p = 0; p < 5; p++) {
-    wg.add(1);
-    async.run(func(): void {
-        produceInto(c);
-        wg.done();
-    });
-}
-async.run(func(): void {
-    wg.wait();
-    c.close();
-});
-
-for (v in c) {
-    consume(v);
-}
-```
-
-**Non-blocking poll**: use `tryRecv()` when you want to check for
-work without blocking. Pair with `isClosed()` to decide whether to
-keep polling.
-
-### Sending null on a channel
-
-`recv()` returns `null` once a channel is closed and empty. If you send
-real `null` values, consumers cannot distinguish them from the
-end-of-channel signal. Either avoid sending null or wrap your
-values in a small dict / class.
-
-### `select` statement
-
-`select` waits on multiple channel operations at once and runs
-the case whose op becomes ready first. Cases are recv-with-
-binding, recv-discard, send, plus an optional `default`.
-
-```gb
-select {
-    case let v = c1.recv(): {
-        handleC1(v);
-    }
-    case let s = c2.recv(): {
-        handleC2(s);
-    }
-    case c3.send(payload): {
-        sentToC3();
-    }
-    default: {
-        nothingReady();
-    }
-}
-```
-
-The case head must be `c.recv()` (with or without a `let` binding)
-or `c.send(value)`. The binding is scoped to the case body and
-holds the received value (or `null` if the channel was
-closed-drained at the moment of dispatch).
-
-`default` makes the select opportunistic: if no other case can
-fire immediately, the default body runs. Without `default`,
-select blocks until at least one case is ready.
-
-When several cases are simultaneously ready, the chosen one is
-pseudo-random (Go's `reflect.Select` semantics) so producers and
-consumers cannot starve each other through ordering.
-
-## Synchronisation Primitives
-
-Tasks spawned via `async.run` run in parallel, so when multiple tasks
-coordinate over shared state the standard synchronisation primitives apply:
-locks, wait groups and atomic values. They live in two sub-modules,
-`async.sync` and `async.atomic`.
-
-### `async.sync`: locks, semaphores, wait groups
-
-```gb
-import async.sync as sync;
-
-let m = sync.Mutex();
-m.lock();
-try {
-    # protected section
-} finally {
-    m.unlock();
-}
-```
-
-| Class | Methods | Description |
-|-------|---------|-------------|
-| `Mutex` | `lock`, `unlock`, `tryLock` | Mutual-exclusion lock. `tryLock()` returns `false` instead of blocking when the lock is held. |
-| `RWMutex` | `lock`, `unlock`, `tryLock`, `rLock`, `rUnlock`, `tryRLock` | Reader-writer lock. Many readers may coexist; writers are exclusive. |
-| `Semaphore` | `acquire`, `release`, `tryAcquire` | Counted concurrency guard. Constructor: `Semaphore(permits)`; permits must be at least 1. |
-| `WaitGroup` | `add(delta)`, `done`, `wait` | Counter for "this many tasks are running"; `wait()` blocks until the counter hits zero. |
-
-`lock`, `rLock`, `acquire` and `wait` are cancellation points. In a task that
-has been cancelled they raise `CancelledError` without taking the lock or
-permit, even when one is free, and a task cancelled while it waits stops
-waiting. The `try` variants never raise `CancelledError`.
-
-### `async.atomic`: lock-free cells
-
-```gb
-import async.atomic as atomic;
-
-let counter = atomic.AtomicInt(0);
-counter.add(1);
-if (counter.compareAndSwap(1, 42)) {
-    /* succeeded */
-}
-```
-
-| Class | Methods | Description |
-|-------|---------|-------------|
-| `AtomicInt` | `load`, `store(v)`, `add(delta)`, `compareAndSwap(old, new)` | Sequentially consistent int64. `add` returns the new value; `delta` may be negative. |
-| `AtomicBool` | `load`, `store(v)`, `compareAndSwap(old, new)` | Sequentially consistent bool. Common for one-shot flags. |
-
-### Typical patterns
-
-**Counting completed tasks**:
-
-<!-- doctest:run -->
-```gb
-import async;
-import async.atomic as atomic;
-import async.sync as sync;
-import io;
-
-let total = atomic.AtomicInt(0);
-
-func doWork(int item): void {
-    total.add(item);
-}
-
-let wg = sync.WaitGroup();
-for (int i = 1; i <= 10; i++) {
-    let item = i;   # a fresh binding for each task
-    wg.add(1);
-    async.run(func(): void {
-        try {
-            doWork(item);
-        } finally {
-            wg.done();
-        }
-    });
-}
-wg.wait();
-io.println(total.load());
-```
-
 ```text
-55
+pong
+ping
 ```
 
-**Bounded concurrency**:
+See [Async I/O](stdlib/06-async-io.md) for every function.
 
-Fragment: supply `urls` and `fetch(string url)`. Keep the returned tasks and
-await them before leaving the owning operation, or put this loop inside a task
-scope.
+## Where to go next
 
-```gb
-import async;
-import async.sync as sync;
-
-let throttle = sync.Semaphore(10);   # at most 10 in flight
-for (url in urls) {
-    let target = url;   # a fresh binding for each task
-    async.run(func(): void {
-        throttle.acquire();
-        try {
-            fetch(target);
-        } finally {
-            throttle.release();
-        }
-    });
-}
-```
-
-**Lock-free counter**:
-
-```gb
-import async.atomic as atomic;
-import io;
-let hits = atomic.AtomicInt(0);
-# in many tasks:
-hits.add(1);
-# later:
-io.println(hits.load());
-```
-
-### Sharing mutable state safely
-
-Because tasks run in parallel, two tasks (or a task and the main
-flow) that touch the **same mutable value** at the same time race, as in any
-threaded language. While tasks run, each single operation on a list, dict or
-set (a read, write, removal or iteration) and each instance field read or write
-is safe, but a sequence of them is not atomic: concurrent `c.n = c.n + 1`
-updates can be lost, and an index read after a `length()` check can find the
-list shorter. For lists this covers indexing, `for` loops, the list methods,
-`in`, slicing, spreading, comparison, string conversion and the `json`, `yaml`,
-`toml`, `csv`, `xml` and `msgpack` encoders; hold a lock around any other
-library call that reads a list another task may be changing.
-
-```gb
-# WRONG: many tasks mutating one shared object with no synchronisation.
-import async;
-
-class Counter {
-    int n = 0;
-
-    func bump(): void {
-        this.n = this.n + 1;
-    }
-}
-
-let c = Counter();
-for (let int i = 0; i < 100; i++) {
-    async.run(func(): void {   # data race on c.n
-        c.bump();
-    });
-}
-```
-
-Class static fields are the exception: each read and each write of a static
-is safe from concurrent tasks (the static binding itself; a list or object held
-in a static follows the rules above). A read-modify-write such as
-`Counter.made = Counter.made + 1`, `Counter.made += 1` or `Counter.made++` is
-still two separate steps, so concurrent updates can be lost; guard it with a
-lock or use an atomic when the count must be exact.
-
-**Variables** follow one rule from the moment the program starts its first
-task, or a server with a [shared handler](11-web-development.md#isolated-and-shared-handlers).
-Every module variable, and every local variable that a task's closure
-captures, is one variable shared by all the code that can reach it:
-
-- An assignment is seen at once by the program, by every task and by every call
-  running in that module, and the latest assignment wins.
-- What a task assigned counts even if the task fails, is cancelled or never
-  finishes.
-- A task can use a module variable declared after the task started, once the
-  declaration has run.
-
-```gb
-import async;
-import async.channel as ch;
-import io;
-
-string status = "waiting";
-let started = ch.Channel<int>(0);
-let resume = ch.Channel<int>(0);
-
-let worker = async.run(func(): string {
-    status = "working";
-    started.send(1);
-    resume.recv();
-    return status;
-});
-started.recv();
-io.println(status);          # the task is still running
-status = "stop";
-resume.send(1);
-io.println(await worker);
-```
-
-Output:
-
-```text
-working
-stop
-```
-
-Each read and each assignment is safe, also when the value changes type.
-`n = n + 1`, `n += 1` and `n++` read and then assign, so two tasks doing this at
-once can lose an update: count with an atomic or under a lock. The rule is about
-the variable; a list, dict or object it holds follows the rules above. To give a
-task a value of its own, pass it as an argument or copy it to a local variable
-inside the task.
-
-An [isolated request](11-web-development.md#isolated-and-shared-handlers) has its
-own copies of the module variables. The tasks it starts share those copies, never
-the program's variables or another request's.
-
-Make shared access explicit with the tools above:
-
-- **A lock** around the critical section:
-
-  Fragment: reuse the `Counter` instance `c` from the preceding example.
-  Every task accessing that counter must use this same mutex.
-
-  ```gb
-  import async.sync as sync;
-  import async;
-  let m = sync.Mutex();
-  async.run(func(): void {
-      m.lock();
-      try {
-          c.bump();
-      } finally {
-          m.unlock();
-      }
-  });
-  ```
-
-- **An atomic** cell for a single counter or flag (`atomic.AtomicInt`).
-- **A channel** to hand values to one owning task instead of sharing the
-  object (`async.channel`).
-- **A `store.Store`** for shared mutable key-value state. It is a thread-safe
-  map that serialises every access and deep-copies values in and out, with
-  atomic `incr`, `getOrSet`, `compareAndSet`, and `update(key, fn)`. Reach for
-  it instead of guarding a plain dict by hand:
-
-  ```gb
-  import store;
-  import async;
-  let s = store.Store();
-  async.run(func(): void {   # atomic, no lost updates
-      s.incr("done");
-  });
-  ```
-
-The concurrency primitives themselves - `async.channel`, `async.sync`,
-and `async.atomic` - are safe to share across tasks; that is their
-purpose. The rule applies to ordinary objects you create.
-
-If a task only needs its own copy, pass the data in as an argument rather
-than closing over a shared variable, so each task works on independent
-state.
-
-The same rule covers whole-object operations: serialising
-(`json.stringify(obj)`), reflecting over, or otherwise reading all of an
-object's fields while another task mutates it is a read-while-write race.
-Take the lock (or hand the object to a single owning task) around those
-reads too, not just around individual field writes.
-
-### Patterns for shared lists and objects
-
-Three shapes cover most shared state. In each, every task that touches the
-shared value goes through the same lock or the same owning task.
-
-**Keep the list behind a lock, and hand out copies.** Wrap the list in a class
-whose methods take a `sync.Mutex`, and give callers a copy taken under the
-lock. Pass that copy, never the shared list, to a library call such as a
-database insert, a file write or an HTTP request; it then cannot change while
-the call reads it:
-
-<!-- doctest:run -->
-```gb
-import async;
-import async.sync as sync;
-import io;
-
-class EventLog {
-    list<string> events = [];
-    sync.Mutex guard;
-
-    func EventLog() {
-        this.guard = sync.Mutex();
-    }
-
-    func add(string event): void {
-        this.guard.lock();
-        try {
-            this.events.push(event);
-        } finally {
-            this.guard.unlock();
-        }
-    }
-
-    # Copy the pending events and empty the log in one locked step.
-    func drain(): list<string> {
-        this.guard.lock();
-        try {
-            let batch = this.events.copy();
-            this.events.clear();
-            return batch;
-        } finally {
-            this.guard.unlock();
-        }
-    }
-}
-
-let auditLog = EventLog();
-list<Task<int>> writers = [];
-for (int i = 0; i < 4; i++) {
-    let id = i;   # a fresh binding for each task
-    writers.push(async.run(func(): int {
-        for (int j = 0; j < 25; j++) {
-            auditLog.add("writer ${id} event ${j}");
-        }
-        return 25;
-    }));
-}
-for (task in writers) {
-    async.await(task);
-}
-
-let batch = auditLog.drain();
-io.println(batch.length());
-io.println(auditLog.drain().length());
-```
-
-```text
-100
-0
-```
-
-**Make a check-then-change one step.** A `contains` followed by a `push` is two
-operations, so two tasks can both pass the check. Hold the lock across both:
-
-<!-- doctest:run -->
-```gb
-import async;
-import async.sync as sync;
-import io;
-
-class TagSet {
-    list<string> tags = [];
-    sync.Mutex guard;
-
-    func TagSet() {
-        this.guard = sync.Mutex();
-    }
-
-    # The check and the push must happen as one step, or two tasks can both add.
-    func addOnce(string tag): bool {
-        this.guard.lock();
-        try {
-            if (this.tags.contains(tag)) {
-                return false;
-            }
-            this.tags.push(tag);
-            return true;
-        } finally {
-            this.guard.unlock();
-        }
-    }
-}
-
-let seen = TagSet();
-list<Task<int>> tasks = [];
-for (int i = 0; i < 8; i++) {
-    tasks.push(async.run(func(): int {
-        int added = 0;
-        for (tag in ["red", "green", "blue"]) {
-            if (seen.addOnce(tag)) {
-                added = added + 1;
-            }
-        }
-        return added;
-    }));
-}
-int total = 0;
-for (task in tasks) {
-    total = total + async.await(task);
-}
-io.println(total);
-io.println(seen.tags.sorted());
-```
-
-```text
-3
-["blue", "green", "red"]
-```
-
-**Give the list one owner.** Instead of sharing the list, let one task own it
-and have the others send it values through a channel. Only the owner reads or
-changes the list, so it needs no lock; the result comes back when the owner's
-task finishes:
-
-<!-- doctest:run -->
-```gb
-import async;
-import async.channel as ch;
-import io;
-
-let inbox = ch.Channel<string>(16);
-
-# Only this task touches `received`, so it needs no lock.
-let owner = async.run(func(): list<string> {
-    list<string> received = [];
-    for (message in inbox) {
-        received.push(message);
-    }
-    return received;
-});
-
-list<Task<int>> senders = [];
-for (int i = 0; i < 3; i++) {
-    let id = i;
-    senders.push(async.run(func(): int {
-        for (int j = 0; j < 10; j++) {
-            inbox.send("sender ${id} message ${j}");
-        }
-        return 10;
-    }));
-}
-for (task in senders) {
-    async.await(task);
-}
-inbox.close();
-
-let all = async.await(owner);
-io.println(all.length());
-```
-
-```text
-30
-```
-
-For counters and flags, use `atomic.AtomicInt` / `atomic.AtomicBool`; for
-shared key-value state, use a `store.Store`. Both are shown above.
-
-### Waiting without cancellation
-
-`async.waitAny(tasks, timeoutMs)` blocks until a task completes and returns its
-zero-based index, or -1 after a nonnegative millisecond timeout. A zero timeout
-checks immediately. At most 65535 tasks are accepted. An empty list waits only for the timeout. It neither cancels
-siblings nor consumes results: the owner must still await every task and handle
-its failure. This supports supervisors that wake on completion while retaining
-independent heartbeat or shutdown deadlines.
+- [Channels and shared state](09a-channels-shared-state.md): passing values
+  between tasks, and changing the same data from several.
+- [Async](stdlib/05-async.md): every function in the `async` modules, with timers
+  and rate limiting.
+- [Async I/O](stdlib/06-async-io.md): files, HTTP, sockets and streams.
+- [Web development](11-web-development.md): what requests share, and what they do
+  not.

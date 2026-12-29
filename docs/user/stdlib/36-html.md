@@ -86,8 +86,8 @@ node carries these methods:
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `select(selector)` | `list<Node>` | Every descendant element matching the CSS selector, in document order. |
-| `selectFirst(selector)` | `?Node` | The first matching descendant, or `null` if none match. |
+| `select(selector)` | `list<Node>` | Every element inside this one that matches the CSS selector, in document order. The element itself is left out; test it with `matches`. |
+| `selectFirst(selector)` | `?Node` | The first match inside this element, or `null` if none match. |
 | `matches(selector)` | `bool` | Whether this element itself matches the selector. |
 | `closest(selector)` | `?Node` | This element, or its nearest ancestor that matches, or `null`. |
 | `text()` | `string` | The concatenated text of this node and all its descendants. Whitespace is preserved as written. |

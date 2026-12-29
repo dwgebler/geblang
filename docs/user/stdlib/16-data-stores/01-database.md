@@ -23,6 +23,17 @@ code. `db.open`, `db.begin` and `db.prepare` return opaque
 `db.ConnectionHandle`, `db.TransactionHandle` and `db.StatementHandle` values;
 a number is never accepted in their place.
 
+| You want to | See |
+|---|---|
+| Open a database | [Connecting](#connecting) |
+| Put values into a query safely | [Query parameters](#query-parameters) |
+| Turn rows into objects of your class | [Mapping rows to classes](#mapping-rows-to-classes) |
+| Make several changes succeed or fail together | [Transactions](#transactions-and-statements) |
+| Read a large result without loading it all | [Rows](#rows) |
+| Create and change tables over time | [Migrations](#migrations) |
+| Set how many connections are open | [Pool sizing](#pool-sizing-and-concurrency) |
+| Look up a method | [`db.Connection`](#dbconnection) |
+
 ## Connecting
 
 `db.Connection(driver, connectionString)` opens a connection pool using a driver
@@ -771,7 +782,7 @@ normal: requests that do not touch the database, and requests between queries,
 need no connection. Bound the server's concurrency as well, so that a spike
 cannot queue an unbounded number of requests behind the pool. The HTTP server's
 `maxConcurrent`, `queueSize` and `onOverload` options do this
-([Concurrency limits](../14-http-net.md#concurrency-limits)). A practical
+([Concurrency limits](../14c-http-server.md#concurrency-limits)). A practical
 arrangement is:
 
 - `maxOpenConns` sized for the database, as above.

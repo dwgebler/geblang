@@ -106,7 +106,7 @@ The native call uses `net.writeTo(socket, address, data)` instead. Use
 your protocol requires an exact number of bytes.
 
 The handles also work with native helpers such as `net.localAddr` and
-`net.setDeadline`. See [HTTP and networking](14-http-net.md) for address,
+`net.setDeadline`. See [Networks and URLs](14e-net-url.md) for address,
 deadline, and error behavior. Close handles when their work is complete.
 
 This local UDP example demonstrates the wrapper's argument order:

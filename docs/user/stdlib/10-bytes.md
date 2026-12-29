@@ -1,5 +1,17 @@
 # Bytes, Encoding, And Compression
 
+A `string` is text; `bytes` is raw data, such as an image, a file or a network
+message. This page covers working with bytes and turning them into something else.
+
+| You want to | Use |
+|---|---|
+| Convert between text and bytes, hex or base64 | [`bytes`](#bytes) |
+| Read or write text in another character set | [Character sets](#character-sets) |
+| Escape text for a URL, HTML or another format | [`encoding`](#encoding) |
+| Read or write numbers in a binary format | [`binary`](#binary) |
+| Compress data | [Compression](#compression) |
+| Read or write zip and tar files | [Archives](#archives) |
+
 ## Bytes
 
 The `bytes` module needs no import, because its functions are statics of the

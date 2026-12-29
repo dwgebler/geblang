@@ -37,7 +37,7 @@ func unformattedCodeBlocks(root string) ([]string, error) {
 			return err
 		}
 		name := d.Name()
-		if d.IsDir() || !strings.HasSuffix(name, ".md") || strings.HasPrefix(name, "18-release-notes") {
+		if d.IsDir() || !strings.HasSuffix(name, ".md") || filepath.Base(filepath.Dir(path)) == "releases" {
 			return nil
 		}
 		raw, err := os.ReadFile(path)

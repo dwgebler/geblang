@@ -947,6 +947,8 @@ func urlValueMethodReturnType(method string) *types.Type {
 	switch method {
 	case "toString", "scheme", "host", "port", "path", "fragment":
 		return str()
+	case "username", "password":
+		return &types.Type{Kind: types.KindString, Nullable: true}
 	case "toDict", "query":
 		return anyDict()
 	case "withScheme", "withHost", "withPath", "withQuery", "withFragment", "resolve", "normalize":
@@ -960,12 +962,13 @@ func urlValueMethodReturnType(method string) *types.Type {
 func (l *Lowerer) lowerURLValueMethod(sel *ast.SelectorExpression, args []ast.CallArgument) bool {
 	want := map[string]int{
 		"toString": 0, "toDict": 0, "scheme": 0, "host": 0, "port": 0, "path": 0,
-		"query": 0, "fragment": 0, "normalize": 0,
+		"query": 0, "fragment": 0, "normalize": 0, "username": 0, "password": 0,
 		"withScheme": 1, "withHost": 1, "withPath": 1, "withQuery": 1, "withFragment": 1, "resolve": 1,
 	}
 	goName := map[string]string{
 		"toString": "ToString", "toDict": "ToDict", "scheme": "Scheme", "host": "Host",
 		"port": "Port", "path": "Path", "query": "Query", "fragment": "Fragment",
+		"username": "Username", "password": "Password",
 		"normalize": "Normalize", "withScheme": "WithScheme", "withHost": "WithHost",
 		"withPath": "WithPath", "withQuery": "WithQuery", "withFragment": "WithFragment", "resolve": "Resolve",
 	}

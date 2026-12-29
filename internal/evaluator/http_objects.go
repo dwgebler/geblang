@@ -55,7 +55,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, fmt.Errorf("CookieJar.cookies invalid url: %v", err)
 		}
-		cookies := jar.Cookies(parsedURL)
+		cookies := jar.listed(parsedURL)
 		elems := make([]runtime.Value, 0, len(cookies))
 		for _, c := range cookies {
 			entries := map[string]runtime.DictEntry{}
@@ -425,7 +425,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if h != nil {
 			resolvedURL = h.resolve(urlStr)
 		}
-		req, err := http.NewRequest(method, resolvedURL, strings.NewReader(body))
+		req, err := newHTTPRequest(method, resolvedURL, strings.NewReader(body))
 		if err != nil {
 			return nil, resolvedURL, err
 		}

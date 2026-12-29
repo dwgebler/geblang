@@ -5,6 +5,14 @@ binary, picking sensible runtime settings, observing live behaviour, and
 diagnosing hot spots. None of it changes how you write code - it's about
 operating what you've already written.
 
+| You want to | See |
+|---|---|
+| Get a program onto a server | [Shipping a single binary](#shipping-a-single-binary) |
+| Adjust CPU and memory use | [Runtime settings](#runtime-settings) |
+| See what a running program is doing | [Observability](#observability) |
+| Find out why it is slow | [Profiling](#profiling), [Common bottlenecks](#common-bottlenecks) |
+| Check everything before going live | [Production checklist](#production-checklist) |
+
 ## Shipping A Single Binary
 
 `geblang build --entry <module> --out <path>` bundles your program, its

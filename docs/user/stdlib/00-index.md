@@ -19,9 +19,6 @@ The library has two implementation layers:
 Both layers are imported the same way. Modules are not injected into the global
 namespace, so programs should import the capabilities they use:
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
-
 ```gb
 import io;
 import json;
@@ -45,12 +42,17 @@ examples.
 
 ### Values and text
 
-- [Collections](08-collections.md): list, dict, set, range, and higher-level
-  collection algorithms.
+- [Lists, dicts and sets](08-collections.md): every method of the built-in
+  collections.
+- [Collection modules](08a-collection-modules.md): counting and grouping helpers,
+  queues, caches and lazy sequences.
 - [Text, Regex, Markdown, And Templates](09-text.md): strings, regex, markdown
   rendering/parsing, and template helpers.
-- [Math, Dates, And UUIDs](11-math-datetime.md): numeric helpers, time values,
-  durations, zones, and UUID generation/parsing.
+- [Maths](11-math-datetime.md): rounding, roots, trigonometry, statistics and
+  number theory.
+- [Dates and times](11a-dates-times.md): instants, durations, time zones, timing
+  and cron schedules.
+- [UUIDs](11b-uuid.md): making and reading UUIDs and ULIDs.
 - [Money](38-money.md): exact currency values, explicit rounding and total-preserving allocation.
 - [Localization And Translation](37-localization.md): explicit-locale number,
   currency, and date formatting, collation, and message catalogs.
@@ -84,9 +86,10 @@ examples.
   scraping and data extraction.
 - [Bytes, Encoding, And Compression](10-bytes.md): bytes, base encodings,
   checksums, hashes, and compression.
-- [Security modules: crypt, secrets and secureRandom](12-security.md): secrets, cryptographic
-  helpers, passwords, JWT, certificates, keys, CSRs, and provably-fair random
-  draws.
+- [Cryptography: `crypt`](12-security.md): hashes, passwords, signed tokens,
+  keys, certificates and encryption.
+- [Secrets and secure random values](12a-secrets-random.md): API keys, session
+  tokens, reading secrets and provably fair draws.
 - [Zstd Compression](25-clib-zstd.md): fast Zstandard compression and
   decompression via libzstd, with FFI capability gating.
 - [File Type and MIME Detection](28-clib-magic.md): content-based file type
@@ -101,9 +104,13 @@ examples.
 
 ### Web and networking
 
-- [HTTP, Networking, And WebSockets](14-http-net.md): HTTP client/server,
-  sockets, networking helpers, WebSocket client/server support, and SSE
-  primitives.
+- [HTTP client](14-http-net.md): sending requests, reading responses, cookies,
+  proxies and parallel requests.
+- [HTTP server](14c-http-server.md): serving requests, HTTPS, limits, timeouts
+  and static files.
+- [WebSocket](14d-websocket.md): two-way connections, as a server or a client.
+- [Networks and URLs](14e-net-url.md): TCP and UDP, IP addresses, and reading or
+  building addresses.
 - [TCP/TLS Sockets](14a-sockets.md): `sockets.dial` / `sockets.serve` for
   stream-protocol-shaped TCP and TLS clients and servers.
 - [SSH Client](14b-ssh.md): connect with password / key / agent auth, run
@@ -272,9 +279,6 @@ Packages chapter for details.
 
 Prefer explicit aliases when a module name would otherwise be noisy or collide
 with local names:
-
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
 
 ```gb
 import web.http as wh;

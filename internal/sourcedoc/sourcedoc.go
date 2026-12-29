@@ -287,6 +287,21 @@ func WritePageMarkdown(writer io.Writer, title string, report Report) {
 	}
 }
 
+// WriteFileMarkdown writes one source file's declarations as a page of its own.
+func WriteFileMarkdown(writer io.Writer, file File) {
+	name := file.Path
+	if file.Module != "" {
+		name = file.Module
+	}
+	fmt.Fprintf(writer, "# `%s`\n", name)
+	if file.Module != "" {
+		fmt.Fprintf(writer, "\nSource: `%s`\n", file.Path)
+	}
+	for _, item := range file.Symbols {
+		writeItemMarkdown(writer, item, 2)
+	}
+}
+
 func writeItemMarkdown(writer io.Writer, item Item, level int) {
 	prefix := strings.Repeat("#", level)
 	fmt.Fprintln(writer)

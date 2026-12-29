@@ -1,8 +1,20 @@
 # Control flow
 
-Many short examples in this chapter are fragments that use placeholder values
-such as `score`, `items` or `person`. Declare them first (for example,
-`int score = 75;`) to run a fragment as a script.
+This chapter covers choosing between branches, repeating work, and running code when
+a function ends.
+
+| You want to | Use |
+|---|---|
+| Do something only if a condition holds | [`if`](#conditionals) |
+| Repeat, or go through a collection | [Loops](#loops) |
+| Take a list, dict or object apart into variables | [Destructuring](#destructuring) |
+| Build a list or dict from another in one line | [Comprehensions](#comprehensions) |
+| Choose between several values, types or shapes | [`match`](#match) |
+| Make sure that cleanup runs | [`defer`](#defer) |
+
+Many short examples here use placeholder names such as `score`, `items` or
+`person`. To run one as a script, declare them first, for example with
+`int score = 75;`.
 
 ## Conditionals
 
@@ -475,7 +487,7 @@ the input is small or you need the values more than once; it is cheaper per
 item. For longer pipelines, `collections.lazyMap`, `collections.lazyFilter`
 and the `streams` module offer the same laziness as chained calls, and a
 `generator` function with `yield` handles anything that needs statements
-(see [Async and generators](09-async-generators.md)).
+(see [Generators](09b-generators.md)).
 
 ## Match
 

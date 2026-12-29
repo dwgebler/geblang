@@ -1,5 +1,19 @@
 # Reflection and testing
 
+This page is the function reference for two modules. `reflect` lets a program look
+at its own functions, classes and types; for an introduction with examples, read
+[Reflection](../17-reflection.md). `test` provides assertions and test classes; for
+how to write and run tests, read [Testing](../10-testing.md).
+
+| You want to | See |
+|---|---|
+| Read a function's, class's or enum's details | [Reflect](#reflect) |
+| Find where something was declared | [Source locations](#source-locations-106) |
+| Check a value or an error in a test | [Test assertions](#test-assertions) |
+| Skip a test | [Skipping tests](#skipping-tests) |
+| Replace a library function during a test | [Mocking stdlib functions](#mocking-stdlib-functions) |
+| Replace a method during a test | [Patching methods](#patching-methods) |
+
 ## Reflect
 
 Import `reflect` for runtime metadata:

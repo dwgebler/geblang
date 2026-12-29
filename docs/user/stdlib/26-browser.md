@@ -95,7 +95,7 @@ b.close();
 
 | `Page` method | Description |
 |---|---|
-| `goto(url, opts = {})` | Navigates; opts `waitUntil`, `timeoutMs`. Returns the final document's `{"url", "status", "headers"}`, or `null` when nothing was requested, as for `about:blank`. |
+| `goto(url, opts = {})` | Navigates; opts `waitUntil`, `timeoutMs`. If the page sends the browser elsewhere before it reaches `waitUntil`, waits for the page it ends on. Returns the final document's `{"url", "status", "headers"}`, or `null` when nothing was requested, as for `about:blank`. |
 | `reload(opts = {})` | Reloads; same options. |
 | `goBack(opts = {})` / `goForward(opts = {})` | Moves through history; `false` when there is nowhere to go. |
 | `setContent(html)` | Replaces the document with `html`. |

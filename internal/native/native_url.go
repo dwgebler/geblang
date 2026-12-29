@@ -3,8 +3,10 @@ package native
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"net/url"
 	pathlib "path"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -114,7 +116,68 @@ func parseURL(raw string) (*url.URL, error) {
 	if err != nil {
 		return nil, err
 	}
+	parsed.RawQuery = EncodeQuery(parsed.RawQuery)
+	keepSpaces(parsed, raw)
 	return parsed, asciiHost(parsed)
+}
+
+// keepSpaces rewrites the + of an address such as app://?q=a+b as %20, because String drops its empty // and + then means itself.
+func keepSpaces(u *url.URL, raw string) {
+	if hasNoSlashes(u) && strings.HasPrefix(raw[strings.IndexByte(raw, ':')+1:], "//") {
+		u.RawQuery = strings.ReplaceAll(u.RawQuery, "+", "%20")
+	}
+}
+
+// EncodeAddressQuery applies EncodeQuery before parsing, because url.Parse refuses control characters.
+func EncodeAddressQuery(address string) string {
+	end := strings.IndexByte(address, '#')
+	if end < 0 {
+		end = len(address)
+	}
+	start := strings.IndexByte(address[:end], '?')
+	if start < 0 {
+		return address
+	}
+	return address[:start+1] + EncodeQuery(address[start+1:end]) + address[end:]
+}
+
+// EncodeQuery leaves % and + alone, so a query that is already encoded does not change.
+func EncodeQuery(query string) string {
+	if strings.IndexFunc(query, unsafeInQuery) < 0 {
+		return query
+	}
+	var out strings.Builder
+	for i := range len(query) {
+		if c := query[i]; unsafeInQuery(rune(c)) {
+			fmt.Fprintf(&out, "%%%02X", c)
+		} else {
+			out.WriteByte(c)
+		}
+	}
+	return out.String()
+}
+
+// normalizeQuery sorts and re-encodes the pairs, then adds the parts it cannot decode as written.
+func normalizeQuery(u *url.URL) string {
+	values := url.Values{}
+	var kept []string
+	for _, part := range strings.Split(u.RawQuery, "&") {
+		parsed, err := parsePairs(u, part)
+		if err != nil {
+			kept = append(kept, part)
+		}
+		for key, list := range parsed {
+			values[key] = append(values[key], list...)
+		}
+	}
+	if len(values) > 0 {
+		kept = append([]string{encodePairs(u, values)}, kept...)
+	}
+	return strings.Join(kept, "&")
+}
+
+func unsafeInQuery(r rune) bool {
+	return r <= ' ' || r >= 0x7f || r == '"' || r == '<' || r == '>'
 }
 
 // asciiHost rewrites an international host name to the form DNS uses, which is what a request connects to.
@@ -174,16 +237,31 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 			return nil, fmt.Errorf("url.URL.port expects no arguments")
 		}
 		return runtime.String{Value: parsed.Port()}, nil
+	case "username", "password":
+		if len(args) != 0 {
+			return nil, fmt.Errorf("url.URL.%s expects no arguments", name)
+		}
+		if parsed.User == nil {
+			return runtime.Null{}, nil
+		}
+		if name == "username" {
+			return runtime.String{Value: parsed.User.Username()}, nil
+		}
+		password, ok := parsed.User.Password()
+		if !ok {
+			return runtime.Null{}, nil
+		}
+		return runtime.String{Value: password}, nil
 	case "path":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("url.URL.path expects no arguments")
 		}
-		return runtime.String{Value: parsed.Path}, nil
+		return runtime.String{Value: pathOf(parsed)}, nil
 	case "query":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("url.URL.query expects no arguments")
 		}
-		return queryDict(parsed.Query()), nil
+		return queryDict(queryOf(parsed)), nil
 	case "fragment":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("url.URL.fragment expects no arguments")
@@ -201,7 +279,7 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 		if err != nil {
 			return nil, err
 		}
-		parsed.Host = text
+		parsed.Host = bracketIPv6(text)
 		if err := asciiHost(parsed); err != nil {
 			return nil, urlFailure("url.URL.withHost", err)
 		}
@@ -211,7 +289,7 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 		if err != nil {
 			return nil, err
 		}
-		parsed.Path = text
+		setPath(parsed, text)
 		return runtime.URLValue{Raw: parsed.String()}, nil
 	case "withQuery":
 		if len(args) != 1 {
@@ -219,13 +297,13 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 		}
 		switch value := args[0].(type) {
 		case runtime.String:
-			parsed.RawQuery = strings.TrimPrefix(value.Value, "?")
+			parsed.RawQuery = EncodeQuery(strings.TrimPrefix(value.Value, "?"))
 		case runtime.Dict:
 			query, err := queryValues(value)
 			if err != nil {
 				return nil, fmt.Errorf("url.URL.withQuery: %v", err)
 			}
-			parsed.RawQuery = query.Encode()
+			parsed.RawQuery = encodePairs(parsed, query)
 		default:
 			return nil, fmt.Errorf("url.URL.withQuery expects dict or string")
 		}
@@ -254,7 +332,7 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 		if parsed.Path == "." {
 			parsed.Path = ""
 		}
-		parsed.RawQuery = parsed.Query().Encode()
+		parsed.RawQuery = normalizeQuery(parsed)
 		return runtime.URLValue{Raw: parsed.String()}, nil
 	default:
 		return nil, fmt.Errorf("url.URL has no method %s", name)
@@ -262,29 +340,104 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 }
 
 func buildURLString(parts runtime.Dict) (string, error) {
-	u := url.URL{
-		Scheme:   dictString(parts, "scheme"),
-		Path:     dictString(parts, "path"),
-		Fragment: dictString(parts, "fragment"),
+	text := map[string]string{}
+	for _, key := range []string{"scheme", "username", "password", "host", "port", "path", "fragment"} {
+		value, _ := dictLookup(parts, key)
+		switch value := value.(type) {
+		case nil, runtime.Null:
+		case runtime.String:
+			text[key] = value.Value
+		default:
+			if key != "port" {
+				return "", OptionValueError("%s must be a string", key)
+			}
+			port, ok := AsInt64(value)
+			if !ok || port < 0 || port > 65535 {
+				return "", OptionValueError("port must be a string or an int from 0 to 65535")
+			}
+			text[key] = strconv.FormatInt(port, 10)
+		}
 	}
-	host := dictString(parts, "host")
-	port := dictString(parts, "port")
+	u := url.URL{Scheme: text["scheme"], Fragment: text["fragment"]}
+	host := bracketIPv6(text["host"])
+	port := text["port"]
 	if host != "" && port != "" {
 		u.Host = host + ":" + port
 	} else {
 		u.Host = host
 	}
-	if queryValue, ok := dictLookup(parts, "query"); ok {
+	username, hasUsername := text["username"]
+	password, hasPassword := text["password"]
+	if hasPassword {
+		u.User = url.UserPassword(username, password)
+	} else if hasUsername {
+		u.User = url.User(username)
+	}
+	setPath(&u, text["path"])
+	if queryValue, ok := dictLookup(parts, "query"); ok && queryValue != (runtime.Null{}) {
 		query, err := queryValues(queryValue)
 		if err != nil {
-			return "", err
+			return "", OptionValueError("%v", err)
 		}
-		u.RawQuery = query.Encode()
+		u.RawQuery = encodePairs(&u, query)
 	}
 	if err := asciiHost(&u); err != nil {
 		return "", err
 	}
 	return u.String(), nil
+}
+
+// bracketIPv6 adds the brackets an address needs around an IPv6 host.
+func bracketIPv6(host string) string {
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+// setPath stores a path such as the one in mailto:ada@example.com as written, because no // may come before it.
+func setPath(u *url.URL, path string) {
+	u.Opaque, u.Path, u.RawPath = "", path, ""
+	if hasNoSlashes(u) {
+		u.Path = ""
+		u.Opaque = strings.NewReplacer("?", "%3F", "#", "%23").Replace(EncodeQuery(path))
+	}
+}
+
+// hasNoSlashes reports an address such as mailto:ada@example.com or mailto:?subject=hi.
+func hasNoSlashes(u *url.URL) bool {
+	switch u.Scheme {
+	case "", "http", "https", "ws", "wss", "ftp", "file":
+		return u.Opaque != ""
+	}
+	return u.Opaque != "" || u.Host == "" && u.User == nil && !strings.HasPrefix(u.Path, "/")
+}
+
+func pathOf(u *url.URL) string {
+	if u.Opaque != "" {
+		return u.Opaque
+	}
+	return u.Path
+}
+
+// encodePairs writes a space as %20 in an address without //, where + means itself.
+func encodePairs(u *url.URL, values url.Values) string {
+	if !hasNoSlashes(u) {
+		return values.Encode()
+	}
+	return strings.ReplaceAll(values.Encode(), "+", "%20")
+}
+
+func parsePairs(u *url.URL, query string) (url.Values, error) {
+	if hasNoSlashes(u) {
+		query = strings.ReplaceAll(query, "+", "%2B")
+	}
+	return url.ParseQuery(query)
+}
+
+func queryOf(u *url.URL) url.Values {
+	values, _ := parsePairs(u, u.RawQuery)
+	return values
 }
 
 func urlFromValue(value runtime.Value) (*url.URL, error) {
@@ -307,10 +460,16 @@ func urlPartsDict(parsed *url.URL) runtime.Dict {
 	putString("scheme", parsed.Scheme)
 	putString("host", parsed.Hostname())
 	putString("port", parsed.Port())
-	putString("path", parsed.Path)
+	putString("path", pathOf(parsed))
 	keyValue := runtime.String{Value: "query"}
-	entries[DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: queryDict(parsed.Query())}
+	entries[DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: queryDict(queryOf(parsed))}
 	putString("fragment", parsed.Fragment)
+	if parsed.User != nil {
+		putString("username", parsed.User.Username())
+		if password, ok := parsed.User.Password(); ok {
+			putString("password", password)
+		}
+	}
 	return runtime.DictFromEntries(entries, nil)
 }
 

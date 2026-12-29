@@ -1,9 +1,23 @@
 # Async
 
-Geblang's async model is based on tasks - lightweight units of work that run in
-parallel (see [Async and generators](../09-async-generators.md) for how they
-are scheduled). An `async func` starts immediately when called and returns
-a `Task<T>`. A plain `func` can be wrapped into a task with `async.run`.
+This page lists what the `async` modules offer. If tasks are new to you, read
+[Tasks and async](../09-async-generators.md) first; it explains the ideas from the
+beginning. In short: calling an `async func` starts it at once and returns a
+`Task<T>`, `await` gives you its result, and `async.run` turns an ordinary function
+into a task. Tasks run in parallel.
+
+| You want to | Use |
+|---|---|
+| Start work and collect it later | [Starting tasks](#starting-tasks) |
+| Wait for several tasks | [Combining tasks](#combining-tasks) |
+| Set a time limit, or stop a task | [Timeouts](#timeouts), [Cancellation](#cancellation) |
+| Run something later, or again and again | [Timer, Ticker, Interval](#scheduling-timer-ticker-interval) |
+| Limit how often something happens | [`async.rate`](#asyncrate) |
+| Wait until calls stop coming | [Debounced task results](#debounced-task-results) |
+| Start tasks that succeed or fail together | [`async.scope`](#structured-concurrency-asyncscope) |
+| Process a list a few items at a time | [`async.tasks`](#high-level-task-combinators-asynctasks) |
+| Read files or call services | [Async I/O submodules](#async-io-submodules) |
+| Share data between tasks | [`store.Store`](#sharing-state-safely-storestore), [locks, atomics and channels](#concurrency-primitives) |
 
 ## Starting tasks
 
@@ -377,9 +391,6 @@ don't have to wire up the task plumbing by hand. Pair it with the
 language-level `async` chapter (chapter 09), which covers `async func`,
 `await`, and `Task<T>` in depth.
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
-
 ```gb
 import async;
 import async.tasks as tasks;
@@ -418,9 +429,6 @@ state through a `store.Store`.
 
 ### `async.sync` - locks and wait groups
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
-
 ```gb
 import async.sync as sync;
 ```
@@ -454,9 +462,6 @@ wg.wait();   # blocks until all ten finish
 
 ### `async.atomic` - lock-free cells
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
-
 ```gb
 import async.atomic as atomic;
 ```
@@ -475,9 +480,6 @@ io.println(counter.load());   # 1
 
 ### `async.channel` - typed message passing
 
-Import syntax only: add these imports to code that uses the listed modules.
-This block by itself performs no work.
-
 ```gb
 import async.channel as ch;
 ```
@@ -493,7 +495,7 @@ drain the buffer then return `null`. Also: `trySend(value)` /
 a cancelled task raises `CancelledError` there, without taking or handing over
 a value, and before any closed-channel result. `trySend` and `tryRecv` are not
 cancellation points. See
-[Cancellation and channels](../09-async-generators.md#cancellation-and-channels).
+[Cancellation and channels](../09a-channels-shared-state.md#cancellation-and-channels).
 
 ```gb
 let c = ch.Channel<int>(8);
@@ -541,7 +543,7 @@ field read or write, is safe while they run, but a sequence of them is not
 atomic: two tasks running `hits[k] = (hits.get(k) ?? 0) + 1` at once can lose
 an update. Put shared mutable state behind a primitive built for concurrency,
 or hold an `async.sync` lock around the whole sequence (see
-[Sharing mutable state safely](../09-async-generators.md#sharing-mutable-state-safely)).
+[Sharing mutable state safely](../09a-channels-shared-state.md#sharing-mutable-state-safely)).
 
 `store.Store` is that primitive: a thread-safe key-value store. Every operation
 is serialised internally, and values are deep-copied in and out, so a stored

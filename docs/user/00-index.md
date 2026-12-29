@@ -377,23 +377,40 @@ chapter covers the full surface.
 
 ### The language
 
-- [Types](03-types.md): primitive types, nullability, casts, type aliases,
-  generics, type values.
+- [Types](03-types.md): the built-in types, numbers, `null`, bytes, ranges and
+  type aliases.
+- [Unions, casts and type checks](03b-unions-casts.md): values of more than one
+  type, converting between types and testing a value's type.
+- [Generics](03a-generics.md): functions and classes that work with any type.
 - [Control flow](04-control-flow.md): conditionals, loops, pattern matching,
   defer.
-- [Functions and callables](05-functions-callables.md): defaults, named
-  arguments, variadic parameters, anonymous functions, closures, decorators.
-- [Classes, interfaces and enums](06-classes-interfaces.md): constructors,
-  inheritance, static members, magic methods, interfaces, enums.
-- [Modules and packages](07-modules-packages.md): imports, exports, manifests,
-  source stdlib.
+- [Functions](05-functions-callables.md): defaults, named arguments, variadic
+  parameters, several return values, overloading.
+- [Closures and callables](05a-closures-callables.md): functions as values,
+  arrow functions, partial application, pipes.
+- [Classes](06-classes-interfaces.md): fields, constructors, methods, static
+  members, immutable and data classes.
+- [Inheritance and interfaces](06a-inheritance-interfaces.md): subclasses,
+  overriding, interfaces and default methods.
+- [Enums](06d-enums.md): fixed sets of values, with methods and data.
+- [Special methods](06c-special-methods.md): operators, casts, copying,
+  iteration, cleanup and serialisation for your own classes.
+- [Decorators](06b-decorators.md): adding behaviour or metadata to functions,
+  classes, fields and parameters.
+- [Modules](07-modules-packages.md): imports, exports and module state.
+- [Packages and projects](07a-packages.md): `geblang.yaml`, dependencies,
+  workspaces and project layout.
 - [Errors](08-errors.md): throwing, catching, built-in error classes, stack
   traces.
-- [Async and generators](09-async-generators.md): tasks, await, lazy
-  generators, channels, iterable type hints.
+- [Tasks and async](09-async-generators.md): doing several things at once,
+  timeouts, cancellation and groups of tasks.
+- [Channels and shared state](09a-channels-shared-state.md): passing values
+  between tasks and changing shared data safely.
+- [Generators](09b-generators.md): producing a sequence one value at a time.
 - [Reflection](17-reflection.md): `typeof`, `.type`, `instanceof`, reified
-  generics, and the `reflect` module for inspecting classes, functions,
-  decorators, and modules at runtime.
+  generics, and looking up functions, classes and modules by name.
+- [Reflecting on classes](17b-class-reflection.md): fields, methods, parameters,
+  decorators and documentation comments.
 
 ### Building and running
 
@@ -402,6 +419,9 @@ chapter covers the full surface.
   integration.
 - [Web development](11-web-development.md): HTTP, routing, middleware,
   sessions, cache, SSR helpers.
+- [Requests and shared state](11a-requests-state.md): what each request gets for
+  itself, and what all requests share.
+- [Serve mode](11b-serve-mode.md): `geblang serve` for a file or a folder of pages.
 - [Tooling and examples](12-tooling-examples.md): CLI commands, tests, docs,
   Docker builds.
 - [Bundling and standalone executables](13-bundling.md): `geblang build`,
@@ -418,11 +438,11 @@ chapter covers the full surface.
 ### About Geblang
 
 - [Internals](15-internals.md): pipeline overview, lexer, parser, AST,
-  semantic analyzer, runtime values, bytecode format, compiler, VM, evaluator,
-  module system, native and source stdlib, CLI structure.
-- [Release notes](18-release-notes.md): changes in each release, with older
-  entries in the
-  [archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).
+  semantic analyzer, module system, native and source stdlib, CLI structure.
+- [Runtime internals](15a-runtime-internals.md): runtime values, bytecode format,
+  compiler, VM, evaluator and memory management.
+- [Release notes](18-release-notes.md): changes in each release, one page per
+  version.
 
 The [standard library reference](stdlib/00-index.md) covers the native modules
 and the bundled source modules.

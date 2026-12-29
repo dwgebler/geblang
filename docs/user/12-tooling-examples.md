@@ -1,5 +1,9 @@
 # Tooling and examples
 
+One program, `geblang`, runs, checks, tests, formats, documents and builds your
+code. This chapter lists its commands and explains those that have no chapter of
+their own.
+
 ## Command reference
 
 Every `geblang` command, with where it is documented. `geblang help <command>`
@@ -15,9 +19,9 @@ Every `geblang` command, with where it is documented. `geblang help <command>`
 | `geblang fmt` | Format source files | [Formatting and runtime options](#formatting-and-runtime-options) |
 | `geblang doc` | Extract API documentation from doc comments | [Source API Documentation](#source-api-documentation) |
 | `geblang build` | Bundle a project into a standalone executable | [Bundling](13-bundling.md#running-geblang-build) |
-| `geblang init` | Create a `geblang.yaml` manifest | [Package Manifest](07-modules-packages.md#package-manifest) |
-| `geblang install` | Install a package or all manifest dependencies | [Dependencies](07-modules-packages.md#dependencies) |
-| `geblang resolve` | Show how a module name resolves | [Explain module resolution](07-modules-packages.md#explain-module-resolution) |
+| `geblang init` | Create a `geblang.yaml` manifest | [Package Manifest](07a-packages.md#package-manifest) |
+| `geblang install` | Install a package or all manifest dependencies | [Dependencies](07a-packages.md#dependencies) |
+| `geblang resolve` | Show how a module name resolves | [Explain module resolution](07a-packages.md#explain-module-resolution) |
 | `geblang bind` | Generate an FFI wrapper module from a manifest | [Generating bindings](stdlib/22-ffi.md#generating-bindings-geblang-bind) |
 | `geblang worker` | Run a durable job worker | [Worker entry points](#worker-entry-points) |
 | `geblang lsp`, `geblang dap` | Language server and debug adapter | [IDE server transports](#ide-server-transports) |

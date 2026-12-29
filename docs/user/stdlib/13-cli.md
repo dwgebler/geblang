@@ -3,6 +3,15 @@
 Use `cli` for interactive console applications and `args` for argument parsing.
 The source module `cli.command` adds reusable command option builders.
 
+| You want to | See |
+|---|---|
+| Read options such as `--output FILE` | [Argument parsing](#argument-parsing) |
+| Build a program with subcommands | [`cli.command`](#clicommand---command-builders) |
+| Ask the user a question | [Interactive prompts](#interactive-prompts) |
+| Print in colour or bold | [Text styling](#text-styling) |
+| Print a table | [Tables](#tables) |
+| Show that work is going on | [Progress bars and spinners](#progress-bars-and-spinners) |
+
 ## Argument parsing
 
 `cli.parseArgs(argv, spec)` parses a list of command-line strings according to

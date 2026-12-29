@@ -1,5 +1,18 @@
 # Errors
 
+When something goes wrong, Geblang code throws an error. The error stops the current
+work and travels up through the callers until one of them catches it. If nobody
+does, the program ends and prints the error with a stack trace.
+
+| You want to | See |
+|---|---|
+| Report a problem | [Throwing](#throwing) |
+| Handle a problem and carry on | [Catching](#catching) |
+| Know which error to catch | [Built-in error classes](#built-in-error-classes) |
+| Define an error of your own | [Custom error classes](#custom-error-classes) |
+| Check something that should always be true | [`assert`](#the-assert-builtin) |
+| Read where an error came from | [Stack traces](#stack-traces) |
+
 ## Throwing
 
 Only objects extending `Error` can be thrown.

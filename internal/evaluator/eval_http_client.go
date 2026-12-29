@@ -20,6 +20,10 @@ import (
 	"github.com/gorilla/websocket"
 )
 
+func newHTTPRequest(method, address string, body io.Reader) (*http.Request, error) {
+	return http.NewRequest(method, native.EncodeAddressQuery(address), body)
+}
+
 // batch helpers so a Builder can be passed directly to fetchAll.
 func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client, error) {
 	urlVal, ok := this.Field("_url").(runtime.String)
@@ -49,7 +53,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 			file.Close()
 			return nil, nil, fmt.Errorf("withBodyFile: %w", err)
 		}
-		req, err = http.NewRequest(method, finalURL, file)
+		req, err = newHTTPRequest(method, finalURL, file)
 		if err != nil {
 			file.Close()
 			return nil, nil, err
@@ -60,7 +64,7 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 		if b, ok := this.Field("_body").(runtime.String); ok {
 			body = b.Value
 		}
-		req, err = http.NewRequest(method, finalURL, strings.NewReader(body))
+		req, err = newHTTPRequest(method, finalURL, strings.NewReader(body))
 		if err != nil {
 			return nil, nil, err
 		}
@@ -92,11 +96,11 @@ func applyBuilderQuery(rawURL string, queryVal runtime.Value) (string, error) {
 	if !ok || len(list.Elements) == 0 {
 		return rawURL, nil
 	}
-	parsed, err := neturl.Parse(rawURL)
+	parsed, err := neturl.Parse(native.EncodeAddressQuery(rawURL))
 	if err != nil {
 		return "", err
 	}
-	q := parsed.Query()
+	q := neturl.Values{}
 	for _, el := range list.Elements {
 		pair, ok := el.(*runtime.List)
 		if !ok || len(pair.Elements) != 2 {
@@ -106,7 +110,11 @@ func applyBuilderQuery(rawURL string, queryVal runtime.Value) (string, error) {
 		val, _ := pair.Elements[1].(runtime.String)
 		q.Add(name.Value, val.Value)
 	}
-	parsed.RawQuery = q.Encode()
+	existing := strings.TrimSuffix(parsed.RawQuery, "&")
+	if existing != "" && len(q) > 0 {
+		existing += "&"
+	}
+	parsed.RawQuery = existing + q.Encode()
 	return parsed.String(), nil
 }
 
@@ -182,7 +190,7 @@ func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(method.Value, url.Value, bodyReader)
+	req, err := newHTTPRequest(method.Value, url.Value, bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +210,7 @@ func httpGet(call *ast.CallExpression, args []runtime.Value) (runtime.Value, err
 	if !ok {
 		return nil, native.OptionValueError("%s URL must be string", call.Callee.String())
 	}
-	req, err := http.NewRequest(http.MethodGet, url.Value, nil)
+	req, err := newHTTPRequest(http.MethodGet, url.Value, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -226,7 +234,7 @@ func (e *Evaluator) httpPost(call *ast.CallExpression, args []runtime.Value) (ru
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, url.Value, bodyReader)
+	req, err := newHTTPRequest(http.MethodPost, url.Value, bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -250,7 +258,7 @@ func (e *Evaluator) httpPostJSON(call *ast.CallExpression, args []runtime.Value)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, url.Value, strings.NewReader(body))
+	req, err := newHTTPRequest(http.MethodPost, url.Value, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -353,7 +361,7 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
-	req, err := http.NewRequest(method, url, bodyReader)
+	req, err := newHTTPRequest(method, url, bodyReader)
 	if err != nil {
 		return nil, err
 	}
@@ -720,7 +728,7 @@ func (e *Evaluator) websocketConnect(call *ast.CallExpression, args []runtime.Va
 			headers.Set(key.Value, value.Value)
 		}
 	}
-	conn, _, err := websocket.DefaultDialer.Dial(url.Value, headers)
+	conn, _, err := websocket.DefaultDialer.Dial(native.EncodeAddressQuery(url.Value), headers)
 	if err != nil {
 		return nil, websocketIOError(err)
 	}
@@ -1320,7 +1328,7 @@ func httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
 		return nil, "", native.OptionValueError("request spec url must be a string")
 	}
 	urlStr := urlText.Value
-	req, err := http.NewRequest(method, urlStr, strings.NewReader(body))
+	req, err := newHTTPRequest(method, urlStr, strings.NewReader(body))
 	if err != nil {
 		return nil, urlStr, err
 	}
@@ -1468,7 +1476,7 @@ func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (
 		if !ok {
 			return nil, nil, native.OptionValueError("getAll urls must be strings")
 		}
-		req, err := http.NewRequest(http.MethodGet, url.Value, nil)
+		req, err := newHTTPRequest(http.MethodGet, url.Value, nil)
 		return req, defaultHTTPClient, err
 	}
 	limit, err := httpBatchLimit(args, 1, call.Callee.String())

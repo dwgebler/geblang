@@ -1,0 +1,9 @@
+import io;
+import url;
+
+/* A query holds only encoded characters, whichever call put it there. */
+io.println(url.URL("http://a.com/x?q=é <\"b\">&p=%C3%A9+%zz#f").toString());
+io.println(url.URL("http://a.com/x").resolve("y?q=é b").toString());
+io.println(url.URL("http://a.com/x").withQuery("?q=é\tb").toString());
+io.println(url.joinPath("http://a.com/x?q=é b", "y"));
+io.println(url.URL("http://a.com/x?z=100%&b=é&a=1").normalize().toString());

@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strings"
 
-	"geblang/internal/sourcedoc"
-
 	"github.com/yuin/goldmark"
 	emoji "github.com/yuin/goldmark-emoji"
 	gast "github.com/yuin/goldmark/ast"
@@ -38,6 +36,13 @@ type page struct {
 	NavGroups []navGroup
 	// RedirectFrom lists former source files whose URLs now redirect here.
 	RedirectFrom []string
+	// SplitFrom names the chapters this page's sections used to be in.
+	SplitFrom []string
+	// Moved maps section ids that left this page to where they are now.
+	Moved map[string]string
+	// Parent is the page a sidebar-hidden page is reached from.
+	Parent   string
+	NoSearch bool
 }
 
 var docMarkdown = goldmark.New(
@@ -164,9 +169,17 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	pages, releases, err := takeReleases(pages)
+	if err != nil {
+		fatal(err)
+	}
 	if pages, err = groupPages(pages); err != nil {
 		fatal(err)
 	}
+	if err := recordSplits(pages); err != nil {
+		fatal(err)
+	}
+	pages = append(pages, inParentGroup(releases, pages)...)
 	if index, ok := functionIndexPage(buildSearchIndex(pages)); ok {
 		pages = append(pages, index)
 	}
@@ -191,6 +204,9 @@ func main() {
 	}
 	for i := range pages {
 		if err := writePage(outDir, pages, i); err != nil {
+			fatal(err)
+		}
+		if err := writeMovedScript(outDir, pages[i]); err != nil {
 			fatal(err)
 		}
 	}
@@ -405,32 +421,6 @@ func searchFormHTML() string {
         <input class="form-control form-control-sm me-2" type="search" name="q" placeholder="Search this manual">` + scope + `
         <button class="btn btn-outline-light btn-sm" type="submit">Search</button>
       </form>`
-}
-
-func loadAPIPages(sources []string) ([]page, error) {
-	pages := make([]page, 0, len(sources))
-	for _, source := range sources {
-		if strings.TrimSpace(source) == "" {
-			continue
-		}
-		report, err := sourcedoc.Collect(source)
-		if err != nil {
-			return nil, fmt.Errorf("source api docs %s: %w", source, err)
-		}
-		title := "API: " + apiTitle(source)
-		var markdown bytes.Buffer
-		sourcedoc.WritePageMarkdown(&markdown, title, report)
-		output := filepath.ToSlash(filepath.Join("api", apiSlug(source)+".html"))
-		pages = append(pages, page{
-			Source: source,
-			Origin: source,
-			Output: output,
-			Title:  title,
-			HTML:   markdownToHTML(markdown.Bytes()),
-			Depth:  1,
-		})
-	}
-	return pages, nil
 }
 
 type exampleDoc struct {
@@ -789,6 +779,7 @@ func loadPages(srcDir string) ([]page, error) {
 			NavAfter:     markerValue(content, navAfterMarker),
 			NavGroups:    parseNavGroups(content),
 			RedirectFrom: markerValues(content, redirectFromMarker),
+			SplitFrom:    markerValues(content, splitFromMarker),
 		})
 	}
 	return orderNavAfter(pages, srcDir)
@@ -1034,13 +1025,13 @@ func writePage(outDir string, pages []page, index int) error {
 	p := pages[index]
 	var prev, next *page
 	for i := index - 1; i >= 0; i-- {
-		if !isAgentsPage(pages[i]) {
+		if !isAgentsPage(pages[i]) && pages[i].Parent == p.Parent {
 			prev = &pages[i]
 			break
 		}
 	}
 	for i := index + 1; i < len(pages); i++ {
-		if !isAgentsPage(pages[i]) {
+		if !isAgentsPage(pages[i]) && pages[i].Parent == p.Parent {
 			next = &pages[i]
 			break
 		}
@@ -1241,9 +1232,9 @@ func layout(pages []page, current page, prev, next *page) string {
           <div class="list-group shadow-sm">` + nav + `</div>
         </div>
       </aside>
-      <article class="` + articleClass + `">
+      <article class="` + articleClass + `"` + movedAttribute(current) + `>
         <div class="content p-4 p-lg-5 shadow-sm">
-` + withInlineTOC(current.HTML) + pager + `
+` + parentLinkHTML(pages, current) + withInlineTOC(current.HTML) + pager + `
         </div>
       </article>` + tocAside + `
     </div>

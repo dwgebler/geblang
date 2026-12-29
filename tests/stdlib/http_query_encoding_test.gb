@@ -1,0 +1,161 @@
+/**
+ * @title Query encoding in requests (1.56.0)
+ * @summary Clients percent-encode control characters, spaces, quotes, angle brackets and non-ASCII
+ * letters in a query and leave everything else, including an encoded query, as given.
+ *
+ * Tagged "integration" (binds local ports).
+ */
+import test;
+import http;
+import sockets;
+import url;
+import websocket;
+import async.channel as ch;
+
+const string MOVED = "/to?q=é <\"b\">&p=%C3%A9+%zz#there";
+
+class HttpQueryEncodingTest extends test.Test {
+    ?ch.Channel<string> lines = null;
+    ?sockets.Listener listener = null;
+
+    ## Records each request line as it arrived and answers with it.
+    func start(): string {
+        let seen = ch.Channel<string>(4);
+        let server = sockets.serve("127.0.0.1", 0, func(sockets.Socket s): void {
+            string line = (s.readLine() ?? "").trimEnd("\r\n");
+            string header = "x";
+            while (!header.isEmpty()) {
+                header = (s.readLine() ?? "").trimEnd("\r\n");
+            }
+            string status = line.startsWith("GET /moved ") ? "302 Found\r\nLocation: " + MOVED : "200 OK";
+            s.write("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            s.close();
+            seen.send(line);
+        });
+        this.lines = seen;
+        this.listener = server;
+        return server.localAddr();
+    }
+
+    func nextLine(): string {
+        return (this.lines as ch.Channel<string>).recv() as string;
+    }
+
+    func stop(): void {
+        (this.listener as sockets.Listener).close();
+    }
+
+    @tag("integration")
+    @test
+    func unsafeCharactersAreEncoded(): void {
+        string base = "http://" + this.start();
+        defer this.stop();
+        dict<string, string> cases = {
+            "a=b c": "a=b%20c",
+            "q=é": "q=%C3%A9",
+            "q=<\"x\">": "q=%3C%22x%22%3E",
+            "a=\u{1}\t\r\n\u{7F}": "a=%01%09%0D%0A%7F",
+        };
+        for (query, expected in cases) {
+            http.get(base + "/x?" + query);
+            this.assertEquals("GET /x?" + expected + " HTTP/1.1", this.nextLine());
+        }
+    }
+
+    @tag("integration")
+    @test
+    func everythingElseIsUnchanged(): void {
+        string base = "http://" + this.start();
+        defer this.stop();
+        for (query in ["q=%C3%A9%20x", "q=100%&r=%zz", "q=a+b", "q='|{}^", "q=a?b"]) {
+            http.get(base + "/x?" + query);
+            this.assertEquals("GET /x?" + query + " HTTP/1.1", this.nextLine());
+        }
+    }
+
+    @tag("integration")
+    @test
+    func theFragmentIsNotSent(): void {
+        string base = "http://" + this.start();
+        defer this.stop();
+        http.get(base + "/x?q=é#é ?");
+        this.assertEquals("GET /x?q=%C3%A9 HTTP/1.1", this.nextLine());
+        http.get(base + "/x#a?b c");
+        this.assertEquals("GET /x HTTP/1.1", this.nextLine());
+    }
+
+    @tag("integration")
+    @test
+    func aRedirectAddressIsEncoded(): void {
+        string base = "http://" + this.start();
+        defer this.stop();
+        for (send in [func(string a): any { return http.get(a); }, func(string a): any { return http.newClient().get(a); }]) {
+            send(base + "/moved");
+            this.assertEquals("GET /moved HTTP/1.1", this.nextLine());
+            this.assertEquals(
+                "GET /to?q=%C3%A9%20%3C%22b%22%3E&p=%C3%A9+%zz HTTP/1.1",
+                this.nextLine()
+            );
+        }
+    }
+
+    @tag("integration")
+    @test
+    func clientsBuildersStreamsAndWebSocketsAgree(): void {
+        string addr = this.start();
+        defer this.stop();
+        string address = "http://" + addr + "/x?q=é b";
+        list<callable> calls = [
+            func(): void {
+                http.newClient({"baseUrl": "http://" + addr}).get("/x?q=é b");
+            },
+            func(): void {
+                http.request(address).send();
+            },
+            func(): void {
+                http.requestWithOptions({"url": address});
+            },
+            func(): void {
+                http.requestStream({"url": address}).close();
+            },
+            func(): void {
+                this.assertThrows(func(): void {
+                    websocket.connect("ws://" + addr + "/x?q=é b");
+                });
+            },
+        ];
+        for (call in calls) {
+            call();
+            this.assertEquals("GET /x?q=%C3%A9%20b HTTP/1.1", this.nextLine());
+        }
+    }
+
+    @test
+    func urlValuesHoldAnEncodedQuery(): void {
+        let u = url.URL("http://a.com/x?q=é b&p=%C3%A9+%zz");
+        this.assertEquals("http://a.com/x?q=%C3%A9%20b&p=%C3%A9+%zz", u.toString());
+        this.assertEquals("é b", url.URL("http://a.com/x?q=é b").query()["q"]);
+        this.assertEquals(
+            "http://a.com/y?q=%C3%A9%20b",
+            url.URL("http://a.com/x").resolve("y?q=é b").toString()
+        );
+        this.assertEquals("http://a.com/x?q=%C3%A9%09b", u.withQuery("q=é\tb").toString());
+    }
+
+    @test
+    func normalizeKeepsPartsItCannotDecode(): void {
+        let cases = {
+            "z=100%&b=1": "b=1&z=100%",
+            "b=2&%zz&a=é x&b=1": "a=%C3%A9+x&b=2&b=1&%zz",
+            "x=1;y=2": "x=1;y=2",
+            "a&&c=%20": "a=&c=+",
+            "": "",
+        };
+        for (query in cases.keys()) {
+            let once = url.URL("http://a.com/p/./x?" + query).normalize();
+            string want = cases[query] == "" ? "http://a.com/p/x" : "http://a.com/p/x?" + cases[query];
+            this.assertEquals(want, once.toString().trimEnd("?"));
+            this.assertEquals(once.toString(), once.normalize().toString());
+        }
+    }
+}

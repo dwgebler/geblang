@@ -461,7 +461,7 @@ The handler follows the transport's rules:
   cancellation is honoured only while its request is running.
 
 Each HTTP request runs in its own isolated copy of the handler's state, as
-[Handler isolation](14-http-net.md#handler-isolation-sharehandler) describes,
+[Handler isolation](14c-http-server.md#handler-isolation-sharehandler) describes,
 so a tool that changes a module variable does not see the change on the next
 request. Keep shared state in a `store.Store` or a database.
 

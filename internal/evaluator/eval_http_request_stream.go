@@ -136,7 +136,7 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 			return nil, native.OptionValueError("%s", err.Error())
 		}
 	}
-	req, err := http.NewRequest(method, url, bodyReader)
+	req, err := newHTTPRequest(method, url, bodyReader)
 	if err != nil {
 		return nil, err
 	}
