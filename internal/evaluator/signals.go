@@ -12,21 +12,25 @@ import (
 	"geblang/internal/limits"
 	"geblang/internal/privdir"
 	"geblang/internal/runtime"
+	"geblang/internal/sigexit"
 )
 
 // signalSubscription owns one signal.Notify channel and the goroutine
 // dispatching it to the registered Geblang handler.
 type signalSubscription struct {
-	ch    chan os.Signal
-	done  chan struct{}
-	once  sync.Once
-	owner *Evaluator
+	ch   chan os.Signal
+	done chan struct{}
+	once sync.Once
+	// release gives the signal back to the engine's own cleanup.
+	release func()
+	owner   *Evaluator
 	// guarded is set while program writes must stay clear of the copy each delivery takes.
 	guarded bool
 }
 
 func (s *signalSubscription) stop() {
 	s.once.Do(func() {
+		s.release()
 		gosignal.Stop(s.ch)
 		close(s.done)
 		if s.guarded {
@@ -76,6 +80,8 @@ func (e *Evaluator) sysOnSignal(call *ast.CallExpression, args []runtime.Value) 
 	if prev, exists := e.signalHandlers[canonical]; exists {
 		prev.stop()
 	}
+	gosignal.Notify(sub.ch, sig)
+	sub.release = sigexit.Claim(sig)
 	e.signalHandlers[canonical] = sub
 	e.signalMu.Unlock()
 
@@ -85,7 +91,6 @@ func (e *Evaluator) sysOnSignal(call *ast.CallExpression, args []runtime.Value) 
 	if isolatesHere(handler) {
 		handler = runtime.CloneFunction(handler)
 	}
-	gosignal.Notify(sub.ch, sig)
 	go e.dispatchSignals(canonical, handler, sub)
 	return runtime.Null{}, nil
 }

@@ -1,0 +1,113 @@
+import async;
+import db;
+import jobs;
+import store;
+import test;
+import time;
+
+/* A waiting worker or scheduler rests until there is something to do, and still reacts at once. */
+class JobsIdleTest extends test.Test {
+    func queue(string namespace): jobs.Queue {
+        return jobs.Queue(db.Connection("sqlite", ":memory:"), {"namespace": namespace});
+    }
+
+    @test
+    func anIdleWorkerLooksAtItsDrainCheckOnlyNowAndThen(): void {
+        let looks = store.Store();
+        let worker = jobs.Worker(this.queue("idle"), {
+            "pollIntervalMs": 60000,
+            "drainCheck": func(): bool { return (looks.incr("count") as int) < 0; },
+        });
+        let handle = worker.start();
+        time.sleep(600);
+        handle.requestStop();
+
+        this.assertTrue(handle.wait(5000).drained);
+        this.assertTrue((looks.get("count") as int) < 40);
+    }
+
+    @test
+    func aBusyWorkerWithoutAFreeSlotRestsToo(): void {
+        let looks = store.Store();
+        let queue = this.queue("busy");
+        queue.register("slow", func(jobs.Job job): void {
+            time.sleep(600);
+        });
+        queue.enqueue("slow", {});
+        let result = jobs.Worker(queue, {
+            "maxJobs": 1,
+            "drainCheck": func(): bool { return (looks.incr("count") as int) < 0; },
+        }).run();
+
+        this.assertEquals(1, result.completed);
+        this.assertTrue((looks.get("count") as int) < 50);
+    }
+
+    @test
+    func aStopRequestEndsTheWait(): void {
+        let queue = this.queue("stop");
+        let worker = jobs.Worker(queue, {"pollIntervalMs": 60000}).start();
+        let scheduler = jobs.Scheduler(queue, {"tickIntervalMs": 60000}).start();
+        time.sleep(100);
+        worker.requestStop();
+        scheduler.requestStop();
+
+        this.assertTrue(worker.wait(5000).drained);
+        this.assertTrue(scheduler.wait(5000).drained);
+    }
+
+    @test
+    func aDrainCheckStopsAWaitingWorker(): void {
+        let drain = store.Store();
+        let handle = jobs.Worker(this.queue("drain"), {
+            "pollIntervalMs": 60000,
+            "drainCheck": func(): bool { return drain.get("now") == true; },
+        }).start();
+        time.sleep(100);
+        drain.set("now", true);
+
+        this.assertTrue(handle.wait(5000).drained);
+    }
+
+    @test
+    func finishedJobsMakeRoomAtOnce(): void {
+        let queue = this.queue("slots");
+        queue.register("quick", func(jobs.Job job): void {
+            time.sleep(2);
+        });
+        for (i in 0..<20) {
+            queue.enqueue("quick", {});
+        }
+        int started = time.monotonic();
+        let result = jobs.Worker(queue, {"drainOnce": true, "pollIntervalMs": 60000}).run();
+
+        this.assertEquals(20, result.completed);
+        this.assertTrue(time.monotonic() - started < 1900);
+    }
+
+    @test
+    func aTimedOutJobIsCancelledOnTime(): void {
+        let queue = this.queue("timeout");
+        let seen = store.Store();
+        queue.register("long", func(jobs.Job job): void {
+            int started = time.monotonic();
+            while (!job.isCancellationRequested() && time.monotonic() - started < 5000) {
+                time.sleep(2);
+            }
+            seen.set("ms", time.monotonic() - started);
+        }, {"timeoutMs": 150, "maxAttempts": 1});
+        queue.enqueue("long", {});
+        jobs.Worker(queue, {"drainOnce": true}).run();
+
+        this.assertTrue((seen.get("ms") as int) < 2000);
+    }
+
+    @test
+    func cancellingAWaitingWorkerEndsIt(): void {
+        let handle = jobs.Worker(this.queue("cancel"), {"pollIntervalMs": 60000}).start();
+        time.sleep(100);
+        async.cancel(handle.task);
+
+        this.assertTrue(async.waitAny([handle.task], 5000) == 0);
+    }
+}

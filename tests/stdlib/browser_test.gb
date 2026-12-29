@@ -1,11 +1,12 @@
 /**
- * @title browser module capability gate
+ * @title browser module without Chrome
  * @summary browser.launch is gated behind --allow-browser; without the flag it
- * throws a catchable PermissionError. Live automation is covered by Go tests
+ * throws a catchable PermissionError. Unknown options are refused. Live automation is covered by Go tests
  * that run against a real headless Chrome.
  */
 import test;
 import browser;
+import bytes;
 
 class BrowserGateTest extends test.Test {
     @test
@@ -19,5 +20,16 @@ class BrowserGateTest extends test.Test {
             kind = "other";
         }
         this.assertEquals("permission", kind);
+    }
+
+    @test
+    func compareImagesNamesAnUnknownOption(): void {
+        let none = bytes.fromString("");
+        this.assertThrowsOf(func(): void {
+            browser.compareImages(none, none, {"treshold": 0.2});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            browser.compareImages(none, none, {"treshold": 0.2});
+        }, 'browser.compareImages: unknown option "treshold"');
     }
 }

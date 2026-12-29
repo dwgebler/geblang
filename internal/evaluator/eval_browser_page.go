@@ -74,6 +74,15 @@ func pageEvalRaw(p *cdp.Page, js string) (json.RawMessage, error) {
 	return r.Result.Value, nil
 }
 
+// leftDocument reports whether an evaluation ended because the page moved to another document. A closed page fails the next one differently.
+func leftDocument(err error) bool {
+	switch err.Error() {
+	case "Inspected target navigated or closed", "Execution context was destroyed.", "Cannot find context with specified id", "Cannot find default execution context":
+		return true
+	}
+	return false
+}
+
 func rawToValue(raw json.RawMessage) runtime.Value {
 	if len(raw) == 0 || string(raw) == "null" {
 		return runtime.Null{}
@@ -145,7 +154,7 @@ func clickElement(p *cdp.Page, sel string, o runtime.Dict, name string) error {
 		return err
 	}
 	var offset *[2]float64
-	if pos, ok, err := optDict(o, "position", name); err != nil {
+	if pos, ok, err := optDict(o, "position", name, []string{"x", "y"}); err != nil {
 		return err
 	} else if ok {
 		x, err := optFloat(pos, "x", name, 0)
@@ -210,7 +219,7 @@ func captureScreenshot(p *cdp.Page, o runtime.Dict, name string, forcePNG bool) 
 	if err != nil {
 		return nil, err
 	}
-	clip, hasClip, err := optDict(o, "clip", name)
+	clip, hasClip, err := optDict(o, "clip", name, []string{"x", "y", "width", "height"})
 	if err != nil {
 		return nil, err
 	}
@@ -313,7 +322,7 @@ func pdfParams(o runtime.Dict, name string) (map[string]any, error) {
 			params[k] = v
 		}
 	}
-	if margins, ok, err := optDict(o, "margins", name); err != nil {
+	if margins, ok, err := optDict(o, "margins", name, []string{"top", "bottom", "left", "right"}); err != nil {
 		return nil, err
 	} else if ok {
 		for side, param := range map[string]string{"top": "marginTop", "bottom": "marginBottom", "left": "marginLeft", "right": "marginRight"} {
@@ -408,7 +417,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, name)
+		o, err := optsArg(args, 1, name, navigationOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -431,7 +440,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		), nil
 	})
 	navOpts := func(args []runtime.Value, n int, name string) (string, time.Duration, error) {
-		o, err := optsArg(args, n, name)
+		o, err := optsArg(args, n, name, navigationOptionKeys)
 		if err != nil {
 			return "", 0, err
 		}
@@ -551,7 +560,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if len(args) == 2 {
 			if n, ok := native.AsInt64(args[1]); ok {
 				timeout = time.Duration(n) * time.Millisecond
-			} else if o, err = optsArg(args, 1, name); err != nil {
+			} else if o, err = optsArg(args, 1, name, []string{"state", "timeoutMs"}); err != nil {
 				return nil, err
 			} else if timeout, err = optTimeout(o, name); err != nil {
 				return nil, err
@@ -574,11 +583,21 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		default:
 			return nil, fmt.Errorf("%s: state must be attached, detached, visible or hidden", name)
 		}
-		js := fmt.Sprintf("(() => { const el = document.querySelector(%s); return %s; })()", jsLit(sel), cond)
+		js := fmt.Sprintf("(() => { let el; try { el = document.querySelector(%s); } catch (e) { if (e.name === 'SyntaxError') return String(e); throw e; } return %s; })()", jsLit(sel), cond)
 		deadline := time.Now().Add(timeout)
 		for {
-			if raw, err := pageEvalRaw(p, js); err == nil && string(raw) == "true" {
-				return runtime.Null{}, nil
+			// Any other error is taken as passing, such as a navigation in progress.
+			if raw, err := pageEvalRaw(p, js); err == nil {
+				var result any
+				_ = json.Unmarshal(raw, &result)
+				switch result := result.(type) {
+				case string:
+					return nil, fmt.Errorf("%s: %s", name, result)
+				case bool:
+					if result {
+						return runtime.Null{}, nil
+					}
+				}
 			}
 			if time.Now().After(deadline) {
 				return nil, runtime.ClassifiedError{Class: "TimeoutError", Message: fmt.Sprintf("Page.waitFor: %q not %s within %v", sel, state, timeout)}
@@ -595,7 +614,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, name)
+		o, err := optsArg(args, 1, name, []string{"timeoutMs", "pollMs"})
 		if err != nil {
 			return nil, err
 		}
@@ -614,7 +633,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		deadline := time.Now().Add(timeout)
 		for {
 			raw, err := pageEvalRaw(p, wrapped)
-			if err != nil {
+			if err != nil && !leftDocument(err) {
 				return nil, err
 			}
 			var r struct {
@@ -640,7 +659,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 			if err != nil {
 				return nil, err
 			}
-			o, err := optsArg(args, 1, full)
+			o, err := optsArg(args, 1, full, []string{"timeoutMs"})
 			if err != nil {
 				return nil, err
 			}
@@ -753,7 +772,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err := maxArgs(args, 1, name, "(opts?)"); err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 0, name)
+		o, err := optsArg(args, 0, name, []string{"timeoutMs"})
 		if err != nil {
 			return nil, err
 		}
@@ -776,7 +795,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, "Page.click")
+		o, err := optsArg(args, 1, "Page.click", append([]string{"position"}, buttonOptionKeys...))
 		if err != nil {
 			return nil, err
 		}
@@ -934,7 +953,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 2, name)
+		o, err := optsArg(args, 2, name, []string{"steps"})
 		if err != nil {
 			return nil, err
 		}
@@ -950,7 +969,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 			if err := maxArgs(args, 1, full, "(opts?)"); err != nil {
 				return nil, err
 			}
-			o, err := optsArg(args, 0, full)
+			o, err := optsArg(args, 0, full, buttonOptionKeys)
 			if err != nil {
 				return nil, err
 			}
@@ -979,7 +998,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 2, name)
+		o, err := optsArg(args, 2, name, buttonOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1002,7 +1021,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 			}
 			pts[i] = v
 		}
-		o, err := optsArg(args, 4, name)
+		o, err := optsArg(args, 4, name, []string{"steps"})
 		if err != nil {
 			return nil, err
 		}
@@ -1045,7 +1064,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if len(args) < 2 {
 			return nil, fmt.Errorf("%s expects (width, height, opts?)", name)
 		}
-		o, err := optsArg(args, 2, name)
+		o, err := optsArg(args, 2, name, []string{"deviceScaleFactor", "mobile"})
 		if err != nil {
 			return nil, err
 		}
@@ -1079,7 +1098,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("%s expects (opts)", name)
 		}
-		o, err := optsArg(args, 0, name)
+		o, err := optsArg(args, 0, name, []string{"media", "colorScheme", "reducedMotion"})
 		if err != nil {
 			return nil, err
 		}
@@ -1158,7 +1177,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, "Page.screenshot")
+		o, err := optsArg(args, 1, "Page.screenshot", screenshotOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1172,7 +1191,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err := maxArgs(args, 1, "Page.screenshotBytes", "(opts?)"); err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 0, "Page.screenshotBytes")
+		o, err := optsArg(args, 0, "Page.screenshotBytes", screenshotOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1190,7 +1209,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, "Page.pdf")
+		o, err := optsArg(args, 1, "Page.pdf", pdfOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1213,7 +1232,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, name)
+		o, err := optsArg(args, 1, name, matchOptionKeys)
 		if err != nil {
 			return nil, err
 		}
@@ -1291,7 +1310,7 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		o, err := optsArg(args, 1, name)
+		o, err := optsArg(args, 1, name, []string{"format", "quality", "everyNthFrame"})
 		if err != nil {
 			return nil, err
 		}

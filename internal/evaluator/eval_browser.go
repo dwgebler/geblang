@@ -43,6 +43,17 @@ type browserContext struct {
 	setup   pageSetup
 }
 
+var (
+	launchOptionKeys     = []string{"executable", "headless", "args", "timeoutMs", "viewport"}
+	viewportKeys         = []string{"width", "height", "deviceScaleFactor", "mobile"}
+	navigationOptionKeys = []string{"waitUntil", "timeoutMs"}
+	buttonOptionKeys     = []string{"button", "clickCount"}
+	areaOptionKeys       = []string{"selector", "clip", "fullPage", "omitBackground"}
+	screenshotOptionKeys = append([]string{"format", "quality"}, areaOptionKeys...)
+	matchOptionKeys      = append([]string{"threshold", "maxDiffRatio", "update", "diffPath", "actualPath"}, areaOptionKeys...)
+	pdfOptionKeys        = []string{"landscape", "printBackground", "preferCSSPageSize", "scale", "paperWidth", "paperHeight", "margins", "pageRanges"}
+)
+
 const defaultBrowserTimeout = 30 * time.Second
 
 // jsLit JSON-encodes a string into a safe JavaScript string literal.
@@ -59,13 +70,14 @@ func browserErr(err error) error {
 	return err
 }
 
-func optsArg(args []runtime.Value, i int, name string) (runtime.Dict, error) {
+// optsArg reads the options dict at args[i], refusing any key not in allowed.
+func optsArg(args []runtime.Value, i int, name string, allowed []string) (runtime.Dict, error) {
 	if len(args) <= i {
 		return runtime.NewDict(), nil
 	}
 	switch v := args[i].(type) {
 	case runtime.Dict:
-		return v, nil
+		return v, native.CheckOptionKeys(v, name, allowed)
 	case runtime.Null:
 		return runtime.NewDict(), nil
 	}
@@ -120,7 +132,7 @@ func optString(d runtime.Dict, key, name, def string) (string, error) {
 	return s.Value, nil
 }
 
-func optDict(d runtime.Dict, key, name string) (runtime.Dict, bool, error) {
+func optDict(d runtime.Dict, key, name string, allowed []string) (runtime.Dict, bool, error) {
 	v, ok := dictField(d, key)
 	if !ok {
 		return runtime.Dict{}, false, nil
@@ -129,7 +141,7 @@ func optDict(d runtime.Dict, key, name string) (runtime.Dict, bool, error) {
 	if !ok {
 		return runtime.Dict{}, false, fmt.Errorf("%s: %s must be a dict", name, key)
 	}
-	return sub, true, nil
+	return sub, true, native.CheckOptionKeys(sub, name+" "+key, allowed)
 }
 
 func optTimeout(d runtime.Dict, name string) (time.Duration, error) {
@@ -180,7 +192,7 @@ func parseViewport(d runtime.Dict, name string) (*browserViewport, error) {
 
 func parseSetup(d runtime.Dict, name string, withContextFields bool) (pageSetup, error) {
 	var s pageSetup
-	if vp, ok, err := optDict(d, "viewport", name); err != nil {
+	if vp, ok, err := optDict(d, "viewport", name, viewportKeys); err != nil {
 		return s, err
 	} else if ok {
 		if s.viewport, err = parseViewport(vp, name); err != nil {
@@ -273,7 +285,7 @@ func (e *Evaluator) browserLaunch(call *ast.CallExpression, args []runtime.Value
 	if err := native.RequireBrowser("browser.launch"); err != nil {
 		return nil, err
 	}
-	o, err := optsArg(args, 0, "browser.launch")
+	o, err := optsArg(args, 0, "browser.launch", launchOptionKeys)
 	if err != nil {
 		return nil, err
 	}
@@ -367,7 +379,7 @@ func (e *Evaluator) browserCompareImages(call *ast.CallExpression, args []runtim
 		}
 		imgs[i] = data
 	}
-	o, err := optsArg(args, 2, name)
+	o, err := optsArg(args, 2, name, []string{"threshold", "diffPath"})
 	if err != nil {
 		return nil, err
 	}
@@ -505,7 +517,7 @@ func (e *Evaluator) browserClass() *runtime.Class {
 		if len(args) > 1 {
 			return nil, fmt.Errorf("Browser.newContext expects (opts?)")
 		}
-		o, err := optsArg(args, 0, "Browser.newContext")
+		o, err := optsArg(args, 0, "Browser.newContext", []string{"viewport", "userAgent", "locale", "timezone"})
 		if err != nil {
 			return nil, err
 		}

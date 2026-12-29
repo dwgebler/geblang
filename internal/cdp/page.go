@@ -552,7 +552,8 @@ func (p *Page) Navigate(url, event string, timeout time.Duration) (*Request, err
 	if err := json.Unmarshal(res, &r); err != nil {
 		return nil, err
 	}
-	if r.ErrorText != "" {
+	// Chrome shows its own page for an error status without a body, but the response is a normal one.
+	if r.ErrorText != "" && r.ErrorText != "net::ERR_HTTP_RESPONSE_CODE_FAILURE" {
 		return nil, fmt.Errorf("navigating to %s: %s", url, r.ErrorText)
 	}
 	loaderID := r.LoaderID

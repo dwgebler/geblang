@@ -22,6 +22,7 @@ import (
 	"geblang/internal/embedfold"
 	"geblang/internal/modules"
 	"geblang/internal/native"
+	"geblang/internal/sigexit"
 )
 
 type serveFlags struct {
@@ -557,7 +558,10 @@ var servePermissionEntry string
 
 func stopOnSignals() {
 	ch := make(chan os.Signal, 2)
-	gosignal.Notify(ch, os.Interrupt, syscall.SIGTERM)
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		gosignal.Notify(ch, sig)
+		sigexit.Claim(sig)
+	}
 	go func() {
 		for range ch {
 			serveStopping.Store(true)

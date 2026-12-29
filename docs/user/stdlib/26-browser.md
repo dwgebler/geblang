@@ -8,9 +8,9 @@ navigate, click or type, wait for page changes, read content and capture images
 or PDFs. It also supports device emulation, console and network logs, and
 separate browser contexts for different users.
 
-Run with `--allow-browser`: the module starts a browser process and opens
-sockets. It talks directly to the browser and needs no separate driver. Call
-`close()` when finished to terminate the browser process.
+Run with `--allow-browser`: the module starts a browser process. It talks
+directly to the browser and needs no separate driver. Call `close()` when
+finished to terminate the browser process.
 
 ## Setup
 
@@ -26,9 +26,31 @@ geblang --allow-browser script.gb
 In containers Chrome usually needs `--no-sandbox`; pass it through `opts.args`.
 Without `--allow-browser`, `browser.launch` raises a `PermissionError`.
 
+## When the program ends
+
+`close()` ends Chrome and removes its profile, a folder named
+`geblang-chrome-*` in the temp directory. An open browser is closed in the same
+way when the program finishes, fails, calls `sys.exit`, reaches a `--max-time` or
+other limit, or is ended by `SIGTERM`, `SIGINT` (Ctrl+C) or `SIGHUP`. The program
+still ends by that signal, so its exit status does not change.
+
+A program with its own `sys.onSignal` handler for a signal decides for itself:
+the browser stays open until the program closes it or exits.
+
+`SIGKILL` cannot be handled. On Linux and macOS Chrome ends by itself a moment
+later, but its profile folder stays in the temp directory. Delete such a folder
+only when no Chrome is using it. On Windows, Chrome keeps running when the
+program is terminated from outside, for example by Task Manager.
+
+On Linux and macOS the module talks to Chrome over a private pipe and opens no
+debugging port. On Windows it uses a debugging port on the local machine, which
+other programs on that machine can connect to.
+
 ## Conventions
 
-- Optional settings go in a trailing options dict, as with `launch`.
+- Optional settings go in a trailing options dict, as with `launch`. A key the
+  function does not know raises a `ValueError`, also in a nested dict such as
+  `viewport`, `clip` or `margins`.
 - Coordinates (`mouseClick`, `clip`, `boundingBox`) are CSS pixels relative to
   the top-left of the viewport.
 - Every wait takes `timeoutMs` (default 30000) and raises a `TimeoutError` when
@@ -118,8 +140,8 @@ exception raises an error that Geblang code can catch.
 
 | `Page` method | Description |
 |---|---|
-| `waitFor(selector, timeoutMs or opts)` | Waits for a selector; opts `state` is `attached` (default), `visible`, `hidden` or `detached`. |
-| `waitForFunction(js, opts = {})` | Waits until the expression is truthy and returns its value; opts `pollMs` (default 50). |
+| `waitFor(selector, timeoutMs or opts)` | Waits for a selector; opts `state` is `attached` (default), `visible`, `hidden` or `detached`. An invalid selector is an error at once. |
+| `waitForFunction(js, opts = {})` | Waits until the expression is truthy and returns its value; opts `pollMs` (default 50). If the page moves to another document, the wait goes on there. |
 | `waitForNavigation(opts = {})` | Waits for a navigation (for example after a click) to reach `waitUntil`. |
 | `waitForRequest(urlPattern, opts = {})` | Waits for a request whose URL matches. |
 | `waitForResponse(urlPattern, opts = {})` | Waits for a matching response to finish; the result includes `body`. |

@@ -6,6 +6,7 @@ import secrets;
 import time;
 import async;
 import async.atomic as atomic;
+import async.channel as channel;
 import async.sync as sync;
 import store;
 import io;
@@ -871,13 +872,41 @@ export class WorkerResult {
     }
 }
 
+/* The longest wait between looks at a drain check or at cancellation, neither of which can wake a loop. */
+const int IDLE_CHECK_MS = 100;
+
+/* Waits until one of `tasks` finishes or about `ms` pass, and stays a cancellation point. */
+func rest(list<Task<any>> tasks, int ms): void {
+    int wait = ms > IDLE_CHECK_MS ? IDLE_CHECK_MS : ms;
+    async.waitAny(tasks, wait < 1 ? 1 : wait);
+    async.await(async.sleep(0));
+}
+
+/* Lets a stop request end a loop's wait at once. */
+class StopSignal {
+    channel.Channel<bool> _sent;
+    Task<any> task;
+
+    func StopSignal() {
+        let sent = channel.Channel<bool>(1);
+        this._sent = sent;
+        this.task = async.run(func(): any { return sent.recv(); });
+    }
+
+    func send(): void {
+        this._sent.trySend(true);
+    }
+}
+
 export class WorkerHandle {
     Task<any> task;
     store.Store _state;
+    ?StopSignal _stop;
 
-    func WorkerHandle(Task<any> task, store.Store state) {
+    func WorkerHandle(Task<any> task, store.Store state, ?StopSignal stop = null) {
         this.task = task;
         this._state = state;
+        this._stop = stop;
     }
 
     func status(): dict<string, any> {
@@ -893,7 +922,9 @@ export class WorkerHandle {
 
     func requestStop(): void {
         this._state.set("stop", true);
+        this._stop?.send();
     }
+
     func wait(int timeoutMs): WorkerResult {
         if (timeoutMs < 0) {
             throw ValueError("jobs: negative wait timeout");
@@ -903,7 +934,7 @@ export class WorkerHandle {
             if (time.monotonic() >= deadline) {
                 return WorkerResult(this._state, false);
             }
-            async.await(async.sleep(5));
+            rest([this.task], deadline - time.monotonic());
         }
         return async.await(this.task) as WorkerResult;
     }
@@ -970,8 +1001,12 @@ export class Worker {
         this.queue._registrationMutex.unlock();
         let state = store.Store();
         let worker = this;
-        let task = async.run(func(): WorkerResult { return worker._loop(state); });
-        return WorkerHandle(task, state);
+        let stop = StopSignal();
+        let task = async.run(func(): WorkerResult {
+            defer stop.send();
+            return worker._loop(state, stop.task);
+        });
+        return WorkerHandle(task, state, stop);
     }
 
     func run(): WorkerResult {
@@ -1041,7 +1076,7 @@ export class Worker {
         return "lost";
     }
 
-    func _loop(store.Store state): WorkerResult {
+    func _loop(store.Store state, Task<any> stopped): WorkerResult {
         list<dict<string, any>> inflight = [];
         int nextRecovery = 0;
         int nextPoll = 0;
@@ -1262,12 +1297,24 @@ export class Worker {
                 }
                 if (inflight.length() > 0) {
                     list<Task<any>> pending = [];
+                    /* With a slot free the queue is asked again at once, so new work starts beside the running jobs. */
+                    int wakeAt = now + (inflight.length() < this.maxConcurrency || stopping ? 5 : IDLE_CHECK_MS);
                     for (entry in inflight) {
                         pending.push(entry["task"] as Task<any>);
+                        for (at in [entry["renewAt"] as int, entry["deadline"] as int]) {
+                            if (at > now && at < wakeAt) {
+                                wakeAt = at;
+                            }
+                        }
                     }
-                    async.waitAny(pending, 5);
+                    if (!stopping) {
+                        pending.push(stopped);
+                    }
+                    int wait = wakeAt - time.monotonic();
+                    async.waitAny(pending, wait < 1 ? 1 : wait);
                 } else {
-                    async.await(async.sleep(5));
+                    int wakeAt = this.recoveryEnabled && nextRecovery < nextPoll ? nextRecovery : nextPoll;
+                    rest([stopped], wakeAt - time.monotonic());
                 }
             }
         } catch (Error e) {
@@ -1614,17 +1661,19 @@ export class Scheduler {
         this._started.store(true);
         let state = store.Store();
         let scheduler = this;
+        let stop = StopSignal();
         let task = async.run(func(): WorkerResult {
+            defer stop.send();
             while (state.get("stop") != true) {
                 state.incr("started", scheduler.tick());
                 int deadline = time.monotonic() + scheduler.tickIntervalMs;
                 while (state.get("stop") != true && time.monotonic() < deadline) {
-                    async.await(async.sleep(5));
+                    rest([stop.task], deadline - time.monotonic());
                 }
             }
             return WorkerResult(state);
         });
-        return WorkerHandle(task, state);
+        return WorkerHandle(task, state, stop);
     }
 }
 
@@ -2008,11 +2057,14 @@ export func cli(Worker worker, ?Scheduler scheduler, list<string> args): int {
         }
         ?string infrastructureFailure = null;
         let stop = atomic.AtomicBool(false);
+        let signalled = StopSignal();
+        defer signalled.send();
         bool signals = !selected.drainOnce;
         try {
             if (signals) {
                 let request = func(string signal): void {
                     stop.store(true);
+                    signalled.send();
                 };
                 sys.onSignal("SIGTERM", request);
                 sys.onSignal("SIGINT", request);
@@ -2026,6 +2078,12 @@ export func cli(Worker worker, ?Scheduler scheduler, list<string> args): int {
             if (!schedulerOnly) {
                 jobHandle = selected.start();
             }
+            list<Task<any>> running = [signalled.task];
+            for (handle in [jobHandle, scheduleHandle]) {
+                if (handle != null) {
+                    running.push((handle as WorkerHandle).task);
+                }
+            }
             while (!stop.load()) {
                 if (jobHandle != null && async.done((jobHandle as WorkerHandle).task)) {
                     break;
@@ -2034,7 +2092,7 @@ export func cli(Worker worker, ?Scheduler scheduler, list<string> args): int {
                     async.await((scheduleHandle as WorkerHandle).task);
                     throw JobError("jobs: scheduler stopped unexpectedly");
                 }
-                async.await(async.sleep(5));
+                rest(running, IDLE_CHECK_MS);
             }
         } catch (Error e) {
             infrastructureFailure = e.message;

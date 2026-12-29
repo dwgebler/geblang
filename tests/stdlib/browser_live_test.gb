@@ -53,6 +53,23 @@ class BrowserLiveTest extends test.Test {
     }
 
     @test
+    func waitForFunctionGoesOnInTheNextDocument(): void {
+        let b = this.launch();
+        let p = b.newPage();
+        p.goto("data:text/html,<p>one</p>");
+        p.evaluate(
+            "window.first = true; setTimeout(() => { location = 'about:blank'; }, 100); null"
+        );
+        this.assertEquals(
+            "about:blank",
+            p.waitForFunction(
+                "new Promise(r => setTimeout(() => r(!window.first && location.href), 400))"
+            )
+        );
+        b.close();
+    }
+
+    @test
     func waitsForConditionsAndStates(): void {
         let b = this.launch();
         let p = b.newPage();
@@ -70,6 +87,30 @@ class BrowserLiveTest extends test.Test {
         this.assertThrows(func(): void {
             p.waitFor("#x", {"state": "gone"});
         }, "attached, detached, visible or hidden");
+        b.close();
+    }
+
+    @test
+    func refusesUnknownOptionsAndBrokenSelectors(): void {
+        let b = this.launch();
+        let p = b.newPage();
+        p.setContent("<p id='x'>x</p>");
+        this.assertThrowsOf(func(): void {
+            browser.launch({"headles": true});
+        }, "ValueError");
+        this.assertThrows(func(): void {
+            b.newContext({"viewport": {"width": 1, "height": 1, "zoom": 2}});
+        }, 'Browser.newContext viewport: unknown option "zoom"');
+        this.assertThrows(func(): void {
+            p.waitFor("#x", {"timeout": 5});
+        }, 'Page.waitFor: unknown option "timeout"');
+        this.assertThrows(func(): void {
+            p.click("#x", {"count": 2});
+        }, 'Page.click: unknown option "count"');
+        this.assertThrows(func(): void {
+            p.waitFor("p[[");
+        }, "'p[[' is not a valid selector");
+        p.waitFor("#x", {"state": "visible"});
         b.close();
     }
 

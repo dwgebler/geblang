@@ -5,15 +5,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"geblang/internal/limits"
+	"geblang/internal/sigexit"
 )
 
 type testFileResult struct {
@@ -47,6 +51,14 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 	defer os.RemoveAll(dir)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	defer sigexit.Claim(os.Interrupt)()
+	// Only this process holds the writing end, so workers read the end of the pipe once it is gone.
+	life, hold, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	defer life.Close()
+	defer hold.Close()
 	if jobs > len(files) {
 		jobs = len(files)
 	}
@@ -57,10 +69,12 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 	}
 	close(work)
 	var workers sync.WaitGroup
-	limits.OnExit(func() {
+	endWorkers := func() {
 		stop()
 		workers.Wait()
-	})
+	}
+	limits.OnExit(endWorkers)
+	defer sigexit.OnExit(endWorkers)()
 	for range jobs {
 		workers.Go(func() {
 			for index := range work {
@@ -70,6 +84,10 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 				resultPath := filepath.Join(dir, fmt.Sprintf("%d.json", index))
 				childArgs := append(append([]string(nil), args...), "--internal-test-ledger-root", ledgerRoots[files[index]], "--internal-test-result", resultPath, files[index])
 				cmd := exec.CommandContext(ctx, executable, childArgs...)
+				if hasLifeline {
+					cmd.ExtraFiles = []*os.File{life}
+				}
+				cmd.Cancel = func() error { return endWorker(cmd.Process) }
 				cmd.WaitDelay = 2 * time.Second
 				// Each child gets its own result protocol; user output cannot forge totals.
 				var stdout, stderr bytes.Buffer
@@ -102,10 +120,35 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 		})
 	}
 	workers.Wait()
+	sigexit.Settle()
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	return results, nil
+}
+
+// hasLifeline is false on Windows, where Go cannot hand a child process extra files.
+const hasLifeline = goruntime.GOOS != "windows"
+
+// endWithRunner ends this worker when the process that started it has gone.
+func endWithRunner() {
+	if !hasLifeline {
+		return
+	}
+	syscall.CloseOnExec(3)
+	go func() {
+		if _, err := os.NewFile(3, "runner").Read(make([]byte, 1)); err == io.EOF {
+			sigexit.End(syscall.SIGTERM)
+		}
+	}()
+}
+
+// endWorker lets a worker close what it has open; WaitDelay kills one that does not end.
+func endWorker(worker *os.Process) error {
+	if err := worker.Signal(syscall.SIGTERM); err != nil {
+		return worker.Kill()
+	}
+	return nil
 }
 
 func isWorkerProfileSetting(value string) bool {

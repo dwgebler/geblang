@@ -1,28 +1,26 @@
-// Package cdp is a minimal hand-rolled Chrome DevTools Protocol client over gorilla/websocket: launch a headless Chrome, attach to page targets, and round-trip JSON commands. No external CDP library.
+// Package cdp is a minimal hand-rolled Chrome DevTools Protocol client over a pipe, or a WebSocket on Windows: launch a headless Chrome, attach to page targets, and round-trip JSON commands. No external CDP library.
 package cdp
 
 import (
-	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
 
-	"github.com/gorilla/websocket"
+	"geblang/internal/sigexit"
 )
 
 const defaultCommandTimeout = 30 * time.Second
 
+var errNoReply = errors.New("timed out")
+
 // Browser is a connection to a launched headless Chrome.
 type Browser struct {
-	cmd  *exec.Cmd
-	conn *websocket.Conn
-	udd  string
+	proc *process
+	conn transport
 
 	mu      sync.Mutex
 	nextID  int
@@ -66,9 +64,7 @@ type LaunchOptions struct {
 	Timeout    time.Duration
 }
 
-var wsURLRe = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`ws://\S+`) })
-
-// Launch starts a headless Chrome and connects to its DevTools endpoint.
+// Launch starts a headless Chrome and connects to it.
 func Launch(opts LaunchOptions) (*Browser, error) {
 	exe := opts.Executable
 	if exe == "" {
@@ -77,13 +73,7 @@ func Launch(opts LaunchOptions) (*Browser, error) {
 	if exe == "" {
 		return nil, fmt.Errorf("no Chrome/Chromium found; set the executable option or $GEBLANG_CHROME")
 	}
-	udd, err := os.MkdirTemp("", "geblang-chrome-")
-	if err != nil {
-		return nil, err
-	}
 	args := []string{
-		"--remote-debugging-port=0",
-		"--user-data-dir=" + udd,
 		"--no-first-run",
 		"--no-default-browser-check",
 		"--disable-gpu",
@@ -94,75 +84,40 @@ func Launch(opts LaunchOptions) (*Browser, error) {
 	}
 	args = append(args, opts.Args...)
 	args = append(args, "about:blank")
-
-	cmd := exec.Command(exe, args...)
-	setProcessGroup(cmd)
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		os.RemoveAll(udd)
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		os.RemoveAll(udd)
-		return nil, err
-	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = defaultCommandTimeout
 	}
-	wsURL, err := readWSURL(stderr, timeout)
-	if err != nil {
-		killProcessGroup(cmd)
-		_ = cmd.Wait()
-		os.RemoveAll(udd)
-		return nil, fmt.Errorf("waiting for Chrome devtools endpoint: %w", err)
-	}
-	conn, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
-	if err != nil {
-		killProcessGroup(cmd)
-		_ = cmd.Wait()
-		os.RemoveAll(udd)
-		return nil, fmt.Errorf("connect to devtools: %w", err)
-	}
-	b := &Browser{cmd: cmd, conn: conn, udd: udd, pending: map[int]chan rpcResult{}, handlers: map[string]func(string, json.RawMessage){}, pages: map[string]*Page{}}
-	go b.readLoop()
-	return b, nil
-}
 
-// readWSURL scans Chrome's stderr for the devtools URL, then keeps draining it so the pipe never blocks Chrome.
-func readWSURL(stderr io.Reader, timeout time.Duration) (string, error) {
-	found := make(chan string, 1)
-	failed := make(chan error, 1)
-	go func() {
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 64*1024), 1<<20)
-		sent := false
-		for sc.Scan() {
-			if !sent && strings.Contains(sc.Text(), "DevTools listening on") {
-				if m := wsURLRe().FindString(sc.Text()); m != "" {
-					found <- m
-					sent = true
-				}
-			}
-		}
-		if !sent {
-			failed <- fmt.Errorf("Chrome exited before announcing a devtools endpoint")
-		}
-	}()
-	select {
-	case u := <-found:
-		return u, nil
-	case err := <-failed:
-		return "", err
-	case <-time.After(timeout):
-		return "", fmt.Errorf("timed out after %v", timeout)
+	proc, l, err := startChrome(exe, args)
+	if err != nil {
+		return nil, err
 	}
+	deadline := time.Now().Add(timeout)
+	conn, err := l.connect(timeout)
+	if err != nil {
+		proc.stop()
+		return nil, fmt.Errorf("waiting for Chrome: %w", err)
+	}
+	b := &Browser{proc: proc, conn: conn, pending: map[int]chan rpcResult{}, handlers: map[string]func(string, json.RawMessage){}, pages: map[string]*Page{}}
+	go b.readLoop()
+	if _, err := b.send("", "Browser.getVersion", nil, time.Until(deadline)); err != nil {
+		if errors.Is(err, errNoReply) {
+			err = fmt.Errorf("timed out after %v", timeout)
+		} else {
+			err = errExitedEarly
+		}
+		b.Close()
+		return nil, fmt.Errorf("waiting for Chrome: %w", err)
+	}
+	return b, nil
 }
 
 func (b *Browser) readLoop() {
 	for {
-		_, data, err := b.conn.ReadMessage()
+		data, err := b.conn.read()
 		if err != nil {
+			sigexit.Settle()
 			b.failAll(err)
 			return
 		}
@@ -212,6 +167,10 @@ func (b *Browser) failAll(err error) {
 
 // Send issues a CDP command (sessionID empty = browser-level) and returns its result.
 func (b *Browser) Send(sessionID, method string, params any) (json.RawMessage, error) {
+	return b.send(sessionID, method, params, defaultCommandTimeout)
+}
+
+func (b *Browser) send(sessionID, method string, params any, timeout time.Duration) (json.RawMessage, error) {
 	b.mu.Lock()
 	if b.closed {
 		b.mu.Unlock()
@@ -235,9 +194,10 @@ func (b *Browser) Send(sessionID, method string, params any) (json.RawMessage, e
 		return nil, err
 	}
 	b.writeMu.Lock()
-	err = b.conn.WriteMessage(websocket.TextMessage, data)
+	err = b.conn.write(data)
 	b.writeMu.Unlock()
 	if err != nil {
+		sigexit.Settle()
 		b.mu.Lock()
 		delete(b.pending, id)
 		b.mu.Unlock()
@@ -249,11 +209,11 @@ func (b *Browser) Send(sessionID, method string, params any) (json.RawMessage, e
 			return nil, r.err
 		}
 		return r.result, nil
-	case <-time.After(defaultCommandTimeout):
+	case <-time.After(timeout):
 		b.mu.Lock()
 		delete(b.pending, id)
 		b.mu.Unlock()
-		return nil, fmt.Errorf("cdp %s timed out", method)
+		return nil, fmt.Errorf("cdp %s %w", method, errNoReply)
 	}
 }
 
@@ -406,16 +366,10 @@ func (b *Browser) Version() (string, error) {
 // Close terminates Chrome and cleans up its profile dir.
 func (b *Browser) Close() error {
 	b.mu.Lock()
-	already := b.closed
 	b.closed = true
 	b.mu.Unlock()
-	if !already {
-		_, _ = b.Send("", "Browser.close", nil)
-	}
-	_ = b.conn.Close()
-	killProcessGroup(b.cmd)
-	_ = b.cmd.Wait()
-	os.RemoveAll(b.udd)
+	b.conn.close()
+	b.proc.stop()
 	return nil
 }
 

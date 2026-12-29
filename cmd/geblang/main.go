@@ -2021,6 +2021,8 @@ func runTests(args []string) {
 	cleanupTemp := func() {}
 	if workerResultPath == "" {
 		cleanupTemp = useTestTempRoot()
+	} else {
+		endWithRunner()
 	}
 	defer cleanupTemp()
 	exit := func(code int) {
