@@ -412,7 +412,7 @@ func init() {
 		"method:browser.Context.clearCookies": auditBrowserHandle("returns null"),
 		"method:browser.Context.close":        auditBrowserHandle("returns null"),
 
-		"method:browser.Page.goto":              auditBrowser("returns null after p.Navigate"),
+		"method:browser.Page.goto":              auditBrowser("returns the document request's url, status and headers after p.Navigate, or null without one"),
 		"method:browser.Page.reload":            auditBrowser("returns null after p.Reload"),
 		"method:browser.Page.goBack":            auditBrowser("returns runtime.Bool from the history move"),
 		"method:browser.Page.goForward":         auditBrowser("returns runtime.Bool from the history move"),

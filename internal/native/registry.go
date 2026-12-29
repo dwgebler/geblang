@@ -313,6 +313,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"pack": {}, "unpack": {}, "unpackNamed": {}, "size": {},
 	},
 	"encoding": {
+		"decodeText": {}, "encodeText": {},
 		"base64Encode": {}, "base64Decode": {},
 		"base32Encode": {}, "base32Decode": {},
 		"base58Encode": {}, "base58Decode": {},

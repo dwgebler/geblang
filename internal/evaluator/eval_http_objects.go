@@ -704,10 +704,16 @@ func nativeResponseWithHeader(this *runtime.Instance, args []runtime.Value) (run
 	return withResponseExtra(this, responseInstance(this.Class, this.Field("status"), this.Field("body"), runtime.DictFromEntries(headers.entries, nil), this.Field("url"))), nil
 }
 
+// receivedCharsetField marks a body that arrived as bytes in another character set, so text a program wrote is never decoded.
+const receivedCharsetField = "_receivedCharset"
+
 // withResponseExtra keeps a streamed, WebSocket or file response what it is across a header or status change.
 func withResponseExtra(from, to *runtime.Instance) *runtime.Instance {
 	if extra, ok := from.GetField(native.ResponseExtraField); ok {
 		to.SetField(native.ResponseExtraField, extra)
+	}
+	if charset, ok := from.GetField(receivedCharsetField); ok {
+		to.SetField(receivedCharsetField, charset)
 	}
 	return to
 }
@@ -807,7 +813,11 @@ func nativeResponseText(this *runtime.Instance, args []runtime.Value) (runtime.V
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Response.text expects no arguments")
 	}
-	return runtime.String{Value: responseBodyText(this)}, nil
+	text := responseBodyText(this)
+	if charset, ok := this.Field(receivedCharsetField).(runtime.String); ok {
+		text = native.DecodeReceived([]byte(text), charset.Value)
+	}
+	return runtime.String{Value: text}, nil
 }
 
 // nativeResponseBody returns the raw stored body value (the method form of

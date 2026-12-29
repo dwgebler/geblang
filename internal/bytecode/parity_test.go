@@ -4911,7 +4911,7 @@ io.println(doc.selectFirst("h1").parent().tag());
 io.println(doc.selectFirst("ul").html());
 io.println(dir(doc.selectFirst("h1")));
 io.println(dir(ndarray.array([1, 2, 3])).length());
-`, "#document\nHello\n2\nhttp://x\n3\nbody\n<li>a</li><li>b</li>\n[\"attr\", \"attrs\", \"children\", \"html\", \"parent\", \"select\", \"selectFirst\", \"tag\", \"text\"]\n44\n")
+`, "#document\nHello\n2\nhttp://x\n3\nbody\n<li>a</li><li>b</li>\n[\"attr\", \"attrs\", \"charset\", \"childNodes\", \"children\", \"closest\", \"data\", \"html\", \"kind\", \"matches\", \"nextNode\", \"nextSibling\", \"outerHtml\", \"parent\", \"previousNode\", \"previousSibling\", \"select\", \"selectFirst\", \"tag\", \"text\"]\n44\n")
 }
 
 func TestParityGenericNullArg(t *testing.T) {

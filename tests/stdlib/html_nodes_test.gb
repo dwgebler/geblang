@@ -1,0 +1,115 @@
+/**
+ * @title html nodes and documents from bytes (1.56.0)
+ * @summary Text and comment nodes, siblings, outer markup, node identity and character set detection.
+ */
+import test;
+import encoding;
+import html;
+
+const PAGE = "<!doctype html><p id='a'>one<br>two</p><!--n--> t <p>x</p>";
+
+class HtmlNodesTest extends test.Test {
+    @test
+    func childNodesIncludeTextAndComments(): void {
+        let d = html.parse(PAGE);
+        let p = d.selectFirst("p");
+        this.assertEquals("document", d.kind());
+        this.assertEquals("doctype", d.childNodes()[0].kind());
+        this.assertEquals(
+            ["text", "element", "text"],
+            p.childNodes().map((html.Node n) => n.kind())
+        );
+        this.assertEquals(["one", "", "two"], p.childNodes().map((html.Node n) => n.data()));
+        this.assertEquals(1, p.children().length());
+        this.assertEquals("comment", p.nextNode().kind());
+        this.assertEquals("n", p.nextNode().data());
+    }
+
+    @test
+    func siblingsStopAtTheEnds(): void {
+        let items = html.parse(PAGE).select("p");
+        this.assertEquals("x", items[0].nextSibling().text());
+        this.assertEquals("one", items[1].previousSibling().childNodes()[0].data());
+        this.assertNull(items[0].previousSibling());
+        this.assertNull(items[0].previousNode());
+        this.assertNull(items[1].nextSibling());
+        this.assertNull(items[1].nextNode());
+    }
+
+    @test
+    func outerMarkupAndMatching(): void {
+        let d = html.parse("<ul class='menu'><li><b>A &amp; B</b></li></ul>");
+        let b = d.selectFirst("b");
+        this.assertEquals("<b>A &amp; B</b>", b.outerHtml());
+        this.assertTrue(b.matches("li > b"));
+        this.assertFalse(b.matches("ul"));
+        this.assertFalse(d.matches("*"));
+        this.assertEquals("b", b.closest("b").tag());
+        this.assertEquals("menu", b.childNodes()[0].closest("ul").attr("class"));
+        this.assertNull(b.closest("table"));
+    }
+
+    @test
+    func scriptAndStyleContentsAreNotEscaped(): void {
+        let d = html.parse(
+            "<script>if (a < b && c) {}</script><style>a > b {}</style><p>x &lt; y</p><svg><style>a &lt; b</style></svg>"
+        );
+        let script = d.selectFirst("script");
+        this.assertEquals("if (a < b && c) {}", script.html());
+        this.assertEquals(script.html(), script.childNodes()[0].outerHtml());
+        this.assertEquals("<script>if (a < b && c) {}</script>", script.outerHtml());
+        this.assertEquals("a > b {}", d.selectFirst("style").html());
+        this.assertEquals("x &lt; y", d.selectFirst("p").html());
+        this.assertEquals("a &lt; b", d.selectFirst("svg style").html());
+    }
+
+    @test
+    func nodesCompareByIdentity(): void {
+        let d = html.parse("<p>x</p><p>x</p>");
+        let first = d.selectFirst("p");
+        let both = d.select("p");
+        this.assertTrue(first == both[0]);
+        this.assertEquals(first, both[0]);
+        this.assertFalse(both[0] == both[1]);
+        this.assertFalse(first == html.parse("<p>x</p><p>x</p>").selectFirst("p"));
+        this.assertTrue(first.parent() == both[1].parent());
+        this.assertEquals(2, {first, both[0], both[1]}.length());
+        this.assertTrue(both.contains(first));
+        this.assertEquals("seen", {first: "seen"}[both[0]]);
+    }
+
+    @test
+    func bytesUseTheDeclaredCharacterSet(): void {
+        let page = encoding.encodeText(
+            "<meta charset='windows-1252'><h1>café</h1>",
+            "windows-1252"
+        );
+        this.assertEquals("windows-1252", html.parse(page).charset());
+        this.assertEquals("café", html.parse(page).selectFirst("h1").text());
+        this.assertEquals(
+            "utf-8",
+            html.parse(page, {"contentType": "text/html; charset=utf-8"}).charset()
+        );
+        let old = "<meta http-equiv='Content-Type' content='text/html; charset=shift_jis'><h1>漢字</h1>";
+        let parsed = html.parse(encoding.encodeText(old, "shift_jis"), {"contentType": null});
+        this.assertEquals("漢字", parsed.selectFirst("h1").text());
+        this.assertEquals("shift_jis", parsed.charset());
+        for (content in ["text/html charset=shift_jis", "Charset = 'SHIFT_JIS'", "charset; charset=shift_jis;x"]) {
+            let page = encoding.encodeText("<meta http-equiv=content-type content=\"${content}\">漢", "shift_jis");
+            this.assertEquals("shift_jis", html.parse(page).charset());
+        }
+    }
+
+    @test
+    func undeclaredBytesAreGuessed(): void {
+        let utf8 = encoding.encodeText("a".repeat(2000) + "é", "utf-8");
+        this.assertEquals("utf-8", html.parse(utf8).charset());
+        this.assertEquals("windows-1252", html.parse(encoding.encodeText("é", "latin1")).charset());
+        this.assertNull(html.parse("é").charset());
+    }
+
+    @test
+    func deepNestingRaises(): void {
+        this.assertThrows(() => html.parse("<div>".repeat(600)), "512 nodes");
+    }
+}

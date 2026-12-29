@@ -603,6 +603,9 @@ func doHTTPRequestAttempts(client *http.Client, req *http.Request, opts httpRetr
 		if httpResponseResultClass != nil {
 			response := newResponseInstance(httpResponseResultClass, status, body, headerDict, urlVal)
 			response.SetField("_headerValues", rawHeaderValuesDict(resp.Header))
+			if charset := native.ReceivedCharset(responseBody, resp.Header.Get("Content-Type")); charset != "" {
+				response.SetField(receivedCharsetField, runtime.String{Value: charset})
+			}
 			return response, resp.StatusCode, nil
 		}
 		entries := map[string]runtime.DictEntry{}

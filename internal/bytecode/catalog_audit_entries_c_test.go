@@ -399,7 +399,7 @@ func init() {
 		"method:errors.Frame.toString":      {setup: groupCFrame, probes: []string{`frame.toString()`}},
 
 		// html
-		"fn:html.parse": {probes: []string{`html.parse("<p class=\"a\">hi</p>")`}},
+		"fn:html.parse": {probes: []string{`html.parse("<p class=\"a\">hi</p>")`, `html.parse(bytes.fromHex("61"), {"contentType": "text/html"})`}, uses: []string{"bytes"}},
 
 		// i18n_native
 		"fn:i18n_native.interpolate": {probes: []string{`i18n_native.interpolate("Hi {name}", {"name": "Ada"})`}},

@@ -1,0 +1,6 @@
+order_id,date,product,quantity,unit_price,currency
+N-1001,2026-11-02,Keyboard,2,49.90,GBP
+N-1002,2026-11-03,Monitor,1,189.00,GBP
+N-1003,2026-11-05,Webcam,3,35.50,EUR
+N-1004,2026-11-09,Keyboard,ten,49.90,GBP
+N-1005,2026-11-12,Headset,4,59.95,EUR

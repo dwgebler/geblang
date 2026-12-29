@@ -1,0 +1,6 @@
+order_id,date,product,quantity,unit_price,currency
+W-3001,2026-11-02,Headset,2,64.00,USD
+W-3002,2026-11-06,Monitor,1,229.00,USD
+W-3003,2026-11-08,Webcam,6,35.50,EUR
+W-3004,2026-11-10,Keyboard,1,49.90,CHF
+W-3005,2026-11-21,Headset,-1,64.00,USD

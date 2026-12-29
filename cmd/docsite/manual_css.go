@@ -116,6 +116,18 @@ blockquote > :last-child { margin-bottom: 0; }
 .list-group-item + .list-group-item { border-top-width: 0; }
 .list-group-item-action:hover { color: var(--m-text); background: var(--m-hover); }
 .list-group-item.active { color: #fff; background: #0d6efd; border-color: #0d6efd; }
+.nav-group { border: 1px solid var(--m-border); border-top-width: 0; background: var(--m-surface); }
+.nav-group > summary { display: flex; padding: .5rem 1rem; cursor: pointer; font-weight: 600; list-style: none; }
+.nav-group > summary::-webkit-details-marker { display: none; }
+.nav-group > summary::before { content: "\25B8"; flex: none; width: 1.1rem; color: var(--m-muted); }
+.nav-group[open] > summary::before { content: "\25BE"; }
+.nav-group > summary:hover { background: var(--m-hover); }
+.nav-group > .list-group-item { border-width: 1px 0 0; padding-left: 2.1rem; font-size: .94rem; }
+.nav-group > .list-group-item.nav-depth-2 { padding-left: 2.8rem; }
+.nav-group > .list-group-item.nav-depth-3 { padding-left: 3.4rem; }
+.symbol-index { list-style: none; padding: 0; columns: 22rem 2; }
+.symbol-index li { break-inside: avoid; margin-bottom: .35rem; }
+.symbol-index span { color: var(--m-muted); font-size: .85rem; }
 .list-group-item.nav-depth-1 { padding-left: 1.75rem; font-size: .94rem; }
 .list-group-item.nav-depth-2 { padding-left: 2.5rem; font-size: .9rem; }
 .list-group-item.nav-depth-3 { padding-left: 3.25rem; font-size: .88rem; }

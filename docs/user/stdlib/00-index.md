@@ -41,14 +41,23 @@ Use the pages below as the user-facing reference. Each page explains the main
 modules in that area, important value types, common calls, and executable-style
 examples.
 
-Everyday values:
+<!-- docsite:nav-groups -->
+
+### Values and text
 
 - [Collections](08-collections.md): list, dict, set, range, and higher-level
   collection algorithms.
 - [Text, Regex, Markdown, And Templates](09-text.md): strings, regex, markdown
   rendering/parsing, and template helpers.
+- [Math, Dates, And UUIDs](11-math-datetime.md): numeric helpers, time values,
+  durations, zones, and UUID generation/parsing.
+- [Money](38-money.md): exact currency values, explicit rounding and total-preserving allocation.
+- [Localization And Translation](37-localization.md): explicit-locale number,
+  currency, and date formatting, collation, and message catalogs.
+- [Utility Modules](20-utilities.md): miscellaneous result, option, version
+  comparison (`semver`), and helper modules that do not fit one larger category.
 
-Core runtime and host integration:
+### Files and processes
 
 - [I/O And Filesystem](01-io.md): standard streams, text and binary file helpers,
   file handles, directories, and filesystem operations.
@@ -60,14 +69,14 @@ Core runtime and host integration:
   (functional `path` plus the class-based `pathlib`).
 - [Watch](04-watch.md): filesystem watching.
 
-Concurrency and streaming:
+### Concurrency
 
 - [Async](05-async.md): tasks, `await`, scheduling helpers, and async program
   structure.
 - [Async I/O](06-async-io.md): async file, HTTP, stream, socket, and parser
   helpers for event-loop-style programs.
 
-Data and transformation:
+### Data formats and security
 
 - [Data Formats](07-data-formats.md): JSON, YAML, TOML, XML, CSV, serde, and
   stream interfaces.
@@ -75,19 +84,23 @@ Data and transformation:
   scraping and data extraction.
 - [Bytes, Encoding, And Compression](10-bytes.md): bytes, base encodings,
   checksums, hashes, and compression.
-- [Math, Dates, And UUIDs](11-math-datetime.md): numeric helpers, time values,
-  durations, zones, and UUID generation/parsing.
-- [Money](38-money.md): exact currency values, explicit rounding and total-preserving allocation.
-- [Localization And Translation](37-localization.md): explicit-locale number,
-  currency, and date formatting, collation, and message catalogs.
 - [Security modules: crypt, secrets and secureRandom](12-security.md): secrets, cryptographic
   helpers, passwords, JWT, certificates, keys, CSRs, and provably-fair random
   draws.
+- [Zstd Compression](25-clib-zstd.md): fast Zstandard compression and
+  decompression via libzstd, with FFI capability gating.
+- [File Type and MIME Detection](28-clib-magic.md): content-based file type
+  and MIME detection via libmagic, accurate even when extensions are missing.
 
-Application building:
+### Command line and terminal
 
 - [CLI](13-cli.md): command-line arguments, prompts, masked input, terminal
   output, progress UI, and command helpers.
+- [Terminal UI](29-clib-curses.md): full-screen terminal UI via libncurses -
+  window init, cursor movement, keyboard input, and colour/attribute control.
+
+### Web and networking
+
 - [HTTP, Networking, And WebSockets](14-http-net.md): HTTP client/server,
   sockets, networking helpers, WebSocket client/server support, and SSE
   primitives.
@@ -100,8 +113,12 @@ Application building:
 - [Web Modules](15-web-router.md): request/response wrappers, routing,
   decorators, middleware, sessions, cache/auth/form helpers, SSE, and web
   testing support.
+- [Headless Browser](26-browser.md): drive a headless Chrome over the DevTools
+  Protocol for functional testing and scripted control - navigate, interact,
+  read, screenshot, cookies, request interception (experimental; needs Chrome
+  and the `--allow-browser` flag).
 
-Infrastructure and data stores:
+### Databases, queues and jobs
 
 - [Data Stores](16-data-stores.md): overview for persistence, cache,
   configuration, and schema validation.
@@ -117,19 +134,8 @@ Infrastructure and data stores:
 - [Durable Jobs And Workers](40-jobs.md): SQL-backed background jobs with
   retries and recurring schedules, run by worker processes.
 
-Operations, introspection, and extension:
+### AI and models
 
-- [Errors](../08-errors.md#the-errors-module): the `errors` module for
-  creating, wrapping, and inspecting errors and stack traces.
-- [Logging](17a-logging.md): structured logging to stdout, stderr, files,
-  streams, syslog, or custom handlers.
-- [Observability](17-observability.md): metrics, tracing, and profiling.
-- [Reflection And Testing](18-reflect-test.md): runtime metadata, docblocks,
-  decorators, function/class/module reflection, and class-based testing.
-- [Environment and Extensions](19-env-ext.md): dotenv, external extension
-  processes, extension protocol calls, and binary frame handling.
-- [Foreign Function Interface](22-ffi.md): in-process calls into C-ABI shared
-  libraries (libtorch, libsqlite, libcurl, ...) with capability gating.
 - [LLM](23-llm.md): provider-agnostic client for chat completions, embeddings,
   image analysis, and image generation across OpenAI, Azure OpenAI,
   Anthropic, AWS Bedrock, Google Gemini, and Vertex AI.
@@ -142,23 +148,9 @@ Operations, introspection, and extension:
 - [Local Models](25-onnx-transformers.md): offline WordPiece tokenization, ONNX
   model inference, and on-device sentence-transformer embeddings (experimental;
   needs ONNX Runtime and the `--allow-onnx` flag).
-- [Headless Browser](26-browser.md): drive a headless Chrome over the DevTools
-  Protocol for functional testing and scripted control - navigate, interact,
-  read, screenshot, cookies, request interception (experimental; needs Chrome
-  and the `--allow-browser` flag).
-- [Zstd Compression](25-clib-zstd.md): fast Zstandard compression and
-  decompression via libzstd, with FFI capability gating.
-- [systemd Integration](26-clib-systemd.md): sd_notify readiness protocol
-  (READY, WATCHDOG, STATUS) and structured journald logging. Linux only.
-- [File Type and MIME Detection](28-clib-magic.md): content-based file type
-  and MIME detection via libmagic, accurate even when extensions are missing.
-- [Terminal UI](29-clib-curses.md): full-screen terminal UI via libncurses -
-  window init, cursor movement, keyboard input, and colour/attribute control.
-- [Image](27-image.md): portable native raster-image module (PNG, JPEG, GIF,
-  WebP decode; PNG/JPEG/GIF encode); load, create, resize, crop, rotate, draw
-  shapes and text, composite, and encode with no system library required.
-- [Barcodes and QR Codes](39-barcode.md): QR, Data Matrix, Aztec, PDF417,
-  Code 128/39/93, EAN, UPC-A, ITF and Codabar rendered as images.
+
+### Numbers and science
+
 - [ndarray](30-ndarray.md): N-dimensional numeric arrays - elementwise
   arithmetic with broadcasting, zero-copy views, reductions, linear algebra,
   and seeded random generation.
@@ -180,8 +172,30 @@ Operations, introspection, and extension:
 - [geo](35-geo.md): geodetic calculations on the sphere - great-circle distance
   (Haversine), initial bearing, midpoint, and destination point. Coordinates in
   decimal degrees; distance unit is km by default.
-- [Utility Modules](20-utilities.md): miscellaneous result, option, version
-  comparison (`semver`), and helper modules that do not fit one larger category.
+
+### Images
+
+- [Image](27-image.md): portable native raster-image module (PNG, JPEG, GIF,
+  WebP decode; PNG/JPEG/GIF encode); load, create, resize, crop, rotate, draw
+  shapes and text, composite, and encode with no system library required.
+- [Barcodes and QR Codes](39-barcode.md): QR, Data Matrix, Aztec, PDF417,
+  Code 128/39/93, EAN, UPC-A, ITF and Codabar rendered as images.
+
+### Operations and extensions
+
+- [Logging](17a-logging.md): structured logging to stdout, stderr, files,
+  streams, syslog, or custom handlers.
+- [Observability](17-observability.md): metrics, tracing, and profiling.
+- [Reflection And Testing](18-reflect-test.md): runtime metadata, docblocks,
+  decorators, function/class/module reflection, and class-based testing.
+- [Errors](../08-errors.md#the-errors-module): the `errors` module for
+  creating, wrapping, and inspecting errors and stack traces.
+- [Environment and Extensions](19-env-ext.md): dotenv, external extension
+  processes, extension protocol calls, and binary frame handling.
+- [Foreign Function Interface](22-ffi.md): in-process calls into C-ABI shared
+  libraries (libtorch, libsqlite, libcurl, ...) with capability gating.
+- [systemd Integration](26-clib-systemd.md): sd_notify readiness protocol
+  (READY, WATCHDOG, STATUS) and structured journald logging. Linux only.
 
 Generated source API pages are available under the API section of the site. They
 are useful for quick exported-signature lookup, but the module reference pages

@@ -420,7 +420,15 @@ func (e *Evaluator) pageClass() *runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		return null(p.Navigate(url, event, timeout))
+		document, err := p.Navigate(url, event, timeout)
+		if err != nil || document == nil {
+			return null(err)
+		}
+		return orderedDict(
+			"url", runtime.String{Value: document.URL},
+			"status", runtime.NewInt64(int64(document.Status)),
+			"headers", stringMapDict(document.RespHeaders),
+		), nil
 	})
 	navOpts := func(args []runtime.Value, n int, name string) (string, time.Duration, error) {
 		o, err := optsArg(args, n, name)

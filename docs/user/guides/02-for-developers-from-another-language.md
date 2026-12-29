@@ -85,7 +85,7 @@ Things to notice:
 | Inheritance | `class Admin(User):` | `class Admin extends User { }` | (embedding) | `class Admin extends User { }` | `class Admin extends User { }` | `class Admin extends User { }` |
 | Parent constructor | `super().__init__(name)` | `super(name)` | (not applicable) | `super(name);` | `parent::__construct($name);` | `parent(name);` |
 | Interface | (Protocol / ABC) | (TypeScript interface) | `type I interface { }` | `interface I { }` | `interface I { }` | `interface I { }` |
-| Generics | (type hints: `list[T]`) | (TypeScript: `function f<T>`) | `func f[T any](v T) T` | `<T> T f(T v)` | (no native generics; `@template` docblocks) | `func f<T>(T v): T` |
+| Generics | `def f[T](v: T) -> T` (type hints) | (TypeScript: `function f<T>`) | `func f[T any](v T) T` | `<T> T f(T v)` | (no native generics; `@template` docblocks) | `func f<T>(T v): T` |
 | Module import | `import math` | `import * as math from 'math'` | `import "math"` | `import java.lang.Math;` | `require 'math.php';` | `import math;` |
 | Named import | `from math import sqrt` | `import { sqrt } from 'math'` | (dot access after import) | `import static ...Math.sqrt;` | `use function Math\sqrt;` | `from math import sqrt;` |
 | Error handling | `try: ... except ValueError as e:` | `try { } catch (e) { }` | `if err != nil { }` | `try { } catch (Exception e) { }` | `try { } catch (ValueError $e) { }` | `try { } catch (ValueError e) { }` |

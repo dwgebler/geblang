@@ -979,7 +979,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"isError":       Fn([]string{}, "bool", "True when the request never completed a round trip (batch result only)."),
 				"error":         Fn([]string{}, "?string", "The transport failure message, or null when isError() is false."),
 				"body":          Fn([]string{}, "any", "Returns the raw body value, untyped (the method form of r[\"body\"])."),
-				"text":          Fn([]string{}, "string", "Returns the body as a UTF-8 string."),
+				"text":          Fn([]string{}, "string", "Returns the body as text; a received body is decoded with the character set of its Content-Type (UTF-8 without one)."),
 				"bytes":         Fn([]string{}, "bytes", "Returns the body as raw bytes."),
 				"json":          Fn([]string{}, "any", "Parses the body as JSON."),
 				"header":        Fn([]string{"string name"}, "?string", "Returns the first value of the named header, or null."),
@@ -1834,6 +1834,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"encoding": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
+			"decodeText":      Fn([]string{"bytes data", "string charset", "dict<string, any> opts = {}"}, "string", "Decodes bytes in a named character set. opts.errors: replace (default) or strict."),
+			"encodeText":      Fn([]string{"string text", "string charset", "dict<string, any> opts = {}"}, "bytes", "Encodes text in a named character set. opts.errors: replace (default, writes ?) or strict."),
 			"base64Encode":    Fn([]string{"string|bytes value"}, "string", "Standard Base64 encode (string or bytes input)."),
 			"base64Decode":    Fn([]string{"string text"}, "string", "Standard Base64 decode to a string. For binary, use bytes.fromBase64."),
 			"base32Encode":    Fn([]string{"string|bytes value"}, "string", "Base32 encode (RFC 4648, string or bytes input)."),
@@ -1932,8 +1934,31 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"html": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"parse": Fn([]string{"string source"}, "html.Node", "Parses an HTML document and returns the root node, for DOM traversal and CSS-selector queries (select/selectFirst/text/attr/attrs/tag/html/children/parent)."),
-		}, Classes: map[string]string{"Node": "Parsed HTML node; nameable as html.Node."}}
+			"parse": Fn([]string{"string source"}, "html.Node", "Parses an HTML document and returns the root node. For bytes the character set comes from a byte order mark, opts.contentType, a meta declaration, or a guess.").Or("bytes source", "dict<string, any> opts = {}"),
+		}, Classes: map[string]string{"Node": "Parsed HTML node; nameable as html.Node."}, ClassMethods: map[string]map[string]FunctionDoc{
+			"Node": {
+				"select":          Fn([]string{"string selector"}, "list<html.Node>", "Every matching descendant element, in document order."),
+				"selectFirst":     Fn([]string{"string selector"}, "?html.Node", "The first matching descendant element, or null."),
+				"matches":         Fn([]string{"string selector"}, "bool", "Whether this element itself matches the selector."),
+				"closest":         Fn([]string{"string selector"}, "?html.Node", "This element or its nearest ancestor that matches, or null."),
+				"text":            Fn([]string{}, "string", "All the text inside this node."),
+				"attr":            Fn([]string{"string name"}, "?string", "One attribute's value, or null."),
+				"attrs":           Fn([]string{}, "dict<string, string>", "Every attribute."),
+				"tag":             Fn([]string{}, "string", "The element's tag name."),
+				"kind":            Fn([]string{}, "string", "document, element, text, comment or doctype."),
+				"data":            Fn([]string{}, "string", "The text of a text or comment node, and an empty string for the others."),
+				"html":            Fn([]string{}, "string", "The markup inside this node."),
+				"outerHtml":       Fn([]string{}, "string", "The markup of this node, itself included."),
+				"children":        Fn([]string{}, "list<html.Node>", "Child elements."),
+				"childNodes":      Fn([]string{}, "list<html.Node>", "Children of every kind, text and comments included."),
+				"parent":          Fn([]string{}, "?html.Node", "The parent node, or null at the root."),
+				"nextSibling":     Fn([]string{}, "?html.Node", "The next element beside this node, or null."),
+				"previousSibling": Fn([]string{}, "?html.Node", "The previous element beside this node, or null."),
+				"nextNode":        Fn([]string{}, "?html.Node", "The next node of any kind beside this one, or null."),
+				"previousNode":    Fn([]string{}, "?html.Node", "The previous node of any kind beside this one, or null."),
+				"charset":         Fn([]string{}, "?string", "The character set a document parsed from bytes was read in, or null when it was parsed from a string."),
+			},
+		}}
 	}),
 	"maps": module(func() ModuleDoc {
 		return ModuleDoc{Classes: map[string]string{
@@ -2182,7 +2207,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"close":        Fn([]string{}, "void", "Closes the context and its pages (1.38.0)."),
 			},
 			"Page": {
-				"goto":              Fn([]string{"string url", "dict<string, any> opts = {}"}, "void", "Navigates to url. opts: waitUntil (load, domcontentloaded, networkidle), timeoutMs."),
+				"goto":              Fn([]string{"string url", "dict<string, any> opts = {}"}, "?dict<string, any>", "Navigates to url and returns the document's {url, status, headers} after redirects, or null when nothing was requested. opts: waitUntil (load, domcontentloaded, networkidle), timeoutMs."),
 				"reload":            Fn([]string{"dict<string, any> opts = {}"}, "void", "Reloads the page. opts: waitUntil, timeoutMs."),
 				"goBack":            Fn([]string{"dict<string, any> opts = {}"}, "bool", "Goes back in history; false when there is no earlier entry (1.38.0)."),
 				"goForward":         Fn([]string{"dict<string, any> opts = {}"}, "bool", "Goes forward in history; false when there is no later entry (1.38.0)."),

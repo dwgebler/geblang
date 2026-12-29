@@ -44,7 +44,7 @@ var restrictRules = []restrictRule{
 	{module: "dotenv", need: GroupEnv, members: "apply"},
 	{module: "dotenv", need: GroupFS, members: "load"},
 	{module: "dotenv", need: GroupFS | GroupEnv, members: "loadAndApply"},
-	{module: "encoding", members: "base32Decode base32Encode base58Decode base58Encode base64Decode base64Encode base64UrlDecode base64UrlEncode htmlEscape htmlUnescape sanitizeHtml urlDecode urlEncode"},
+	{module: "encoding", members: "base32Decode base32Encode base58Decode base58Encode base64Decode base64Encode base64UrlDecode base64UrlEncode decodeText encodeText htmlEscape htmlUnescape sanitizeHtml urlDecode urlEncode"},
 	{module: "errors", members: "Frame StackTrace", inert: true},
 	{module: "errors", members: "class frames hasStackTrace is message new stackTrace wrap"},
 	{module: "ext", need: GroupProcess | GroupNet, members: "ExtensionHandle call callWithOptions close connect functions load"},

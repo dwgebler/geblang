@@ -1,0 +1,5 @@
+order_id,date,product,quantity,unit_price,currency
+S-2001,2026-11-01,Monitor,2,189.00,GBP
+S-2002,2026-11-04,Headset,1,64.00,USD
+S-2003,2026-02-30,Webcam,1,35.50,EUR
+S-2004,2026-11-15,Keyboard,5,49.90,GBP

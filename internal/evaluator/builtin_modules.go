@@ -618,6 +618,8 @@ func (e *Evaluator) builtinModuleTable() map[string]map[string]builtinFunc {
 			"size":        e.registryBuiltin("binary", "size"),
 		},
 		"encoding": {
+			"decodeText":      e.registryBuiltin("encoding", "decodeText"),
+			"encodeText":      e.registryBuiltin("encoding", "encodeText"),
 			"base64Encode":    e.registryBuiltin("encoding", "base64Encode"),
 			"base64Decode":    e.registryBuiltin("encoding", "base64Decode"),
 			"base32Encode":    e.registryBuiltin("encoding", "base32Encode"),

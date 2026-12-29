@@ -25,18 +25,20 @@ type searchEntry struct {
 	Heading string `json:"h"`
 	URL     string `json:"u"`
 	Text    string `json:"x"`
+	// Symbols are the functions and decorators this section documents.
+	Symbols []string `json:"s,omitempty"`
 }
 
 // buildSearchIndex splits each rendered page at its h1-h4 headings so results link to the matching section.
 func buildSearchIndex(pages []page) []searchEntry {
 	var entries []searchEntry
 	for _, p := range pages {
-		if strings.EqualFold(path.Base(p.Output), "AGENTS.html") {
+		if strings.EqualFold(path.Base(p.Output), "AGENTS.html") || p.Output == functionIndexFile {
 			continue
 		}
 		body := p.HTML
 		matches := sectionHeadingPattern.FindAllStringSubmatchIndex(body, -1)
-		add := func(heading, anchor, content string) {
+		add := func(heading, anchor, content, headingHTML string) {
 			text := plainText(content)
 			heading = plainText(heading)
 			if text == "" && heading == "" {
@@ -46,23 +48,33 @@ func buildSearchIndex(pages []page) []searchEntry {
 			if anchor != "" {
 				url += "#" + anchor
 			}
+			var symbols []string
+			if documentsSymbols(p) {
+				symbols = sectionSymbols(headingHTML + content)
+			}
 			for _, chunk := range splitSearchText(text) {
-				entries = append(entries, searchEntry{Title: p.Title, Heading: heading, URL: url, Text: chunk})
+				entry := searchEntry{Title: p.Title, Heading: heading, URL: url, Text: chunk}
+				for _, symbol := range symbols {
+					if strings.Contains(chunk, symbol) || strings.Contains(heading, symbol) {
+						entry.Symbols = append(entry.Symbols, symbol)
+					}
+				}
+				entries = append(entries, entry)
 			}
 		}
 		if len(matches) == 0 {
-			add(p.Title, "", body)
+			add(p.Title, "", body, "")
 			continue
 		}
 		if lead := body[:matches[0][0]]; strings.TrimSpace(plainText(lead)) != "" {
-			add(p.Title, "", lead)
+			add(p.Title, "", lead, "")
 		}
 		for i, m := range matches {
 			end := len(body)
 			if i+1 < len(matches) {
 				end = matches[i+1][0]
 			}
-			add(body[m[6]:m[7]], body[m[4]:m[5]], body[m[1]:end])
+			add(body[m[6]:m[7]], body[m[4]:m[5]], body[m[1]:end], body[m[0]:m[1]])
 		}
 	}
 	return entries
@@ -103,11 +115,68 @@ func searchBoxHTML(current page) string {
 	root := strings.TrimSuffix(relHref(current.Output, "index.html"), "index.html")
 	return `
       <div class="docsearch" data-root="` + root + `">
-        <input class="docsearch-input" type="search" placeholder="Search this manual" aria-label="Search this manual" autocomplete="off" spellcheck="false">
+        <input class="docsearch-input" type="search" placeholder="Search this manual (Ctrl+K)" aria-label="Search this manual" aria-keyshortcuts="Control+K Meta+K" autocomplete="off" spellcheck="false">
         <div class="docsearch-results" role="listbox" hidden></div>
       </div>
       <script src="` + root + searchScriptFile + `" defer></script>`
 }
+
+// searchRankScript is separate from the page script so a test can run it without a browser.
+const searchRankScript = `function docsearchRank(index, query) {
+  var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!terms.length) { return { terms: terms, hits: [] }; }
+  var phrase = terms.join(" ");
+  function chapterOf(e, module) {
+    return e.u.replace(/\.html.*$/, "").split("/").pop() === module || e.lt.split(/[^\w.]+/).indexOf(module) >= 0;
+  }
+  function names(e, module) {
+    return chapterOf(e, module) || e.lh.split(/[^\w.]+/).indexOf(module) >= 0;
+  }
+  function symbolScore(e, term) {
+    var name = term.replace(/\(.*$/, "").replace(/^@/, "");
+    if (!name) { return 0; }
+    var dot = name.lastIndexOf("."), owner = dot > 0 ? name.slice(0, dot) : "", last = name.slice(dot + 1), best = 0;
+    e.ls.forEach(function (symbol) {
+      var s = 0;
+      if (symbol === name) { s = 60; }
+      else if (owner && symbol === last && names(e, owner)) { s = 50; }
+      else if (!owner && symbol.slice(-name.length - 1) === "." + name) { s = 45; }
+      else if (name.length > 2 && (symbol.indexOf(name) === 0 || symbol.indexOf("." + name) >= 0)) { s = 12; }
+      if (s > best) { best = s; }
+    });
+    /* A module's own chapter beats a passing call elsewhere when neither lists the function. */
+    if (!best && owner && chapterOf(e, owner) && e.lx.indexOf(name) >= 0) { best = 6; }
+    return best;
+  }
+  var hits = [], byUrl = {};
+  index.forEach(function (e) {
+    var score = 0;
+    for (var i = 0; i < terms.length; i++) {
+      var term = terms[i], s = symbolScore(e, term);
+      if (e.lh.indexOf(term) >= 0) { s += 10; }
+      if (e.lt.indexOf(term) >= 0) { s += 4; }
+      if (e.lx.indexOf(term) >= 0) { s += 2; }
+      if (!s) { return; }
+      score += s;
+    }
+    if (e.lh === phrase) { score += 20; }
+    var seen = byUrl[e.u];
+    if (seen) {
+      if (score > seen.score) { seen.e = e; seen.score = score; }
+      return;
+    }
+    byUrl[e.u] = { e: e, score: score };
+    hits.push(byUrl[e.u]);
+  });
+  hits.sort(function (a, b) { return b.score - a.score; });
+  return { terms: terms, hits: hits.slice(0, 12) };
+}
+function docsearchPrepare(entries) {
+  return entries.map(function (e) {
+    return { t: e.t, h: e.h, u: e.u, x: e.x, lt: e.t.toLowerCase(), lh: e.h.toLowerCase(), lx: e.x.toLowerCase(), ls: (e.s || []).map(function (symbol) { return symbol.toLowerCase().replace(/^@/, ""); }) };
+  });
+}
+`
 
 const searchScript = `(function () {
   var box = document.querySelector(".docsearch");
@@ -124,9 +193,7 @@ const searchScript = `(function () {
     var script = document.createElement("script");
     script.src = root + "search-index.js";
     script.onload = function () {
-      index = (window.__docsearch || []).map(function (e) {
-        return { t: e.t, h: e.h, u: e.u, x: e.x, lt: e.t.toLowerCase(), lh: e.h.toLowerCase(), lx: e.x.toLowerCase() };
-      });
+      index = docsearchPrepare(window.__docsearch || []);
       done();
     };
     document.head.appendChild(script);
@@ -139,44 +206,23 @@ const searchScript = `(function () {
   }
 
   function highlight(text, terms) {
-    var out = esc(text);
-    terms.forEach(function (term) {
-      var pattern = new RegExp("(" + esc(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
-      out = out.replace(pattern, "<mark>$1</mark>");
-    });
-    return out;
+    var found = marked(terms).map(function (term) { return esc(term).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); });
+    return found.length ? esc(text).replace(new RegExp("(" + found.join("|") + ")", "gi"), "<mark>$1</mark>") : esc(text);
   }
 
-  function search(query) {
-    var terms = query.toLowerCase().split(/\s+/).filter(Boolean);
-    if (!terms.length) { return { terms: terms, hits: [] }; }
-    var hits = [], byUrl = {};
-    index.forEach(function (e) {
-      var score = 0;
-      for (var i = 0; i < terms.length; i++) {
-        var term = terms[i], s = 0;
-        if (e.lh.indexOf(term) >= 0) { s += 10; }
-        if (e.lt.indexOf(term) >= 0) { s += 4; }
-        if (e.lx.indexOf(term) >= 0) { s += 2; }
-        if (!s) { return; }
-        score += s;
-      }
-      if (e.lh === query.toLowerCase().trim()) { score += 20; }
-      var seen = byUrl[e.u];
-      if (seen) {
-        if (score > seen.score) { seen.e = e; seen.score = score; }
-        return;
-      }
-      byUrl[e.u] = { e: e, score: score };
-      hits.push(byUrl[e.u]);
-    });
-    hits.sort(function (a, b) { return b.score - a.score; });
-    return { terms: terms, hits: hits.slice(0, 12) };
+  function search(query) { return docsearchRank(index, query); }
+
+  function marked(terms) {
+    return terms.concat(terms.map(function (term) { return term.slice(term.lastIndexOf(".") + 1); })).filter(function (term, i, all) { return term.length > 1 && all.indexOf(term) === i; });
   }
 
   function snippet(e, terms) {
     var at = -1;
-    for (var i = 0; i < terms.length && at < 0; i++) { at = e.lx.indexOf(terms[i]); }
+    for (var i = 0; i < terms.length && at < 0; i++) {
+      var last = terms[i].slice(terms[i].lastIndexOf(".") + 1);
+      if (e.ls.length) { at = e.lx.indexOf(last + "("); }
+      if (at < 0) { at = e.lx.indexOf(terms[i]); }
+    }
     if (at < 0) { at = 0; }
     var start = Math.max(0, at - 60);
     var text = e.x.slice(start, start + 170);
@@ -224,6 +270,12 @@ const searchScript = `(function () {
     }
   });
   document.addEventListener("keydown", function (event) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+      input.focus();
+      input.select();
+      event.preventDefault();
+      return;
+    }
     if (event.key === "/" && document.activeElement !== input && !/input|textarea/i.test(document.activeElement.tagName)) {
       input.focus();
       event.preventDefault();

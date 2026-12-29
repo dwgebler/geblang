@@ -22,8 +22,8 @@ for (link in doc.select("a[href]")) {
 
 ## Parsing
 
-`html.parse(source: string): Node` parses a document and returns its root
-`Node`. Parsing is lenient and never throws on malformed markup:
+`html.parse(string source): html.Node` parses a document and returns its root
+node. Malformed markup is repaired, not refused:
 
 - A fragment is wrapped in an implied `<html><body>` tree, so
   `html.parse("<li>x</li>")` still has a `body` you can query.
@@ -38,22 +38,72 @@ doc.tag();                          # "#document"
 doc.selectFirst("body").children(); # [<html.Node li>]
 ```
 
+Elements nested more than 512 deep raise `RuntimeError`, so catch it when the
+page comes from somewhere you do not control.
+
+### Parsing bytes
+
+`html.parse(bytes source, dict<string, any> opts = {})` works out the
+document's character set as a browser does. The first of these decides it:
+
+1. A byte order mark.
+2. `opts.contentType`, the value of the response's `Content-Type` header.
+3. A `<meta charset>` or `<meta http-equiv="Content-Type">` in the first 1024
+   bytes.
+4. UTF-8 when the bytes are valid UTF-8, and windows-1252 otherwise.
+
+`charset()` on any node of the document names the character set used. It is
+`null` when the document was parsed from a string.
+
+<!-- doctest:run -->
+```gb
+import encoding;
+import html;
+import io;
+
+let page = encoding.encodeText("<meta charset='windows-1252'><h1>caf\u{E9}</h1>", "windows-1252");
+let doc = html.parse(page);
+io.println(doc.charset());
+io.println(doc.selectFirst("h1").text());
+```
+
+```text
+windows-1252
+café
+```
+
+For a downloaded page, pass the bytes and the header:
+
+```gb
+let r = http.get(address);
+let doc = html.parse(r.bytes(), {"contentType": r.header("Content-Type")});
+```
+
 ## Nodes
 
-Every element and the document root are `Node` values. A node carries these
-methods:
+Elements, text, comments and the document itself are all `html.Node` values. A
+node carries these methods:
 
 | Method | Returns | Description |
 |--------|---------|-------------|
 | `select(selector)` | `list<Node>` | Every descendant element matching the CSS selector, in document order. |
 | `selectFirst(selector)` | `?Node` | The first matching descendant, or `null` if none match. |
+| `matches(selector)` | `bool` | Whether this element itself matches the selector. |
+| `closest(selector)` | `?Node` | This element, or its nearest ancestor that matches, or `null`. |
 | `text()` | `string` | The concatenated text of this node and all its descendants. Whitespace is preserved as written. |
 | `attr(name)` | `?string` | The value of the named attribute, or `null` if the node has no such attribute. |
 | `attrs()` | `dict<string, string>` | All attributes of the node as a dict. |
 | `tag()` | `string` | The element's lowercased tag name (`#document` for the root, `""` for non-elements). |
+| `kind()` | `string` | `"document"`, `"element"`, `"text"`, `"comment"` or `"doctype"`. |
+| `data()` | `string` | The text of a text or comment node; `""` for the others. |
 | `html()` | `string` | The node's inner HTML (its children serialized back to markup). |
+| `outerHtml()` | `string` | The node's own markup, including its children. |
 | `children()` | `list<Node>` | The node's direct child elements. Text and comment nodes are skipped. |
+| `childNodes()` | `list<Node>` | The node's direct children of every kind, text and comments included. |
 | `parent()` | `?Node` | The parent node, or `null` for the root. |
+| `nextSibling()` / `previousSibling()` | `?Node` | The element after or before this node, or `null`. |
+| `nextNode()` / `previousNode()` | `?Node` | The node of any kind after or before this one, or `null`. |
+| `charset()` | `?string` | The character set the document was read in; see [Parsing bytes](#parsing-bytes). |
 
 ```gb
 let doc = html.parse("<article><h1 id=\"t\">Title</h1><p>Body <em>text</em>.</p></article>");
@@ -80,6 +130,38 @@ let nav = doc.selectFirst("nav");
 if (nav != null) {
     io.println(nav.html());
 }
+```
+
+Text that sits beside elements is reached through `childNodes()`:
+
+<!-- doctest:run -->
+```gb
+import html;
+import io;
+
+let address = html.parse("<p>1 High Street<br>Bristol</p>").selectFirst("p");
+for (node in address.childNodes()) {
+    if (node.kind() == "text") {
+        io.println(node.data());
+    }
+}
+```
+
+```text
+1 High Street
+Bristol
+```
+
+### Comparing nodes
+
+Two nodes are equal when they are the same node of the same parsed document,
+however each was reached. Nodes that only look alike are not equal, and neither
+are nodes from two separate parses. A node also works as a dict key or a set
+member:
+
+```gb
+let seen = {doc.selectFirst("li")};
+doc.select("li")[0] in seen;     # true
 ```
 
 ## CSS selectors
@@ -144,7 +226,7 @@ import http;
 import io;
 
 let resp = http.get("https://en.wikipedia.org/wiki/Special:Random");
-let title = html.parse(resp.text()).selectFirst("h1").text();
+let title = html.parse(resp.bytes(), {"contentType": resp.header("Content-Type")}).selectFirst("h1").text();
 io.println(title + " (" + resp.url() + ")");
 ```
 
@@ -152,10 +234,10 @@ io.println(title + " (" + resp.url() + ")");
 
 - `text()` walks the whole subtree, so it returns the visible text of nested
   elements too; it does not collapse or trim whitespace.
-- `html()` is the node's inner HTML. To recover a child's own markup, select
-  the child and call `html()` on it.
-- `children()` yields element children only. To reach text content, use
-  `text()`.
+- `html()` is the node's inner HTML, and `outerHtml()` includes the node itself.
+  The contents of `<script>` and `<style>` are returned as written, not escaped.
+- `children()` yields element children only. `childNodes()` includes text and
+  comments.
 - Nodes are ordinary garbage-collected values. Holding any node keeps its
   document tree alive (parents and siblings remain reachable); once you drop
   all references to a parsed document, it is collected like any other value.

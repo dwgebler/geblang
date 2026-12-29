@@ -5,6 +5,7 @@ import (
 	pathlib "path"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // URLValue mirrors the interpreter's runtime.URLValue: it stores the raw URL
@@ -19,16 +20,26 @@ func NewURL(arg any) *URLValue {
 		if err != nil {
 			panic(NewError("RuntimeError", "url.URL: "+err.Error()))
 		}
+		requireASCIIHost(parsed, "url.URL")
 		return &URLValue{raw: parsed.String()}
 	}
 	if _, _, ok := urlStringKeyDict(arg); ok {
-		return &URLValue{raw: urlBuildString(arg)}
+		return &URLValue{raw: urlBuildString(arg, "url.URL")}
 	}
 	panic(NewError("RuntimeError", "url.URL expects string or dict"))
 }
 
 // URLStringify backs url.stringify(dict): builds a URL string from a parts dict.
-func URLStringify(parts any) string { return urlBuildString(parts) }
+func URLStringify(parts any) string { return urlBuildString(parts, "url.stringify") }
+
+// requireASCIIHost refuses a host the interpreter converts with IDNA tables this standard-library-only package lacks.
+func requireASCIIHost(u *url.URL, label string) {
+	host := u.Hostname()
+	if strings.Contains(host, ":") || strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return
+	}
+	panic(NewError("ValueError", label+": a native build cannot convert the international host name \""+host+"\"; write it in its xn-- form"))
+}
 
 func (u *URLValue) parse(method string) *url.URL {
 	parsed, err := url.Parse(u.raw)
@@ -63,6 +74,7 @@ func (u *URLValue) WithScheme(s string) *URLValue {
 func (u *URLValue) WithHost(s string) *URLValue {
 	p := u.parse("withHost")
 	p.Host = s
+	requireASCIIHost(p, "url.URL.withHost")
 	return &URLValue{raw: p.String()}
 }
 
@@ -119,6 +131,7 @@ func urlFromArg(arg any) *url.URL {
 	if err != nil {
 		panic(NewError("RuntimeError", "url.URL.resolve: "+err.Error()))
 	}
+	requireASCIIHost(ref, "url.URL.resolve")
 	return ref
 }
 
@@ -147,7 +160,7 @@ func urlPartsDict(parsed *url.URL) *OrderedDict[string, any] {
 
 // urlBuildString builds a URL string from a parts dict, mirroring the
 // interpreter's buildURLString (scheme/host/port/path/query/fragment).
-func urlBuildString(parts any) string {
+func urlBuildString(parts any, label string) string {
 	_, get, _ := urlStringKeyDict(parts)
 	u := url.URL{
 		Scheme:   urlDictString(parts, "scheme"),
@@ -164,6 +177,7 @@ func urlBuildString(parts any) string {
 	if q, ok := get("query"); ok {
 		u.RawQuery = urlQueryValues(q).Encode()
 	}
+	requireASCIIHost(&u, label)
 	return u.String()
 }
 

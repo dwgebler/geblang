@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -30,15 +31,17 @@ type Page struct {
 	promptText   string
 	seq          int64
 	requests     map[string]*Request
-	order        []*Request
-	navs         []navigation
-	lifecycle    map[string]map[string]bool
-	loaders      []string
-	cast         *screencast
-	downloadDir  string
-	reqFloor     int64
-	navMark      int64
-	dlMark       int64
+	// documents outlive the bounded log, so goto finds its own however much a page requests or navigates afterwards.
+	documents   []*Request
+	order       []*Request
+	navs        []navigation
+	lifecycle   map[string]map[string]bool
+	loaders     []string
+	cast        *screencast
+	downloadDir string
+	reqFloor    int64
+	navMark     int64
+	dlMark      int64
 
 	mouseX, mouseY float64
 	buttons        int
@@ -254,6 +257,7 @@ func (p *Page) onRequest(params json.RawMessage) {
 			Headers map[string]string `json:"headers"`
 		} `json:"request"`
 		Type             string  `json:"type"`
+		FrameID          string  `json:"frameId"`
 		Timestamp        float64 `json:"timestamp"`
 		RedirectResponse *struct {
 			Status     int    `json:"status"`
@@ -272,6 +276,12 @@ func (p *Page) onRequest(params json.RawMessage) {
 	p.seq++
 	r := &Request{Seq: p.seq, ID: ev.RequestID, URL: ev.Request.URL, Method: ev.Request.Method, ResourceType: ev.Type, Headers: ev.Request.Headers, Start: ev.Timestamp}
 	p.requests[ev.RequestID] = r
+	if ev.Type == "Document" && ev.FrameID == p.TargetID {
+		p.documents = append(p.documents, r)
+		if len(p.documents) > 32 {
+			p.documents = p.documents[1:]
+		}
+	}
 	p.order = append(p.order, r)
 	if len(p.order) > logLimit {
 		drop := p.order[0]
@@ -528,29 +538,42 @@ func LifecycleEvent(waitUntil string) (string, bool) {
 	return "", false
 }
 
-// Navigate loads url and waits until the main frame reaches the lifecycle event.
-func (p *Page) Navigate(url, event string, timeout time.Duration) error {
+// Navigate loads url, waits for the main frame's lifecycle event, and returns the document's request after redirects, or nil when there was none.
+func (p *Page) Navigate(url, event string, timeout time.Duration) (*Request, error) {
 	p.startNavigation()
 	res, err := p.Send("Page.navigate", map[string]any{"url": url})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var r struct {
 		LoaderID  string `json:"loaderId"`
 		ErrorText string `json:"errorText"`
 	}
 	if err := json.Unmarshal(res, &r); err != nil {
-		return err
+		return nil, err
 	}
 	if r.ErrorText != "" {
-		return fmt.Errorf("navigating to %s: %s", url, r.ErrorText)
+		return nil, fmt.Errorf("navigating to %s: %s", url, r.ErrorText)
 	}
 	if r.LoaderID != "" {
 		if err := p.waitLifecycle(r.LoaderID, event, time.Now().Add(timeout)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	p.markNavigated()
+	return p.documentRequest(r.LoaderID), nil
+}
+
+// documentRequest returns the main document's request, which shares its id with the loader.
+func (p *Page) documentRequest(loaderID string) *Request {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, r := range slices.Backward(p.documents) {
+		if r.ID == loaderID && r.Status != 0 {
+			found := *r
+			return &found
+		}
+	}
 	return nil
 }
 

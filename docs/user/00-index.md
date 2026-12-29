@@ -105,23 +105,23 @@ release.
 
 PHP developers will find Geblang's syntax familiar: semicolons, curly braces,
 `class`/`extends`/`implements`, `for (x in xs)` loops, `match`, closures, and a rich
-built-in standard library. The key differences are all additions:
+built-in standard library. The key differences are:
 
 | Feature              | PHP                                       | Geblang |
 |----------------------|-------------------------------------------|---------|
-| Static typing        | Optional type hints, loose enforcement    | Always-on, enforced at declaration and call sites |
+| Static typing        | Optional type hints, enforced at run time; scalars are converted unless `strict_types` is on | Always-on, enforced at declaration and call sites |
 | Generics             | Docblock comments only                    | First-class, reified - `func identity<T>(T v): T` works at runtime |
 | Null safety          | Typed values need `?T`; untyped accept null | Non-null by default; `?string` opts in to null |
 | Null coalescing      | `??` operator, ?-> operator               | `??` and `?.` optional chaining |
-| Interfaces           | Runtime checks only                       | Statically enforced at declaration and call sites |
+| Interfaces           | Checked when the class is loaded          | Checked before the program runs, and at run time |
 | Enums                | `enum` with scalar backing                | `enum` with or without associated values, full pattern matching |
 | Async/await          | Fibers (PHP 8.1+, manual)                 | First-class `async func`, `await`, `Task<T>` |
 | Decorators           | Attributes (PHP 8, metadata only)         | Callable decorators that wrap functions/methods, `reflect` module |
-| Module system        | `require`/`include`/`use` with namespaces | Single `import` with explicit module resolution |
+| Module system        | Namespaces and `use`, usually with Composer autoloading | Single `import` with explicit module resolution |
 | Type introspection   | `gettype()`, `instanceof`, `get_class()`  | `typeof(x)`, `x instanceof T`, `x.type`, `reflect` module |
 | Generics enforcement | Not available                             | `x instanceof T` resolves `T` to its concrete bound type at runtime |
 | Bytecode VM          | Zend Engine                               | Embedded Go VM - scripts, APIs, and CLI tools in one binary |
-| Distribution         | PHP runtime required                      | `geblang build` produces a self-contained executable |
+| Distribution         | PHP runtime, or an app embedded with FrankenPHP | `geblang build` produces a self-contained executable |
 
 Geblang has no `public`, `protected`, `private`, or `final` modifiers on
 classes and members. Use `export` to choose what a module exposes,
@@ -135,19 +135,19 @@ scale. The key differences are:
 
 | Feature | Python | Geblang |
 |---------|--------|---------|
-| Static typing | Annotations + mypy (optional, bolted on) | Built-in, enforced - no separate tool needed |
-| Type syntax | `Optional[T]`, `list[T]`, `Union[T, U]` | `?T`, `list<T>`, interface union constraints |
-| Null safety | `None` is any type; runtime `AttributeError` | `null` is only valid where `?type` is declared |
-| Generics | PEP 484 annotations, not reified | Reified - `instanceof T` and `reflect.typeBindings` work at runtime |
-| Classes and OO | Duck typing, no enforced interface contracts | Formal interfaces, static method signatures, `implements` checked |
-| Module imports | Implicit `__init__.py`, star imports possible | Explicit `import module;`, deliberate export surface |
+| Static typing | Optional annotations, checked by a separate tool such as mypy | Built in and enforced, no separate tool needed |
+| Type syntax | `T \| None`, `list[T]`, `T \| U` | `?T`, `list<T>`, `T \| U` |
+| Null safety | Any variable can hold `None` at run time; a type checker can catch misuse | `null` is only valid where `?type` is declared |
+| Generics | Type parameters for checkers; the runtime does not enforce them | Reified - `instanceof T` and `reflect.typeBindings` work at runtime |
+| Classes and OO | Duck typing, with abstract base classes and protocols when you want a contract | Formal interfaces, static method signatures, `implements` checked |
+| Module imports | Any module-level name can be imported; `_name` marks private by convention | Explicit `import module;`, deliberate export surface |
 | Decimal math | `decimal.Decimal` class (import required) | `decimal` is a primitive type; `3.14` is decimal by default |
-| Async runtime | `asyncio`, event loop plumbing visible | `async func`, `await`, and `Task<T>` - runtime managed, no loop setup |
-| Decorators | Callable wrappers only, no runtime metadata | Both callable wrappers and inspectable metadata via `reflect` |
+| Async runtime | `asyncio`, started with `asyncio.run` | `async func`, `await`, and `Task<T>` - runtime managed, no loop setup |
+| Decorators | Callable wrappers; metadata is whatever the decorator stores itself | Both callable wrappers and inspectable metadata via `reflect` |
 | Type introspection | `type()`, `isinstance()`, `__class__` | `typeof(x)`, `x instanceof T`, `x.type`, consistent everywhere |
 | Enums | `enum.Enum` (import, class, `.value` access) | `enum Status: string { Active = "active"; }` - first-class syntax, pattern matching |
 | Generators | `yield`, `yield from`, generator expressions | `yield` in functions and closures, `(x for x in xs)` comprehensions, `generator<T>` type hint |
-| Distribution | `venv`, `pip`, runtime required | `geblang build` embeds interpreter, stdlib, and source into one binary |
+| Distribution | `venv` and `pip`, or a packaging tool such as PyInstaller | `geblang build` embeds interpreter, stdlib, and source into one binary |
 | Indentation sensitivity | Required (syntax-level) | Braces (no whitespace sensitivity) |
 
 Python features that Geblang omits include multiple inheritance and
@@ -171,18 +171,18 @@ trade looks like this:
 | Parallelism | Single-threaded event loop; worker threads are separate isolates with message passing | Goroutine-backed tasks across all cores; `async.run` is true parallelism with shared typed values |
 | Request state | One shared mutable module scope for every in-flight request | Each request gets its own copy of module variables by default, routers included; `shareHandler: true` shares them. A `store.Store` and handles opened at startup are always shared |
 | Blocking code | Blocks the event loop; everything must be async-aware | Blocks one goroutine; no function colouring, any code can be awaited |
-| Toolchain | tsc + bundler + package manager + runtime, each configured separately | One binary: run, test, check, format, LSP, debug, bundle |
+| Toolchain | Node runs tests and strips types; type checking, formatting and bundling are separate tools. Deno and Bun bundle more of these | One binary: run, test, check, format, LSP, debug, bundle |
 | Dependencies | `node_modules`, transitive sprawl, supply-chain surface | Batteries-included stdlib (HTTP server/client with TLS and LetsEncrypt, database, Redis, JSON/YAML/XML/CSV, crypto, templating, queues); packages exist but most services need few or none |
-| Type-checked config and data | Zod/io-ts schemas duplicated alongside the types | The type IS the schema; reflection-driven binding and validation read the real signatures |
-| Deployment | Runtime + lockfile + node_modules or a bundler step | `geblang build` emits one self-contained executable |
+| Type-checked config and data | A schema library such as Zod, which can infer the types from the schema | The type is the schema; reflection-driven binding and validation read the real signatures |
+| Deployment | Runtime and `node_modules`, a bundle, or a single-executable build | `geblang build` emits one self-contained executable |
 | Web stack | Express/Fastify/Nest, assembled from packages | HTTP server, router, middleware, sessions and templates in the standard library; frameworks build on reflection metadata |
 
 The short version: if a service's job is to terminate HTTP, validate
 and transform typed payloads, talk to databases and other services,
 and stay up under concurrent load, Geblang gives you the static types
 TypeScript promised, enforced at runtime, with true parallelism and a
-one-binary deployment - and without the event-loop discipline, the
-schema-duplication libraries, or the `node_modules` tree. TypeScript
+one-binary deployment - and without a separate schema library or
+a `node_modules` tree. TypeScript
 remains the right call when you need the browser ecosystem or
 code shared between front end and back end; Geblang aims at the server side of that
 line.
@@ -366,10 +366,17 @@ chapter covers the full surface.
 
 ## Manual Chapters
 
+<!-- docsite:nav-groups -->
+
+### Getting started
+
 - [Getting started](01-getting-started.md): installing, running scripts,
   checking code, REPL basics, bytecode cache.
 - [Syntax basics](02-syntax-basics.md): comments, declarations, expressions,
   strings, collections.
+
+### The language
+
 - [Types](03-types.md): primitive types, nullability, casts, type aliases,
   generics, type values.
 - [Control flow](04-control-flow.md): conditionals, loops, pattern matching,
@@ -384,6 +391,12 @@ chapter covers the full surface.
   traces.
 - [Async and generators](09-async-generators.md): tasks, await, lazy
   generators, channels, iterable type hints.
+- [Reflection](17-reflection.md): `typeof`, `.type`, `instanceof`, reified
+  generics, and the `reflect` module for inspecting classes, functions,
+  decorators, and modules at runtime.
+
+### Building and running
+
 - [Testing](10-testing.md): writing `*_test.gb` files with `test.Test`,
   `@test`/`@tag`, built-in assertions, the `geblang test` runner, CI
   integration.
@@ -395,27 +408,28 @@ chapter covers the full surface.
   bundle format, package layout, first-run extraction, limitations.
 - [VS Code extension](14-vscode-extension.md): installing the extension,
   syntax highlighting, live diagnostics, step debugging, launch configurations.
-- [Internals](15-internals.md): pipeline overview, lexer, parser, AST,
-  semantic analyzer, runtime values, bytecode format, compiler, VM, evaluator,
-  module system, native and source stdlib, CLI structure.
 - [Deployment and performance tuning](16-deployment.md): shipping a single
   binary, runtime settings, observability, common bottlenecks, production
   checklist.
-- [Reflection](17-reflection.md): `typeof`, `.type`, `instanceof`, reified
-  generics, and the `reflect` module for inspecting classes, functions,
-  decorators, and modules at runtime.
 - [Security](17a-security.md): what the runtime and standard library protect
   against by default, the options that change it, and what is left to your
   program.
+
+### About Geblang
+
+- [Internals](15-internals.md): pipeline overview, lexer, parser, AST,
+  semantic analyzer, runtime values, bytecode format, compiler, VM, evaluator,
+  module system, native and source stdlib, CLI structure.
 - [Release notes](18-release-notes.md): changes in each release, with older
   entries in the
   [archive](https://github.com/dwgebler/geblang/blob/main/docs/user/18-release-notes-archive.md).
-- [Standard library reference](stdlib/00-index.md): native modules and bundled
-  source modules.
+
+The [standard library reference](stdlib/00-index.md) covers the native modules
+and the bundled source modules.
 
 ## Status
 
-Geblang is at version 1.55.3 and under active development, with
+Geblang is at version 1.56.0 and under active development, with
 regular minor releases since 1.0 (see the release notes chapter for
 the full history). The bytecode VM is the default execution path,
 including for `geblang test`; the tree-walking evaluator is a

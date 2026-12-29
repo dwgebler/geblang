@@ -116,6 +116,15 @@ r.isServerError();  # 5xx
 r.isNotFound();     # 404
 ```
 
+`text()` decodes a received body with the `charset` of its `Content-Type`
+header. A byte order mark at the start of the body takes precedence and is
+removed. Without a `charset`, or with an unknown one, the body is read as UTF-8.
+Bytes that are invalid in a declared character set become U+FFFD. A server can
+declare the wrong character set; `bytes()` always holds what it sent, for
+[`encoding.decodeText`](10-bytes.md#character-sets). For an HTML page, which may
+name its character set in the document, pass `bytes()` to
+[`html.parse`](36-html.md#parsing-bytes). `json()` always reads UTF-8.
+
 The client follows redirects automatically, up to 10 in a row; a longer
 chain, or a loop, raises `IOError` ("stopped after 10 redirects"). The
 returned `Response` is the final one, and `r.url()` gives its address. A
@@ -421,7 +430,7 @@ goes quiet for longer than that.
 
 | Method | Description |
 |--------|-------------|
-| `read()` | The next line of the body (trailing newline stripped), or `null` at end of stream. |
+| `read()` | The next line of the body (trailing newline stripped), or `null` at end of stream. Decoded like `text()` on a `Response`. |
 | `nextEvent()` | The next server-sent event as `{event, data, id}`, or `null` at end of stream. |
 | `nextAwsEvent()` | The next AWS event-stream message as `{headers, payload}`, or `null` at end of stream. |
 | `status()` | The HTTP status code. |
@@ -1848,6 +1857,10 @@ io.println(u.fragment());  # results
 let q = u.query();
 io.println(q["q"]);        # hello
 ```
+
+A host name with characters outside ASCII is converted to the form DNS uses, so
+`url.URL("http://bü.de/").host()` is `xn--b-eha.de`. A name that cannot be
+converted raises `ValueError`.
 
 ### `url.URL` methods
 

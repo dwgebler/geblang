@@ -29,6 +29,7 @@ func URLParse(raw string) *OrderedDict[string, any] {
 	if err != nil {
 		panic(NewError("RuntimeError", "url.parse: "+err.Error()))
 	}
+	requireASCIIHost(parsed, "url.parse")
 	d := NewOrderedDict[string, any]()
 	parts := map[string]any{
 		"scheme":   parsed.Scheme,
@@ -80,6 +81,7 @@ func URLJoinPath(base string, rest ...string) string {
 	if err != nil {
 		panic(NewError("RuntimeError", "url.joinPath: "+err.Error()))
 	}
+	requireASCIIHost(u, "url.joinPath")
 	if len(rest) == 0 {
 		return u.String()
 	}

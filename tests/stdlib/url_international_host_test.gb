@@ -1,0 +1,31 @@
+/**
+ * @title International host names in url (1.56.0)
+ * @summary Host names are converted to the form DNS uses; one that cannot be converted raises ValueError.
+ */
+import test;
+import url;
+
+class UrlInternationalHostTest extends test.Test {
+    @test
+    func hostsBecomePunycode(): void {
+        this.assertEquals("http://xn--9ca.com:80/%C3%BC", url.URL("http://É.com:80/ü").toString());
+        this.assertEquals(
+            "http://xn--b-eha.de/y",
+            url.URL("http://a.com/x").resolve("//bü.de/y").toString()
+        );
+        this.assertEquals("xn--b-eha.de", url.parse("http://bü.de/")["host"]);
+        this.assertEquals("http://u:p@xn--b-eha.de/", url.URL("http://u:p@bü.de/").toString());
+    }
+
+    @test
+    func asciiHostsAreUnchanged(): void {
+        this.assertEquals("http://A_b.com/", url.URL("http://A_b.com/").toString());
+        this.assertEquals("http://[::1]:8/", url.URL("http://[::1]:8/").toString());
+    }
+
+    @test
+    func aHostThatCannotBeConvertedRaises(): void {
+        this.assertThrows(() => url.URL("http://a_b.é/"), "invalid host name");
+        this.assertThrows(() => url.URL("http://a.com").resolve("//a_b.é/"), "invalid host name");
+    }
+}

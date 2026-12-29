@@ -80,6 +80,9 @@ func LeafValuesEqual(left Value, right Value) (equal bool, handled bool) {
 			}
 		}
 		return true, true
+	case *HtmlNode:
+		rightValue, ok := right.(*HtmlNode)
+		return ok && leftValue.Node == rightValue.Node, true
 	case HTTPCookie:
 		rightValue, ok := right.(HTTPCookie)
 		return ok && leftValue == rightValue, true

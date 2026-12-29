@@ -113,7 +113,7 @@ func TestSplitSearchTextCutsLongWordsOnRuneBoundaries(t *testing.T) {
 
 func TestSearchScriptShowsOneResultPerSection(t *testing.T) {
 	for _, want := range []string{`var seen = byUrl[e.u];`, `if (score > seen.score) { seen.e = e; seen.score = score; }`} {
-		if !strings.Contains(searchScript, want) {
+		if !strings.Contains(searchRankScript, want) {
 			t.Errorf("search script lacks %q", want)
 		}
 	}

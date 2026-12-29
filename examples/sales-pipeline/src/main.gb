@@ -1,0 +1,61 @@
+/**
+ * @title Sales pipeline
+ * @summary Reads every region's orders in parallel, converts them to one
+ * currency, prints totals and writes a JSON report and a list of rejected rows.
+ * @category Sales Pipeline
+ */
+module main;
+import async.tasks as tasks;
+import cli.command as cmd;
+import csv;
+import io;
+import json;
+import path;
+import sales.pipeline.orders as orders;
+import sales.pipeline.rates as rates;
+import sales.pipeline.report as report;
+
+export func main(list<string> args): int {
+    let command = cmd.newCommand("sales-pipeline", "Total a folder of order files in one currency")
+        .option(cmd.newOption("data", "string").default("data").help("Folder of <region>.csv files"))
+        .option(cmd.newOption("rates", "string").default("data/rates.json").help("Exchange rates: a file or a URL"))
+        .option(cmd.newOption("out", "string").default("out").help("Folder for the reports"))
+        .option(cmd.newOption("jobs", "int").min(1).default(4).help("Files to read at once"))
+        .option(cmd.newOption("help", "bool").short("h").help("Show this help"));
+    let options = command.parse(args);
+    if (options["help"] as bool) {
+        io.println(command.help());
+        return 0;
+    }
+    if (options["error"] != null) {
+        io.stderrPrintln(options["error"] as string);
+        return 2;
+    }
+
+    let files = path.glob(path.join(options["data"] as string, "*.csv")).sorted();
+    if (files.length() == 0) {
+        io.stderrPrintln("no .csv files in ${options["data"]}");
+        return 1;
+    }
+    let batches = tasks.map(files, orders.readFile, {"concurrency": options["jobs"]}) as list<orders.Batch>;
+    let result = report.build(batches, rates.load(options["rates"] as string));
+
+    io.println(report.table("Region", result.regions));
+    io.println(report.table("Product", result.products));
+    io.println("Total: ${result.total}");
+    for (row in result.rejected) {
+        io.println("Rejected ${row.file} row ${row.row}: ${row.reason}");
+    }
+    write(options["out"] as string, result);
+    return 0;
+}
+
+func write(string folder, report.Report result): void {
+    io.mkdir(folder, 0o755);
+    io.writeTextAtomic(
+        path.join(folder, "report.json"),
+        json.stringify(result, {"indent": 2}) + "\n"
+    );
+    let rows = [{"file": r.file, "row": r.row as string, "reason": r.reason} for r in result.rejected];
+    io.writeTextAtomic(path.join(folder, "rejected.csv"), csv.stringify(rows));
+}

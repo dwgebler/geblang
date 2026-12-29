@@ -1,0 +1,92 @@
+/**
+ * @title Text in other character sets (1.56.0)
+ * @summary encoding.decodeText / encodeText and Response.text() with a declared charset.
+ */
+import test;
+import bytes;
+import encoding;
+import http;
+
+class CharsetTextTest extends test.Test {
+    @test
+    func decodesNamedCharacterSets(): void {
+        this.assertEquals(
+            "“café”",
+            encoding.decodeText(bytes.fromHex("93636166e994"), " ISO-8859-1 ")
+        );
+        this.assertEquals("漢字", encoding.decodeText(bytes.fromHex("8abf8e9a"), "shift_jis"));
+        this.assertEquals("aé", encoding.decodeText(bytes.fromHex("fffe6100e900"), "utf-16le"));
+        this.assertEquals("aé", encoding.decodeText(bytes.fromHex("feff006100e9"), "utf-16be"));
+        this.assertEquals("", encoding.decodeText(bytes.fromHex(""), "gbk"));
+    }
+
+    @test
+    func onlyTheNamedSetsOwnMarkIsRemoved(): void {
+        this.assertEquals("a", encoding.decodeText(bytes.fromHex("efbbbf61"), "utf-8"));
+        this.assertEquals("ï»¿a", encoding.decodeText(bytes.fromHex("efbbbf61"), "windows-1252"));
+    }
+
+    @test
+    func invalidBytesAreReplacedOrRefused(): void {
+        this.assertEquals("a\u{FFFD}b", encoding.decodeText(bytes.fromHex("61ff62"), "utf-8"));
+        this.assertEquals(
+            "a\u{FFFD}",
+            encoding.decodeText(bytes.fromHex("61efbfbd"), "utf-8", {"errors": "strict"})
+        );
+        try {
+            encoding.decodeText(bytes.fromHex("efbbbf61ff62"), "utf-8", {"errors": "strict"});
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertContains(e.message, "byte 4");
+        }
+    }
+
+    @test
+    func encodesNamedCharacterSets(): void {
+        this.assertEquals("93636166e994", encoding.encodeText("“café”", "latin1").toHex());
+        this.assertEquals("8abf8e9a", encoding.encodeText("漢字", "shift_jis").toHex());
+        this.assertEquals("3dd800de", encoding.encodeText("😀", "utf-16le").toHex());
+        this.assertEquals("613f62", encoding.encodeText("a漢b", "latin1").toHex());
+        try {
+            encoding.encodeText("é漢", "latin1", {"errors": "strict"});
+            this.fail("expected ValueError");
+        } catch (ValueError e) {
+            this.assertContains(e.message, "character 1");
+        }
+    }
+
+    @test
+    func badLabelsAndOptionsRaise(): void {
+        let calls = [
+            () => encoding.decodeText(bytes.fromHex("61"), "klingon"),
+            () => encoding.encodeText("a", "klingon"),
+            () => encoding.encodeText("a", "utf-8", {"error": "strict"}),
+            () => encoding.encodeText("a", "utf-8", {"errors": "ignore"}),
+        ];
+        for (call in calls) {
+            this.assertThrows(call, "encoding.");
+        }
+    }
+
+    @tag("integration")
+    @test
+    func responseTextFollowsTheDeclaredCharset(): void {
+        let s = http.listen("127.0.0.1:0", func(dict<string, any> r): dict<string, any> {
+            return {
+                "status": 200,
+                "headers": {"Content-Type": "text/plain; charset=iso-8859-1"},
+                "body": bytes.fromHex("636166e9"),
+            };
+        });
+        let url = "http://${http.serverAddr(s)}/";
+        try {
+            let r = http.get(url);
+            this.assertEquals("café", r.text());
+            this.assertEquals("636166e9", r.bytes().toHex());
+            this.assertEquals("é", r.withBody("é").text());
+            this.assertEquals("café", http.requestStream({"url": url}).read());
+        } finally {
+            http.close(s);
+        }
+    }
+}

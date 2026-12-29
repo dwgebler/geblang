@@ -148,6 +148,8 @@ func init() {
 		"fn:encoding.base32Decode":    {probes: []string{`encoding.base32Decode("NBUQ")`}},
 		"fn:encoding.base32Encode":    {probes: []string{`encoding.base32Encode("hi")`, `encoding.base32Encode(bytes.fromString("hi"))`}, uses: []string{"bytes"}},
 		"fn:encoding.base58Decode":    {probes: []string{`encoding.base58Decode("8wr")`}},
+		"fn:encoding.decodeText":      {probes: []string{`encoding.decodeText(bytes.fromHex("e9"), "latin1")`, `encoding.decodeText(bytes.fromHex("61"), "utf-8", {"errors": "strict"})`}, uses: []string{"bytes"}},
+		"fn:encoding.encodeText":      {probes: []string{`encoding.encodeText("hi", "latin1")`, `encoding.encodeText("hi", "utf-16le", {"errors": "strict"})`}},
 		"fn:encoding.base58Encode":    {probes: []string{`encoding.base58Encode("hi")`, `encoding.base58Encode(bytes.fromString("hi"))`}, uses: []string{"bytes"}},
 		"fn:encoding.base64Decode":    {probes: []string{`encoding.base64Decode("aGk=")`}},
 		"fn:encoding.base64Encode":    {probes: []string{`encoding.base64Encode("hi")`, `encoding.base64Encode(bytes.fromString("hi"))`}, uses: []string{"bytes"}},

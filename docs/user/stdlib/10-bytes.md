@@ -109,6 +109,41 @@ let totpSecret = encoding.base32Encode(secrets.randomBytes(20));
 let walletId   = encoding.base58Encode(secrets.randomBytes(16));
 ```
 
+### Character sets
+
+`encoding.decodeText(data, charset, opts = {})` turns bytes in a named character
+set into a string, and `encoding.encodeText(text, charset, opts = {})` turns a
+string into bytes. Older spreadsheet exports and text files are often in
+`windows-1252`.
+
+<!-- doctest:run -->
+```gb
+import encoding;
+import io;
+
+let data = encoding.encodeText("caf\u{E9}", "windows-1252");
+io.println(data.toHex());
+io.println(encoding.decodeText(data, "windows-1252"));
+```
+
+```text
+636166e9
+café
+```
+
+- The names are the ones browsers accept, in any letter case: `utf-8`,
+  `utf-16le`, `utf-16be`, `windows-1252`, `shift_jis`, `gbk`, `big5`, `euc-kr`
+  and others. As in browsers, `iso-8859-1` and `latin1` mean `windows-1252`. An
+  unknown name raises `ValueError`.
+- `opts.errors` is `"replace"` or `"strict"`. `"replace"`, the default, writes
+  U+FFFD for bytes that are invalid in the character set, and `?` for characters
+  it does not have. `"strict"` raises `ValueError` with the position of the first
+  one, counted from 0.
+- `decodeText` removes a byte order mark that belongs to the named character
+  set. `encodeText` never writes one.
+
+### Round trips
+
 This complete example round-trips binary data through all four encodings
 without converting the decoded payload to a string:
 

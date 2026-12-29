@@ -18,6 +18,7 @@ import (
 var htmlSanitizePolicy = sync.OnceValue(bluemonday.UGCPolicy)
 
 func registerEncoding(r *Registry) {
+	registerCharsets(r)
 	r.Register("encoding", "base64Encode", func(args []runtime.Value) (runtime.Value, error) {
 		data, err := encodingInputBytes(args, "encoding.base64Encode")
 		if err != nil {

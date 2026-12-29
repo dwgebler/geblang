@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -20,6 +21,8 @@ import (
 type httpResponseStreamHandle struct {
 	resp          *http.Response
 	reader        *bufio.Reader
+	lines         *bufio.Reader
+	charset       string
 	readMu        sync.Mutex
 	stateMu       sync.Mutex
 	closed        bool
@@ -43,6 +46,39 @@ func streamLimitOption(opts runtime.Dict, key string, fallback int64, label stri
 		return 0, native.OptionValueError("%s options.%s must be a non-negative int", label, key)
 	}
 	return n, nil
+}
+
+// textLines decodes the body for read(); events keep the raw reader, since server-sent events are always UTF-8.
+func (h *httpResponseStreamHandle) textLines() *bufio.Reader {
+	if h.lines != nil {
+		return h.lines
+	}
+	h.lines = h.reader
+	h.charset = native.ContentTypeCharset(h.resp.Header.Get("Content-Type"))
+	if first, err := h.reader.Peek(1); err == nil && first[0] >= 0xEF {
+		// Waiting for more bytes only when a mark may have begun keeps a slow first line prompt.
+		head, _ := h.reader.Peek(2)
+		if len(head) == 2 && head[0] == 0xEF {
+			head, _ = h.reader.Peek(3)
+		}
+		if marked, size := native.BOMCharset(head); size > 0 {
+			h.charset = marked
+			_, _ = h.reader.Discard(size)
+		}
+	}
+	if h.charset != "" && h.charset != "utf-8" {
+		h.lines = bufio.NewReader(native.NewReceivedReader(h.reader, h.charset))
+		h.charset = ""
+	}
+	return h.lines
+}
+
+// eventReader keeps read() and nextEvent() on one position once read() has buffered decoded text.
+func (h *httpResponseStreamHandle) eventReader() *bufio.Reader {
+	if h.lines != nil {
+		return h.lines
+	}
+	return h.reader
 }
 
 func (h *httpResponseStreamHandle) closeBody() {
@@ -194,7 +230,7 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		if h.isClosed() {
 			return runtime.Null{}, nil
 		}
-		line, rerr := readLineLimited(h.reader, maxNetworkLineBytes)
+		line, rerr := readLineLimited(h.textLines(), maxNetworkLineBytes)
 		if _, tooLong := rerr.(runtime.ClassifiedError); tooLong {
 			e.closeResponseStream(this, h)
 			return nil, rerr
@@ -206,6 +242,9 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 			}
 			// A non-EOF read error (connection drop mid-stream) must surface, not look like a clean end.
 			return nil, fmt.Errorf("http stream read: %w", rerr)
+		}
+		if h.charset != "" && !utf8.ValidString(line) {
+			line = native.DecodeCharset([]byte(line), h.charset)
 		}
 		return runtime.String{Value: strings.TrimRight(line, "\r\n")}, nil
 	}}}
@@ -219,7 +258,7 @@ func (e *Evaluator) responseStreamClass() *runtime.Class {
 		if h.isClosed() {
 			return runtime.Null{}, nil
 		}
-		ev, rerr := readSSEEvent(h.reader, &h.lastEventID, h.maxEventBytes)
+		ev, rerr := readSSEEvent(h.eventReader(), &h.lastEventID, h.maxEventBytes)
 		if rerr != nil || ev == nil {
 			e.closeResponseStream(this, h)
 			if rerr != nil {

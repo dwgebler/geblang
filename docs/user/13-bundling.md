@@ -912,7 +912,7 @@ to `geblang build` if it reports something unsupported.
   class is declared raises `"Config" is not declared`.
 - Standard-library modules backed by the Go standard library: `io`, `sys`,
   `collections`, `math`, `json`, `strings` (including the regex methods),
-  `encoding` (except `sanitizeHtml`), `crypt` (the hash functions), `time`,
+  `encoding` (except `sanitizeHtml`, `decodeText` and `encodeText`), `crypt` (the hash functions), `time`,
   `random`, `re` (including compiled patterns), `bytes`, `url` (including the
   `URL` object), `csv`, `xml`, `datetime` (functional and object surfaces),
   `template`, `reflect`.
@@ -920,7 +920,9 @@ to `geblang build` if it reports something unsupported.
 ### What is not supported yet (these diagnose, use `geblang build`)
 
 - Modules backed by third-party libraries: `yaml`, `toml`, `uuid`, `markdown`,
-  `pcre`, `unicode` normalization, and `encoding.sanitizeHtml`.
+  `pcre`, `unicode` normalization, and `encoding.sanitizeHtml`, `decodeText` and
+  `encodeText`. A host name with characters outside ASCII in `url` raises
+  `ValueError` when the program runs; write it in its `xn--` form.
 - Stateful / I/O modules: `db`, `http`, `net`, `sockets`, `log`, messaging, and
   similar.
 - Calling a method on an `any`-typed value (cast it to a concrete type first);

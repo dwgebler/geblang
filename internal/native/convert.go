@@ -402,6 +402,8 @@ func valueKey(value runtime.Value, nested func(runtime.Value) string) string {
 		return b.String()
 	case *runtime.Interface:
 		return fmt.Sprintf("interface:%p", value)
+	case *runtime.HtmlNode:
+		return fmt.Sprintf("html-node:%p", value.Node)
 	case *runtime.Instance:
 		// Frozen instances key by value (fields can't change); mutable ones by identity.
 		if value.Frozen {

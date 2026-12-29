@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
@@ -13,28 +14,74 @@ import (
 
 // HtmlNodeMethods is the dispatch surface of an html.Node, read by reflect/dir and the catalog guard.
 var HtmlNodeMethods = []string{
-	"select", "selectFirst", "text", "attr", "attrs", "tag", "html", "children", "parent",
+	"select", "selectFirst", "matches", "closest", "text", "attr", "attrs", "tag", "kind", "data", "html", "outerHtml",
+	"children", "childNodes", "parent", "nextSibling", "previousSibling", "nextNode", "previousNode", "charset",
 }
 
 func registerHTML(r *Registry) {
 	r.Register("html", "parse", func(args []runtime.Value) (runtime.Value, error) {
-		if len(args) != 1 {
-			return nil, fmt.Errorf("html.parse expects one string argument")
+		if len(args) < 1 || len(args) > 2 {
+			return nil, fmt.Errorf("html.parse expects (source, opts?)")
 		}
-		src, ok := args[0].(runtime.String)
-		if !ok {
-			return nil, fmt.Errorf("html.parse expects a string, got %s", args[0].TypeName())
+		source, document := "", &runtime.HtmlDocument{}
+		switch src := args[0].(type) {
+		case runtime.String:
+			if len(args) > 1 {
+				return nil, OptionValueError("html.parse options apply only to a bytes source")
+			}
+			source = src.Value
+		case runtime.Bytes:
+			contentType, err := htmlContentType(args[1:])
+			if err != nil {
+				return nil, err
+			}
+			document.Charset = HTMLCharset(src.Value, contentType)
+			data := src.Value
+			if _, size := BOMCharset(data); size > 0 {
+				data = data[size:]
+			}
+			source = decodeReplacing(data, charsetEncoding(document.Charset))
+		default:
+			return nil, fmt.Errorf("html.parse expects a string or bytes, got %s", args[0].TypeName())
 		}
-		doc, err := html.Parse(strings.NewReader(src.Value))
+		doc, err := html.Parse(strings.NewReader(source))
 		if err != nil {
 			return nil, fmt.Errorf("html.parse: %w", err)
 		}
-		return wrapHTMLNode(doc), nil
+		return wrapHTMLNode(doc, document), nil
 	})
 }
 
-func wrapHTMLNode(n *html.Node) *runtime.HtmlNode {
-	return &runtime.HtmlNode{Node: n, Tag: htmlNodeTag(n)}
+func htmlContentType(args []runtime.Value) (string, error) {
+	if len(args) == 0 {
+		return "", nil
+	}
+	opts, ok := args[0].(runtime.Dict)
+	if !ok {
+		return "", OptionValueError("html.parse options must be dict")
+	}
+	if err := CheckOptionKeys(opts, "html.parse", []string{"contentType"}); err != nil {
+		return "", err
+	}
+	value, _ := dictLookup(opts, "contentType")
+	switch value := value.(type) {
+	case nil, runtime.Null:
+		return "", nil
+	case runtime.String:
+		return value.Value, nil
+	}
+	return "", OptionValueError("html.parse options.contentType must be string or null")
+}
+
+func wrapHTMLNode(n *html.Node, document *runtime.HtmlDocument) *runtime.HtmlNode {
+	return &runtime.HtmlNode{Node: n, Tag: htmlNodeTag(n), Document: document}
+}
+
+func htmlNodeOrNull(n *html.Node, document *runtime.HtmlDocument) runtime.Value {
+	if n == nil {
+		return runtime.Null{}
+	}
+	return wrapHTMLNode(n, document)
 }
 
 func htmlNodeTag(n *html.Node) string {
@@ -63,71 +110,121 @@ func HtmlNodeMethod(recv *runtime.HtmlNode, name string, args []runtime.Value) (
 		return nil, err
 	}
 	switch name {
-	case "select":
-		return htmlSelect(n, args, false)
-	case "selectFirst":
-		return htmlSelect(n, args, true)
-	case "text":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.text expects no arguments")
+	case "select", "selectFirst":
+		return htmlSelect(recv, n, args, name == "selectFirst")
+	case "matches", "closest":
+		sel, err := htmlSelector(name, args)
+		if err != nil {
+			return nil, err
 		}
-		return runtime.String{Value: htmlNodeText(n)}, nil
+		if name == "matches" {
+			return runtime.Bool{Value: n.Type == html.ElementNode && sel.Match(n)}, nil
+		}
+		for at := n; at != nil; at = at.Parent {
+			if at.Type == html.ElementNode && sel.Match(at) {
+				return wrapHTMLNode(at, recv.Document), nil
+			}
+		}
+		return runtime.Null{}, nil
 	case "attr":
 		return htmlNodeAttr(n, args)
+	}
+	if len(args) != 0 && slices.Contains(HtmlNodeMethods, name) {
+		return nil, fmt.Errorf("html.Node.%s expects no arguments", name)
+	}
+	switch name {
+	case "text":
+		return runtime.String{Value: htmlNodeText(n)}, nil
 	case "attrs":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.attrs expects no arguments")
-		}
 		return htmlNodeAttrs(n), nil
 	case "tag":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.tag expects no arguments")
-		}
 		return runtime.String{Value: htmlNodeTag(n)}, nil
+	case "kind":
+		return runtime.String{Value: htmlNodeKind(n)}, nil
+	case "data":
+		if n.Type != html.TextNode && n.Type != html.CommentNode {
+			return runtime.String{}, nil
+		}
+		return runtime.String{Value: n.Data}, nil
 	case "html":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.html expects no arguments")
-		}
 		return runtime.String{Value: htmlNodeInner(n)}, nil
+	case "outerHtml":
+		return runtime.String{Value: htmlNodeOuter(n)}, nil
 	case "children":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.children expects no arguments")
-		}
-		return htmlNodeChildren(n), nil
+		return htmlNodeChildren(n, recv.Document, true), nil
+	case "childNodes":
+		return htmlNodeChildren(n, recv.Document, false), nil
 	case "parent":
-		if len(args) != 0 {
-			return nil, fmt.Errorf("html.Node.parent expects no arguments")
+		return htmlNodeOrNull(n.Parent, recv.Document), nil
+	case "nextNode":
+		return htmlNodeOrNull(n.NextSibling, recv.Document), nil
+	case "previousNode":
+		return htmlNodeOrNull(n.PrevSibling, recv.Document), nil
+	case "nextSibling":
+		at := n.NextSibling
+		for at != nil && at.Type != html.ElementNode {
+			at = at.NextSibling
 		}
-		if n.Parent == nil {
+		return htmlNodeOrNull(at, recv.Document), nil
+	case "previousSibling":
+		at := n.PrevSibling
+		for at != nil && at.Type != html.ElementNode {
+			at = at.PrevSibling
+		}
+		return htmlNodeOrNull(at, recv.Document), nil
+	case "charset":
+		if recv.Document == nil || recv.Document.Charset == "" {
 			return runtime.Null{}, nil
 		}
-		return wrapHTMLNode(n.Parent), nil
+		return runtime.String{Value: recv.Document.Charset}, nil
 	}
 	return nil, fmt.Errorf("html.Node has no method %s", name)
 }
 
-func htmlSelect(n *html.Node, args []runtime.Value, first bool) (runtime.Value, error) {
+func htmlNodeKind(n *html.Node) string {
+	switch n.Type {
+	case html.DocumentNode:
+		return "document"
+	case html.ElementNode:
+		return "element"
+	case html.CommentNode:
+		return "comment"
+	case html.DoctypeNode:
+		return "doctype"
+	}
+	return "text"
+}
+
+func htmlSelector(method string, args []runtime.Value) (cascadia.Selector, error) {
 	if len(args) != 1 {
-		return nil, fmt.Errorf("html.Node.select expects one selector string")
+		return nil, fmt.Errorf("html.Node.%s expects one selector string", method)
 	}
-	selStr, ok := args[0].(runtime.String)
+	text, ok := args[0].(runtime.String)
 	if !ok {
-		return nil, fmt.Errorf("html.Node.select expects a string selector, got %s", args[0].TypeName())
+		return nil, fmt.Errorf("html.Node.%s expects a string selector, got %s", method, args[0].TypeName())
 	}
-	sel, err := cascadia.Compile(selStr.Value)
+	sel, err := cascadia.Compile(text.Value)
 	if err != nil {
-		return nil, fmt.Errorf("html.Node.select: invalid selector %q: %w", selStr.Value, err)
+		return nil, fmt.Errorf("html.Node.%s: invalid selector %q: %w", method, text.Value, err)
+	}
+	return sel, nil
+}
+
+func htmlSelect(recv *runtime.HtmlNode, n *html.Node, args []runtime.Value, first bool) (runtime.Value, error) {
+	sel, err := htmlSelector("select", args)
+	if err != nil {
+		return nil, err
 	}
 	matches := sel.MatchAll(n)
 	if first {
 		if len(matches) == 0 {
 			return runtime.Null{}, nil
 		}
-		return wrapHTMLNode(matches[0]), nil
+		return wrapHTMLNode(matches[0], recv.Document), nil
 	}
 	elements := make([]runtime.Value, len(matches))
 	for i, m := range matches {
-		elements[i] = wrapHTMLNode(m)
+		elements[i] = wrapHTMLNode(m, recv.Document)
 	}
 	return &runtime.List{Elements: elements}, nil
 }
@@ -175,16 +272,42 @@ func htmlNodeAttrs(n *html.Node) runtime.Value {
 func htmlNodeInner(n *html.Node) string {
 	var b bytes.Buffer
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		_ = html.Render(&b, c)
+		renderHTMLNode(&b, c)
 	}
 	return b.String()
 }
 
-func htmlNodeChildren(n *html.Node) runtime.Value {
+// renderHTMLNode exists because rendering a script's text on its own escapes it as if it were ordinary text.
+func renderHTMLNode(b *bytes.Buffer, n *html.Node) {
+	if n.Type == html.TextNode && strings.ContainsAny(n.Data, "&<>\"'\r") && htmlTextIsLiteral(n.Parent) {
+		b.WriteString(n.Data)
+		return
+	}
+	_ = html.Render(b, n)
+}
+
+// htmlTextIsLiteral asks the renderer, whose rule covers foreign content, by rendering a probe in the parent's place.
+func htmlTextIsLiteral(parent *html.Node) bool {
+	if parent == nil || parent.Type != html.ElementNode {
+		return false
+	}
+	probe := &html.Node{Type: html.ElementNode, Data: parent.Data, Namespace: parent.Namespace, Parent: parent.Parent}
+	probe.FirstChild = &html.Node{Type: html.TextNode, Data: "&", Parent: probe}
+	var out bytes.Buffer
+	return html.Render(&out, probe) == nil && out.Len() > 0 && !bytes.Contains(out.Bytes(), []byte("&amp;"))
+}
+
+func htmlNodeOuter(n *html.Node) string {
+	var b bytes.Buffer
+	renderHTMLNode(&b, n)
+	return b.String()
+}
+
+func htmlNodeChildren(n *html.Node, document *runtime.HtmlDocument, elementsOnly bool) runtime.Value {
 	elements := []runtime.Value{}
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode {
-			elements = append(elements, wrapHTMLNode(c))
+		if !elementsOnly || c.Type == html.ElementNode {
+			elements = append(elements, wrapHTMLNode(c, document))
 		}
 	}
 	return &runtime.List{Elements: elements}

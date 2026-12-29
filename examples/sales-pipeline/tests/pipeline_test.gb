@@ -1,0 +1,119 @@
+/**
+ * @title Sales pipeline tests
+ * @summary Covers row checking, currency conversion, and retries against a real local HTTP server.
+ * @category Sales Pipeline
+ */
+import async.atomic as atomic;
+import http;
+import io;
+import path;
+import sales.pipeline.orders as orders;
+import sales.pipeline.rates as rates;
+import sales.pipeline.report as report;
+import test;
+
+const string HEADER = "order_id,date,product,quantity,unit_price,currency\n";
+const string RATES = '{"base": "GBP", "rates": {"GBP": 1, "EUR": 0.85}}';
+
+func batchOf(string region, string rows): orders.Batch {
+    let folder = io.tempDir("sales-pipeline-");
+    let file = path.join(folder, region + ".csv");
+    try {
+        io.writeText(file, HEADER + rows);
+        return orders.readFile(file);
+    } finally {
+        io.remove(file);
+        io.remove(folder);
+    }
+}
+
+class OrdersTest extends test.Test {
+    @test
+    func aGoodRowBecomesATypedOrder(): void {
+        let batch = batchOf("north", "A-1,2026-11-02,Desk,2,49.90,GBP\n");
+
+        this.assertEquals(0, batch.rejected.length());
+        this.assertEquals(
+            orders.Order("A-1", "north", 1, "2026-11-02", "Desk", 2, 49.90, "GBP"),
+            batch.orders.first()
+        );
+    }
+
+    @test
+    func badRowsAreReportedAndTheRestAreKept(): void {
+        let batch = batchOf(
+            "north",
+            "A-1,2026-11-02,Desk,ten,49.90,GBP\n"
+                + "A-2,2026-02-30,Desk,1,49.90,GBP\n"
+                + "A-3,2026-11-02,Desk,1,cheap,GBP\n"
+                + "A-4,2026-11-02,,1,49.90,GBP\n"
+                + "A-5,2026-11-02,Desk,1,49.90,GBP\n"
+        );
+
+        this.assertEquals(["A-5"], batch.orders.map((orders.Order o) => o.id));
+        this.assertEquals([1, 2, 3, 4], batch.rejected.map((orders.Rejected r) => r.row));
+        this.assertEquals(
+            "quantity must be a whole number above zero, got 'ten'",
+            batch.rejected[0].reason
+        );
+        this.assertEquals("product is missing", batch.rejected[3].reason);
+    }
+}
+
+class RatesTest extends test.Test {
+    @test
+    func aBusyServiceIsTriedAgain(): void {
+        let calls = atomic.AtomicInt(0);
+        let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
+            return calls.add(1) < 3 ? http.response("busy", 503) : http.response(RATES);
+        });
+        defer http.close(server);
+
+        let table = rates.load("http://" + http.serverAddr(server), 1);
+
+        this.assertEquals(3, calls.load());
+        this.assertEquals(0.85, table.rates["EUR"]);
+    }
+
+    @test
+    func aRefusedRequestIsNotTriedAgain(): void {
+        let calls = atomic.AtomicInt(0);
+        let server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
+            calls.add(1);
+            return http.response("no", 403);
+        });
+        defer http.close(server);
+
+        this.assertThrows(func(): void {
+            rates.load("http://" + http.serverAddr(server), 1);
+        }, "ValueError");
+
+        this.assertEquals(1, calls.load());
+    }
+}
+
+class ReportTest extends test.Test {
+    @test
+    func ordersAreConvertedAndTotalled(): void {
+        let table = rates.Rates();
+        table.base = "GBP";
+        table.rates = {"GBP": 1.0, "EUR": 0.85};
+        let north = batchOf(
+            "north",
+            "A-1,2026-11-02,Desk,2,10.00,GBP\nA-2,2026-11-02,Lamp,1,10.00,EUR\n"
+        );
+        let south = batchOf(
+            "south",
+            "B-1,2026-11-02,Desk,5,10.00,GBP\nB-2,2026-11-02,Desk,1,10.00,CHF\n"
+        );
+
+        let result = report.build([north, south], table);
+
+        this.assertEquals("GBP 78.50", result.total as string);
+        this.assertEquals(["south", "north"], result.regions.map((report.Line l) => l.name));
+        this.assertEquals("GBP 28.50", result.regions[1].revenue as string);
+        this.assertEquals(["Desk", "Lamp"], result.products.map((report.Line l) => l.name));
+        this.assertEquals("no CHF exchange rate", result.rejected.first().reason);
+        this.assertEquals(2, result.rejected.first().row);
+    }
+}

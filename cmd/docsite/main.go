@@ -33,6 +33,9 @@ type page struct {
 	HTML     string
 	Depth    int
 	NavAfter string
+	NavGroup string
+	// NavGroups is set on an index page that sorts its chapters into sidebar groups.
+	NavGroups []navGroup
 	// RedirectFrom lists former source files whose URLs now redirect here.
 	RedirectFrom []string
 }
@@ -161,16 +164,22 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
+	if pages, err = groupPages(pages); err != nil {
+		fatal(err)
+	}
+	if index, ok := functionIndexPage(buildSearchIndex(pages)); ok {
+		pages = append(pages, index)
+	}
 	apiPages, err := loadAPIPages(apiSources)
 	if err != nil {
 		fatal(err)
 	}
-	pages = append(pages, apiPages...)
+	pages = append(pages, inNavGroup(apiPages, apiNavGroup)...)
 	examplePages, err := loadExamplePages(exampleSource, srcDir)
 	if err != nil {
 		fatal(err)
 	}
-	pages = append(pages, examplePages...)
+	pages = append(pages, inNavGroup(examplePages, examplesNavGroup)...)
 	if len(pages) == 0 {
 		fatal(fmt.Errorf("no markdown files found in %s", srcDir))
 	}
@@ -196,7 +205,7 @@ func main() {
 		if err := os.WriteFile(filepath.Join(outDir, searchIndexFile), []byte(index), 0o644); err != nil {
 			fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(outDir, searchScriptFile), []byte(searchScript), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(outDir, searchScriptFile), []byte(searchRankScript+searchScript), 0o644); err != nil {
 			fatal(err)
 		}
 	}
@@ -778,6 +787,7 @@ func loadPages(srcDir string) ([]page, error) {
 			HTML:         markdownToHTML(content),
 			Depth:        strings.Count(filepath.ToSlash(rel), "/"),
 			NavAfter:     markerValue(content, navAfterMarker),
+			NavGroups:    parseNavGroups(content),
 			RedirectFrom: markerValues(content, redirectFromMarker),
 		})
 	}
@@ -1179,21 +1189,7 @@ func pageMetaHTML(current page) string {
 }
 
 func layout(pages []page, current page, prev, next *page) string {
-	var nav strings.Builder
-	for _, p := range pages {
-		if isAgentsPage(p) {
-			continue
-		}
-		active := ""
-		if p.Output == current.Output {
-			active = " active"
-		}
-		depthClass := ""
-		if p.Depth > 0 {
-			depthClass = fmt.Sprintf(" nav-depth-%d", p.Depth)
-		}
-		nav.WriteString(`<a class="list-group-item list-group-item-action` + active + depthClass + `" href="` + relHref(current.Output, p.Output) + `">` + html.EscapeString(p.Title) + `</a>`)
-	}
+	nav := navHTML(pages, current)
 	pager := `<div class="pager d-flex justify-content-between border-top pt-4 mt-5">`
 	if prev != nil {
 		pager += `<a class="btn btn-outline-secondary" href="` + relHref(current.Output, prev.Output) + `">&larr; ` + html.EscapeString(prev.Title) + `</a>`
@@ -1237,12 +1233,12 @@ func layout(pages []page, current page, prev, next *page) string {
       <div class="d-lg-none">
         <details class="chapter-nav">
           <summary><span class="chapter-nav-label">Chapters</span> <span class="chapter-nav-current">` + html.EscapeString(current.Title) + `</span></summary>
-          <div class="list-group shadow-sm">` + nav.String() + `</div>
+          <div class="list-group shadow-sm">` + nav + `</div>
         </details>
       </div>
       <aside class="col-lg-3 d-none d-lg-block">
         <div class="sidebar">
-          <div class="list-group shadow-sm">` + nav.String() + `</div>
+          <div class="list-group shadow-sm">` + nav + `</div>
         </div>
       </aside>
       <article class="` + articleClass + `">

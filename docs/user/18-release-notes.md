@@ -1,5 +1,42 @@
 # Release Notes
 
+## 1.56.0
+
+### Added
+
+- `encoding.decodeText` and `encoding.encodeText` convert between strings and
+  bytes in a named character set, such as `windows-1252`, `shift_jis` or
+  `utf-16le`.
+- `html.parse` accepts bytes. It takes the character set from a byte order mark,
+  the `contentType` option, a `<meta>` declaration or the bytes themselves, and
+  `charset()` on a node names the one used.
+- `html.Node` has `kind`, `data`, `childNodes`, `outerHtml`, `matches`, `closest`,
+  `nextSibling`, `previousSibling`, `nextNode` and `previousNode`.
+- `Page.goto` in `browser` returns the document's address, status and headers
+  after redirects, or `null` when nothing was requested. It returned `null`
+  before.
+
+### Changed
+
+- `Response.text()`, and `read()` on a streamed response, decode the body with the
+  character set declared in `Content-Type`. They always read UTF-8 before. A
+  server that declares the wrong character set now gives wrong text; `bytes()`
+  still holds what it sent. Bytes that are invalid in the declared character set
+  become U+FFFD.
+- `Response.text()` removes a byte order mark from the start of a received body.
+- Two `html.Node` values are equal when they are the same node of one parsed
+  document, and work as dict keys and set members. No two were equal before, even
+  for the same node.
+
+### Fixed
+
+- `url` converts international host names to the form DNS uses, such as
+  `xn--b-eha.de`. They came out percent-encoded, in an address nothing could
+  resolve. A name that cannot be converted raises `ValueError`.
+- `html()` on a `<script>`, `<style>` or other element whose contents are not
+  markup returns the contents as written. It escaped `<`, `>`, `&` and quotes in
+  them, which broke JSON and code read from a page.
+
 ## 1.55.3
 
 ### Fixed

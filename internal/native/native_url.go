@@ -1,11 +1,16 @@
 package native
 
 import (
+	"errors"
 	"fmt"
-	"geblang/internal/runtime"
 	"net/url"
 	pathlib "path"
 	"strings"
+	"unicode/utf8"
+
+	"golang.org/x/net/idna"
+
+	"geblang/internal/runtime"
 )
 
 func registerURL(r *Registry) {
@@ -15,15 +20,15 @@ func registerURL(r *Registry) {
 		}
 		switch value := args[0].(type) {
 		case runtime.String:
-			parsed, err := url.Parse(value.Value)
+			parsed, err := parseURL(value.Value)
 			if err != nil {
-				return nil, fmt.Errorf("url.URL: %v", err)
+				return nil, urlFailure("url.URL", err)
 			}
 			return runtime.URLValue{Raw: parsed.String()}, nil
 		case runtime.Dict:
 			text, err := buildURLString(value)
 			if err != nil {
-				return nil, fmt.Errorf("url.URL: %v", err)
+				return nil, urlFailure("url.URL", err)
 			}
 			return runtime.URLValue{Raw: text}, nil
 		default:
@@ -35,9 +40,9 @@ func registerURL(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
-		parsed, err := url.Parse(raw)
+		parsed, err := parseURL(raw)
 		if err != nil {
-			return nil, fmt.Errorf("url.parse: %v", err)
+			return nil, urlFailure("url.parse", err)
 		}
 		return urlPartsDict(parsed), nil
 	})
@@ -51,7 +56,7 @@ func registerURL(r *Registry) {
 		}
 		text, err := buildURLString(parts)
 		if err != nil {
-			return nil, fmt.Errorf("url.stringify: %v", err)
+			return nil, urlFailure("url.stringify", err)
 		}
 		return runtime.String{Value: text}, nil
 	})
@@ -81,9 +86,9 @@ func registerURL(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("url.joinPath base must be string")
 		}
-		u, err := url.Parse(base.Value)
+		u, err := parseURL(base.Value)
 		if err != nil {
-			return nil, fmt.Errorf("url.joinPath: %v", err)
+			return nil, urlFailure("url.joinPath", err)
 		}
 		if len(args) == 1 {
 			return runtime.String{Value: u.String()}, nil
@@ -102,6 +107,40 @@ func registerURL(r *Registry) {
 		}
 		return runtime.String{Value: u.String()}, nil
 	})
+}
+
+func parseURL(raw string) (*url.URL, error) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return nil, err
+	}
+	return parsed, asciiHost(parsed)
+}
+
+// asciiHost rewrites an international host name to the form DNS uses, which is what a request connects to.
+func asciiHost(u *url.URL) error {
+	host := u.Hostname()
+	if strings.Contains(host, ":") || strings.IndexFunc(host, func(r rune) bool { return r >= utf8.RuneSelf }) < 0 {
+		return nil
+	}
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil {
+		return OptionValueError("invalid host name %q: %v", host, err)
+	}
+	if port := u.Port(); port != "" {
+		ascii += ":" + port
+	}
+	u.Host = ascii
+	return nil
+}
+
+// urlFailure keeps the class of an invalid host name and leaves other parse failures as they were.
+func urlFailure(label string, err error) error {
+	var classified runtime.ClassifiedError
+	if errors.As(err, &classified) {
+		return runtime.ClassifiedError{Class: classified.Class, Message: label + ": " + classified.Message}
+	}
+	return fmt.Errorf("%s: %v", label, err)
 }
 
 func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (runtime.Value, error) {
@@ -163,6 +202,9 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 			return nil, err
 		}
 		parsed.Host = text
+		if err := asciiHost(parsed); err != nil {
+			return nil, urlFailure("url.URL.withHost", err)
+		}
 		return runtime.URLValue{Raw: parsed.String()}, nil
 	case "withPath":
 		text, err := singleString(args, "url.URL.withPath")
@@ -201,7 +243,7 @@ func URLMethod(receiver runtime.URLValue, name string, args []runtime.Value) (ru
 		}
 		ref, err := urlFromValue(args[0])
 		if err != nil {
-			return nil, fmt.Errorf("url.URL.resolve: %v", err)
+			return nil, urlFailure("url.URL.resolve", err)
 		}
 		return runtime.URLValue{Raw: parsed.ResolveReference(ref).String()}, nil
 	case "normalize":
@@ -239,15 +281,18 @@ func buildURLString(parts runtime.Dict) (string, error) {
 		}
 		u.RawQuery = query.Encode()
 	}
+	if err := asciiHost(&u); err != nil {
+		return "", err
+	}
 	return u.String(), nil
 }
 
 func urlFromValue(value runtime.Value) (*url.URL, error) {
 	switch value := value.(type) {
 	case runtime.URLValue:
-		return url.Parse(value.Raw)
+		return parseURL(value.Raw)
 	case runtime.String:
-		return url.Parse(value.Value)
+		return parseURL(value.Value)
 	default:
 		return nil, fmt.Errorf("value must be url.URL or string")
 	}

@@ -1,0 +1,82 @@
+module sales.pipeline.report;
+import cli;
+import money;
+import sales.pipeline.orders as orders;
+import sales.pipeline.rates as rates;
+
+@dataclass(frozen: true)
+export class Line {
+    string name;
+    int orders;
+    int units;
+    money.Money revenue;
+}
+
+@dataclass(frozen: true)
+export class Report {
+    list<Line> regions;
+    list<Line> products;
+    money.Money total;
+    list<orders.Rejected> rejected;
+}
+
+class Sale {
+    orders.Order order;
+    money.Money revenue;
+
+    func Sale(orders.Order order, money.Money revenue) {
+        this.order = order;
+        this.revenue = revenue;
+    }
+}
+
+/** Converts every order to the base currency and totals it by region and by product. */
+export func build(list<orders.Batch> batches, rates.Rates table): Report {
+    list<Sale> sales = [];
+    list<orders.Rejected> rejected = [];
+    for (batch in batches) {
+        rejected.extend(batch.rejected);
+        for (order in batch.orders) {
+            let rate = table.rates.get(order.currency);
+            if (rate == null) {
+                rejected.push(
+                    orders.Rejected(
+                        "${order.region}.csv",
+                        order.row,
+                        "no ${order.currency} exchange rate"
+                    )
+                );
+                continue;
+            }
+            let amount = order.unitPrice * order.quantity * rate;
+            sales.push(Sale(order, money.Money(amount, table.base, "halfEven")));
+        }
+    }
+    return Report(
+        totals(sales, table.base, (Sale s) => s.order.region),
+        totals(sales, table.base, (Sale s) => s.order.product),
+        money.sum(sales.map((s) => s.revenue), table.base),
+        rejected.sortBy((r) => "${r.file}:${r.row:06d}")
+    );
+}
+
+func totals(list<Sale> sales, string currency, func(Sale): string key): list<Line> {
+    let groups = sales.groupBy(key);
+    let lines = [Line(name, group.length(), group.sumBy((Sale s) => s.order.quantity), money.sum(group.map((Sale s) => s.revenue), currency)) for name, group in groups];
+
+    return lines.sortBy((Line line) => -line.revenue.minorUnits);
+}
+
+export func table(string heading, list<Line> lines): string {
+    return cli.table(
+        [{"name": line.name, "orders": line.orders, "units": line.units, "revenue": line.revenue as string} for line in lines],
+        {
+            "columns": [
+                {"key": "name", "header": heading},
+                {"key": "orders", "header": "Orders", "align": "right"},
+                {"key": "units", "header": "Units", "align": "right"},
+                {"key": "revenue", "header": "Revenue", "align": "right"},
+            ],
+        }
+    );
+}

@@ -1,0 +1,85 @@
+module sales.pipeline.orders;
+import csv;
+import datetime;
+import io;
+import path;
+
+@dataclass(frozen: true)
+export class Order {
+    string id;
+    string region;
+    int row;
+    string date;
+    string product;
+    int quantity;
+    decimal unitPrice;
+    string currency;
+}
+
+@dataclass(frozen: true)
+export class Rejected {
+    string file;
+    int row;
+    string reason;
+}
+
+export class Batch {
+    list<Order> orders = [];
+    list<Rejected> rejected = [];
+}
+
+/** Reads one region's CSV file. A bad row is recorded with its reason instead of ending the run. */
+export func readFile(string file): Batch {
+    let batch = Batch();
+    let name = path.base(file);
+    let region = name.slice(0, name.length() - path.ext(name).length());
+    int row = 1;
+    for (cells in csv.parseDict(io.readText(file), {"trimSpace": true})) {
+        try {
+            batch.orders.push(parseOrder(region, row, cells));
+        } catch (ValueError e) {
+            batch.rejected.push(Rejected(name, row, e.message));
+        }
+        row++;
+    }
+    return batch;
+}
+
+func parseOrder(string region, int row, dict<string, string> cells): Order {
+    for (column in ["order_id", "date", "product", "quantity", "unit_price", "currency"]) {
+        if ((cells.get(column) ?? "") == "") {
+            throw ValueError("${column} is missing");
+        }
+    }
+    let quantity = cells["quantity"];
+    if (!quantity.isInt() || quantity.toInt() < 1) {
+        throw ValueError("quantity must be a whole number above zero, got '${quantity}'");
+    }
+    let price = cells["unit_price"];
+    if (!price.isDecimal() || (price as decimal) < 0) {
+        throw ValueError("unit_price must be a price, got '${price}'");
+    }
+    let date = cells["date"];
+    if (!isDate(date)) {
+        throw ValueError("date does not exist: '${date}'");
+    }
+    return Order(
+        cells["order_id"],
+        region,
+        row,
+        date,
+        cells["product"],
+        quantity.toInt(),
+        price as decimal,
+        cells["currency"]
+    );
+}
+
+func isDate(string text): bool {
+    try {
+        datetime.parse(text, "date");
+        return true;
+    } catch (Error e) {
+        return false;
+    }
+}

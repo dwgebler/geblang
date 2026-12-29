@@ -4,6 +4,13 @@ package runtime
 type HtmlNode struct {
 	Node any
 	Tag  string
+	// Document is shared by every node of one parsed document.
+	Document *HtmlDocument
+}
+
+// HtmlDocument holds what html.parse learned about a whole document.
+type HtmlDocument struct {
+	Charset string
 }
 
 func (v *HtmlNode) TypeName() string { return "html.Node" }
