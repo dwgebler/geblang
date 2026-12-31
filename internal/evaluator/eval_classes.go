@@ -308,6 +308,45 @@ func inheritedInterfaceDefaults(iface *runtime.Interface) []interfaceDefault {
 	return out
 }
 
+// fieldCheckType resolves a field's type where it is written, which for an interface's field is the interface's module.
+func (e *Evaluator) fieldCheckType(member *ast.DeclarationStatement, ifaces []*runtime.Interface, env *runtime.Environment) (*ast.TypeRef, string) {
+	owner := fieldInterface(member, ifaces)
+	if member.Type == nil || owner == nil || owner.Env == nil || owner.Module == e.currentModule {
+		return e.resolveTypeRef(member.Type, env), ""
+	}
+	resolved := e.resolveTypeRef(member.Type, owner.Env)
+	shown := resolved.String()
+	return qualifyTypeRef(resolved, owner.TypeParameters), shown
+}
+
+func qualifyTypeRef(ref *ast.TypeRef, typeParams []string) *ast.TypeRef {
+	if ref == nil {
+		return nil
+	}
+	out := *ref
+	if out.CanonicalName != "" && !slices.Contains(typeParams, out.Name) {
+		out.Name = out.CanonicalName
+	}
+	out.Left, out.Right = qualifyTypeRef(ref.Left, typeParams), qualifyTypeRef(ref.Right, typeParams)
+	out.Arguments = make([]*ast.TypeRef, len(ref.Arguments))
+	for i, arg := range ref.Arguments {
+		out.Arguments[i] = qualifyTypeRef(arg, typeParams)
+	}
+	return &out
+}
+
+func fieldInterface(member *ast.DeclarationStatement, ifaces []*runtime.Interface) *runtime.Interface {
+	for _, iface := range ifaces {
+		if slices.Contains(iface.Fields, member) {
+			return iface
+		}
+		if owner := fieldInterface(member, iface.Parents); owner != nil {
+			return owner
+		}
+	}
+	return nil
+}
+
 func interfaceExtends(iface, ancestor *runtime.Interface) bool {
 	for _, parent := range iface.Parents {
 		if parent == ancestor || interfaceExtends(parent, ancestor) {
@@ -934,7 +973,8 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 				class.ImmutableFields = append(class.ImmutableFields, member.Name.Value)
 				fieldDecs = withoutImmutableDecoratorEval(member.Decorators)
 			}
-			class.Fields = append(class.Fields, runtime.Field{Name: member.Name.Value, Type: member.Type, CheckType: e.resolveTypeRef(member.Type, env), Default: member.Value, DefaultLine: member.Token.Line, Doc: member.Doc, Decorators: fieldDecs})
+			checkType, shown := e.fieldCheckType(member, implementedIfaces, env)
+			class.Fields = append(class.Fields, runtime.Field{Name: member.Name.Value, Type: member.Type, CheckType: checkType, ShownType: shown, Default: member.Value, DefaultLine: member.Token.Line, Doc: member.Doc, Decorators: fieldDecs})
 		case *ast.FunctionStatement:
 			target := "method"
 			if member.Static {

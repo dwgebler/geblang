@@ -730,8 +730,10 @@ type InterfaceInfo struct {
 	Defaults   map[string][]int64
 	Fields     []string
 	FieldTypes []string
-	DefLine    int64
-	DefColumn  int64
+	// FieldCheckTypes parallels Fields with local aliases replaced by their targets.
+	FieldCheckTypes []string
+	DefLine         int64
+	DefColumn       int64
 	// DeclMarker is 1 + the hidden global slot set once the declaration runs; 0 skips the check.
 	DeclMarker int64
 }
@@ -1152,6 +1154,12 @@ func Encode(chunk Chunk) ([]byte, error) {
 			}
 			out = binary.BigEndian.AppendUint16(out, uint16(len(typeStr)))
 			out = append(out, []byte(typeStr)...)
+			checkType := ""
+			if i < len(iface.FieldCheckTypes) {
+				checkType = iface.FieldCheckTypes[i]
+			}
+			out = binary.BigEndian.AppendUint16(out, uint16(len(checkType)))
+			out = append(out, []byte(checkType)...)
 		}
 		out = binary.BigEndian.AppendUint64(out, uint64(iface.DefLine))
 		out = binary.BigEndian.AppendUint64(out, uint64(iface.DefColumn))
@@ -1599,9 +1607,11 @@ func Decode(data []byte) (Chunk, error) {
 		fieldCount := int(reader.u16())
 		iface.Fields = make([]string, 0, fieldCount)
 		iface.FieldTypes = make([]string, 0, fieldCount)
+		iface.FieldCheckTypes = make([]string, 0, fieldCount)
 		for j := 0; j < fieldCount; j++ {
 			iface.Fields = append(iface.Fields, string(reader.read(int(reader.u16()))))
 			iface.FieldTypes = append(iface.FieldTypes, string(reader.read(int(reader.u16()))))
+			iface.FieldCheckTypes = append(iface.FieldCheckTypes, string(reader.read(int(reader.u16()))))
 		}
 		iface.DefLine = int64(reader.u64())
 		iface.DefColumn = int64(reader.u64())

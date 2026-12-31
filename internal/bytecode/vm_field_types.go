@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
 
@@ -181,6 +182,7 @@ type fieldTypeList struct {
 type fieldTypeCache struct {
 	depth      int
 	declared   string
+	shown      string
 	spec       vmTypeSpec
 	typeParams map[string]bool
 	tags       []string
@@ -217,6 +219,7 @@ func (vm *VM) resolveFieldType(class *runtime.Class, name string) *fieldTypeCach
 			if declared != "" && declared != "any" {
 				cache.depth = depth
 				cache.declared = declared
+				cache.shown = field.ShownType
 				cache.resolved = vm.collectionFieldType(declared, c)
 				cache.spec = vm.typeSpec(cache.resolved)
 				if params := classTypeParamSet(c); typeMentionsParams(declared, params) {
@@ -279,6 +282,9 @@ func (vm *VM) fieldWriteMismatchFor(instance *runtime.Instance, field *fieldType
 			return vm.boundFieldMismatchMessage(value, field.declared, bound.String(), bindings, instance.Class.Name, name), false
 		}
 	}
+	if field.shown != "" {
+		return vm.interfaceFieldMismatchMessage(value, field, instance.Class.Name, name), false
+	}
 	return vm.fieldMismatchMessage(value, field.declared, owner, instance.Class.Name, name), false
 }
 
@@ -309,6 +315,27 @@ func (vm *VM) fieldMismatchMessage(value runtime.Value, declared, owner, classNa
 	}
 	declared, texts := vm.qualifyMismatch(declared, owner, value, got, suffix)
 	return fmt.Sprintf("cannot assign %s to %s field %s.%s%s", texts[0], declared, className, name, texts[1])
+}
+
+// interfaceFieldMismatchMessage names a type as the interface's own module does, unless the value's type looks the same.
+func (vm *VM) interfaceFieldMismatchMessage(value runtime.Value, field *fieldTypeCache, className, name string) string {
+	modules := map[string]string{}
+	native.QualifyTypeNames(field.declared, func(qualified string) string {
+		if module, bare := runtime.SplitCanonicalTypeName(qualified); module != "" {
+			modules[strings.ToLower(bare)] = module
+		}
+		return qualified
+	})
+	suffix := vm.collectionMismatchSuffixStr(value, field.resolved)
+	got := vm.descriptiveRuntimeTypeName(value)
+	if suffix != "" {
+		got = value.TypeName()
+	}
+	shown, texts := runtime.QualifyAmbiguousTypeNames(field.shown, func(written string) (string, bool) {
+		module, ok := modules[strings.ToLower(written)]
+		return module, ok
+	}, value, []string{got, suffix})
+	return fmt.Sprintf("cannot assign %s to %s field %s.%s%s", texts[0], shown, className, name, texts[1])
 }
 
 // primitiveFieldMatch accepts the plain primitive matches without the general matcher; false means "check fully".

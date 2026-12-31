@@ -59,7 +59,7 @@ const reflectShapesWant = "methods:[\"extra\"]\n" +
 	"interfaces:[]\n" +
 	"parent:Base\n" +
 	"className:Mid\n" +
-	"fields:[{\"class\": null, \"decorators\": [], \"doc\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"extraField\", \"nullable\": false, \"type\": \"int\", \"valueClass\": null}]\n" +
+	"fields:[{\"class\": null, \"decorators\": [], \"doc\": null, \"elementClass\": null, \"hasDefault\": false, \"name\": \"extraField\", \"nullable\": false, \"position\": 0, \"type\": \"int\", \"valueClass\": null}]\n" +
 	"docs:{\"body\": \"\", \"lines\": [\"Mid class doc.\"], \"summary\": \"Mid class doc.\", \"text\": \"Mid class doc.\"}\n" +
 	"location:{\"column\": 1, \"line\": 17, \"module\": \"\"}\n" +
 	"decorators:[]\n" +
@@ -68,35 +68,48 @@ const reflectShapesWant = "methods:[\"extra\"]\n" +
 
 // (a) a class identifier passed directly at the reflect call site - the historically-working shape.
 func TestParityReflectClassValueShapeDirectIdentifier(t *testing.T) {
-	runParity(t, "import io;\nimport reflect;\n"+reflectShapesClasses+reflectShapesProbeFor("Mid"), reflectShapesWant)
+	want := reflectShapesWant
+	if ev, vm := parityOutputs(t, "import io;\nimport reflect;\n"+reflectShapesClasses+reflectShapesProbeFor("Mid")); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nVM: %q\nwant: %q", ev, vm, want)
+	}
 }
 
 // (b) a class value held in a variable - the finding's exact repro shape.
 func TestParityReflectClassValueShapeVariable(t *testing.T) {
-	runParity(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
+	want := reflectShapesWant
+	if ev, vm := parityOutputs(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
 let c = Mid;
-`+reflectShapesProbeFor("c"), reflectShapesWant)
+`+reflectShapesProbeFor("c")); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nVM: %q\nwant: %q", ev, vm, want)
+	}
 }
 
 // (c) a class value returned from a function.
 func TestParityReflectClassValueShapeFunctionReturn(t *testing.T) {
-	runParity(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
+	want := reflectShapesWant
+	if ev, vm := parityOutputs(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
 let c = identity(Mid);
-`+reflectShapesProbeFor("c"), reflectShapesWant)
+`+reflectShapesProbeFor("c")); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nVM: %q\nwant: %q", ev, vm, want)
+	}
 }
 
 // (e) a class value passed as a function argument.
 func TestParityReflectClassValueShapeFunctionArgument(t *testing.T) {
-	runParity(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
+	want := reflectShapesWant
+	if ev, vm := parityOutputs(t, "import io;\nimport reflect;\n"+reflectShapesClasses+`
 func report(any c) {
 `+reflectShapesProbeFor("c")+`}
 report(takesClass(Mid));
-`, reflectShapesWant)
+`); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nVM: %q\nwant: %q", ev, vm, want)
+	}
 }
 
 // Two references to the same class through separate variables both rehydrate independently (no shared-state leak between call sites).
 func TestParityReflectClassValueShapeTwoVariablesIndependent(t *testing.T) {
-	runParity(t, `import io;
+	want := "[\"spin\"]\n[\"spin\"]\n"
+	if ev, vm := parityOutputs(t, `import io;
 import reflect;
 class Widget {
     func Widget() {}
@@ -106,5 +119,7 @@ let a = Widget;
 let b = Widget;
 io.println(reflect.methods(a));
 io.println(reflect.methods(b));
-`, "[\"spin\"]\n[\"spin\"]\n")
+`); ev != want || vm != want {
+		t.Fatalf("evaluator: %q\nVM: %q\nwant: %q", ev, vm, want)
+	}
 }

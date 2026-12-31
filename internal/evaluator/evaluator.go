@@ -688,7 +688,7 @@ func (e *Evaluator) classFieldsForConversion(classValue runtime.Value) ([]native
 				continue
 			}
 			seen[field.Name] = true
-			out = append(out, native.ClassFieldInfo{Name: field.Name, Type: typeRefToString(field.Type), Declaring: c})
+			out = append(out, native.ClassFieldInfo{Name: field.Name, Type: resolvedFieldType(field), Declaring: c})
 		}
 	}
 	return native.BindFieldTypes(out, bindings, parseBoundTypeRefOrNil), nil

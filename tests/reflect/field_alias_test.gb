@@ -1,0 +1,131 @@
+/**
+ * @title Fields typed through a type alias
+ * @summary A field whose type is an alias of a class reports that class and
+ *          converts from JSON, wherever the alias is declared.
+ */
+from field_alias_donor import Place;
+import field_alias_donor as donor;
+import field_alias_inner as inner;
+import json;
+import reflect;
+import test;
+
+type Local = inner.Address;
+
+class Holder extends donor.Base {
+    ?donor.Place qualified = null;
+    ?Place imported = null;
+    ?Local local = null;
+    list<donor.Place> many = [];
+    dict<string, donor.Place> named = {};
+    donor.Places places = [];
+    donor.Tier tier = donor.Tier.Free;
+    ?inner.Address direct = null;
+    string plain = "";
+}
+
+/* Shares its name with the donor's class. */
+class Own {
+}
+
+class FromInterface implements donor.HasOwn {
+}
+
+class SubOfInterface extends FromInterface {
+}
+
+class FieldAliasTest extends test.Test {
+    func field(string name): dict<string, any> {
+        return reflect.fields(Holder, inherited: true).filter((any f) => f["name"] == name)[0];
+    }
+
+    @test
+    func anAliasedClassIsReported(): void {
+        for (name in ["qualified", "imported", "local", "direct", "home"]) {
+            this.assertTrue(this.field(name)["class"] == inner.Address);
+        }
+        this.assertTrue(this.field("many")["elementClass"] == inner.Address);
+        this.assertTrue(this.field("places")["elementClass"] == inner.Address);
+        this.assertTrue(this.field("named")["valueClass"] == inner.Address);
+        this.assertNull(this.field("plain")["class"]);
+    }
+
+    @test
+    func theTypeStaysAsWritten(): void {
+        this.assertEquals("?donor.Place", this.field("qualified")["type"]);
+        this.assertEquals("?Local", this.field("local")["type"]);
+        this.assertEquals("donor.Places", this.field("places")["type"]);
+    }
+
+    @test
+    func aliasedFieldsConvertFromJson(): void {
+        Holder h = json.parseAs(
+            '{"qualified": {"city": "a"}, "imported": {"city": "b"}, "local": {"city": "c"}, "home": {"city": "d"}, "many": [{"city": "e"}], "named": {"k": {"city": "f"}}, "places": [{"city": "g"}], "tier": "pro"}',
+            Holder
+        );
+        this.assertEquals("abcdefg", (h.qualified as Local).city + (h.imported as Local).city + (h.local as Local).city + (h.home as Local).city + h.many[0].city + h.named["k"].city + h.places[0].city);
+        this.assertTrue(h.tier == inner.Plan.Pro);
+    }
+
+    @test
+    func anInstanceReportsTheSame(): void {
+        let field = reflect.fields(Holder()).filter((any f) => f["name"] == "qualified")[0];
+        this.assertTrue(field["class"] == inner.Address);
+    }
+
+    @test
+    func interfaceFieldsBelongToTheirModule(): void {
+        for (cls in [FromInterface, SubOfInterface, donor.Implementer]) {
+            dict<string, any> found = {};
+            for (field in reflect.fields(cls, inherited: true)) {
+                found[field["name"] as string] = field;
+            }
+            this.assertTrue(found["own"]["class"] == donor.Own);
+            this.assertTrue(found["hidden"]["class"] == donor.Own);
+            this.assertTrue(found["place"]["class"] == inner.Address);
+            this.assertTrue(found["many"]["elementClass"] == donor.Own);
+            this.assertEquals("?Own", found["own"]["type"]);
+        }
+    }
+
+    @test
+    func interfaceFieldsConvertFromJson(): void {
+        string source = '{"own": {"a": "x"}, "many": [{"a": "y"}], "place": {"city": "z"}, "hidden": {"a": "w"}, "tier": "pro"}';
+        for (cls in [FromInterface, SubOfInterface, donor.Implementer]) {
+            let made = json.parseAs(source, cls);
+            this.assertEquals("xyzw", made.own.a + made.many[0].a + made.place.city + made.hidden.a);
+            this.assertTrue(made.tier == inner.Plan.Pro);
+        }
+    }
+
+    @test
+    func interfaceFieldsAcceptTheirAliasedClass(): void {
+        let made = FromInterface();
+        made.hidden = donor.Own();
+        made.place = inner.Address();
+        this.assertEquals("", made.hidden.a + made.place.city);
+        string message = "";
+        try {
+            made.own = 5;
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertEquals("cannot assign int to ?Own field FromInterface.own", message);
+    }
+
+    @test
+    func aWriteErrorTellsSameNamedClassesApart(): void {
+        string message = "";
+        try {
+            any other = Own();
+            FromInterface().own = other;
+        } catch (TypeError e) {
+            message = e.message;
+        }
+        this.assertContains(message, "to ?field_alias_donor.Own field FromInterface.own");
+        any other = Own();
+        this.assertThrows(func(): void { FromInterface().many = [other]; });
+        this.assertThrows(func(): void { SubOfInterface().hidden = other; });
+        FromInterface().many = [donor.Own()];
+    }
+}

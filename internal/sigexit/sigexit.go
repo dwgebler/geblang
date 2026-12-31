@@ -20,7 +20,15 @@ var (
 	hooks   = map[int]func(){}
 	claimed = map[os.Signal]int{}
 	ending  atomic.Bool
+	// events is the watcher's queue; nil until it starts.
+	events chan os.Signal
 )
+
+// released queues the end of a claim behind the signals received while it held.
+type released struct{ sig os.Signal }
+
+func (r released) String() string { return "released " + r.sig.String() }
+func (released) Signal()          {}
 
 // OnExit runs fn when SIGINT, SIGTERM or SIGHUP ends the process; remove takes it off again. An ordinary exit does not call it.
 func OnExit(fn func()) (remove func()) {
@@ -43,9 +51,17 @@ func Claim(sig os.Signal) (release func()) {
 	claimed[sig]++
 	mu.Unlock()
 	return sync.OnceFunc(func() {
+		// Stop waits for a delivery under way, so the watcher's copy of a handled signal is queued.
+		signal.Stop(make(chan os.Signal))
 		mu.Lock()
-		claimed[sig]--
+		queue := events
+		if queue == nil {
+			claimed[sig]--
+		}
 		mu.Unlock()
+		if queue != nil {
+			queue <- released{sig}
+		}
 	})
 }
 
@@ -64,9 +80,17 @@ func start() {
 			signal.Notify(ch, sig)
 		}
 	}
+	mu.Lock()
+	events = ch
+	mu.Unlock()
 	go func() {
 		for sig := range ch {
 			mu.Lock()
+			if end, ok := sig.(released); ok {
+				claimed[end.sig]--
+				mu.Unlock()
+				continue
+			}
 			free := claimed[sig] == 0
 			mu.Unlock()
 			if free {

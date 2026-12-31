@@ -1,0 +1,33 @@
+module field_position_iface_donor;
+
+export interface Stamped {
+    string zoned;
+    string author;
+}
+
+export class Crate<T> {
+    ?T content = null;
+}
+
+export class Pair<A, B> {
+    ?A left = null;
+    ?B right = null;
+}
+
+export class Address {
+    string street = "";
+    string city = "";
+}
+
+export class Base {
+    string zeta = "";
+    string alpha = "";
+}
+
+class Hidden {
+    string note = "";
+}
+
+export func take(Crate<Hidden> crate): Crate<Address> {
+    return Crate<Address>();
+}

@@ -40,6 +40,36 @@ func DictValueClassName(typ string) string {
 	return ""
 }
 
+// TypeArgumentClassNames returns the class name of each type argument of a generic class such as Form<Input>, "" for one
+// that names no class. It is nil for any other type.
+func TypeArgumentClassNames(typ string) []string {
+	t := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(typ), "?"))
+	open := strings.IndexByte(t, '<')
+	if open < 0 || classNameOf(t) == "" {
+		return nil
+	}
+	inner := t[open+1 : len(t)-1]
+	var names []string
+	depth, start := 0, 0
+	for i, r := range inner {
+		switch r {
+		case '<', '(':
+			depth++
+		case '>', ')':
+			depth--
+			if depth < 0 {
+				return nil
+			}
+		case ',':
+			if depth == 0 {
+				names = append(names, classNameOf(inner[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	return append(names, classNameOf(inner[start:]))
+}
+
 var builtinGenericTypes = map[string]bool{"list": true, "set": true, "dict": true}
 
 func classNameOf(typ string) string {

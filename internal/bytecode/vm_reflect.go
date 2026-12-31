@@ -275,10 +275,7 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 				return nil, err
 			}
 			entry := parameterMetadataDict(parameter)
-			className, elementName := runtime.ParameterClassNames(parameter.Type)
-			putBytecodeDict(entry.Entries, "class", vm.resolveScopedClass(className, metadata.Module))
-			putBytecodeDict(entry.Entries, "elementClass", vm.resolveScopedClass(elementName, metadata.Module))
-			putBytecodeDict(entry.Entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(parameter.Type), metadata.Module))
+			vm.putTypeClasses(entry.Entries, parameter.Type, metadata.Module)
 			values = append(values, entry)
 		}
 		return &runtime.List{Elements: values}, nil
@@ -316,11 +313,8 @@ func (vm *VM) reflectNativeCall(fn string, args []runtime.Value) (runtime.Value,
 		if !ok {
 			return nil, fmt.Errorf("reflect.returnClass expects function or method, got %s", args[0].TypeName())
 		}
-		className, elementName := runtime.ParameterClassNames(metadata.ReturnType)
 		entries := map[string]runtime.DictEntry{}
-		putBytecodeDict(entries, "class", vm.resolveScopedClass(className, metadata.Module))
-		putBytecodeDict(entries, "elementClass", vm.resolveScopedClass(elementName, metadata.Module))
-		putBytecodeDict(entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(metadata.ReturnType), metadata.Module))
+		vm.putTypeClasses(entries, metadata.ReturnType, metadata.Module)
 		return runtime.DictFromEntries(entries, nil), nil
 	case "resolveClass", "resolveEnum":
 		if len(args) != 2 {
@@ -2920,20 +2914,30 @@ func (vm *VM) reflectFieldsResult(target runtime.Value, metadata runtime.ClassMe
 			fieldDict[native.DictKey(decoratorsKey)] = runtime.DictEntry{Key: decoratorsKey, Value: &runtime.List{Elements: decValues}}
 			entries = append(entries, fieldEntry{name: name, dict: runtime.DictFromEntries(fieldDict, nil)})
 		}
-		extras, _ := vm.foreignInterfaceFields(&classInfo)
+		extras, order, _ := vm.interfaceFields(vm.moduleName, &classInfo)
 		for _, extra := range extras {
 			fieldType := extra.typ
 			if fieldType == "" {
 				fieldType = "any"
 			}
+			nullable := strings.HasPrefix(fieldType, "?")
+			if ref, err := parser.ParseTypeRef(extra.check); err == nil {
+				nullable = runtime.DeclaresNull(ref)
+			}
 			entries = append(entries, fieldEntry{name: extra.name, dict: runtime.DictFromEntries(map[string]runtime.DictEntry{
 				native.DictKey(runtime.String{Value: "name"}):       {Key: runtime.String{Value: "name"}, Value: runtime.String{Value: extra.name}},
 				native.DictKey(runtime.String{Value: "type"}):       {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: fieldType}},
-				native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: strings.HasPrefix(fieldType, "?")}},
+				native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: nullable}},
 				native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: false}},
 				native.DictKey(runtime.String{Value: "doc"}):        {Key: runtime.String{Value: "doc"}, Value: runtime.Null{}},
 				native.DictKey(runtime.String{Value: "decorators"}): {Key: runtime.String{Value: "decorators"}, Value: &runtime.List{}},
 			}, nil)})
+		}
+		for i, entry := range entries {
+			if rank, found := order[strings.ToLower(entry.name)]; found {
+				i = int(classInfo.OwnFieldCount) + rank
+			}
+			putBytecodeDict(entry.dict.(runtime.Dict).Entries, "position", runtime.SmallInt{Value: int64(i)})
 		}
 		// Sort alphabetically by name to match the evaluator's ordering.
 		sort.Slice(entries, func(i, j int) bool { return entries[i].name < entries[j].name })
@@ -2958,6 +2962,21 @@ func (vm *VM) reflectFieldsResult(target runtime.Value, metadata runtime.ClassMe
 
 type moduleFromImportsSource interface {
 	FromImportsFor(module string) map[string]string
+}
+
+// putTypeClasses adds the classes typ names, resolved where the member is declared.
+func (vm *VM) putTypeClasses(entries map[string]runtime.DictEntry, typ, module string) {
+	className, elementName := runtime.ParameterClassNames(typ)
+	putBytecodeDict(entries, "class", vm.resolveScopedClass(className, module))
+	putBytecodeDict(entries, "elementClass", vm.resolveScopedClass(elementName, module))
+	putBytecodeDict(entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(typ), module))
+	if names := runtime.TypeArgumentClassNames(typ); names != nil {
+		arguments := make([]runtime.Value, len(names))
+		for i, name := range names {
+			arguments[i] = vm.resolveScopedClass(name, module)
+		}
+		putBytecodeDict(entries, "typeArguments", &runtime.List{Elements: arguments})
+	}
 }
 
 func (vm *VM) resolveScopedClass(name, module string) runtime.Value {
@@ -3224,20 +3243,14 @@ func (vm *VM) withFieldClasses(result runtime.Value, target runtime.Value) runti
 		for k, v := range dict.Entries {
 			tagged.Entries[k] = v
 		}
-		var className, elementName, valueName string
-		if typ, isString := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String); isString {
-			className, elementName = runtime.ParameterClassNames(typ.Value)
-			valueName = runtime.DictValueClassName(typ.Value)
-		}
-		classValue, elementValue, valueClass := runtime.Value(runtime.Null{}), runtime.Value(runtime.Null{}), runtime.Value(runtime.Null{})
+		typ, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String)
 		if haveClass {
-			classValue = vm.resolveScopedClass(className, class.Module)
-			elementValue = vm.resolveScopedClass(elementName, class.Module)
-			valueClass = vm.resolveScopedClass(valueName, class.Module)
+			name, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "name"})).(runtime.String)
+			typ.Value = vm.resolvedFieldType(class, name.Value, typ.Value)
+		} else {
+			typ.Value = ""
 		}
-		putBytecodeDict(tagged.Entries, "class", classValue)
-		putBytecodeDict(tagged.Entries, "elementClass", elementValue)
-		putBytecodeDict(tagged.Entries, "valueClass", valueClass)
+		vm.putTypeClasses(tagged.Entries, typ.Value, class.Module)
 		out = append(out, tagged)
 	}
 	return &runtime.List{Elements: out}
@@ -3267,10 +3280,7 @@ func (vm *VM) withOverloadParameterClasses(result runtime.Value, module string) 
 				tagged.Entries[k] = v
 			}
 			typ, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String)
-			className, elementName := runtime.ParameterClassNames(typ.Value)
-			putBytecodeDict(tagged.Entries, "class", vm.resolveScopedClass(className, module))
-			putBytecodeDict(tagged.Entries, "elementClass", vm.resolveScopedClass(elementName, module))
-			putBytecodeDict(tagged.Entries, "valueClass", vm.resolveScopedClass(runtime.DictValueClassName(typ.Value), module))
+			vm.putTypeClasses(tagged.Entries, typ.Value, module)
 			resolved = append(resolved, tagged)
 		}
 		out = append(out, &runtime.List{Elements: resolved})
@@ -3312,11 +3322,11 @@ func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFie
 			}
 			name, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "name"})).(runtime.String)
 			typ, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String)
-			out = append(out, native.ClassFieldInfo{
-				Name:      name.Value,
-				Type:      typ.Value,
-				Declaring: nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "declaringClass"}))),
-			})
+			declaring := nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "declaringClass"})))
+			if owner, isClass := declaring.(runtime.BytecodeClass); isClass {
+				typ.Value = vm.resolvedFieldType(owner, name.Value, typ.Value)
+			}
+			out = append(out, native.ClassFieldInfo{Name: name.Value, Type: typ.Value, Declaring: declaring})
 		}
 	}
 	if vm.classFieldsCache == nil {
@@ -3328,6 +3338,13 @@ func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFie
 
 // classTypeParameters reads a class's type parameters from its declaring chunk, which may belong to another module.
 func (vm *VM) classTypeParameters(class runtime.BytecodeClass) []string {
+	if info := vm.declaredClassInfo(class); info != nil {
+		return info.TypeParameters
+	}
+	return nil
+}
+
+func (vm *VM) declaredClassInfo(class runtime.BytecodeClass) *ClassInfo {
 	chunk := &vm.chunk
 	if class.Module != vm.moduleName {
 		if vm.moduleLoader == nil {
@@ -3342,7 +3359,7 @@ func (vm *VM) classTypeParameters(class runtime.BytecodeClass) []string {
 	if class.Index < 0 || int(class.Index) >= len(chunk.Classes) || chunk.Classes[class.Index].Name != class.Name {
 		return nil
 	}
-	return chunk.Classes[class.Index].TypeParameters
+	return &chunk.Classes[class.Index]
 }
 
 type conversionType struct {
@@ -3521,7 +3538,7 @@ func copyMetadataValue(value runtime.Value) runtime.Value {
 // runtimeClassFieldEntries renders reflect.fields for a class known only as a runtime.Class (built-in or cross-chunk).
 func (vm *VM) runtimeClassFieldEntries(class *runtime.Class) (runtime.Value, error) {
 	entries := make([]runtime.Value, 0, len(class.Fields))
-	for _, field := range class.Fields {
+	for position, field := range class.Fields {
 		fieldType := "any"
 		nullable := false
 		if field.Type != nil {
@@ -3552,6 +3569,7 @@ func (vm *VM) runtimeClassFieldEntries(class *runtime.Class) (runtime.Value, err
 			native.DictKey(runtime.String{Value: "type"}):       {Key: runtime.String{Value: "type"}, Value: runtime.String{Value: fieldType}},
 			native.DictKey(runtime.String{Value: "nullable"}):   {Key: runtime.String{Value: "nullable"}, Value: runtime.Bool{Value: nullable}},
 			native.DictKey(runtime.String{Value: "hasDefault"}): {Key: runtime.String{Value: "hasDefault"}, Value: runtime.Bool{Value: field.Default != nil}},
+			native.DictKey(runtime.String{Value: "position"}):   {Key: runtime.String{Value: "position"}, Value: runtime.SmallInt{Value: int64(position)}},
 			native.DictKey(runtime.String{Value: "doc"}):        {Key: runtime.String{Value: "doc"}, Value: doc},
 			native.DictKey(runtime.String{Value: "decorators"}): {Key: runtime.String{Value: "decorators"}, Value: &runtime.List{Elements: decValues}},
 		}, nil))

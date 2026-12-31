@@ -96,9 +96,15 @@ web.headerPolicy(app, {
 
 `web.parseMultipart(request)` decodes a `multipart/form-data` request body.
 The request dict needs a `headers` entry whose `Content-Type` carries the
-boundary, and a `body` (string or bytes). It returns
-`{"fields": dict<string, string>, "files": dict<string, dict>}`, where each
-file entry is `{"filename", "contentType", "bytes"}`. `filename` is the
+boundary, and a `body` (string or bytes). It returns a dict with:
+
+- `fields`: `dict<string, string>`, the text fields.
+- `files`: `dict<string, dict>`, the files.
+- `fieldValues` and `fileValues`: the same, with a list for each name. A name sent
+  more than once, such as a multiple select or `<input type="file" multiple>`,
+  has every value in the order sent; `fields` and `files` hold only the last.
+
+Each file entry is `{"filename", "contentType", "bytes"}`. `filename` is the
 client's name, with RFC 2047 encoded words (`=?UTF-8?Q?caf=C3=A9.txt?=`)
 decoded, then without any directory part (`..\x.txt` gives `x.txt`; `..`
 gives an empty name) and without control characters (C0, DEL, C1) or the bidi

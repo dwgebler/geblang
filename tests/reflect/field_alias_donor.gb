@@ -1,0 +1,31 @@
+module field_alias_donor;
+import field_alias_inner as inner;
+
+export type Place = inner.Address;
+export type Tier = inner.Plan;
+export type Places = list<inner.Address>;
+
+export class Base {
+    ?Place home = null;
+}
+
+export class Own {
+    string a = "";
+}
+
+type Hidden = Own;
+
+export interface Placed {
+    ?Place place;
+    ?Hidden hidden;
+}
+
+/** Its fields are named from this module, which the class that implements it need not import. */
+export interface HasOwn extends Placed {
+    ?Own own;
+    list<Own> many;
+    ?Tier tier;
+}
+
+export class Implementer implements HasOwn {
+}

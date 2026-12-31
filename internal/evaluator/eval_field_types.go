@@ -54,6 +54,7 @@ func numericFieldTarget(object runtime.Value, name string) *ast.TypeRef {
 type fieldCheck struct {
 	declaring *runtime.Class
 	declared  *ast.TypeRef
+	shown     string
 	params    map[string]bool
 	kind      string
 	tags      []string
@@ -80,6 +81,7 @@ func resolveFieldCheck(class *runtime.Class, name string) *fieldCheck {
 			if declared != nil && !(declared.Operator == "" && isAnyTypeRef(declared) && !declared.Nullable) {
 				check.declaring = c
 				check.declared = declared
+				check.shown = field.ShownType
 				if len(c.TypeParameters) > 0 && runtime.TypeRefUsesTypeParameter(declared, lowerNameSet(c.TypeParameters)) {
 					check.params = lowerNameSet(c.TypeParameters)
 				}
@@ -119,11 +121,14 @@ func checkFieldWrite(instance *runtime.Instance, name string, value runtime.Valu
 		}
 		return nil
 	}
-	return fieldMismatchError(value, declared, bindings, instance.Class.Name, name)
+	return fieldMismatchError(value, declared, check.shown, bindings, instance.Class.Name, name)
 }
 
-func fieldMismatchError(value runtime.Value, declared *ast.TypeRef, bindings map[string]string, className, name string) error {
+func fieldMismatchError(value runtime.Value, declared *ast.TypeRef, written string, bindings map[string]string, className, name string) error {
 	shown, display := boundMismatchType(declared, bindings)
+	if written != "" && shown == declared {
+		display = written
+	}
 	suffix := collectionMismatchSuffix(value, shown)
 	got := descriptiveTypeName(value)
 	if suffix != "" {
@@ -143,7 +148,7 @@ func checkStaticWrite(class *runtime.Class, name string, value runtime.Value) er
 		tagCollectionWithTypeRef(value, declared)
 		return nil
 	}
-	return fieldMismatchError(value, declared, nil, class.Name, name)
+	return fieldMismatchError(value, declared, "", nil, class.Name, name)
 }
 
 // boundMismatchType substitutes bindings into a declared type for a mismatch message, spelled `T (Q)` when they change it.

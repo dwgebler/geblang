@@ -1,0 +1,10 @@
+module field_alias_inner;
+
+export class Address {
+    string city = "";
+}
+
+export enum Plan: string {
+    Free = "free",
+    Pro = "pro"
+}

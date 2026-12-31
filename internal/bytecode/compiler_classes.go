@@ -694,6 +694,7 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	iface.Methods = iface.Methods[:0]
 	iface.Fields = iface.Fields[:0]
 	iface.FieldTypes = iface.FieldTypes[:0]
+	iface.FieldCheckTypes = iface.FieldCheckTypes[:0]
 	iface.Defaults = nil
 	for _, written := range stmt.Parents {
 		parent := c.nominalTypeRef(written)
@@ -719,11 +720,13 @@ func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error
 	}
 	for _, field := range stmt.Fields {
 		iface.Fields = append(iface.Fields, field.Name.Value)
-		typeStr := ""
+		typeStr, checkType := "", ""
 		if field.Type != nil {
 			typeStr = field.Type.WrittenString()
+			checkType = c.expandRecordedTypeAlias(c.resolveTypeRef(field.Type).String())
 		}
 		iface.FieldTypes = append(iface.FieldTypes, typeStr)
+		iface.FieldCheckTypes = append(iface.FieldCheckTypes, checkType)
 	}
 	if len(stmt.Defaults) > 0 {
 		iface.Defaults = make(map[string][]int64, len(stmt.Defaults))

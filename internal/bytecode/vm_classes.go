@@ -305,7 +305,7 @@ func (vm *VM) runtimeFieldsForClass(classInfo *ClassInfo) []runtime.Field {
 	}
 	extras, _ := vm.foreignInterfaceFields(classInfo)
 	for _, extra := range extras {
-		fields = append(fields, runtime.Field{Name: extra.name, TypeName: extra.typ})
+		fields = append(fields, runtime.Field{Name: extra.name, TypeName: extra.check, ShownType: extra.shown})
 	}
 	return fields
 }
@@ -2250,12 +2250,22 @@ type crossModuleDefault struct {
 type extraField struct {
 	name string
 	typ  string
+	// check is typ resolved in the interface's module.
+	check string
+	// shown is typ with its aliases expanded, as a message names it.
+	shown string
 }
 
 // foreignInterfaceFields walks every implemented interface chain, applying the duplicate-field rule across it, and returns the fields declared in other modules, which the compiler could not inject.
 func (vm *VM) foreignInterfaceFields(classInfo *ClassInfo) ([]extraField, error) {
+	extras, _, err := vm.interfaceFields(vm.moduleName, classInfo)
+	return extras, err
+}
+
+// interfaceFields is foreignInterfaceFields plus the rank of every interface field, local or foreign, by lowercase name.
+func (vm *VM) interfaceFields(classModule string, classInfo *ClassInfo) ([]extraField, map[string]int, error) {
 	if vm.moduleLoader == nil || len(classInfo.Implements) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	own := map[string]bool{}
 	injected := map[string]bool{}
@@ -2268,6 +2278,7 @@ func (vm *VM) foreignInterfaceFields(classInfo *ClassInfo) ([]extraField, error)
 	}
 	type fieldSource struct{ iface, typ string }
 	sources := map[string]fieldSource{}
+	order := map[string]int{}
 	visited := map[string]bool{}
 	var extras []extraField
 	var walk func(module, name string, local bool) error
@@ -2279,7 +2290,7 @@ func (vm *VM) foreignInterfaceFields(classInfo *ClassInfo) ([]extraField, error)
 		visited[key] = true
 		var info InterfaceInfo
 		var found bool
-		if local {
+		if local && module == vm.moduleName {
 			info, found = vm.localInterface(name)
 		} else {
 			info, found = vm.remoteInterface(module, name)
@@ -2302,9 +2313,11 @@ func (vm *VM) foreignInterfaceFields(classInfo *ClassInfo) ([]extraField, error)
 				}
 				continue
 			}
+			order[lower] = len(sources)
 			sources[lower] = fieldSource{iface: info.Name, typ: typ}
 			if !local && !injected[lower] {
-				extras = append(extras, extraField{name: field, typ: typ})
+				check, shown := vm.interfaceFieldType(module, info, i, typ)
+				extras = append(extras, extraField{name: field, typ: typ, check: check, shown: shown})
 			}
 		}
 		for _, parent := range info.Parents {
@@ -2323,13 +2336,13 @@ func (vm *VM) foreignInterfaceFields(classInfo *ClassInfo) ([]extraField, error)
 		if module, name, ok := splitQualifiedClassName(ref); ok {
 			err = walk(module, name, false)
 		} else {
-			err = walk(vm.moduleName, ref, true)
+			err = walk(classModule, ref, true)
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
-	return extras, nil
+	return extras, order, nil
 }
 
 // Walks the parent chain so a subclass inherits an ancestor's interface default; the function is labelled with the implementing class.

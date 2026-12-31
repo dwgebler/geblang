@@ -2161,6 +2161,8 @@ type Field struct {
 	TypeName string
 	// CheckType is Type with aliases resolved, used for runtime write checks.
 	CheckType *ast.TypeRef
+	// ShownType is the type as a message names it, when the checked type had to be qualified.
+	ShownType string
 	Default   ast.Expression
 	// DefaultValue preserves VM literal defaults across module boundaries.
 	DefaultValue Value

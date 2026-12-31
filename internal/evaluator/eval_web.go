@@ -623,6 +623,8 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 	reader := multipart.NewReader(bodyReader, boundary)
 	fieldsEntries := map[string]runtime.DictEntry{}
 	filesEntries := map[string]runtime.DictEntry{}
+	fieldValues := map[string]runtime.DictEntry{}
+	fileValues := map[string]runtime.DictEntry{}
 	for {
 		part, err := reader.NextPart()
 		if err == io.EOF {
@@ -646,7 +648,9 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 			return nil, fmt.Errorf("%s read part body: %v", call.Callee.String(), err)
 		}
 		if rawFilename == "" {
-			putDict(fieldsEntries, name, runtime.String{Value: string(data)})
+			value := runtime.String{Value: string(data)}
+			putDict(fieldsEntries, name, value)
+			appendDictList(fieldValues, name, value)
 			continue
 		}
 		partContentType := part.Header.Get("Content-Type")
@@ -657,13 +661,26 @@ func webParseMultipart(call *ast.CallExpression, args []runtime.Value) (runtime.
 		putDict(fileEntries, "filename", runtime.String{Value: filename})
 		putDict(fileEntries, "contentType", runtime.String{Value: partContentType})
 		putDict(fileEntries, "bytes", runtime.Bytes{Value: data})
-		putDict(filesEntries, name, runtime.DictFromEntries(fileEntries, nil))
+		file := runtime.DictFromEntries(fileEntries, nil)
+		putDict(filesEntries, name, file)
+		appendDictList(fileValues, name, file)
 	}
 
 	out := map[string]runtime.DictEntry{}
 	putDict(out, "fields", runtime.DictFromEntries(fieldsEntries, nil))
 	putDict(out, "files", runtime.DictFromEntries(filesEntries, nil))
+	putDict(out, "fieldValues", runtime.DictFromEntries(fieldValues, nil))
+	putDict(out, "fileValues", runtime.DictFromEntries(fileValues, nil))
 	return runtime.DictFromEntries(out, nil), nil
+}
+
+func appendDictList(entries map[string]runtime.DictEntry, key string, value runtime.Value) {
+	if entry, ok := entries[native.DictKey(runtime.String{Value: key})]; ok {
+		list := entry.Value.(*runtime.List)
+		list.Elements = append(list.Elements, value)
+		return
+	}
+	putDict(entries, key, &runtime.List{Elements: []runtime.Value{value}})
 }
 
 func (e *Evaluator) webApp(value runtime.Value) (*webApp, error) {

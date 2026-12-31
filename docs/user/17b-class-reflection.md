@@ -73,8 +73,8 @@ io.println(reflect.className(Dog));   # Dog
 ```
 
 `reflect.fields(class)` returns one dict per declared field, sorted by name,
-each with `name`, `type`, `nullable`, `hasDefault`, `doc`, `decorators`,
-`class`, `elementClass` and `valueClass`. `hasDefault` is `true` when the field declares an
+each with `name`, `type`, `position`, `nullable`, `hasDefault`, `doc`,
+`decorators`, `class`, `elementClass` and `valueClass`. `hasDefault` is `true` when the field declares an
 initial value, literal or computed (`int count = 0;`). `type` is the field's
 type as written; `nullable` is `true` when that type admits `null`, including
 through an alias such as `type MaybeNum = ?Num;`. A docblock (a `##` line comment or a `/** ... */`
@@ -91,10 +91,36 @@ class Pet {
 }
 
 io.println(reflect.fields(Pet));
-# [{"class": null, "decorators": [], "doc": "the breed, or null if unknown", "elementClass": null, "hasDefault": false, "name": "breed", "nullable": true, "type": "?string", "valueClass": null}]
+# [{"class": null, "decorators": [], "doc": "the breed, or null if unknown", "elementClass": null, "hasDefault": false, "name": "breed", "nullable": true, "position": 0, "type": "?string", "valueClass": null}]
 ```
 
-`class`, `elementClass` and `valueClass` are described under
+`position` is the field's place in the class body, counted from 0, so sorting by
+it gives the declared order. Fields that come from interfaces follow the class's
+own. With `inherited: true` each class counts its own fields from 0:
+
+<!-- doctest:run -->
+```gb
+import io;
+import reflect;
+
+class Booking {
+    string venue = "";
+    int seats = 1;
+    string contact = "";
+}
+
+let fields = reflect.fields(Booking);
+io.println(fields.map((any f) => f["name"]));
+let declared = fields.sorted((any a, any b) => (a["position"] as int) - (b["position"] as int));
+io.println(declared.map((any f) => f["name"]));
+```
+
+```text
+["contact", "seats", "venue"]
+["venue", "seats", "contact"]
+```
+
+`class`, `elementClass`, `valueClass` and `typeArguments` are described under
 [parameter metadata](#parameter-metadata); a field's type is resolved in the
 module that declares the field. Fields a class gains from the interfaces it
 implements, including those declared on their parent interfaces, are listed
@@ -331,7 +357,8 @@ io.println(reflect.functionName(func(int x): int { return x; }));   # null
 
 `reflect.parameters(function)` returns one dict per parameter. Each entry has
 `name`, `type` (the type as written, with `type` aliases resolved), `hasDefault`, `variadic`, `class`,
-`elementClass` and `valueClass`, plus `decorators` when the parameter has any.
+`elementClass` and `valueClass`, plus `decorators` when the parameter has any and
+`typeArguments` when its type is a generic class with type arguments.
 `reflect.returnType(function)` returns the declared return type, including its
 type arguments (`list<int>`, `?Box<string>`), with `type` aliases resolved the
 same way. An imported alias, whether `from`-imported, renamed or qualified by
@@ -384,6 +411,10 @@ unexported classes all resolve even when the caller is another module:
   class, as in `dict<string, list<Widget>>`.
 - All three are `null` for primitives, unions, function types and type
   parameters. `class` and `elementClass` are also `null` for `dict`.
+- `typeArguments` is present only for a generic class with type arguments. It
+  lists the class each argument names, or `null` for an argument that is not a
+  class: `[Widget]` for `Box<Widget>`, `[null, Widget]` for `Pair<string, Widget>`.
+  Fields and `reflect.returnClass` report it too.
 - A class provided by a built-in module, such as `http.Request`, resolves like
   any other class. Use `reflect.isBuiltin(cls)` to tell it from a class
   declared in source, for example to skip classes that have no fields of

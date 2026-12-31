@@ -4013,37 +4013,43 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 		if !ok {
 			return v, nil
 		}
-		for i, fieldName := range classInfo.FieldNames {
-			key := runtime.String{Value: fieldName}
-			entry, hit := dict.GetEntry(native.DictKey(key))
-			if hit {
-				value := entry.Value
-				if i < len(classInfo.FieldCheckTypes) && classInfo.FieldCheckTypes[i] != "" {
-					converted, err := native.ConvertParsedNumbers(value, classInfo.FieldCheckTypes[i], budget)
-					if err != nil {
-						return nil, err
-					}
-					value = converted
+		set := func(name, declared string) error {
+			entry, hit := dict.GetEntry(native.DictKey(runtime.String{Value: name}))
+			if !hit {
+				return nil
+			}
+			value := entry.Value
+			if declared != "" {
+				converted, err := native.ConvertParsedNumbers(value, declared, budget)
+				if err != nil {
+					return err
 				}
-				if msg, ok := vm.checkFieldWrite(instance, fieldName, &value); !ok {
-					return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
-				}
-				instance.SetField(fieldName, value)
+				value = converted
+			}
+			if msg, ok := vm.checkFieldWrite(instance, name, &value); !ok {
+				return runtime.ClassifiedError{Class: "TypeError", Message: msg}
+			}
+			instance.SetField(name, value)
+			return nil
+		}
+		for i, name := range classInfo.FieldNames {
+			declared := ""
+			if i < len(classInfo.FieldCheckTypes) {
+				declared = classInfo.FieldCheckTypes[i]
+			}
+			if err := set(name, declared); err != nil {
+				return nil, err
+			}
+		}
+		for _, extra := range vm.interfaceExtraFields[class.Index] {
+			if err := set(extra.name, extra.check); err != nil {
+				return nil, err
 			}
 		}
 		for _, field := range inherited {
-			entry, hit := dict.GetEntry(native.DictKey(runtime.String{Value: field.Name}))
-			if !hit {
-				continue
-			}
-			value, err := native.ConvertParsedNumbers(entry.Value, field.TypeName, budget)
-			if err != nil {
+			if err := set(field.Name, field.TypeName); err != nil {
 				return nil, err
 			}
-			if msg, ok := vm.checkFieldWrite(instance, field.Name, &value); !ok {
-				return nil, runtime.ClassifiedError{Class: "TypeError", Message: msg}
-			}
-			instance.SetField(field.Name, value)
 		}
 		return instance, nil
 	}

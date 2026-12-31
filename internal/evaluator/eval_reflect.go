@@ -592,10 +592,7 @@ func (e *Evaluator) reflectParameters(call *ast.CallExpression, args []runtime.V
 	values := make([]runtime.Value, 0, len(fn.Parameters))
 	for _, parameter := range fn.Parameters {
 		entry := parameterMetadataValue(parameter).(runtime.Dict)
-		className, elementName := runtime.ParameterClassNames(parameter.Type)
-		putDict(entry.Entries, "class", e.resolveScopedClass(className, scope))
-		putDict(entry.Entries, "elementClass", e.resolveScopedClass(elementName, scope))
-		putDict(entry.Entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(parameter.Type), scope))
+		e.putTypeClasses(entry.Entries, parameter.Type, scope)
 		values = append(values, entry)
 	}
 	return &runtime.List{Elements: values}, nil
@@ -631,6 +628,21 @@ func writtenTypeName(name string, scope *runtime.Environment) string {
 		}
 	}
 	return name
+}
+
+// putTypeClasses adds the classes typ names, resolved where the member is declared.
+func (e *Evaluator) putTypeClasses(entries map[string]runtime.DictEntry, typ string, scope *runtime.Environment) {
+	className, elementName := runtime.ParameterClassNames(typ)
+	putDict(entries, "class", e.resolveScopedClass(className, scope))
+	putDict(entries, "elementClass", e.resolveScopedClass(elementName, scope))
+	putDict(entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(typ), scope))
+	if names := runtime.TypeArgumentClassNames(typ); names != nil {
+		arguments := make([]runtime.Value, len(names))
+		for i, name := range names {
+			arguments[i] = e.resolveScopedClass(name, scope)
+		}
+		putDict(entries, "typeArguments", &runtime.List{Elements: arguments})
+	}
 }
 
 func (e *Evaluator) resolveScopedClass(name string, scope *runtime.Environment) runtime.Value {
@@ -700,11 +712,8 @@ func (e *Evaluator) reflectReturnClass(call *ast.CallExpression, args []runtime.
 		return nil, fmt.Errorf("%s expects function or method, got %s", call.Callee.String(), args[0].TypeName())
 	}
 	scope := reflectDeclaringEnv(args[0])
-	className, elementName := runtime.ParameterClassNames(fn.ReturnType)
 	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "class", e.resolveScopedClass(className, scope))
-	putDict(entries, "elementClass", e.resolveScopedClass(elementName, scope))
-	putDict(entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(fn.ReturnType), scope))
+	e.putTypeClasses(entries, fn.ReturnType, scope)
 	return runtime.DictFromEntries(entries, nil), nil
 }
 
@@ -948,8 +957,9 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 	// name-only list wrapped in dicts.
 	if cls, ok := classForReflectFields(args[0]); ok && cls != nil {
 		entries := make([]runtime.Value, 0, len(cls.Fields))
-		for _, field := range cls.Fields {
+		for position, field := range cls.Fields {
 			fd := map[string]runtime.DictEntry{}
+			putDict(fd, "position", runtime.SmallInt{Value: int64(position)})
 			putDict(fd, "name", runtime.String{Value: field.Name})
 			putDict(fd, "type", runtime.String{Value: writtenTypeString(field.Type)})
 			declared := field.CheckType
@@ -968,10 +978,7 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 				return nil, derr
 			}
 			putDict(fd, "decorators", decs)
-			className, elementName := runtime.ParameterClassNames(typeRefToString(field.Type))
-			putDict(fd, "class", e.resolveScopedClass(className, cls.Env))
-			putDict(fd, "elementClass", e.resolveScopedClass(elementName, cls.Env))
-			putDict(fd, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(typeRefToString(field.Type)), cls.Env))
+			e.putTypeClasses(fd, resolvedFieldType(field), cls.Env)
 			entries = append(entries, runtime.DictFromEntries(fd, nil))
 		}
 		sort.SliceStable(entries, func(i, j int) bool {
@@ -995,6 +1002,14 @@ func (e *Evaluator) reflectOwnFields(call *ast.CallExpression, args []runtime.Va
 		entries = append(entries, runtime.DictFromEntries(fd, nil))
 	}
 	return &runtime.List{Elements: entries}, nil
+}
+
+// resolvedFieldType is a field's type with aliases replaced by their targets.
+func resolvedFieldType(field runtime.Field) string {
+	if field.CheckType != nil {
+		return typeRefToString(field.CheckType)
+	}
+	return typeRefToString(field.Type)
 }
 
 func classForReflectFields(v runtime.Value) (*runtime.Class, bool) {
@@ -1174,10 +1189,7 @@ func (e *Evaluator) reflectConstructorsResolved(call *ast.CallExpression, args [
 				continue
 			}
 			typ, _ := dict.EntryValue(native.DictKey(runtime.String{Value: "type"})).(runtime.String)
-			className, elementName := runtime.ParameterClassNames(typ.Value)
-			putDict(dict.Entries, "class", e.resolveScopedClass(className, class.Env))
-			putDict(dict.Entries, "elementClass", e.resolveScopedClass(elementName, class.Env))
-			putDict(dict.Entries, "valueClass", e.resolveScopedClass(runtime.DictValueClassName(typ.Value), class.Env))
+			e.putTypeClasses(dict.Entries, typ.Value, class.Env)
 		}
 	}
 	return result, nil

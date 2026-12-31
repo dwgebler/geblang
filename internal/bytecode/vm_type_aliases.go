@@ -2,6 +2,7 @@ package bytecode
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -34,14 +35,18 @@ func (vm *VM) importScopeChunk() *Chunk {
 
 // typeAliasTarget resolves one alias reference as written in the current module.
 func (vm *VM) typeAliasTarget(name string) (string, bool) {
+	chunk := vm.importScopeChunk()
+	return vm.typeAliasTargetIn(importScope{moduleAliases: chunk.ModuleAliases, fromImports: chunk.FromImports}, name)
+}
+
+func (vm *VM) typeAliasTargetIn(scope importScope, name string) (string, bool) {
 	lookup, ok := vm.moduleLoader.(moduleTypeAliasLookup)
 	if !ok {
 		return "", false
 	}
-	chunk := vm.importScopeChunk()
 	if dot := strings.LastIndexByte(name, '.'); dot > 0 {
 		prefix := name[:dot]
-		if canonical, imported := chunk.ModuleAliases[prefix]; imported {
+		if canonical, imported := scope.moduleAliases[prefix]; imported {
 			prefix = canonical
 		}
 		if target, ok := lookup.ModuleTypeAlias(prefix, name[dot+1:]); ok {
@@ -49,7 +54,7 @@ func (vm *VM) typeAliasTarget(name string) (string, bool) {
 		}
 		return prefix + name[dot:], prefix != name[:dot] && native.IsNativeType(prefix, name[dot+1:])
 	}
-	if target, imported := chunk.FromImports[name]; imported {
+	if target, imported := scope.fromImports[name]; imported {
 		if dot := strings.LastIndexByte(target, '.'); dot > 0 {
 			if native.IsNativeType(target[:dot], target[dot+1:]) {
 				return target, true
@@ -58,6 +63,46 @@ func (vm *VM) typeAliasTarget(name string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// resolvedFieldType is the type of a field declared by class, with aliases replaced by their targets; written is the answer for a field its chunk does not list.
+func (vm *VM) resolvedFieldType(class runtime.BytecodeClass, name, written string) string {
+	info := vm.declaredClassInfo(class)
+	if info == nil {
+		return written
+	}
+	for i, field := range info.FieldNames {
+		if field == name && i < len(info.FieldCheckTypes) && info.FieldCheckTypes[i] != "" {
+			return vm.expandAliasesIn(class.Module, info.FieldCheckTypes[i])
+		}
+	}
+	extras, _, _ := vm.interfaceFields(class.Module, info)
+	for _, extra := range extras {
+		if extra.name == name {
+			return extra.check
+		}
+	}
+	return written
+}
+
+func (vm *VM) expandAliasesIn(module, typ string) string {
+	scope := vm.importScopeFor(module)
+	return typealias.ExpandString(typ, func(alias string) (string, bool) { return vm.typeAliasTargetIn(scope, alias) })
+}
+
+// interfaceFieldType is the type of an interface's field with every name qualified, so a class in another module can use it, then the unqualified form.
+func (vm *VM) interfaceFieldType(module string, info InterfaceInfo, index int, written string) (string, string) {
+	if index >= len(info.FieldCheckTypes) || info.FieldCheckTypes[index] == "" {
+		return written, ""
+	}
+	shown := vm.expandAliasesIn(module, info.FieldCheckTypes[index])
+	check := native.QualifyTypeNames(shown, func(name string) string {
+		if slices.Contains(info.TypeParameters, name) {
+			return name
+		}
+		return vm.bindingTypeName(name, runtime.BytecodeClass{Module: module})
+	})
+	return check, shown
 }
 
 func (vm *VM) mayNameTypeAlias(name string) bool {

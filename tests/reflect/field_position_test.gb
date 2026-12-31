@@ -1,0 +1,109 @@
+import field_position_iface_donor as donor;
+from field_position_iface_donor import Address as Place;
+import reflect;
+import test;
+
+class Address {
+    string line = "";
+}
+
+class Order {
+    string name = "";
+    int plan = 0;
+    list<Address> lines = [];
+    ?donor.Crate<Address> crate = null;
+    donor.Pair<string, donor.Address> pair = donor.Pair<string, donor.Address>();
+}
+
+class Local extends donor.Base {
+    string mid = "";
+    string beta = "";
+}
+
+interface Named {
+    string title;
+    string label;
+}
+
+class Entry implements Named, donor.Stamped {
+    string own;
+    string body;
+}
+
+class Mixed implements donor.Stamped, Named {
+    string own;
+}
+
+class Handler {
+    func Handler(donor.Crate<Place> crate) {}
+
+    func submit(donor.Crate<Address> mine, ?donor.Crate<donor.Address> theirs, donor.Pair<list<Address>, int> pair, list<Address> plain, int count): donor.Crate<Place> {
+        return donor.Crate<Place>();
+    }
+}
+
+func inOrder(any cls): list<string> {
+    let fields = reflect.fields(cls).sorted(func(any a, any b): int { return (a["position"] as int) - (b["position"] as int); });
+    return fields.map(func(any f): string { return f["name"] as string; });
+}
+
+func field(any cls, string name): dict<string, any> {
+    for (entry in reflect.fields(cls)) {
+        if (entry["name"] == name) {
+            return entry as dict<string, any>;
+        }
+    }
+    throw ValueError("no field " + name);
+}
+
+class FieldPositionTest extends test.Test {
+    @test
+    func positionGivesTheDeclaredOrder(): void {
+        this.assertEquals(["name", "plan", "lines", "crate", "pair"], inOrder(Order));
+        this.assertEquals(["name", "plan", "lines", "crate", "pair"], inOrder(Order()));
+        this.assertEquals(["street", "city"], inOrder(donor.Address));
+        this.assertEquals(["street", "city"], inOrder(donor.Address()));
+    }
+
+    @test
+    func inheritedFieldsCountFromZeroInTheirOwnClass(): void {
+        list<string> seen = [];
+        for (f in reflect.fields(Local, inherited: true)) {
+            seen.push("${f["name"]} ${reflect.className(f["declaringClass"])} ${f["position"]}");
+        }
+        this.assertEquals(["beta Local 1", "mid Local 0", "alpha Base 1", "zeta Base 0"], seen);
+    }
+
+    @test
+    func interfaceFieldsFollowTheClassesOwn(): void {
+        this.assertEquals(["own", "body", "title", "label", "zoned", "author"], inOrder(Entry));
+        this.assertEquals(["own", "zoned", "author", "title", "label"], inOrder(Mixed));
+    }
+
+    @test
+    func genericFieldsReportTheirTypeArguments(): void {
+        this.assertEquals([Address], field(Order, "crate")["typeArguments"]);
+        this.assertEquals([null, donor.Address], field(Order, "pair")["typeArguments"]);
+        this.assertFalse(field(Order, "lines").contains("typeArguments"));
+        this.assertFalse(field(Order, "name").contains("typeArguments"));
+    }
+
+    @test
+    func genericParametersReportTheirTypeArguments(): void {
+        let params = reflect.parameters(reflect.method(Handler, "submit"));
+        this.assertEquals([Address], params[0]["typeArguments"]);
+        this.assertEquals([donor.Address], params[1]["typeArguments"]);
+        this.assertEquals([null, null], params[2]["typeArguments"]);
+        this.assertFalse(params[3].contains("typeArguments"));
+        this.assertFalse(params[4].contains("typeArguments"));
+        this.assertEquals([donor.Address], reflect.constructors(Handler)[0][0]["typeArguments"]);
+        this.assertEquals([donor.Address], reflect.returnClass(reflect.method(Handler, "submit"))["typeArguments"]);
+    }
+
+    @test
+    func typeArgumentsResolveInTheDeclaringModule(): void {
+        let params = reflect.parameters(donor.take);
+        this.assertEquals("Hidden", reflect.className(params[0]["typeArguments"][0]));
+        this.assertEquals([donor.Address], reflect.returnClass(donor.take)["typeArguments"]);
+    }
+}

@@ -4,4 +4,4 @@
 // from this constant.
 package version
 
-const Geblang = "1.56.1"
+const Geblang = "1.57.0"

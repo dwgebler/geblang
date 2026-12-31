@@ -1,0 +1,44 @@
+import test;
+import web;
+
+const HEADERS = {"Content-Type": "multipart/form-data; boundary=B"};
+
+func part(string disposition, string content): string {
+    return "--B\r\nContent-Disposition: form-data; " + disposition + "\r\n\r\n" + content + "\r\n";
+}
+
+func parse(string parts, bool asBytes = false): dict<string, any> {
+    string body = parts + "--B--\r\n";
+    return web.parseMultipart({"headers": HEADERS, "body": asBytes ? body as bytes : body});
+}
+
+class MultipartRepeatedTest extends test.Test {
+    @test
+    func repeatedFieldsAreListedInOrder(): void {
+        string body = part('name="tag"', "b") + part('name="title"', "Hello") + part('name="tag"', "a") + part('name="tag"', "b");
+        for (asBytes in [false, true]) {
+            let parsed = parse(body, asBytes);
+            this.assertEquals({"tag": ["b", "a", "b"], "title": ["Hello"]}, parsed["fieldValues"]);
+            this.assertEquals({"tag": "b", "title": "Hello"}, parsed["fields"]);
+        }
+    }
+
+    @test
+    func repeatedFilesAreListedInOrder(): void {
+        let parsed = parse(
+            part('name="doc"; filename="1.txt"', "one") + part('name="doc"; filename="2.txt"', "two") + part('name="doc"; filename=""', "")
+        );
+        let files = parsed["fileValues"]["doc"] as list<any>;
+        this.assertEquals(["1.txt", "2.txt"], files.map(func(any f): any { return f["filename"]; }));
+        this.assertEquals("one" as bytes, files[0]["bytes"]);
+        this.assertEquals("2.txt", parsed["files"]["doc"]["filename"]);
+        this.assertEquals([""], parsed["fieldValues"]["doc"]);
+    }
+
+    @test
+    func anEmptyBodyHasNoValues(): void {
+        let parsed = parse("");
+        this.assertEquals({}, parsed["fieldValues"]);
+        this.assertEquals({}, parsed["fileValues"]);
+    }
+}

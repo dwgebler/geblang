@@ -1389,10 +1389,10 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	"reflect": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
 			"decorators":       Fn([]string{"any target"}, "list<dict<string, any>>", "Returns decorator metadata."),
-			"parameters":       Fn([]string{"any function"}, "list<dict<string, any>>", "Returns parameter metadata."),
+			"parameters":       Fn([]string{"any function"}, "list<dict<string, any>>", "Returns one dict per parameter: name, type, hasDefault, variadic, the classes the type names, and typeArguments for a generic class."),
 			"returnType":       Fn([]string{"any function"}, "string", "Returns a function's declared return type as written."),
 			"functionName":     Fn([]string{"any function"}, "?string", "Returns the declared name of a function or method, or null for an anonymous function (1.51.0)."),
-			"returnClass":      Fn([]string{"any function"}, "dict<string, any>", "Returns {class, elementClass} for the declared return type, resolved in the function's module."),
+			"returnClass":      Fn([]string{"any function"}, "dict<string, any>", "Returns {class, elementClass, valueClass}, plus typeArguments for a generic class, for the declared return type, resolved in the function's module."),
 			"resolveClass":     Fn([]string{"any scope", "string typeName"}, "?Type", "Resolves a class name as written in the module that declares scope (function, method, class or instance), or null."),
 			"parentType":       Fn([]string{"any class"}, "?string", "Returns the extends clause of a class or instance's class as written, type arguments included, or null."),
 			"resolveEnum":      Fn([]string{"any scope", "string typeName"}, "?Type", "Resolves an enum name as written in the module that declares scope (function, method, class or instance), or null."),
@@ -1405,7 +1405,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"reaches":          Fn([]string{"any root", "any target"}, "bool", "Reports whether target is root or is reached from it through list and set elements, dict keys and values, instance fields, built-in error fields, enum variant payloads, bound method receivers and closure captures (not module-level variables), compared with is (1.53.3)."),
 			"location":         Fn([]string{"any target"}, "?dict<string, any>", "Returns the source position of a function, class, interface, enum, or an instance's class or variant's enum as {module, line, column}; null when unknown (1.0.6)."),
 			"exports":          Fn([]string{"Module module"}, "list<string>", "Lists the sorted names a module value exports."),
-			"fields":           Fn([]string{"Type class", "bool inherited = false"}, "list<dict<string, any>>", "Returns the own fields of a class or instance's class, or with inherited: true its ancestors' too, each tagged with declaringClass."),
+			"fields":           Fn([]string{"Type class", "bool inherited = false"}, "list<dict<string, any>>", "Returns the own fields of a class or instance's class, or with inherited: true its ancestors' too, each tagged with declaringClass. Sorted by name; position gives the declared order."),
 			"methods":          Fn([]string{"Type class"}, "list<string>", "Returns the method names of a class, instance, enum or enum variant."),
 			"class":            Fn([]string{"string name"}, "?Type", "Returns the named class itself, callable like the class, or null."),
 			"interface":        Fn([]string{"string name"}, "?Type", "Returns the named interface itself, resolved like reflect.class, or null."),
@@ -1498,7 +1498,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"handle":          Fn([]string{"AppHandle app", "dict<string, any> request"}, "dict<string, any>", "Dispatches a request through the app: a request dict returns the response dict, an http.Request returns an http.Response.").OrReturning("http.Response", "AppHandle app", "http.Request request"),
 			"headerPolicy":    Fn([]string{"AppHandle app", "dict<string, any> policy"}, "void", "Sets response headers web.handle adds to every response that lacks them, after all middleware: a default set plus path-prefix and route entries merged over it; {nonce} expands to a per-request nonce exposed as request _cspNonce."),
 			"withHeader":      Fn([]string{"dict<string, any> response", "string name", "string value"}, "dict<string, any>", "Returns a response with a header; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
-			"parseMultipart":  Fn([]string{"dict<string, any> request"}, "dict<string, dict<string, any>>", "Parses a multipart/form-data request body into {fields, files}; file names are RFC 2047-decoded, then reduced to their base name without control or bidi-override characters."),
+			"parseMultipart":  Fn([]string{"dict<string, any> request"}, "dict<string, dict<string, any>>", "Parses a multipart/form-data request body into {fields, files, fieldValues, fileValues}; the last two list every value of a repeated name. File names are RFC 2047-decoded, then reduced to their base name without control or bidi-override characters."),
 			"serveFileMarker": Fn([]string{"dict<string, any> descriptor"}, "any", "Wraps a file descriptor in an unforgeable native marker the HTTP writer recognises for file serving."),
 			"serveFilePath":   Fn([]string{"any marker"}, "string", "Reads the file path from a serve-file marker, or an empty string for any other value."),
 		}}
