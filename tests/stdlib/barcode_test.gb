@@ -224,4 +224,29 @@ class BarcodeTest extends test.Test {
             barcode.encode("x", {"format": "nope"});
         }, "RuntimeError");
     }
+
+    /* The 17 modules after the start pattern, which say how many rows the code has. */
+    func rowMarker(string data, int rows): string {
+        let img = barcode.encode(data, {"format": "pdf417", "scale": 1, "margin": 0});
+        this.assertEquals(rows, img.height() // 2);
+        string marker = "";
+        for (x in 17..<34) {
+            marker += img.getPixel(x, 0) == "#000000ff" ? "1" : "0";
+        }
+        return marker;
+    }
+
+    @test
+    func pdf417StatesItsRowCountInGroupsOfThree(): void {
+        let six = this.rowMarker("x".repeat(12), 6);
+        let seven = this.rowMarker("x".repeat(18), 7);
+        let eight = this.rowMarker("x".repeat(24), 8);
+        let nine = this.rowMarker("x".repeat(30), 9);
+        let ten = this.rowMarker("x".repeat(36), 10);
+
+        this.assertEquals(nine, seven);
+        this.assertEquals(nine, eight);
+        this.assertNotEquals(six, seven);
+        this.assertNotEquals(nine, ten);
+    }
 }

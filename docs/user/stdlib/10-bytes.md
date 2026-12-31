@@ -18,7 +18,11 @@ The `bytes` module needs no import, because its functions are statics of the
 `bytes` type; `import bytes;` is accepted too. Functions:
 
 - `fromString(text)`, `toString(bytes)`
-- `rawString(bytes)` returns a byte-preserving string without UTF-8 validation
+- `rawString(bytes)` returns a byte-preserving string without UTF-8 validation.
+  Positions in it count characters, so they differ from byte positions where the
+  data holds valid UTF-8. To search binary data with `re`, use
+  [`encoding.decodeText(data, "x-user-defined")`](#character-sets), which gives
+  one character for each byte
 - `fromList(list<int>)` - builds bytes from a list of byte values
   (0-255); rejects out-of-range values
 - `fromHex(text)`, `toHex(bytes)`
@@ -273,6 +277,8 @@ Import `compress`:
 
 - `gzip(value)`
 - `gunzip(bytes, maxBytes = 268435456)`
+- `deflate(bytes, opts = {})`, `inflate(bytes, opts = {})` and
+  `inflatePartial(bytes, opts = {})` for zlib and raw deflate data
 
 `gunzip` raises `IOError` when the decompressed output would exceed
 `maxBytes` (256 MiB by default), so a small, highly compressed input cannot
@@ -287,6 +293,46 @@ import io;
 let packed = compress.gzip(bytes.fromString("payload"));
 io.println(bytes.toString(compress.gunzip(packed)));
 ```
+
+### zlib and raw deflate
+
+PDF, PNG, git and HTTP's `Content-Encoding: deflate` use zlib data (RFC 1950),
+which is raw deflate data (RFC 1951) with a header and a checksum:
+
+```gb
+import compress;
+import io;
+
+let packed = compress.deflate(bytes.fromString("hello hello hello"), {"level": 9});
+io.println(compress.inflate(packed).toString());    # hello hello hello
+
+let cut = compress.inflatePartial(packed.slice(0, packed.length() - 4));
+io.println((cut["data"] as bytes).toString());      # hello hello hello
+io.println(cut["complete"]);                        # false
+io.println(cut["error"]);                           # unexpected EOF
+```
+
+| Option | For | Meaning |
+|--------|-----|---------|
+| `format` | all three | `"zlib"` (default) or `"raw"`, without header and checksum |
+| `level` | `deflate` | 0 (store) to 9 (smallest) |
+| `maxBytes` | `inflate`, `inflatePartial` | the largest output, 256 MiB by default; `0` for no limit |
+
+`inflate` raises `IOError` for cut-off data and `RuntimeError` for a wrong header,
+bad data or a wrong checksum. It ignores bytes after the end of the compressed
+data; `gunzip` raises for them.
+
+`inflatePartial` returns what a damaged file still holds:
+
+| Key | Meaning |
+|-----|---------|
+| `data` | the bytes unpacked before the problem; may be empty |
+| `complete` | `true` if the data ended properly and its checksum was right |
+| `error` | what was wrong, or `null` |
+| `consumed` | how many bytes of the input were used; exact when `complete` is `true`, so it is also where a following stream starts |
+
+Output over `maxBytes` raises `IOError` in both. A wrong option raises
+`ValueError`.
 
 ## Archives
 

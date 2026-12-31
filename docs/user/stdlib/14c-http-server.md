@@ -711,6 +711,9 @@ before its body is read, so a client blocked while it holds a kept-alive connect
 is cut off on its next request. Behind `trustedProxies` the resolved client IP is
 checked rather than the proxy's. `net.serve` accepts the same option.
 
+`blocklist.dropped()` returns how many connections and requests have been dropped
+this way since the set was made (1.58.0).
+
 ## Trusted proxies
 
 Behind a reverse proxy or load balancer, every connection comes from the proxy. The
@@ -744,6 +747,31 @@ header sent on several lines is read as one comma-separated list in line order, 
 value a proxy appends, on its own line or at the end of the client's list, is the
 one used for all three headers. From an untrusted peer the socket values win, so a
 client cannot spoof its IP, scheme or host.
+
+`viaTrustedProxy()`, or `viaTrustedProxy` in the dict form, is `true` when the
+connection came from a trusted proxy (1.58.0). The server sets it, so a client
+cannot fake it.
+
+### Trusted headers
+
+A proxy often adds headers of its own, such as the signed-in user or a request id.
+List them in `trustedHeaders` so that only a trusted proxy can set them (1.58.0):
+
+```gb
+http.listen(":8080", handler, {
+    "trustedProxies": ["10.0.0.0/8"],
+    "trustedHeaders": ["X-Forwarded-User", "X-Request-Id"],
+});
+```
+
+The server removes a listed header from every request that did not come from an
+address in `trustedProxies`, before the handler sees the request. Without
+`trustedProxies` it is always removed. Case does not matter, and `Host` cannot be
+listed.
+
+Make sure that the proxy replaces or removes these headers itself. Many proxies pass
+on a header that the client sent, and the server cannot tell that from one the proxy
+added. In nginx, `proxy_set_header X-Request-Id $request_id;` replaces it.
 
 ## TLS (HTTPS)
 
@@ -880,6 +908,7 @@ without TLS use plain-text HTTP/1.1.
 | `readHeaderTimeoutMs`, `readBodyTimeoutMs`, `idleTimeoutMs`, `writeTimeoutMs` | [Read and write timeouts](#read-and-write-timeouts) |
 | `ipBlocklist` | [Connection blocklist](#connection-blocklist-1422) |
 | `trustedProxies` | [Trusted proxies](#trusted-proxies) |
+| `trustedHeaders` | [Trusted headers](#trusted-headers) |
 | `tls` | [TLS](#tls-https) |
 | `maxWebSocketMessageBytes`, `webSocketAllowedOrigins`, `webSocketPingIntervalMs`, `webSocketIdleTimeoutMs`, `webSocketWriteTimeoutMs` | [WebSocket](14d-websocket.md#message-size-limit) |
 
@@ -892,6 +921,7 @@ http.listen: unknown option "maxConcurent"
 
 A value of the wrong type or out of range raises `ValueError` as well, such as
 `"maxBodyBytes": "1k"`, a negative limit or timeout, an `onOverload` other than the
-three above, or a `trustedProxies` entry that is not an IP or CIDR. `net.serve` does
+three above, a `trustedProxies` entry that is not an IP or CIDR, or a
+`trustedHeaders` entry that is not a header name. `net.serve` does
 the same for its `maxConnections`, `idleTimeoutMs`, `ipBlocklist` and
 `shareHandler` values.

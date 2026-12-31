@@ -6,144 +6,166 @@ import (
 	"geblang/internal/ast"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"slices"
 	"sort"
 	"strings"
 )
+
+// SetTestReporter receives the outcome of every test.run call whose options name a report.
+func (e *Evaluator) SetTestReporter(report func(name string, run *native.TestRun)) {
+	e.testReporter = report
+}
 
 func (e *Evaluator) testRun(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 && len(args) != 2 {
 		return nil, fmt.Errorf("%s expects test class and optional options", call.Callee.String())
 	}
-	if bytecodeClass, ok := args[0].(runtime.BytecodeClass); ok {
-		if e.vmDispatcher == nil {
-			return nil, fmt.Errorf("%s requires VM dispatcher for bytecode class", call.Callee.String())
-		}
-		var tagFilter []string
-		options, err := testRunOptionsFromArgs(call, args)
-		if err != nil {
-			return nil, err
-		}
-		for tag := range options.tags {
-			tagFilter = append(tagFilter, tag)
-		}
-		return e.vmDispatcher.RunTestClass(bytecodeClass, tagFilter, options.methods, options.filters)
-	}
-	class, ok := args[0].(*runtime.Class)
-	if !ok {
-		return nil, fmt.Errorf("%s expects a test class", call.Callee.String())
-	}
 	options, err := testRunOptionsFromArgs(call, args)
 	if err != nil {
 		return nil, err
 	}
-	methods := filterTestMethods(class.Name, decoratedMethods(class, "test"), options)
-	if len(methods) == 0 && options.filtering() {
-		return emptyTestRunResult(), nil
+	run, err := e.runTestClass(call, args[0], options)
+	if err != nil {
+		return nil, err
 	}
-	instanceValue, err := e.instantiateClass(class, nil)
-	constructFailure := testConstructorFailure(err)
-	instance, _ := instanceValue.(*runtime.Instance)
-	total := int64(0)
-	passed := int64(0)
-	failed := int64(0)
-	skipped := int64(0)
-	failures := []runtime.Value{}
-	tests := []runtime.Value{}
-	lastPassed, lastPassedName := -1, ""
-	if constructFailure != nil {
-		failed = int64(len(methods))
-		for _, method := range methods {
-			total++
-			failures = append(failures, runtime.String{Value: method.Name + ": " + failureWithTrace(constructFailure)})
-			tests = append(tests, testCaseDict(method.Name, false, constructFailure.Error()))
+	if options.report != "" && e.testReporter != nil {
+		e.testReporter(options.report, run)
+	}
+	return run.Value(), nil
+}
+
+func (e *Evaluator) runTestClass(call *ast.CallExpression, target runtime.Value, options testRunOptions) (*native.TestRun, error) {
+	if bytecodeClass, ok := target.(runtime.BytecodeClass); ok {
+		if e.vmDispatcher == nil {
+			return nil, fmt.Errorf("%s requires VM dispatcher for bytecode class", call.Callee.String())
 		}
-	} else if err := e.applyOptionalTestHook(instance, "setupClass"); err != nil {
-		failed = int64(len(methods))
-		for _, method := range methods {
-			total++
-			failures = append(failures, runtime.String{Value: method.Name + ": setupClass: " + err.Error()})
-			tests = append(tests, testCaseDict(method.Name, false, "setupClass: "+err.Error()))
+		var tags []string
+		for tag := range options.tags {
+			tags = append(tags, tag)
 		}
-	} else {
-		for _, method := range methods {
-			total++
-			if hasDecorator(method.Decorators, "skip") {
-				skipped++
-				tests = append(tests, testCaseSkipped(method.Name, skipDecoratorReason(method.Decorators)))
-				continue
-			}
-			/* Snapshot test.mock patches before each method so
-			 * mocks from one test don't leak into the next. */
-			patchSnapshot := e.natives.Snapshot()
-			methodPatches := runtime.SnapshotMethodPatches()
-			var vmSnapshot map[string]native.Function
-			if e.vmDispatcher != nil {
-				vmSnapshot = e.vmDispatcher.NativeSnapshot()
-			}
-			var bodyErr, teardownErr error
-			// Each test runs on its own instance so state never carries between tests.
-			testValue, constructErr := e.instantiateClass(class, nil)
-			if constructErr != nil {
-				bodyErr = testConstructorFailure(constructErr)
-			} else {
-				testInstance := testValue.(*runtime.Instance)
-				bodyErr = e.applyOptionalTestHook(testInstance, "setup")
-				if bodyErr == nil {
-					bodyErr = e.testCallError(e.applyFunctionWithThis(method, nil, testInstance))
+		return e.vmDispatcher.RunTestClass(bytecodeClass, tags, options.methods, options.filters)
+	}
+	class, ok := target.(*runtime.Class)
+	if !ok {
+		return nil, fmt.Errorf("%s expects a test class", call.Callee.String())
+	}
+	selected := filterTestMethods(class.Name, decoratedMethods(class, "test"), options)
+	if len(selected) == 0 && options.filtering() {
+		return &native.TestRun{Class: class.Name}, nil
+	}
+	methods := make([]native.TestMethod, len(selected))
+	for i, method := range selected {
+		methods[i] = native.TestMethod{
+			Name:       method.Name,
+			Skip:       hasDecorator(method.Decorators, "skip"),
+			SkipReason: skipDecoratorReason(method.Decorators),
+			Tables:     testTables(method.Decorators),
+			Call: func(this *runtime.Instance, args []runtime.Value, names []string) error {
+				if len(method.Parameters) == 0 && len(args) == 0 {
+					return e.testCallError(e.applyFunctionWithThis(method, nil, this))
 				}
-				teardownErr = e.applyOptionalTestHook(testInstance, "teardown")
-			}
-			e.natives.Restore(patchSnapshot)
-			runtime.RestoreMethodPatches(methodPatches)
-			if e.vmDispatcher != nil {
-				e.vmDispatcher.RestoreNatives(vmSnapshot)
-			}
-			if bodyErr != nil && teardownErr == nil {
-				if rerr := runtime.NewRecoverableError(bodyErr); rerr.Class == "TestSkip" {
-					skipped++
-					tests = append(tests, testCaseSkipped(method.Name, rerr.Message))
-					continue
-				}
-			}
-			testErr := bodyErr
-			if teardownErr != nil {
-				if testErr != nil {
-					testErr = fmt.Errorf("%v; teardown: %w", testErr, teardownErr)
-				} else {
-					testErr = fmt.Errorf("teardown: %w", teardownErr)
-				}
-			}
-			if testErr != nil {
-				failed++
-				failures = append(failures, runtime.String{Value: method.Name + ": " + failureWithTrace(testErr)})
-				tests = append(tests, testCaseDict(method.Name, false, testErr.Error()))
-				continue
-			}
-			passed++
-			lastPassed, lastPassedName = len(tests), method.Name
-			tests = append(tests, testCaseDict(method.Name, true, ""))
+				return e.testCallError(e.callTestRow(class.Name, method, this, args, names))
+			},
 		}
 	}
-	if err := e.applyOptionalTestHook(instance, "teardownClass"); err != nil {
-		failed++
-		failures = append(failures, runtime.String{Value: "teardownClass: " + err.Error()})
-		// The failure takes the place of the last passing test so every format reports the same counts.
-		if lastPassed >= 0 {
-			passed--
-			tests[lastPassed] = testCaseDict(lastPassedName, false, "teardownClass: "+err.Error())
-		} else {
-			total++
-			tests = append(tests, testCaseDict("teardownClass", false, err.Error()))
+	return native.RunTestMethods(class.Name, methods, native.TestDriver{
+		Construct: func() (*runtime.Instance, error) {
+			value, err := e.instantiateClass(class, nil)
+			if err != nil {
+				return nil, testConstructorFailure(err)
+			}
+			return value.(*runtime.Instance), nil
+		},
+		Hook: e.applyOptionalTestHook,
+		Table: func(this *runtime.Instance, name string) (runtime.Value, bool, error) {
+			method, ok := lookupMethod(this.Class, name)
+			if !ok {
+				if method, ok = lookupStaticMethod(this.Class, name); !ok {
+					return nil, false, nil
+				}
+				this = nil
+			}
+			rows, err := runtime.SettleTasks(e.applyFunctionWithThis(method, nil, this))
+			if err != nil {
+				return nil, true, e.testCallError(nil, err)
+			}
+			return rows, true, nil
+		},
+		Skipped: func(err error) (string, bool) {
+			thrown := runtime.NewRecoverableError(err)
+			return thrown.Message, thrown.Class == "TestSkip"
+		},
+		Fault: func(err error) error { return err },
+		Trace: func(err error) string {
+			var thrown thrownError
+			if errors.As(err, &thrown) {
+				return thrown.value.FramesTrace()
+			}
+			return ""
+		},
+		Isolate: e.isolateTestPatches,
+	}), nil
+}
+
+// isolateTestPatches keeps the mocks and patches of one test from reaching the next.
+func (e *Evaluator) isolateTestPatches() func() {
+	natives, methods := e.natives.Snapshot(), runtime.SnapshotMethodPatches()
+	var vmNatives map[string]native.Function
+	if e.vmDispatcher != nil {
+		vmNatives = e.vmDispatcher.NativeSnapshot()
+	}
+	return func() {
+		e.natives.Restore(natives)
+		runtime.RestoreMethodPatches(methods)
+		if e.vmDispatcher != nil {
+			e.vmDispatcher.RestoreNatives(vmNatives)
 		}
 	}
-	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "total", runtime.NewInt64(total))
-	putDict(entries, "passed", runtime.NewInt64(passed))
-	putDict(entries, "failed", runtime.NewInt64(failed))
-	putDict(entries, "skipped", runtime.NewInt64(skipped))
-	putDict(entries, "failures", &runtime.List{Elements: failures})
-	putDict(entries, "tests", &runtime.List{Elements: tests})
-	return runtime.DictFromEntries(entries, nil), nil
+}
+
+var testRowCall = &ast.CallExpression{Arguments: []ast.CallArgument{{Value: &ast.Identifier{Value: "row"}, Spread: true}}}
+
+// callTestRow calls a test method with a table row, bound as a spread argument would be.
+func (e *Evaluator) callTestRow(class string, method runtime.Function, this *runtime.Instance, args []runtime.Value, names []string) (runtime.Value, error) {
+	var row runtime.Value = &runtime.List{Elements: args}
+	if len(names) > 0 {
+		entries := map[string]runtime.DictEntry{}
+		for i, name := range names {
+			// A spread argument may hold names the method lacks; in a row they are a mistake.
+			if !slices.ContainsFunc(method.Parameters, func(p ast.Parameter) bool { return strings.EqualFold(p.Name.Value, name) }) {
+				return nil, thrownError{value: e.withTrace(runtime.NewRecoverableError(fmt.Errorf("no matching overload for %s.%s", class, method.Name)))}
+			}
+			putDict(entries, name, args[i])
+		}
+		row = runtime.DictFromEntries(entries, nil)
+	}
+	env := runtime.NewEnvironment()
+	if err := env.Define("row", row, true); err != nil {
+		return nil, err
+	}
+	value, err := e.applyOverloadedMethod(class+"."+method.Name, []runtime.Function{method}, nil, testRowCall, env, this, nil)
+	var thrown thrownError
+	if _, exit := asExitError(err); err != nil && !exit && !errors.As(err, &thrown) {
+		return nil, thrownError{value: e.withTrace(runtime.NewRecoverableError(err))}
+	}
+	return value, err
+}
+
+func testTables(decorators []ast.Decorator) []string {
+	var tables []string
+	for _, d := range decorators {
+		if !strings.EqualFold(d.Name.Value, "cases") {
+			continue
+		}
+		name := ""
+		if len(d.Arguments) > 0 {
+			if literal, ok := d.Arguments[0].Value.(*ast.StringLiteral); ok {
+				name = literal.Value
+			}
+		}
+		tables = append(tables, native.TestTableName(len(d.Arguments), name))
+	}
+	return tables
 }
 
 // testConstructorFailure is the failure every affected test reports when a test class cannot be constructed, or nil.
@@ -155,18 +177,6 @@ func testConstructorFailure(err error) error {
 		return exit
 	}
 	return fmt.Errorf("constructor: %w", err)
-}
-
-// failureWithTrace appends the thrown error's trace to a test-failure line so the default runner output shows where the failure happened.
-func failureWithTrace(err error) string {
-	msg := err.Error()
-	var thrown thrownError
-	if errors.As(err, &thrown) {
-		if t := thrown.value.FramesTrace(); t != "" {
-			return msg + "\n" + t
-		}
-	}
-	return msg
 }
 
 // skipDecoratorReason returns the optional string argument of a @Skip decorator.
@@ -289,45 +299,16 @@ func (e *Evaluator) invokeMockCallable(call *ast.CallExpression, callable runtim
 	return nil, fmt.Errorf("test.mock: replacement is not callable")
 }
 
-// testCaseDict builds a per-test result entry with name, passed, and
-// (for failures) a message. Used by the runner's verbose output path.
-func testCaseDict(name string, passed bool, message string) runtime.Value {
-	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "name", runtime.String{Value: name})
-	putDict(entries, "passed", runtime.Bool{Value: passed})
-	if !passed {
-		putDict(entries, "message", runtime.String{Value: message})
-	}
-	return runtime.DictFromEntries(entries, nil)
-}
-
-func testCaseSkipped(name string, reason string) runtime.Value {
-	entries := map[string]runtime.DictEntry{}
-	putDict(entries, "name", runtime.String{Value: name})
-	putDict(entries, "passed", runtime.Bool{Value: false})
-	putDict(entries, "skipped", runtime.Bool{Value: true})
-	putDict(entries, "message", runtime.String{Value: reason})
-	return runtime.DictFromEntries(entries, nil)
-}
-
 type testRunOptions struct {
 	tags    map[string]bool
 	methods []string
 	filters []string
+	// report names this run for the reporter; only the geblang test runner sets it.
+	report string
 }
 
 func (o testRunOptions) filtering() bool {
 	return len(o.tags) > 0 || len(o.methods) > 0 || len(o.filters) > 0
-}
-
-func emptyTestRunResult() runtime.Value {
-	entries := map[string]runtime.DictEntry{}
-	for _, key := range []string{"total", "passed", "failed", "skipped"} {
-		putDict(entries, key, runtime.NewInt64(0))
-	}
-	putDict(entries, "failures", &runtime.List{})
-	putDict(entries, "tests", &runtime.List{})
-	return runtime.DictFromEntries(entries, nil)
 }
 
 func testRunOptionsFromArgs(call *ast.CallExpression, args []runtime.Value) (testRunOptions, error) {
@@ -338,6 +319,11 @@ func testRunOptionsFromArgs(call *ast.CallExpression, args []runtime.Value) (tes
 	dict, ok := args[1].(runtime.Dict)
 	if !ok {
 		return options, fmt.Errorf("%s options must be dict", call.Callee.String())
+	}
+	if value, ok := dictField(dict, "report"); ok {
+		if name, ok := value.(runtime.String); ok {
+			options.report = name.Value
+		}
 	}
 	if value, ok := dictField(dict, "tags"); ok {
 		list, ok := value.(*runtime.List)
@@ -497,10 +483,10 @@ func hasDecorator(decorators []ast.Decorator, name string) bool {
 func (e *Evaluator) nativeTestAssertion(name string) func(*runtime.Instance, []runtime.Value) (runtime.Value, error) {
 	return func(_ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if strings.EqualFold(name, "assertThrows") {
-			return e.assertThrowsImpl(args)
+			return runtime.WithAssertionMessage(name, args, 2, e.assertThrowsImpl)
 		}
 		if strings.EqualFold(name, "assertThrowsOf") {
-			return e.assertThrowsOfImpl(args)
+			return runtime.WithAssertionMessage(name, args, 3, e.assertThrowsOfImpl)
 		}
 		value, handled, err := runtime.RunTestAssertion(name, args)
 		if !handled {
@@ -519,7 +505,7 @@ func (e *Evaluator) nativeTestAssertion(name string) func(*runtime.Instance, []r
 // argument is a substring that must appear in the error message.
 func (e *Evaluator) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
-		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring])")
+		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring[, message]])")
 	}
 	if !runtime.IsCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrowsOf expects a callable as the first argument")
@@ -581,7 +567,7 @@ func (e *Evaluator) invokeAssertedCallable(callable runtime.Value) (runtime.Valu
 // Signature: assertThrows(callable) or assertThrows(callable, expectedSubstring).
 func (e *Evaluator) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring])")
+		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring[, message]])")
 	}
 	if !runtime.IsCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrows expects a callable as the first argument")

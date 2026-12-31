@@ -1,0 +1,135 @@
+/**
+ * @title AES-CBC and RC4 (1.58.0)
+ * @summary crypt.aesCbcEncrypt, aesCbcDecrypt and rc4 match published test
+ * vectors, check their arguments and report every kind of bad padding alike.
+ */
+import crypt;
+import test;
+
+class CryptCbcRc4Test extends test.Test {
+    dict<string, any> plain = {"padding": "none"};
+
+    func hex(string text): bytes {
+        return bytes.fromHex(text);
+    }
+
+    func failure(callable run): list<string> {
+        try {
+            run();
+        } catch (Error e) {
+            return [typeof(e) as string, e.message];
+        }
+        return ["none", ""];
+    }
+
+    @test
+    func matchesTheNistVectors(): void {
+        let iv = this.hex("000102030405060708090a0b0c0d0e0f");
+        let data = this.hex("6bc1bee22e409f96e93d7e117393172a");
+        for (key, want in {
+            "2b7e151628aed2a6abf7158809cf4f3c": "7649abac8119b246cee98e9b12e9197d",
+            "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4": "f58c4c04d6e5f1ba779eabfb5f7bfbd6",
+        }) {
+            let sealed = crypt.aesCbcEncrypt(this.hex(key), iv, data, this.plain);
+            this.assertEquals(want, sealed.toHex());
+            this.assertEquals(data, crypt.aesCbcDecrypt(this.hex(key), iv, sealed, this.plain));
+        }
+        this.assertEquals("000102030405060708090a0b0c0d0e0f", iv.toHex());
+        this.assertEquals("6bc1bee22e409f96e93d7e117393172a", data.toHex());
+    }
+
+    @test
+    func matchesOpenSslWithPadding(): void {
+        let key = this.hex("000102030405060708090a0b0c0d0e0f1011121314151617");
+        let iv = this.hex("0f0e0d0c0b0a09080706050403020100");
+        let sealed = crypt.aesCbcEncrypt(key, iv, "attack at dawn, not dusk");
+        this.assertEquals(
+            "b4208d00286307f13b83de1ccc3a262a0fcc8a948845f2238073bbbf9df36546",
+            sealed.toHex()
+        );
+        this.assertEquals(
+            "attack at dawn, not dusk",
+            crypt.aesCbcDecrypt(key, iv, sealed, {"padding": "pkcs7"}).toString()
+        );
+    }
+
+    @test
+    func paddingFillsTheLastBlock(): void {
+        let key = this.hex("11".repeat(32));
+        let iv = this.hex("22".repeat(16));
+        for (size, want in {0: 16, 15: 16, 16: 32, 17: 32}) {
+            let data = bytes.fromString("a".repeat(size));
+            let sealed = crypt.aesCbcEncrypt(key, iv, data);
+            this.assertEquals(want, sealed.length());
+            this.assertEquals(data, crypt.aesCbcDecrypt(key, iv, sealed));
+        }
+        this.assertEquals(0, crypt.aesCbcEncrypt(key, iv, "", this.plain).length());
+    }
+
+    @test
+    func everyWrongPaddingGivesTheSameError(): void {
+        let key = this.hex("11".repeat(16));
+        let iv = this.hex("22".repeat(16));
+        list<bytes> bad = [bytes.fromString("")];
+        for (block in ["00".repeat(16), "11".repeat(16), "61".repeat(13) + "020303", "61".repeat(15) + "02", "ff".repeat(16)]) {
+            bad.push(crypt.aesCbcEncrypt(key, iv, this.hex(block), this.plain));
+        }
+        for (sealed in bad) {
+            this.assertEquals(
+                ["RuntimeError", "crypt.aesCbcDecrypt: wrong padding"],
+                this.failure(func(): void {
+                    crypt.aesCbcDecrypt(key, iv, sealed);
+                })
+            );
+        }
+        let whole = crypt.aesCbcEncrypt(key, iv, this.hex("10".repeat(16)), this.plain);
+        this.assertEquals(0, crypt.aesCbcDecrypt(key, iv, whole).length());
+    }
+
+    @test
+    func wrongArgumentsAreValueErrors(): void {
+        let key = this.hex("11".repeat(16));
+        let iv = this.hex("22".repeat(16));
+        list<callable> calls = [
+            func(): void {
+                crypt.aesCbcEncrypt(iv.slice(0, 15), iv, "x");
+            },
+            func(): void {
+                crypt.aesCbcEncrypt(key, iv.slice(0, 12), "x");
+            },
+            func(): void {
+                crypt.aesCbcEncrypt(key, iv, "x", {"padding": "zero"});
+            },
+            func(): void {
+                crypt.aesCbcEncrypt(key, iv, "x", {"mode": "cbc"});
+            },
+            func(): void {
+                crypt.aesCbcEncrypt(key, iv, "x", {"padding": "none"});
+            },
+            func(): void {
+                crypt.aesCbcDecrypt(key, iv, iv.slice(0, 15));
+            },
+            func(): void {
+                crypt.rc4(iv.slice(0, 0), iv);
+            },
+            func(): void {
+                crypt.rc4(bytes.fromString("k".repeat(257)), iv);
+            },
+        ];
+        for (i in 0..<calls.length()) {
+            this.assertEquals("${i} ValueError", "${i} " + this.failure(calls[i])[0]);
+        }
+    }
+
+    @test
+    func rc4MatchesItsVectorAndUndoesItself(): void {
+        let key = bytes.fromString("Key");
+        let sealed = crypt.rc4(key, bytes.fromString("Plaintext"));
+        this.assertEquals("bbf316e8d940af0ad3", sealed.toHex());
+        this.assertEquals("Plaintext", crypt.rc4(key, sealed).toString());
+        this.assertEquals(
+            1,
+            crypt.rc4(bytes.fromString("k".repeat(256)), bytes.fromString("x")).length()
+        );
+    }
+}

@@ -30,7 +30,7 @@ type preparedTest struct {
 }
 
 // prepareTestProgram builds the merged runner program; a nil result (no error) means a class filter matched no test class in the file.
-func prepareTestProgram(path string, sel testSelection, format string) (*preparedTest, error) {
+func prepareTestProgram(path string, sel testSelection) (*preparedTest, error) {
 	source, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
@@ -72,7 +72,7 @@ func prepareTestProgram(path string, sel testSelection, format string) (*prepare
 	if len(classes) == 0 && (declared > 0 || len(sel.classes) > 0) {
 		return nil, nil
 	}
-	runnerProgram, err := parseOnly(buildTestRunner(classes, sel, format))
+	runnerProgram, err := parseOnly(buildTestRunner(classes, sel))
 	if err != nil {
 		return nil, err
 	}
@@ -80,64 +80,69 @@ func prepareTestProgram(path string, sel testSelection, format string) (*prepare
 	return &preparedTest{program: program, source: source, dir: filepath.Dir(path), path: path}, nil
 }
 
-func runTestFileEvaluator(prep *preparedTest, allowFFI []string) (int64, int64, int64, error) {
-	var out strings.Builder
+func runTestFileEvaluator(prep *preparedTest, format string, allowFFI []string) (testFileResult, error) {
+	var out testOutput
 	stdout, release := limits.Capture(&out)
 	defer release()
+	report := newTestFileReport(format, &out, stdout)
 	ev := evaluator.NewWithArgsAndModulePaths(stdout, nil, []string{prep.dir})
 	ev.SetModuleStaticChecker(cachedModuleStaticCheck)
 	ev.SetSourcePath(prep.path)
+	ev.SetTestReporter(report.add)
 	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
 	if policy, perr := ev.BuildFFIPolicy(prep.path, modules.ScopeManifestDir, allowFFI); perr == nil {
 		ev.SetFFIPolicy(policy)
 	} else {
-		return 0, 0, 0, perr
+		return testFileResult{}, perr
 	}
 	result, err := ev.Eval(prep.program)
 	if err != nil {
-		printTestOutput(out.String())
-		return 0, 0, 0, err
+		report.print()
+		return testFileResult{}, err
 	}
 	if result.Exited && result.ExitDestructor != "" {
-		return destructorExitFailure(out.String(), result.ExitDestructor, result.ExitCode)
+		return destructorExitFailure(report, result.ExitDestructor, result.ExitCode)
 	}
-	if result.Exited && result.ExitCode != 0 {
-		printTestOutput(out.String())
-		return 0, 0, 0, fmt.Errorf("test runner exited with %d", result.ExitCode)
+	if result.Exited {
+		report.print()
+		return testFileResult{}, earlyExit(result.ExitCode)
 	}
-	printTestOutput(out.String())
-	return parseTestSummary(out.String())
+	report.print()
+	return report.result(), nil
 }
 
 // destructorExitFailure keeps a file's test results but fails it when an exit-sweep destructor called sys.exit.
-func destructorExitFailure(output, class string, code int) (int64, int64, int64, error) {
-	printTestOutput(output)
-	total, failed, skipped, err := parseTestSummary(output)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	return total, failed, skipped, fmt.Errorf("destructor for %s called sys.exit(%d)", class, code)
+func destructorExitFailure(report *testFileReport, class string, code int) (testFileResult, error) {
+	report.print()
+	return report.result(), fmt.Errorf("destructor for %s called sys.exit(%d)", class, code)
+}
+
+// earlyExit is the failure of a file that ended before all its tests ran.
+func earlyExit(code int) error {
+	return fmt.Errorf("test runner exited with %d", code)
 }
 
 // runTestFileVM runs the runner program on the bytecode VM; a VM compile gap is a loud failure, never a silent evaluator fallback.
-func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, int64, int64, error) {
-	var out strings.Builder
+func runTestFileVM(prep *preparedTest, format string, allowFFI []string) (testFileResult, error) {
+	var out testOutput
 	stdout, release := limits.Capture(&out)
 	defer release()
+	report := newTestFileReport(format, &out, stdout)
 	basePaths := []string{prep.dir}
 	resolver := check.NewDefaultResolver(prep.path)
 	chunk, err := bytecode.CompileWithOptions(prep.program, prep.source, version, bytecode.CompileOptions{NativeSymbols: evaluator.CachedNativeModuleSymbols(), TypeAliasLookup: check.TypeAliasLookup(prep.program, resolver, nil), ClassRelations: check.ClassRelations(prep.program, resolver, analysisModuleCache)})
 	if err != nil {
-		return 0, 0, 0, vmTestCompileError(err)
+		return testFileResult{}, vmTestCompileError(err)
 	}
 	stateful := evaluator.NewWithArgsAndModulePaths(stdout, nil, basePaths)
 	stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 	defer stateful.Cleanup()
+	stateful.SetTestReporter(report.add)
 	applyRunCapabilities(prep.path, modules.ScopeManifestDir)
 	if policy, perr := stateful.BuildFFIPolicy(prep.path, modules.ScopeManifestDir, allowFFI); perr == nil {
 		stateful.SetFFIPolicy(policy)
 	} else {
-		return 0, 0, 0, perr
+		return testFileResult{}, perr
 	}
 	loaderOpts := bcloader.Options{
 		Compile: func(canonical, sp string, src []byte, prog *ast.Program, modPaths []string) (bytecode.Chunk, error) {
@@ -169,19 +174,16 @@ func runTestFileVM(prep *preparedTest, path string, allowFFI []string) (int64, i
 		var exitErr bytecode.ExitError
 		if errors.As(err, &exitErr) {
 			if exitErr.Destructor != "" {
-				return destructorExitFailure(out.String(), exitErr.Destructor, exitErr.Code)
+				return destructorExitFailure(report, exitErr.Destructor, exitErr.Code)
 			}
-			if exitErr.Code != 0 {
-				printTestOutput(out.String())
-				return 0, 0, 0, fmt.Errorf("test runner exited with %d", exitErr.Code)
-			}
-		} else {
-			printTestOutput(out.String())
-			return 0, 0, 0, err
+			report.print()
+			return testFileResult{}, earlyExit(exitErr.Code)
 		}
+		report.print()
+		return testFileResult{}, err
 	}
-	printTestOutput(out.String())
-	return parseTestSummary(out.String())
+	report.print()
+	return report.result(), nil
 }
 
 // vmTestCompileError points a VM parity gap at the escape hatch; any other compile error passes through unchanged.

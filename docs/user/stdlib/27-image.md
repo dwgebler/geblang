@@ -59,6 +59,29 @@ let clear = image.blank(64, 64);
 let page = image.blank(800, 600, "white");
 ```
 
+### `image.fromPixels(int width, int height, string layout, bytes data): Image`
+
+Creates an image from pixel bytes in rows from the top, without gaps between them:
+
+| Layout | Bytes for each pixel | Result |
+|--------|----------------------|--------|
+| `"rgba"` | red, green, blue, alpha | as given |
+| `"rgb"` | red, green, blue | solid |
+| `"gray"` | brightness | solid |
+| `"alpha"` | alpha | black with that transparency |
+
+An unknown layout, data of the wrong length, a size below 1 or more than 50000000
+pixels raises `ValueError`.
+
+```gb
+import image;
+import io;
+
+let img = image.fromPixels(2, 1, "rgb", bytes.fromHex("ff00000000ff"));
+io.println(img.getPixel(1, 0));                  # #0000ffff
+io.println(img.pixels("gray").toHex());          # 4c1d
+```
+
 ### `image.loadFont(string path): Font`
 
 Loads a TrueType or OpenType font file (`.ttf`, `.otf`) and returns a
@@ -202,6 +225,13 @@ With only `fill`, the shape is filled and has no outline. With both
 
 Returns the pixel as `"#rrggbbaa"`. Throws `RuntimeError` when the
 position is outside the image.
+
+### `pixels(string layout = "rgba"): bytes`
+
+Returns every pixel as bytes, in the layouts of
+[`image.fromPixels`](#imagefrompixelsint-width-int-height-string-layout-bytes-data-image).
+It is much faster than `getPixel` for a whole image. Colors are not multiplied by
+the alpha, and `"rgb"` and `"gray"` leave the alpha out without blending.
 
 ### `setPixel(int x, int y, string color): Image`
 

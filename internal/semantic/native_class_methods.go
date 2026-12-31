@@ -40,7 +40,7 @@ func (a *Analyzer) nativeTypeModule(qualifier string) (string, bool) {
 	return "", false
 }
 
-// nativeClassResult types `mod.fn(...)` as `mod.Class` when fn returns a native class whose methods are exactly catalogued.
+// nativeClassResult types `mod.fn(...)` as `mod.Class` when fn returns a native class listed as an inferred result.
 func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.SelectorExpression) typeInfo {
 	ident, ok := selector.Object.(*ast.Identifier)
 	if !ok {
@@ -66,20 +66,37 @@ func (a *Analyzer) nativeClassResult(call *ast.CallExpression, selector *ast.Sel
 	if _, isHandle := native.HandleKindNamed(class); isHandle && doc.Classes[class] != "" {
 		return typeInfo{name: a.memberTypeName(ident.Value, class), known: true}
 	}
-	if _, exact := native.ExactClassMethods(module, class); !exact {
+	if !native.InferredResultClass(module, class) {
 		return typeInfo{}
 	}
 	return typeInfo{name: a.memberTypeName(ident.Value, class), known: true}
 }
 
-// nativeClassMembers returns the method surface of an exactly catalogued native class named through its module alias.
-func (a *Analyzer) nativeClassMembers(name string) (map[string]bool, bool) {
-	qualifier, class, ok := cutQualifier(name)
-	if !ok {
-		return nil, false
+// nativeClassNamed splits a type name written through a module alias or a from import into its native module and class.
+func (a *Analyzer) nativeClassNamed(name string) (module, class string, ok bool) {
+	if qualifier, class, qualified := cutQualifier(name); qualified {
+		if module, ok = a.nativeTypeModule(qualifier); ok {
+			return module, class, true
+		}
+		if !a.missingMethodReports {
+			return "", "", false
+		}
+		// A from-imported type expands to its module's name, which the file need not import.
+		return qualifier, class, !a.moduleAliases[qualifier] && isQualifiedNativeType(name)
 	}
-	module, ok := a.nativeTypeModule(qualifier)
-	if !ok {
+	if _, declared := a.classes[name]; declared || !a.missingMethodReports || a.typeParamScope[name] > 0 {
+		return "", "", false
+	}
+	if bound, ok := a.lookup(name); ok && bound.imported {
+		return cutQualifier(bound.importedNative)
+	}
+	return cutQualifier(a.fromImports[name])
+}
+
+// nativeClassMembers returns the method surface of an exactly catalogued native class named through its module alias or a from import.
+func (a *Analyzer) nativeClassMembers(name string) (map[string]bool, bool) {
+	module, class, ok := a.nativeClassNamed(name)
+	if !ok || !a.missingMethodReports && !native.InferredResultClass(module, class) {
 		return nil, false
 	}
 	methods, ok := native.ExactClassMethods(module, class)
@@ -90,7 +107,42 @@ func (a *Analyzer) nativeClassMembers(name string) (map[string]bool, bool) {
 	for method := range methods {
 		members[strings.ToLower(method)] = true
 	}
+	for _, method := range native.ProtocolMethods(module, class) {
+		members[method] = true
+	}
 	return members, true
+}
+
+// nativeMemberReceiver returns the written name of a native function or class used as a receiver; neither has static methods.
+func (a *Analyzer) nativeMemberReceiver(expr ast.Expression) (string, bool) {
+	if !a.missingMethodReports {
+		return "", false
+	}
+	var module, member, written string
+	switch expr := expr.(type) {
+	case *ast.SelectorExpression:
+		ident, ok := expr.Object.(*ast.Identifier)
+		if !ok || expr.Name == nil || expr.Optional {
+			return "", false
+		}
+		if module, ok = a.nativeModuleOf(ident.Value); !ok {
+			return "", false
+		}
+		member, written = expr.Name.Value, expr.String()
+	case *ast.Identifier:
+		qualified := a.fromImports[expr.Value]
+		if bound, ok := a.lookup(expr.Value); ok && bound.imported {
+			qualified = bound.importedNative
+		} else if _, imported := a.importedClassReceiver(expr); !imported {
+			return "", false
+		}
+		var ok bool
+		if module, member, ok = cutQualifier(qualified); !ok {
+			return "", false
+		}
+		written = expr.Value
+	}
+	return written, native.IsCallableMember(module, member)
 }
 
 // canonicalNativeType spells a catalogued native class named through an import alias with its module name, so p.Result and process.Result compare equal.

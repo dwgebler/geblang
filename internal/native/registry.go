@@ -237,7 +237,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"verifyCertChain": {}, "asn1Decode": {}, "parseAndroidAttestation": {},
 		"jweEncrypt": {}, "jweDecrypt": {},
 		"jwtSignRS256": {}, "jwtVerifyRS256": {}, "jwtSignES256": {}, "jwtVerifyES256": {},
-		"aesEncrypt": {}, "aesDecrypt": {},
+		"aesEncrypt": {}, "aesDecrypt": {}, "aesCbcEncrypt": {}, "aesCbcDecrypt": {}, "rc4": {},
 		"chacha20Encrypt": {}, "chacha20Decrypt": {},
 	},
 	"datetime": {
@@ -307,7 +307,7 @@ var pureBuiltins = map[string]map[string]struct{}{
 		"parse": {}, "parseDict": {}, "stringify": {},
 	},
 	"compress": {
-		"gzip": {}, "gunzip": {},
+		"gzip": {}, "gunzip": {}, "deflate": {}, "inflate": {}, "inflatePartial": {},
 	},
 	"binary": {
 		"pack": {}, "unpack": {}, "unpackNamed": {}, "size": {},

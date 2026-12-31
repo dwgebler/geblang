@@ -168,6 +168,7 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 	}
 	if opts.Lint {
 		analyzer.EnableUnsetFieldWarnings()
+		analyzer.EnableMissingMethodReports()
 	}
 	if opts.CrossModule {
 		analyzer.EnableMethodChecks()
@@ -176,6 +177,7 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 			graph := buildClassGraph(analysis.WithEarlier(program, opts.Earlier), opts, cache)
 			restore()
 			analyzer.SetClassSurfaceResolver(graph.surface)
+			analyzer.SetNamesNoMethodResolver(graph.namesNoMethod)
 			analyzer.SetEnumTypeResolver(graph.isEnum)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
 			analyzer.SetStaticMethodSignatureResolver(graph.staticMethodSignatures)

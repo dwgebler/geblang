@@ -1,0 +1,8 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on a built-in object.
+ */
+import db;
+
+let conn = db.Connection("sqlite", ":memory:");
+conn.nowhere();

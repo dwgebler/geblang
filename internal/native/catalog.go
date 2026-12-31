@@ -114,10 +114,29 @@ func LookupClassMethods(qualified string) map[string]FunctionDoc {
 	return methods
 }
 
-// exactClassCatalogs lists native classes whose catalogued methods a guard test keeps identical to the runtime's.
+// exactClassCatalogs lists native classes whose catalogued methods a guard test keeps identical to the runtime's; true also types a call that returns one wherever a type is inferred.
 var exactClassCatalogs = map[string]bool{
 	"process.Result": true, "process.Process": true,
 	"http.Client": true, "http.Builder": true, "http.CookieJar": true, "http.FetchStream": true,
+	"http.Request": false, "http.Response": false,
+	"db.Connection": false, "db.Transaction": false, "db.Statement": false, "db.Rows": false,
+	"net.IpSet": false, "re.Pattern": false, "re.RegexSet": false, "pcre.Pattern": false,
+}
+
+// protocolMethods are the methods of exactly catalogued classes that only the language calls, so the catalog leaves them out.
+var protocolMethods = map[string][]string{
+	"http.Response": {"__index"},
+	"db.Rows":       {"__iter", "__next", "__done"},
+}
+
+// ProtocolMethods returns the uncatalogued methods the runtime gives module.class.
+func ProtocolMethods(module, class string) []string {
+	return protocolMethods[module+"."+class]
+}
+
+// InferredResultClass reports whether a call returning module.class has that type in every typed context.
+func InferredResultClass(module, class string) bool {
+	return exactClassCatalogs[module+"."+class]
 }
 
 // ExactClassCatalogNames returns the qualified names of the native classes listed in exactClassCatalogs.
@@ -133,7 +152,7 @@ func ExactClassCatalogNames() []string {
 // ExactClassMethods returns the complete method table of a native class, or false when the catalog is not guarded to be complete.
 func ExactClassMethods(module, class string) (map[string]FunctionDoc, bool) {
 	qualified := module + "." + class
-	if !exactClassCatalogs[qualified] {
+	if _, exact := exactClassCatalogs[qualified]; !exact {
 		return nil, false
 	}
 	methods := LookupClassMethods(qualified)
@@ -174,31 +193,31 @@ func IsIdentLike(s string) bool {
 // extending `test.Test` inherits from the builtin Test base. The
 // list mirrors the assertions registered in
 // internal/evaluator/evaluator.go installBuiltinTypes; keep them
-// in sync. Surfaced by completion.go on `this.<TAB>` inside a
+// in sync. Each takes an optional last message, shown before the failure. Surfaced by completion.go on `this.<TAB>` inside a
 // test.Test subclass.
 var TestBaseMethods = map[string]FunctionDoc{
-	"assertEquals":             Fn([]string{"any expected", "any actual"}, "void", "Deep equality for primitives, lists, dicts, sets, enum variants, and object fields."),
-	"assertEqual":              Fn([]string{"any expected", "any actual"}, "void", "Alias for assertEquals."),
-	"assertNotEquals":          Fn([]string{"any expected", "any actual"}, "void", "Fails when values are deeply equal."),
-	"assertNotEqual":           Fn([]string{"any expected", "any actual"}, "void", "Alias for assertNotEquals."),
-	"equal":                    Fn([]string{"any actual", "any expected"}, "void", "assertEquals with the arguments in (actual, expected) order."),
-	"isTrue":                   Fn([]string{"bool value"}, "void", "Alias for assertTrue."),
-	"isFalse":                  Fn([]string{"bool value"}, "void", "Alias for assertFalse."),
-	"notNull":                  Fn([]string{"any value"}, "void", "Alias for assertNotNull."),
-	"assertTrue":               Fn([]string{"bool value"}, "void", "Fails unless value is true."),
-	"assertFalse":              Fn([]string{"bool value"}, "void", "Fails unless value is false."),
-	"assertNull":               Fn([]string{"any value"}, "void", "Fails unless value is null."),
-	"assertNotNull":            Fn([]string{"any value"}, "void", "Fails when value is null."),
-	"assertContains":           Fn([]string{"any haystack", "any needle"}, "void", "String substring, bytes byte/subsequence, list item, dict key, or set member."),
-	"assertNotContains":        Fn([]string{"any haystack", "any needle"}, "void", "Inverse of assertContains."),
-	"assertEmpty":              Fn([]string{"any value"}, "void", "Empty string, bytes, list, dict, set, range, or null."),
-	"assertNotEmpty":           Fn([]string{"any value"}, "void", "Inverse of assertEmpty."),
-	"assertGreaterThan":        Fn([]string{"any expected", "any actual"}, "void", "Ordered numeric or string comparison."),
-	"assertGreaterThanOrEqual": Fn([]string{"any expected", "any actual"}, "void", "Ordered numeric or string comparison."),
-	"assertLessThan":           Fn([]string{"any expected", "any actual"}, "void", "Ordered numeric or string comparison."),
-	"assertLessThanOrEqual":    Fn([]string{"any expected", "any actual"}, "void", "Ordered numeric or string comparison."),
-	"assertThrows":             Fn([]string{"callable fn", "string expectedSubstring = \"\""}, "void", "Fails unless the no-arg callable raises. Optional substring must appear in the error message."),
-	"assertThrowsOf":           Fn([]string{"callable fn", "any classOrName", "string expectedSubstring = \"\""}, "void", "Fails unless the no-arg callable raises an error whose class matches (walking the parent chain). Pass either a class value or a class name as string. Optional substring must appear in the error message."),
+	"assertEquals":             Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Deep equality for primitives, lists, dicts, sets, enum variants, and object fields."),
+	"assertEqual":              Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Alias for assertEquals."),
+	"assertNotEquals":          Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Fails when values are deeply equal."),
+	"assertNotEqual":           Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Alias for assertNotEquals."),
+	"equal":                    Fn([]string{"any actual", "any expected", "string message = \"\""}, "void", "assertEquals with the arguments in (actual, expected) order."),
+	"isTrue":                   Fn([]string{"bool value", "string message = \"\""}, "void", "Alias for assertTrue."),
+	"isFalse":                  Fn([]string{"bool value", "string message = \"\""}, "void", "Alias for assertFalse."),
+	"notNull":                  Fn([]string{"any value", "string message = \"\""}, "void", "Alias for assertNotNull."),
+	"assertTrue":               Fn([]string{"bool value", "string message = \"\""}, "void", "Fails unless value is true."),
+	"assertFalse":              Fn([]string{"bool value", "string message = \"\""}, "void", "Fails unless value is false."),
+	"assertNull":               Fn([]string{"any value", "string message = \"\""}, "void", "Fails unless value is null."),
+	"assertNotNull":            Fn([]string{"any value", "string message = \"\""}, "void", "Fails when value is null."),
+	"assertContains":           Fn([]string{"any haystack", "any needle", "string message = \"\""}, "void", "String substring, bytes byte/subsequence, list item, dict key, or set member."),
+	"assertNotContains":        Fn([]string{"any haystack", "any needle", "string message = \"\""}, "void", "Inverse of assertContains."),
+	"assertEmpty":              Fn([]string{"any value", "string message = \"\""}, "void", "Empty string, bytes, list, dict, set, range, or null."),
+	"assertNotEmpty":           Fn([]string{"any value", "string message = \"\""}, "void", "Inverse of assertEmpty."),
+	"assertGreaterThan":        Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Ordered numeric or string comparison."),
+	"assertGreaterThanOrEqual": Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Ordered numeric or string comparison."),
+	"assertLessThan":           Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Ordered numeric or string comparison."),
+	"assertLessThanOrEqual":    Fn([]string{"any expected", "any actual", "string message = \"\""}, "void", "Ordered numeric or string comparison."),
+	"assertThrows":             Fn([]string{"callable fn", "string expectedSubstring = \"\"", "string message = \"\""}, "void", "Fails unless the no-arg callable raises. Optional substring must appear in the error message."),
+	"assertThrowsOf":           Fn([]string{"callable fn", "any classOrName", "string expectedSubstring = \"\"", "string message = \"\""}, "void", "Fails unless the no-arg callable raises an error whose class matches (walking the parent chain). Pass either a class value or a class name as string. Optional substring must appear in the error message."),
 	"fail":                     Fn([]string{"string message = \"\""}, "void", "Fails immediately with an optional message."),
 	"skip":                     Fn([]string{"string reason = \"\""}, "void", "Skips the current test at runtime (records a skip, not a pass/fail). Use for conditional skips; for unconditional, use the @Skip decorator."),
 }
@@ -886,8 +905,8 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"http": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"serve":              Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "void", "Starts an HTTP server. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}, optional minVersion \"1.2\" or \"1.3\") to serve HTTPS. Unknown keys and wrong-typed or negative values, in opts or in tls, raise ValueError."),
-			"listen":             Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "ServerHandle", "Starts an HTTP server handle. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), and tls ({cert, key} or {selfSigned: true}, optional minVersion \"1.2\" or \"1.3\") to serve HTTPS. Unknown keys and wrong-typed or negative values, in opts or in tls, raise ValueError."),
+			"serve":              Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "void", "Starts an HTTP server. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), trustedProxies (addresses whose X-Forwarded-* headers are believed), trustedHeaders (headers removed unless a trusted proxy sent them), and tls ({cert, key} or {selfSigned: true}, optional minVersion \"1.2\" or \"1.3\") to serve HTTPS. Unknown keys and wrong-typed or negative values, in opts or in tls, raise ValueError."),
+			"listen":             Fn([]string{"string addr", "func handler", "dict<string, any> opts = {}"}, "ServerHandle", "Starts an HTTP server handle. opts may set maxConcurrent / queueSize / onOverload, maxConnections (cap on open TCP connections; 0 = unlimited), maxStreams (open WebSockets/streams, default 10000), maxBodyValues (Request.json() value budget, default 1000000), maxBodyBytes (413 over the cap), trustedProxies (addresses whose X-Forwarded-* headers are believed), trustedHeaders (headers removed unless a trusted proxy sent them), and tls ({cert, key} or {selfSigned: true}, optional minVersion \"1.2\" or \"1.3\") to serve HTTPS. Unknown keys and wrong-typed or negative values, in opts or in tls, raise ValueError."),
 			"close":              Fn([]string{"ServerHandle server"}, "void", "Closes a server."),
 			"shutdown":           Fn([]string{"ServerHandle server", "int timeoutMs = 5000"}, "void", "Gracefully shuts down a server. A negative timeoutMs raises ValueError."),
 			"serverStats":        Fn([]string{"ServerHandle server"}, "dict<string, int>", "Pool stats: active, queued, rejected, maxConcurrent."),
@@ -942,28 +961,29 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"close":        Fn([]string{}, "void", "Closes the underlying connection."),
 			},
 			"Request": {
-				"header":       Fn([]string{"string name"}, "?string", "Returns the first value of the named header, or null."),
-				"headerValues": Fn([]string{"string name"}, "list<string>", "Returns every value of the named header, in order."),
-				"json":         Fn([]string{}, "any", "Parses the request body as JSON."),
-				"bodyText":     Fn([]string{}, "string", "Returns the body as a UTF-8 string."),
-				"bodyBytes":    Fn([]string{}, "bytes", "Returns the body as raw bytes."),
-				"text":         Fn([]string{}, "string", "Returns the body as a UTF-8 string."),
-				"scheme":       Fn([]string{}, "string", "Request scheme (\"http\" or \"https\"), proxy-aware."),
-				"isSecure":     Fn([]string{}, "bool", "True when the request scheme is https."),
-				"host":         Fn([]string{}, "string", "Request host, proxy-aware."),
-				"clientIp":     Fn([]string{}, "string", "Client IP address, proxy-aware (trusted proxies honour X-Forwarded-For)."),
-				"clientCert":   Fn([]string{}, "?dict<string, any>", "The verified client certificate (subject/issuer/serialNumber/notBefore/notAfter/dnsNames), or null."),
-				"isMethod":     Fn([]string{"string method"}, "bool", "True when the request method matches (case-insensitive)."),
-				"isJson":       Fn([]string{}, "bool", "True when the Content-Type is JSON."),
-				"cookie":       Fn([]string{"string name"}, "?string", "Returns the named cookie value, or null."),
-				"query":        Fn([]string{"string name"}, "?string", "Returns the first query value for the name, or null."),
-				"queryInt":     Fn([]string{"string name"}, "?int", "Returns the query value parsed as int, or null."),
-				"queryBool":    Fn([]string{"string name"}, "?bool", "Returns the query value parsed as bool, or null."),
-				"queryAll":     Fn([]string{"string name"}, "list<string>", "Returns all query values for the name."),
-				"routeParam":   Fn([]string{"string name"}, "?string", "Returns the named route (path) parameter, or null."),
-				"routeParams":  Fn([]string{}, "dict<string, string>", "Returns all route (path) parameters as a dict."),
-				"toDict":       Fn([]string{}, "dict<string, any>", "Snapshots the request as a plain dict."),
-				"inspect":      Fn([]string{}, "string", "Human-readable representation."),
+				"header":          Fn([]string{"string name"}, "?string", "Returns the first value of the named header, or null."),
+				"headerValues":    Fn([]string{"string name"}, "list<string>", "Returns every value of the named header, in order."),
+				"json":            Fn([]string{}, "any", "Parses the request body as JSON."),
+				"bodyText":        Fn([]string{}, "string", "Returns the body as a UTF-8 string."),
+				"bodyBytes":       Fn([]string{}, "bytes", "Returns the body as raw bytes."),
+				"text":            Fn([]string{}, "string", "Returns the body as a UTF-8 string."),
+				"scheme":          Fn([]string{}, "string", "Request scheme (\"http\" or \"https\"), proxy-aware."),
+				"isSecure":        Fn([]string{}, "bool", "True when the request scheme is https."),
+				"host":            Fn([]string{}, "string", "Request host, proxy-aware."),
+				"clientIp":        Fn([]string{}, "string", "Client IP address, proxy-aware (trusted proxies honour X-Forwarded-For)."),
+				"viaTrustedProxy": Fn([]string{}, "bool", "True when the connection came from an address in the server's trustedProxies (1.58.0)."),
+				"clientCert":      Fn([]string{}, "?dict<string, any>", "The verified client certificate (subject/issuer/serialNumber/notBefore/notAfter/dnsNames), or null."),
+				"isMethod":        Fn([]string{"string method"}, "bool", "True when the request method matches (case-insensitive)."),
+				"isJson":          Fn([]string{}, "bool", "True when the Content-Type is JSON."),
+				"cookie":          Fn([]string{"string name"}, "?string", "Returns the named cookie value, or null."),
+				"query":           Fn([]string{"string name"}, "?string", "Returns the first query value for the name, or null."),
+				"queryInt":        Fn([]string{"string name"}, "?int", "Returns the query value parsed as int, or null."),
+				"queryBool":       Fn([]string{"string name"}, "?bool", "Returns the query value parsed as bool, or null."),
+				"queryAll":        Fn([]string{"string name"}, "list<string>", "Returns all query values for the name."),
+				"routeParam":      Fn([]string{"string name"}, "?string", "Returns the named route (path) parameter, or null."),
+				"routeParams":     Fn([]string{}, "dict<string, string>", "Returns all route (path) parameters as a dict."),
+				"toDict":          Fn([]string{}, "dict<string, any>", "Snapshots the request as a plain dict."),
+				"inspect":         Fn([]string{}, "string", "Human-readable representation."),
 			},
 			"Response": {
 				"withHeader":    Fn([]string{"string name", "string value"}, "Response", "Returns a new response with the header replaced, matching names case-insensitively; Set-Cookie adds a cookie, replacing only an earlier cookie of the same name."),
@@ -1075,6 +1095,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"writeTextAtomic": Fn([]string{"string path", "string text"}, "void", "Atomically writes text via a same-directory temp file and rename."),
 			"stat":            Fn([]string{"string path"}, "dict<string, any>", "Returns metadata for a path, following symlinks (name, size, mode, isDir, isFile, isSymlink, modUnix, modUnixNano)."),
 			"lstat":           Fn([]string{"string path"}, "dict<string, any>", "Like stat but does not follow symlinks (isSymlink is true for a link)."),
+			"diskSpace":       Fn([]string{"string path"}, "dict<string, int>", "Returns the size of the filesystem holding a path, in bytes: total, used and available, which is what the current user can still write (1.58.0)."),
 			"scanDir":         Fn([]string{"string path"}, "list<dict<string, any>>", "Lists directory entries with type flags (name, isDir, isFile, isSymlink)."),
 			"walkDir":         Fn([]string{"string path"}, "list<dict<string, any>>", "Recursively returns metadata for a directory tree."),
 			"appendBytes":     Fn([]string{"string path", "bytes data"}, "void", "Appends bytes to a file."),
@@ -1296,6 +1317,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"contains": Fn([]string{"string ip"}, "bool", "True when ip is in the set or inside one of its prefixes; false for an invalid address."),
 				"size":     Fn([]string{}, "int", "Number of unexpired entries."),
 				"entries":  Fn([]string{}, "list<string>", "Unexpired entries, sorted: a single address as 1.2.3.4, a prefix as 10.0.0.0/8."),
+				"dropped":  Fn([]string{}, "int", "Number of connections and requests that servers using this set as ipBlocklist have dropped (1.58.0)."),
 				"clear":    Fn([]string{}, "void", "Removes every entry."),
 			},
 		}}
@@ -1484,7 +1506,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"patch":      Fn([]string{"any classOrObject", "string methodName", "callable replacement"}, "void", "Replace an instance method on a class or one object for the current @test method; the replacement receives the receiver then the call's arguments. Auto-restored between methods."),
 			"restore":    Fn([]string{"any moduleOrTarget", "string name"}, "void", "Remove a single test.mock patch (module name, function name) or test.patch replacement (class or object, method name)."),
 			"restoreAll": Fn([]string{}, "void", "Clear every active test.mock and test.patch replacement."),
-		}, Classes: map[string]string{"Test": "Base class for unit tests. Subclass and annotate methods with @test. Use this.assertEquals / assertTrue / assertThrows / etc. inside test bodies."}}
+		}, Classes: map[string]string{"Test": "Base class for unit tests. Subclass and annotate methods with @test, and with @cases(\"rows\") to run once for each row the method rows() returns. Use this.assertEquals / assertTrue / assertThrows / etc. inside test bodies."}}
 	}),
 	"web": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
@@ -1516,8 +1538,11 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 	}),
 	"compress": module(func() ModuleDoc {
 		return ModuleDoc{Functions: map[string]FunctionDoc{
-			"gzip":   Fn([]string{"bytes data"}, "bytes", "Compresses bytes with gzip."),
-			"gunzip": Fn([]string{"bytes data", "int maxBytes = 268435456"}, "bytes", "Decompresses gzip-compressed bytes. Output over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
+			"gzip":           Fn([]string{"bytes data"}, "bytes", "Compresses bytes with gzip."),
+			"gunzip":         Fn([]string{"bytes data", "int maxBytes = 268435456"}, "bytes", "Decompresses gzip-compressed bytes. Output over maxBytes (default 256 MiB; 0 = no cap) raises IOError."),
+			"deflate":        Fn([]string{"bytes data", "dict<string, any> opts = {}"}, "bytes", "Compresses bytes with zlib, or raw deflate. opts: format \"zlib\" (default) or \"raw\"; level 0 (store) to 9 (smallest). A wrong option raises ValueError (1.58.0)."),
+			"inflate":        Fn([]string{"bytes data", "dict<string, any> opts = {}"}, "bytes", "Decompresses zlib or raw deflate data and ignores bytes after its end. opts: format \"zlib\" (default) or \"raw\"; maxBytes (default 256 MiB; 0 = no cap). Cut-off data and output over maxBytes raise IOError, other damage RuntimeError (1.58.0)."),
+			"inflatePartial": Fn([]string{"bytes data", "dict<string, any> opts = {}"}, "dict<string, any>", "Decompresses as much as it can of damaged zlib or raw deflate data; returns {data, complete, error, consumed}. Takes the options of inflate; output over maxBytes still raises IOError (1.58.0)."),
 		}}
 	}),
 	"archive_native": module(func() ModuleDoc {
@@ -1623,6 +1648,9 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"jwtVerifyES256":          Fn([]string{"string token", "string publicPem"}, "?dict<string, any>", "Deprecated: use crypt.jwtVerify(token, publicPem, {allowedAlgs: [\"ES256\"]})."),
 			"aesEncrypt":              Fn([]string{"bytes key", "string|bytes plaintext", "?bytes associatedData = null"}, "dict<string, bytes>", "AES-256-GCM encrypt; returns {nonce, ciphertext}."),
 			"aesDecrypt":              Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "?bytes associatedData = null"}, "bytes", "AES-256-GCM decrypt; throws on authentication failure."),
+			"aesCbcEncrypt":           Fn([]string{"bytes key", "bytes iv", "string|bytes data", "dict<string, any> opts = {}"}, "bytes", "AES-CBC encrypt, for formats that demand it; it does not detect changed data, so prefer aesEncrypt. key has 16, 24 or 32 bytes and iv 16. opts.padding is \"pkcs7\" (default) or \"none\" (1.58.0)."),
+			"aesCbcDecrypt":           Fn([]string{"bytes key", "bytes iv", "bytes data", "dict<string, any> opts = {}"}, "bytes", "AES-CBC decrypt. opts.padding is \"pkcs7\" (default) or \"none\". Wrong padding raises RuntimeError with one fixed message; a wrong length raises ValueError (1.58.0)."),
+			"rc4":                     Fn([]string{"bytes key", "bytes data"}, "bytes", "RC4, a broken cipher, only for reading old data; the same call encrypts and decrypts. key has 1 to 256 bytes (1.58.0)."),
 			"chacha20Encrypt":         Fn([]string{"bytes key", "string|bytes plaintext", "?bytes associatedData = null"}, "dict<string, bytes>", "XChaCha20-Poly1305 encrypt; returns {nonce, ciphertext}."),
 			"chacha20Decrypt":         Fn([]string{"bytes key", "bytes nonce", "bytes ciphertext", "?bytes associatedData = null"}, "bytes", "XChaCha20-Poly1305 decrypt; throws on authentication failure."),
 		}}
@@ -2519,11 +2547,13 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"stats":     Fn([]string{}, "QueueStats", "Returns state counts and oldest ready age."),
 				"failed":    Fn([]string{"dict<string, any> opts = {}"}, "list<JobSnapshot>", "Lists failed jobs with bounded ID-based pagination."),
 				"retry":     Fn([]string{"string id"}, "bool", "Starts a new retry cycle, retaining history and rejecting active dedupe conflicts."),
+				"cancel":    Fn([]string{"string id"}, "bool", "Cancels a waiting job or asks a running one to stop; false when it is unknown or finished (1.58.0)."),
+				"cancelIn":  Fn([]string{"db.Transaction tx", "string id"}, "bool", "Cancels inside the queue connection's caller-owned transaction (1.58.0)."),
 				"purge":     Fn([]string{"string id"}, "bool", "Deletes a terminal job; active jobs are preserved."),
 				"prune":     Fn([]string{"dict<string, any> opts"}, "int", "Prunes a bounded batch of terminal jobs and attempts before beforeMs."),
 			},
 			"Job": {
-				"isCancellationRequested": Fn([]string{}, "bool", "Reports timeout, shutdown or lost-lease cancellation."),
+				"isCancellationRequested": Fn([]string{}, "bool", "Reports cancellation by Queue.cancel, timeout, shutdown or a lost lease."),
 				"throwIfCancelled":        Fn([]string{}, "void", "Throws TimeoutError when cancellation is requested."),
 			},
 			"Worker": {
@@ -2847,6 +2877,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 			"load":          Fn([]string{"string path", "dict<string, any> opts = {}"}, "Image", "Loads and decodes an image file (PNG / JPEG / GIF / WebP). Images over opts.maxPixels (default 50000000) raise ValueError."),
 			"loadBytes":     Fn([]string{"bytes data", "dict<string, any> opts = {}"}, "Image", "Decodes an image from raw bytes. Images over opts.maxPixels (default 50000000) raise ValueError."),
 			"blank":         Fn([]string{"int w", "int h", "?string fill = null"}, "Image", "Creates a new image, transparent unless a fill color is given; more than 50000000 pixels raises ValueError."),
+			"fromPixels":    Fn([]string{"int width", "int height", "string layout", "bytes data"}, "Image", "Creates an image from pixel bytes in rows from the top; layout is \"rgba\", \"rgb\", \"gray\" or \"alpha\". Data of the wrong length or more than 50000000 pixels raises ValueError (1.58.0)."),
 			"loadFont":      Fn([]string{"string path"}, "Font", "Loads a TrueType / OpenType font file for the font option (1.42.0)."),
 			"loadFontBytes": Fn([]string{"bytes data"}, "Font", "Loads a TrueType / OpenType font from bytes (1.42.0)."),
 			"measureText":   Fn([]string{"string content", "dict<string, any> opts = {}"}, "dict<string, any>", "Returns the pixel width and height text would occupy; options font, size (1.42.0)."),
@@ -2865,6 +2896,7 @@ var stdlibCatalog = map[string]*lazyDoc[ModuleDoc]{
 				"flipV":    Fn([]string{}, "Image", "Returns a new Image mirrored top-to-bottom (1.42.0)."),
 				"copy":     Fn([]string{}, "Image", "Returns an independent copy (1.42.0)."),
 				"getPixel": Fn([]string{"int x", "int y"}, "string", "Returns the pixel as a #rrggbbaa string (1.42.0)."),
+				"pixels":   Fn([]string{"string layout = \"rgba\""}, "bytes", "Every pixel as bytes, in rows from the top; layout is \"rgba\", \"rgb\", \"gray\" or \"alpha\". Colors are not multiplied by the alpha (1.58.0)."),
 				"setPixel": Fn([]string{"int x", "int y", "string color"}, "Image", "Replaces one pixel in place (1.42.0)."),
 				"fill":     Fn([]string{"string color"}, "Image", "Replaces every pixel with a color in place (1.42.0)."),
 				"line":     Fn([]string{"any x1", "any y1", "any x2", "any y2", "dict<string, any> opts = {}"}, "Image", "Draws a line in place; options color, width (1.42.0)."),

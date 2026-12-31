@@ -100,11 +100,14 @@ type Analyzer struct {
 	boundFieldType func(className, fieldLower string, typeArgs []*ast.TypeRef) (*ast.TypeRef, bool)
 	// classStaticMember reports a static member reached through an instance; nil disables the check.
 	classStaticMember func(className, memberLower string) (static, field, ok bool)
-	sourceTypes       *SourceTypeGraph
+	// namesNoMethod reports a member that classSurface, which ignores case, may take for a method; nil never does.
+	namesNoMethod func(className, member string) bool
+	sourceTypes   *SourceTypeGraph
 	// methodChecks enables the unknown-method checks (primitive + class).
 	// Off in the execution path; turned on by the check command.
-	methodChecks       bool
-	unsetFieldWarnings bool
+	methodChecks         bool
+	unsetFieldWarnings   bool
+	missingMethodReports bool
 	// callee is the callee of the call being analyzed, so a selector can tell a member read from a method call.
 	callee ast.Expression
 	// deprecated registries (from @deprecated): lowercased function name and
@@ -153,6 +156,16 @@ func (a *Analyzer) SetTypeAliasLookup(lookup typealias.Lookup) {
 		}
 		return lookup(name)
 	}
+}
+
+// EnableMissingMethodReports reports missing methods on this and on native types that a run leaves until the call is reached.
+func (a *Analyzer) EnableMissingMethodReports() {
+	a.missingMethodReports = true
+}
+
+// SetNamesNoMethodResolver installs the case-sensitive check for a field that shares a method's or the constructor's name.
+func (a *Analyzer) SetNamesNoMethodResolver(fn func(className, member string) bool) {
+	a.namesNoMethod = fn
 }
 
 // SetClassSurfaceResolver installs the cross-module class member
@@ -2084,6 +2097,12 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 	if !ok || selector.Name == nil || selector.Optional || selector.Parenthesized {
 		return
 	}
+	if member, ok := a.nativeMemberReceiver(selector.Object); ok {
+		if selector.Name.Value != "__invoke" {
+			a.errorAt(selector.Name.Token, "%s has no method %s", member, selector.Name.Value)
+		}
+		return
+	}
 	receiverType := a.receiverTypeName(selector.Object)
 	sigLookup := a.classMethodSigs
 	class, imported := a.importedClassReceiver(selector.Object)
@@ -2116,6 +2135,8 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 			// A subclass may declare a method that shadows the field, so this is advisory.
 			if present {
 				a.warningAt(selector.Name.Token, "%s.%s is a field, not a method; call the value it holds with (%s)(...)", receiverType.name, selector.Name.Value, selector.String())
+			} else if a.missingMethodReports {
+				a.warningAt(selector.Name.Token, "%s has no method %s; declare it @abstract if only subclasses define it", receiverType.name, selector.Name.Value)
 			}
 			return
 		}
@@ -2166,6 +2187,9 @@ func (a *Analyzer) methodValueTarget(expr ast.Expression) *boundMethod {
 		return nil
 	}
 	if a.enumType != nil && (imported || namesClassItself(selector.Object, receiverType.name)) && a.enumType(receiverType.name) {
+		return nil
+	}
+	if a.namesNoMethod != nil && a.namesNoMethod(receiverType.name, selector.Name.Value) {
 		return nil
 	}
 	members, resolvable := a.classSurface(receiverType.name)
@@ -2227,7 +2251,7 @@ func (a *Analyzer) importedClassReceiver(obj ast.Expression) (string, bool) {
 	return "", false
 }
 
-// a subclass may define the method, so existence on this/parent isn't sound
+// A subclass may define a method missing from this, so that is only a warning.
 func isSelfReceiver(obj ast.Expression) bool {
 	ident, ok := obj.(*ast.Identifier)
 	return ok && (ident.Value == "this" || ident.Value == "parent")
@@ -5020,7 +5044,7 @@ func (a *Analyzer) checkMemberAssignment(selector *ast.SelectorExpression) {
 		a.errorAt(selector.Name.Token, "%s has no field %s", recv.name, selector.Name.Value)
 		return
 	}
-	if isMethod {
+	if isMethod && (a.namesNoMethod == nil || !a.namesNoMethod(recv.name, selector.Name.Value)) {
 		a.errorAt(selector.Name.Token, "%s.%s is a method and cannot be assigned; declare a callable field to swap behaviour", recv.name, selector.Name.Value)
 	}
 }

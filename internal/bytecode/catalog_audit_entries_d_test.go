@@ -121,6 +121,7 @@ func init() {
 		"fn:io.listDir":        {setup: auditDFiles, probes: []string{`io.listDir(d)`}},
 		"fn:io.lock":           {setup: auditDHandle, probes: []string{`io.lock(h)`, `io.lock(h, "shared")`}},
 		"fn:io.lstat":          {setup: auditDFiles, probes: []string{`io.lstat(p)`}},
+		"fn:io.diskSpace":      {setup: auditDFiles, probes: []string{`io.diskSpace(p)`}},
 		"fn:io.memory":         {setup: auditDFiles, probes: []string{`keep(io.memory())`, `keep(io.memory("x"))`, `keep(io.memory("x" as bytes))`}},
 		"fn:io.mkdir":          {setup: auditDFiles, probes: []string{`io.mkdir(d + "/sub", 493)`}},
 		"fn:io.move":           {setup: auditDFiles, probes: []string{`io.move(p, d + "/moved.txt")`}},

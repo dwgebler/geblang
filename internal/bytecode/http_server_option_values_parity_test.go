@@ -15,6 +15,7 @@ for (opts in [
     {"webSocketPingIntervalMs": "x"}, {"webSocketAllowedOrigins": "https://a.example"},
     {"webSocketAllowedOrigins": ["a.example"]}, {"trustedProxies": "private"},
     {"trustedProxies": [1]}, {"trustedProxies": ["10.0.0.0/33"]}, {"trustedProxies": ["nope"]},
+    {"trustedHeaders": "X-User"}, {"trustedHeaders": [1]}, {"trustedHeaders": ["X User"]}, {"trustedHeaders": ["host"]},
     {"ipBlocklist": "10.0.0.1"}, {"debug": "yes"}, {"shareHandler": 1}, {"onError": "log"}
 ]) {
     try {
@@ -52,6 +53,10 @@ http.listen opts.trustedProxies must be a list of strings
 http.listen opts.trustedProxies entries must be strings
 http.listen invalid trustedProxies CIDR "10.0.0.0/33"
 http.listen invalid trustedProxies IP "nope"
+http.listen opts.trustedHeaders must be a list of strings
+http.listen opts.trustedHeaders entries must be strings
+http.listen invalid trustedHeaders name "X User"
+http.listen invalid trustedHeaders name "host"
 http.listen opts.ipBlocklist must be a net.IpSet
 http.listen opts.debug must be a bool
 http.listen opts.shareHandler must be a bool

@@ -1,0 +1,28 @@
+import io;
+import test;
+
+class DiskSpaceTest extends test.Test {
+    @test
+    func reportsBytesForADirectoryAndAFile(): void {
+        string dir = io.tempDir("disk-space");
+        io.writeText(dir + "/a.txt", "x");
+
+        dict<string, int> space = io.diskSpace(dir);
+        dict<string, int> forFile = io.diskSpace(dir + "/a.txt");
+
+        this.assertEquals(["available", "total", "used"], space.keys().sorted());
+        this.assertTrue(space["total"] > 0);
+        this.assertTrue(space["used"] >= 0 && space["used"] <= space["total"]);
+        this.assertTrue(space["available"] >= 0 && space["available"] <= space["total"]);
+        this.assertEquals(space["total"], forFile["total"]);
+        io.remove(dir + "/a.txt");
+        io.remove(dir);
+    }
+
+    @test
+    func throwsForAMissingPath(): void {
+        this.assertThrows(func(): void {
+            io.diskSpace("no/such/dir");
+        }, "no/such/dir");
+    }
+}

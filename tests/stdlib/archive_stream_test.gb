@@ -121,4 +121,14 @@ class ArchiveStreamTest extends test.Test {
         }
         this.assertTrue(rejected);
     }
+
+    @test
+    func theLargestLimitsExtractWholeFiles(): void {
+        let root = io.tempDir("archive-largest-");
+        let location = root + "/a.zip";
+        io.writeBytes(location, archive.zipWrite([{"name": "a.txt", "data": bytes.fromString("hello")}]));
+        int largest = 9223372036854775807;
+        archive.extract(location, root + "/out", {"maxEntryBytes": largest, "maxTotalBytes": largest});
+        this.assertEquals("hello", io.readText(root + "/out/a.txt"));
+    }
 }

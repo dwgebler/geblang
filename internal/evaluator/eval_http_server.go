@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"golang.org/x/net/http/httpguts"
 
 	"geblang/internal/ast"
 	"geblang/internal/concurrent"
@@ -141,6 +142,10 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
+	proxyHeaders, err := parseTrustedHeaders(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	maxBodyValues, err := parseMaxBodyValues(serverOpts, call.Callee.String())
 	if err != nil {
 		return nil, err
@@ -149,7 +154,7 @@ func (e *Evaluator) httpServe(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues, proxyHeaders: proxyHeaders}
 	if maxStreams > 0 {
 		limits.streams = make(chan struct{}, maxStreams)
 	}
@@ -255,6 +260,10 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
+	proxyHeaders, err := parseTrustedHeaders(serverOpts, call.Callee.String())
+	if err != nil {
+		return nil, err
+	}
 	maxBodyValues, err := parseMaxBodyValues(serverOpts, call.Callee.String())
 	if err != nil {
 		return nil, err
@@ -263,7 +272,7 @@ func (e *Evaluator) httpListen(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues}
+	limits := handlerLimits{bodyTimeout: timeouts.body, writeTimeout: timeouts.write, ws: wsOpts, blocklist: blocklist, logTraces: envDebugEnabled(), maxBodyValues: maxBodyValues, proxyHeaders: proxyHeaders}
 	if maxStreams > 0 {
 		limits.streams = make(chan struct{}, maxStreams)
 	}
@@ -602,6 +611,7 @@ type handlerLimits struct {
 	blocklist     *ipSet
 	logTraces     bool
 	maxBodyValues int64
+	proxyHeaders  []string
 	streams       chan struct{}
 	inflight      *serverInflight
 }
@@ -609,9 +619,14 @@ type handlerLimits struct {
 func (e *Evaluator) httpHandler(handler runtime.Function, pool *concurrent.Pool, tp *trustedProxies, maxBody int64, debug bool, shareHandler bool, limits handlerLimits) http.Handler {
 	bodyTimeout := limits.bodyTimeout
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(limits.proxyHeaders) > 0 && !viaTrustedProxy(r, tp) {
+			for _, name := range limits.proxyHeaders {
+				r.Header.Del(name)
+			}
+		}
 		// Re-checked per request so a kept-alive connection, or a client behind a trusted proxy, is dropped before its body is read.
 		if limits.blocklist != nil {
-			if _, _, clientIP := resolveRequestMeta(r, tp); limits.blocklist.containsHost(clientIP) {
+			if _, _, clientIP := resolveRequestMeta(r, tp); limits.blocklist.dropsHost(clientIP) {
 				dropConnection(w)
 				return
 			}
@@ -903,6 +918,7 @@ func httpRequestDict(request *http.Request, body []byte, tp *trustedProxies) run
 	put("scheme", runtime.String{Value: scheme})
 	put("host", runtime.String{Value: host})
 	put("clientIp", runtime.String{Value: clientIP})
+	put("viaTrustedProxy", runtime.Bool{Value: viaTrustedProxy(request, tp)})
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {
 		put("_clientCert", clientCertDict(request.TLS.PeerCertificates[0]))
 	}
@@ -1307,6 +1323,40 @@ func parseTrustedProxies(opts runtime.Value, label string) (*trustedProxies, err
 	return tp, nil
 }
 
+// viaTrustedProxy reports whether the connection itself comes from a trusted proxy.
+func viaTrustedProxy(request *http.Request, tp *trustedProxies) bool {
+	return tp.trusts(net.ParseIP(ipFromRemoteAddr(request.RemoteAddr)))
+}
+
+// parseTrustedHeaders reads opts.trustedHeaders, the headers removed from requests that no trusted proxy sent.
+func parseTrustedHeaders(opts runtime.Value, label string) ([]string, error) {
+	dict, ok := opts.(runtime.Dict)
+	if !ok {
+		return nil, nil
+	}
+	v, ok := dictField(dict, "trustedHeaders")
+	if !ok {
+		return nil, nil
+	}
+	list, ok := v.(*runtime.List)
+	if !ok {
+		return nil, native.OptionValueError("%s opts.trustedHeaders must be a list of strings", label)
+	}
+	names := make([]string, 0, len(list.Elements))
+	for _, el := range list.Elements {
+		name, ok := el.(runtime.String)
+		if !ok {
+			return nil, native.OptionValueError("%s opts.trustedHeaders entries must be strings", label)
+		}
+		// net/http keeps Host out of the headers, so listing it would protect nothing.
+		if !httpguts.ValidHeaderFieldName(name.Value) || strings.EqualFold(name.Value, "Host") {
+			return nil, native.OptionValueError("%s invalid trustedHeaders name %q", label, name.Value)
+		}
+		names = append(names, name.Value)
+	}
+	return names, nil
+}
+
 func ipFromRemoteAddr(addr string) string {
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return host
@@ -1500,6 +1550,14 @@ func nativeRequestClientIP(this *runtime.Instance, args []runtime.Value) (runtim
 	return runtime.String{Value: ipFromRemoteAddr(requestStringField(this, "remoteAddr"))}, nil
 }
 
+func nativeRequestViaTrustedProxy(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 0 {
+		return nil, fmt.Errorf("Request.viaTrustedProxy expects no arguments")
+	}
+	via, _ := this.Field("viaTrustedProxy").(runtime.Bool)
+	return via, nil
+}
+
 func nativeRequestClientCert(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
 		return nil, fmt.Errorf("Request.clientCert expects no arguments")
@@ -1688,6 +1746,7 @@ func httpRequestObject(class *runtime.Class, request *http.Request, body []byte,
 	fields["scheme"] = runtime.String{Value: scheme}
 	fields["host"] = runtime.String{Value: host}
 	fields["clientIp"] = runtime.String{Value: clientIP}
+	fields["viaTrustedProxy"] = runtime.Bool{Value: viaTrustedProxy(request, tp)}
 	fields["_headerValues"] = rawHeaderValuesDict(request.Header)
 	fields["_maxBodyValues"] = runtime.SmallInt{Value: maxBodyValues}
 	if request.TLS != nil && len(request.TLS.PeerCertificates) > 0 {

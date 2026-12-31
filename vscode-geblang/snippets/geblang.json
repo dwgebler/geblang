@@ -211,6 +211,23 @@
         ],
         "description": "@test-decorated method"
     },
+    "@cases table test": {
+        "prefix": "testcases",
+        "body": [
+            "func ${1:rows}(): dict<string, any> {",
+            "    return {",
+            "        \"${2:label}\": [${3:input}, ${4:expected}]",
+            "    };",
+            "}",
+            "",
+            "@test",
+            "@cases(\"${1:rows}\")",
+            "func ${5:name}(${6:any input, any expected}): void {",
+            "    ${0:this.assertEquals(expected, input);}",
+            "}"
+        ],
+        "description": "Test that runs once for each row of a table"
+    },
     "@abstract class": {
         "prefix": "abstractclass",
         "body": [

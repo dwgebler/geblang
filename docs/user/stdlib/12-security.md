@@ -999,6 +999,39 @@ Use `aesEncrypt` when interoperating with other systems (AES-GCM is the
 broader standard); use `chacha20Encrypt` when you need the larger nonce or
 when the target platform lacks AES hardware acceleration.
 
+#### AES-CBC, for existing formats
+
+Use `aesEncrypt` unless a format demands CBC, as PDF, S/MIME and some payment
+interfaces do:
+
+```gb
+import crypt;
+import io;
+import secrets;
+
+let key = secrets.randomBytes(16);    # 16, 24 or 32 bytes
+let iv = secrets.randomBytes(16);     # new for each message
+let sealed = crypt.aesCbcEncrypt(key, iv, "secret data");
+io.println(crypt.aesCbcDecrypt(key, iv, sealed).toString());    # secret data
+```
+
+The result does not include the IV; store it beside the data. `{"padding": "none"}`
+as the last argument turns the default `"pkcs7"` padding off, and the data must
+then be a multiple of 16 bytes long. A key, IV or data of the wrong length raises
+`ValueError`.
+
+- **CBC does not notice changed data.** In a design of your own, add an HMAC over
+  the IV and the encrypted data, and check it before you decrypt.
+- **Never tell a client that the padding was wrong.** That alone lets an attacker
+  decrypt messages. Every kind of wrong padding raises the same `RuntimeError`.
+- Use a new random IV for each message.
+
+#### RC4
+
+`crypt.rc4(key, data)` is a broken cipher, like `md5` among the hashes. Use it only
+to read old data, such as PDF files protected before about 2005. The same call
+encrypts and decrypts. The key has 1 to 256 bytes.
+
 ### Miscellaneous encoding helpers
 
 `crypt.base64Encode(text)` encodes a string to standard Base64.

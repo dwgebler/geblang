@@ -33,6 +33,26 @@ func IsNativeModule(canonical string) bool {
 	return ok
 }
 
+// SourceNamedModules are the native names whose imports load a module written in Geblang from stdlib/.
+var SourceNamedModules = map[string]struct{}{
+	"async.atomic": {}, "async.channel": {}, "async.sync": {}, "cli.widgets": {}, "proc": {}, "profiler": {},
+	"sockets": {}, "ssh": {}, "store": {}, "streams": {}, "strings": {},
+}
+
+// IsCallableMember reports whether module is wholly native and member is one of its functions or classes.
+func IsCallableMember(module, member string) bool {
+	if _, source := SourceNamedModules[module]; source || !IsNativeModule(module) {
+		return false
+	}
+	doc, ok := StdlibModuleDoc(module)
+	if !ok {
+		return false
+	}
+	_, function := doc.Functions[member]
+	_, class := doc.Classes[member]
+	return function || class
+}
+
 // NativeModuleList returns the native module names as a sorted-by-insertion
 // slice. Callers that need a deterministic order should sort themselves.
 func NativeModuleList() []string {

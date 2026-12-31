@@ -1,0 +1,33 @@
+import http;
+import test;
+
+class TrustedHeadersTest extends test.Test {
+    func ask(dict<string, any> opts): string {
+        let server = http.listen("127.0.0.1:0", func(http.Request r): any {
+            return http.response("${r.viaTrustedProxy()} ${r.header("X-Forwarded-User")}");
+        }, opts);
+        defer http.shutdown(server, 2000);
+        return http.get("http://" + http.serverAddr(server) + "/", {"X-Forwarded-User": "ann"}).text();
+    }
+
+    @tag("integration")
+    @test
+    func aTrustedProxyMaySetAListedHeader(): void {
+        this.assertEquals(
+            "true ann",
+            this.ask({"trustedProxies": ["127.0.0.1"], "trustedHeaders": ["X-Forwarded-User"]})
+        );
+    }
+
+    @tag("integration")
+    @test
+    func aDirectClientMayNot(): void {
+        this.assertEquals("false null", this.ask({"trustedHeaders": ["x-forwarded-user"]}));
+    }
+
+    @tag("integration")
+    @test
+    func anUnlistedHeaderIsKept(): void {
+        this.assertEquals("false ann", this.ask({}));
+    }
+}

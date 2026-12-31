@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"geblang/internal/limits"
+	"geblang/internal/native"
 	"geblang/internal/sigexit"
 )
 
@@ -25,6 +26,7 @@ type testFileResult struct {
 	Failed  int64
 	Skipped int64
 	Error   string
+	Classes []*native.TestRun
 	stdout  []byte
 	stderr  []byte
 	// limitCode is the exit code of the limit that ended the worker, or 0.
@@ -39,7 +41,7 @@ func writeTestFileResult(path string, result testFileResult) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs int, args []string, set limits.Set) ([]testFileResult, error) {
+func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs int, args []string, set limits.Set, junit *junitReport) ([]testFileResult, error) {
 	executable, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -81,6 +83,7 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 				if ctx.Err() != nil {
 					return
 				}
+				junit.start(files[index])
 				resultPath := filepath.Join(dir, fmt.Sprintf("%d.json", index))
 				childArgs := append(append([]string(nil), args...), "--internal-test-ledger-root", ledgerRoots[files[index]], "--internal-test-result", resultPath, files[index])
 				cmd := exec.CommandContext(ctx, executable, childArgs...)
@@ -116,6 +119,10 @@ func runParallelTestFiles(files []string, ledgerRoots map[string]string, jobs in
 				}
 				result.stdout, result.stderr = stdout.Bytes(), stderr.Bytes()
 				results[index] = result
+				// A stopped run ends its workers early; their files stay marked as running.
+				if ctx.Err() == nil {
+					junit.add(files[index], result)
+				}
 			}
 		})
 	}

@@ -27,10 +27,11 @@ class HttpQueryEncodingTest extends test.Test {
             while (!header.isEmpty()) {
                 header = (s.readLine() ?? "").trimEnd("\r\n");
             }
+            # Before the answer: a client that follows a redirect sends its next request at once.
+            seen.send(line);
             string status = line.startsWith("GET /moved ") ? "302 Found\r\nLocation: " + MOVED : "200 OK";
             s.write("HTTP/1.1 " + status + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             s.close();
-            seen.send(line);
         });
         this.lines = seen;
         this.listener = server;

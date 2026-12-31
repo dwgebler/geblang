@@ -1,0 +1,43 @@
+import builtin_type_shadow_donor as donor;
+import test;
+
+class BuiltinTypeShadowTest extends test.Test {
+    @test
+    func aCastToABuiltInTypeIsNotTheModulesClass(): void {
+        this.assertEquals(2, donor.listSize([1, 2]));
+        this.assertEquals(1, donor.dictSize({"a": 1}));
+        this.assertEquals("ran", donor.called(func(): string { return "ran"; }));
+    }
+
+    @test
+    func aTypeTestTellsThemApart(): void {
+        this.assertTrue(donor.isIntList([1]));
+        this.assertFalse(donor.isIntList(["a"]));
+        this.assertTrue(donor.isOwnList(donor.List()));
+        this.assertFalse(donor.isOwnList([1]));
+    }
+
+    @test
+    func matchTellsThemApart(): void {
+        any numbers = {1, 2} as set<int>;
+
+        this.assertEquals("list", donor.kind([1]));
+        this.assertEquals("List", donor.kind(donor.List()));
+        this.assertEquals("set", donor.kind(numbers));
+        this.assertEquals("Set", donor.kind(donor.Set.One));
+    }
+
+    @test
+    func methodsAndSubclassesCastToTheBuiltInType(): void {
+        this.assertEquals(1, donor.Holder().put(["a"]));
+        this.assertEquals(4, donor.SubHolder().putBoth([1, 2]));
+    }
+
+    @test
+    func theModulesOwnTypeStillWorks(): void {
+        this.assertEquals(3, donor.ownSize(donor.Counted()));
+        this.assertThrows(func(): void {
+            donor.ownSize({"a": 1});
+        });
+    }
+}

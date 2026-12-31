@@ -17,6 +17,15 @@ func TestExactClassCatalogsMatchRuntimeMethods(t *testing.T) {
 		"http.Client": e.httpClientClass, "http.Builder": e.httpBuilderClass,
 		"http.CookieJar": e.httpCookieJarClass, "http.FetchStream": e.httpFetchStreamClass,
 	}
+	for module, names := range map[string][]string{
+		"http": {"Request", "Response"}, "db": {"Connection", "Transaction", "Statement", "Rows"},
+		"net": {"IpSet"}, "re": {"Pattern", "RegexSet"}, "pcre": {"Pattern"},
+	} {
+		for _, name := range names {
+			class, _ := e.builtinModuleValue(module, "").Exports[name].(*runtime.Class)
+			classes[module+"."+name] = class
+		}
+	}
 	for _, class := range e.processObjectClasses() {
 		classes[class.Module+"."+class.Name] = class
 	}
@@ -38,6 +47,9 @@ func TestExactClassCatalogsMatchRuntimeMethods(t *testing.T) {
 		catalogued := map[string]bool{}
 		for m := range methods {
 			catalogued[strings.ToLower(m)] = true
+		}
+		for _, m := range native.ProtocolMethods(module, className) {
+			catalogued[m] = true
 		}
 		implemented := map[string]bool{}
 		for m := range class.Methods {

@@ -1,0 +1,49 @@
+/**
+ * @title net.IpSet dropped
+ * @summary dropped() counts what a server refused because of its ipBlocklist,
+ * and lookups from code do not change it.
+ */
+import test;
+import http;
+import net;
+
+class NetIpSetDroppedTest extends test.Test {
+    func connect(string addr): int {
+        let conn = net.connectTcp(addr);
+        net.setDeadline(conn, 5000);
+        int got = 0;
+        try {
+            got = net.read(conn, 4).length();
+        } catch (IOError e) {}
+        net.close(conn);
+        return got;
+    }
+
+    @test
+    func lookupsDoNotCount(): void {
+        let set = net.ipSet(["192.0.2.7"]);
+
+        let found = set.contains("192.0.2.7");
+
+        this.assertTrue(found);
+        this.assertEquals(0, set.dropped());
+    }
+
+    @test
+    func countsRefusedConnectionsAndKeepsTheTotal(): void {
+        let set = net.ipSet(["127.0.0.1"]);
+        let server = http.listen(
+            "127.0.0.1:0",
+            func(dict<string, any> r): dict<string, any> { return {"status": 200, "body": "ok"}; },
+            {"ipBlocklist": set}
+        );
+
+        int first = this.connect(http.serverAddr(server));
+        int second = this.connect(http.serverAddr(server));
+        http.close(server);
+        set.clear();
+
+        this.assertEquals(0, first + second);
+        this.assertEquals(2, set.dropped());
+    }
+}

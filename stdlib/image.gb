@@ -80,6 +80,14 @@ export class Image {
         return imagenative.getPixel(this._handle, x, y) as string;
     }
 
+    /**
+     * Every pixel as bytes, in rows from the top without gaps. `layout` is
+     * "rgba", "rgb", "gray" or "alpha": 4, 3, 1 or 1 bytes for each pixel.
+     */
+    func pixels(string layout = "rgba"): bytes {
+        return imagenative.pixels(this._handle, layout) as bytes;
+    }
+
     /** Replace the pixel at (x, y) with `color`. */
     func setPixel(int x, int y, string color): Image {
         imagenative.setPixel(this._handle, x, y, color);
@@ -179,6 +187,11 @@ export func load(string path, dict<string, any> opts = {}): Image {
 /** A new Image of w x h, transparent unless a `fill` color is given. */
 export func blank(int w, int h, ?string fill = null): Image {
     return Image(imagenative.blank(w, h, fill));
+}
+
+/** A new Image from pixel bytes, in rows from the top; see Image.pixels for the layouts. */
+export func fromPixels(int width, int height, string layout, bytes data): Image {
+    return Image(imagenative.fromPixels(width, height, layout, data));
 }
 
 /** Load a TrueType / OpenType font file for use as the `font` option. */

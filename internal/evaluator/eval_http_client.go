@@ -467,7 +467,7 @@ func readResponseBody(body io.Reader, limit int64) ([]byte, error) {
 	if limit < 0 {
 		return io.ReadAll(body)
 	}
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
+	data, err := io.ReadAll(native.LimitedPast(body, limit))
 	if err != nil {
 		return nil, err
 	}

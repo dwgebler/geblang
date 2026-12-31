@@ -1,0 +1,50 @@
+import test;
+
+class Data {
+    bytes data;
+
+    func Data(bytes data) {
+        this.data = data;
+    }
+
+    func size(): int {
+        return this.data.length();
+    }
+}
+
+class SubData extends Data {
+    func SubData(bytes data) {
+        parent(data);
+    }
+
+    func first(): string {
+        return this.data.slice(0, 1).toHex();
+    }
+}
+
+class FieldNamedLikeClassTest extends test.Test {
+    @test
+    func methodsOfTheFieldCanBeCalled(): void {
+        let d = Data(bytes.fromHex("0102"));
+
+        this.assertEquals("01", d.data.slice(0, 1).toHex());
+        this.assertEquals(2, d.size());
+    }
+
+    @test
+    func theFieldCanBeAssigned(): void {
+        let d = Data(bytes.fromHex("0102"));
+
+        d.data = bytes.fromHex("030405");
+
+        this.assertEquals(3, d.data.length());
+    }
+
+    @test
+    func aSubclassInheritsTheField(): void {
+        let s = SubData(bytes.fromHex("0a0b"));
+
+        this.assertEquals("0b", s.data.slice(1, 2).toHex());
+        this.assertEquals("0a", s.first());
+    }
+}

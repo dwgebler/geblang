@@ -2,17 +2,19 @@ package runtime
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"strings"
 )
 
-var testAssertionNames = map[string]struct{}{
-	"equal": {}, "assertequal": {}, "assertequals": {}, "assertnotequal": {}, "assertnotequals": {},
-	"istrue": {}, "asserttrue": {}, "isfalse": {}, "assertfalse": {}, "assertnull": {},
-	"notnull": {}, "assertnotnull": {}, "assertcontains": {}, "assertnotcontains": {},
-	"assertempty": {}, "assertnotempty": {}, "assertgreaterthan": {}, "assertgreaterthanorequal": {},
-	"assertlessthan": {}, "assertlessthanorequal": {}, "fail": {}, "skip": {},
+// testAssertionNames maps each assertion to its values before the optional message; -1 marks one that takes no message.
+var testAssertionNames = map[string]int{
+	"equal": 2, "assertequal": 2, "assertequals": 2, "assertnotequal": 2, "assertnotequals": 2,
+	"istrue": 1, "asserttrue": 1, "isfalse": 1, "assertfalse": 1, "assertnull": 1,
+	"notnull": 1, "assertnotnull": 1, "assertcontains": 2, "assertnotcontains": 2,
+	"assertempty": 1, "assertnotempty": 1, "assertgreaterthan": 2, "assertgreaterthanorequal": 2,
+	"assertlessthan": 2, "assertlessthanorequal": 2, "fail": -1, "skip": -1,
 }
 
 // IsTestAssertionName reports whether RunTestAssertion handles name, without allocating for ASCII names.
@@ -36,20 +38,49 @@ func IsTestAssertionName(name string) bool {
 // RunTestAssertion implements the native assertion methods exposed by test.Test.
 // It returns handled=false when name is not a built-in assertion.
 func RunTestAssertion(name string, args []Value) (Value, bool, error) {
+	values, known := testAssertionNames[strings.ToLower(name)]
+	if !known || values < 0 || len(args) != values+1 {
+		return runTestAssertion(name, args)
+	}
+	value, err := WithAssertionMessage(name, args, values, func(args []Value) (Value, error) {
+		value, _, err := runTestAssertion(name, args)
+		return value, err
+	})
+	return value, true, err
+}
+
+// WithAssertionMessage runs an assertion and puts the message, given as an argument after count others, before its failure.
+func WithAssertionMessage(name string, args []Value, count int, run func([]Value) (Value, error)) (Value, error) {
+	if len(args) != count+1 {
+		return run(args)
+	}
+	message, ok := args[count].(String)
+	if !ok {
+		return nil, fmt.Errorf("Test.%s message argument must be a string, got %s", name, args[count].TypeName())
+	}
+	value, err := run(args[:count])
+	var failure ClassifiedError
+	if message.Value != "" && errors.As(err, &failure) && failure.Class == assertionErrorClass {
+		return nil, AssertionFailure("%s: %s", message.Value, failure.Message)
+	}
+	return value, err
+}
+
+func runTestAssertion(name string, args []Value) (Value, bool, error) {
 	switch strings.ToLower(name) {
 	case "equal":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.equal expects two arguments")
+			return nil, true, fmt.Errorf("Test.equal expects two arguments and an optional message")
 		}
-		return assertEqual(args[1], args[0], "expected %s, got %s")
+		return assertEqual(args[1], args[0])
 	case "assertequal", "assertequals":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.%s expects two arguments", name)
+			return nil, true, fmt.Errorf("Test.%s expects two arguments and an optional message", name)
 		}
-		return assertEqual(args[0], args[1], "expected %s, got %s")
+		return assertEqual(args[0], args[1])
 	case "assertnotequal", "assertnotequals":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.%s expects two arguments", name)
+			return nil, true, fmt.Errorf("Test.%s expects two arguments and an optional message", name)
 		}
 		if ValuesEqual(args[0], args[1]) {
 			return nil, true, AssertionFailure("did not expect %s", args[1].Inspect())
@@ -57,7 +88,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "istrue", "asserttrue":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.%s expects one argument", name)
+			return nil, true, fmt.Errorf("Test.%s expects one argument and an optional message", name)
 		}
 		value, ok := args[0].(Bool)
 		if !ok || !value.Value {
@@ -66,7 +97,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "isfalse", "assertfalse":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.%s expects one argument", name)
+			return nil, true, fmt.Errorf("Test.%s expects one argument and an optional message", name)
 		}
 		value, ok := args[0].(Bool)
 		if !ok || value.Value {
@@ -75,7 +106,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertnull":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.assertNull expects one argument")
+			return nil, true, fmt.Errorf("Test.assertNull expects one argument and an optional message")
 		}
 		if _, ok := args[0].(Null); !ok {
 			return nil, true, AssertionFailure("expected null, got %s", args[0].Inspect())
@@ -83,7 +114,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "notnull", "assertnotnull":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.%s expects one argument", name)
+			return nil, true, fmt.Errorf("Test.%s expects one argument and an optional message", name)
 		}
 		if _, ok := args[0].(Null); ok {
 			return nil, true, AssertionFailure("expected non-null")
@@ -91,7 +122,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertcontains":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.assertContains expects two arguments")
+			return nil, true, fmt.Errorf("Test.assertContains expects two arguments and an optional message")
 		}
 		if !containsValue(args[0], args[1]) {
 			return nil, true, AssertionFailure("expected %s to contain %s", args[0].Inspect(), args[1].Inspect())
@@ -99,7 +130,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertnotcontains":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.assertNotContains expects two arguments")
+			return nil, true, fmt.Errorf("Test.assertNotContains expects two arguments and an optional message")
 		}
 		if containsValue(args[0], args[1]) {
 			return nil, true, AssertionFailure("did not expect %s to contain %s", args[0].Inspect(), args[1].Inspect())
@@ -107,7 +138,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertempty":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.assertEmpty expects one argument")
+			return nil, true, fmt.Errorf("Test.assertEmpty expects one argument and an optional message")
 		}
 		if !isEmptyValue(args[0]) {
 			return nil, true, AssertionFailure("expected empty value, got %s", args[0].Inspect())
@@ -115,7 +146,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertnotempty":
 		if len(args) != 1 {
-			return nil, true, fmt.Errorf("Test.assertNotEmpty expects one argument")
+			return nil, true, fmt.Errorf("Test.assertNotEmpty expects one argument and an optional message")
 		}
 		if isEmptyValue(args[0]) {
 			return nil, true, AssertionFailure("expected non-empty value")
@@ -123,7 +154,7 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 		return Null{}, true, nil
 	case "assertgreaterthan", "assertgreaterthanorequal", "assertlessthan", "assertlessthanorequal":
 		if len(args) != 2 {
-			return nil, true, fmt.Errorf("Test.%s expects two arguments", name)
+			return nil, true, fmt.Errorf("Test.%s expects two arguments and an optional message", name)
 		}
 		cmp, ok := compareOrdered(args[1], args[0])
 		if !ok {
@@ -159,9 +190,11 @@ func RunTestAssertion(name string, args []Value) (Value, bool, error) {
 	}
 }
 
+const assertionErrorClass = "AssertionError"
+
 // AssertionFailure is a failed test assertion; AssertionError is not a RuntimeError, so catch (RuntimeError) cannot swallow it.
 func AssertionFailure(format string, args ...any) error {
-	return ClassifiedError{Class: "AssertionError", Message: fmt.Sprintf(format, args...)}
+	return ClassifiedError{Class: assertionErrorClass, Message: fmt.Sprintf(format, args...)}
 }
 
 // TestSkip is the signal raised by this.skip(reason) inside a @test method.
@@ -180,9 +213,9 @@ func (e *TestSkip) Error() string {
 
 func (e *TestSkip) ErrorClass() string { return "TestSkip" }
 
-func assertEqual(expected Value, actual Value, format string) (Value, bool, error) {
+func assertEqual(expected Value, actual Value) (Value, bool, error) {
 	if !ValuesEqual(actual, expected) {
-		return nil, true, AssertionFailure(format, expected.Inspect(), actual.Inspect())
+		return nil, true, AssertionFailure("%s", describeInequality(expected, actual))
 	}
 	return Null{}, true, nil
 }
@@ -342,7 +375,7 @@ func isEmptyValue(value Value) bool {
 	case *List:
 		return v.Len() == 0
 	case Dict:
-		return len(v.Entries) == 0
+		return v.Len() == 0
 	case Set:
 		return v.Len() == 0
 	case Range:

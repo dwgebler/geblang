@@ -58,6 +58,7 @@ class HttpListenOptionKeysTest extends test.Test {
             "maxStreams": 8,
             "tls": {"selfSigned": true},
             "trustedProxies": ["private"],
+            "trustedHeaders": ["X-Request-Id"],
             "ipBlocklist": null,
             "maxBodyBytes": 1024,
             "maxBodyValues": 100,

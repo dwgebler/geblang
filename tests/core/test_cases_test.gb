@@ -1,0 +1,73 @@
+/**
+ * @title Table tests with @cases (1.58.0)
+ * @summary A test method decorated with @cases("rows") runs once for each row
+ * that the method rows() returns, on an instance of its own each time.
+ */
+import test;
+import failing_rows;
+
+class SharedTables extends test.Test {
+    int setups = 0;
+
+    func setup(): void {
+        this.setups = this.setups + 1;
+    }
+
+    func pairs(): list<any> {
+        return [[1, 1], [2, 2]];
+    }
+}
+
+class TableTest extends SharedTables {
+    func lengths(): dict<string, any> {
+        return {"empty": ["", 0], "word": ["abc", 3]};
+    }
+
+    func named(): list<any> {
+        return [{"expected": 2, "input": "ab"}, {"input": "x"}];
+    }
+
+    func values(): list<any> {
+        return [1, "one", null, [[1, 2]], [{"k": 1}]];
+    }
+
+    @test
+    @cases("lengths")
+    func labelledRowsFillParametersInOrder(string input, int expected): void {
+        this.assertEquals(expected, input.length());
+        this.assertEquals(1, this.setups);
+    }
+
+    @test
+    @cases("named")
+    func dictRowsFillParametersByName(string input, int expected = 1): void {
+        this.assertEquals(expected, input.length());
+    }
+
+    @test
+    @cases("values")
+    func otherRowsAreTheOnlyArgument(any value): void {
+        this.assertTrue(
+            value == 1 || value == "one" || value == null || value == [1, 2] || value == {"k": 1}
+        );
+    }
+
+    @test
+    @cases("pairs")
+    func tablesAreInherited(int a, int b): void {
+        this.assertEquals(a, b);
+    }
+}
+
+class TableResultTest extends test.Test {
+    @test
+    func everyRowIsReported(): void {
+        let run = test.run(failing_rows.FailingRows);
+        this.assertEquals(1, run["passed"]);
+        this.assertTrue(
+            (run["failures"] as list<string>)[0].startsWith(
+                "isOne[bad]: AssertionError: expected 1, got 2"
+            )
+        );
+    }
+}

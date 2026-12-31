@@ -22,6 +22,7 @@ type lintImport struct {
 // - unused-import warning (when an `import x` alias is never referenced)
 // - unreachable-statement warning (statements after return/throw/break/continue)
 // - swallowed-assertion warning (a test assertion inside a try that catches AssertionError)
+// - test-cases warning (a @cases decorator or test parameters that cannot work)
 func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 	diagnostics := []Diagnostic{}
 	imports := map[string]*lintImport{}
@@ -140,7 +141,8 @@ func lintProgram(file, source string, program *ast.Program) []Diagnostic {
 		}
 	}
 	diagnostics = append(diagnostics, unreachable...)
-	return append(diagnostics, lintSwallowedAssertions(file, program)...)
+	diagnostics = append(diagnostics, lintSwallowedAssertions(file, program)...)
+	return append(diagnostics, lintTestCases(file, program)...)
 }
 
 // reflectLookupArgument returns the name argument of a reflect.function/class/interface/module call.

@@ -1,0 +1,274 @@
+import test;
+import jobs;
+import db;
+import async;
+import async.channel as channel;
+import store;
+import time;
+
+class CancelClockQueue extends jobs.Queue {
+    store.Store clock;
+
+    func CancelClockQueue(db.Connection conn, store.Store clock) {
+        parent(conn, {"namespace": "cancel-clock", "operationTimeoutMs": 50});
+        this.clock = clock;
+    }
+
+    func _now(db.Transaction tx): int {
+        return this.clock.get("now") as int;
+    }
+}
+
+class JobsCancelTest extends test.Test {
+    ?db.Connection opened = null;
+
+    func setup(): void {
+        this.opened = db.Connection("sqlite", ":memory:");
+    }
+
+    func teardown(): void {
+        this.conn().close();
+    }
+
+    func conn(): db.Connection {
+        return this.opened as db.Connection;
+    }
+
+    func queue(string namespace = "cancel", dict<string, any> opts = {}): jobs.Queue {
+        return jobs.Queue(this.conn(), {"namespace": namespace, ...opts});
+    }
+
+    func status(jobs.Queue queue, string id): string {
+        return (queue.get(id) as jobs.JobSnapshot).status;
+    }
+
+    func drain(jobs.Queue queue): jobs.WorkerResult {
+        return jobs.Worker(queue, {"drainOnce": true, "heartbeatMs": 5}).run();
+    }
+
+    @cases("waiting")
+    @test
+    func aWaitingJobIsCancelledAndNeverRuns(dict<string, any> opts): void {
+        let queue = this.queue();
+        let ran = store.Store();
+        queue.register("work", func(jobs.Job job): void {
+            ran.incr("n");
+        });
+        let id = queue.enqueue("work", {}, opts);
+
+        this.assertTrue(queue.cancel(id));
+
+        this.assertEquals(0, this.drain(queue).started);
+        this.assertEquals(null, ran.get("n"));
+        this.assertEquals("cancelled", this.status(queue, id));
+        this.assertEquals(1, queue.stats().cancelled);
+        this.assertEquals(0, queue.stats().pending);
+    }
+
+    func waiting(): dict<string, any> {
+        return {"ready": [{}], "delayed": [{"delayMs": 60000}], "other queue": [{"queue": "low"}]};
+    }
+
+    @test
+    func cancellingBetweenRetriesKeepsTheHistory(): void {
+        let queue = this.queue();
+        queue.register("work", func(jobs.Job job): void {
+            throw RuntimeError("first failure");
+        }, {"maxAttempts": 3, "backoffMs": [60000]});
+        let id = queue.enqueue("work", {});
+        this.drain(queue);
+
+        this.assertTrue(queue.cancel(id));
+
+        let job = queue.get(id) as jobs.JobSnapshot;
+        this.assertEquals("cancelled", job.status);
+        this.assertEquals("first failure", job.lastError);
+        this.assertEquals(
+            ["retry"],
+            queue.attempts(id).map((dict<string, any> row) => row["outcome"])
+        );
+    }
+
+    @test
+    func theDedupeKeyIsFreeAgain(): void {
+        let queue = this.queue();
+        let first = queue.enqueue("work", {}, {"dedupeKey": "one"});
+
+        queue.cancel(first);
+
+        this.assertNotEquals(first, queue.enqueue("work", {}, {"dedupeKey": "one"}));
+    }
+
+    @test
+    func finishedUnknownAndForeignJobsAreLeftAlone(): void {
+        let queue = this.queue();
+        queue.register("good", func(jobs.Job job): void {});
+        queue.register("bad", func(jobs.Job job): void {
+            throw RuntimeError("no");
+        }, {"maxAttempts": 1});
+        let good = queue.enqueue("good", {});
+        let bad = queue.enqueue("bad", {});
+        this.drain(queue);
+        let waiting = queue.enqueue("good", {});
+
+        this.assertFalse(queue.cancel(good));
+        this.assertFalse(queue.cancel(bad));
+        this.assertFalse(queue.cancel("missing"));
+        this.assertFalse(this.queue("other").cancel(waiting));
+        this.assertTrue(queue.cancel(waiting));
+        this.assertFalse(queue.cancel(waiting));
+
+        this.assertEquals("completed", this.status(queue, good));
+        this.assertEquals("failed", this.status(queue, bad));
+    }
+
+    @test
+    func aCancelledJobCanBePurged(): void {
+        let queue = this.queue();
+        let id = queue.enqueue("work", {});
+        queue.cancel(id);
+
+        this.assertFalse(queue.retry(id));
+        this.assertTrue(queue.purge(id));
+        this.assertEquals(null, queue.get(id));
+    }
+
+    @test
+    func cancelInFollowsTheTransaction(): void {
+        let queue = this.queue();
+        let id = queue.enqueue("work", {}, {"dedupeKey": "one"});
+
+        let undone = this.conn().begin();
+        this.assertTrue(queue.cancelIn(undone, id));
+        undone.rollback();
+        this.assertEquals("pending", this.status(queue, id));
+        this.assertEquals(id, queue.enqueue("work", {}, {"dedupeKey": "one"}));
+
+        let kept = this.conn().begin();
+        queue.cancelIn(kept, id);
+        kept.commit();
+        this.assertEquals("cancelled", this.status(queue, id));
+    }
+
+    @test
+    func cancelInRefusesAnotherConnection(): void {
+        let queue = this.queue();
+        let id = queue.enqueue("work", {});
+        let other = db.Connection("sqlite", ":memory:");
+        defer other.close();
+        let tx = other.begin();
+        defer tx.rollback();
+
+        this.assertThrows(func(): void {
+            queue.cancelIn(tx, id);
+        }, "another connection");
+        this.assertEquals("pending", this.status(queue, id));
+    }
+
+    /* Starts a job, cancels it while its handler runs, and returns how it ended. */
+    func cancelRunning(callable afterCancel, dict<string, any> workerOpts = {}): list<any> {
+        let kinds = store.Store();
+        let queue = this.queue("running", {"onEvent": func(dict<string, any> event): void {
+            kinds.incr(event["event"] as string);
+        }});
+        let started = channel.Channel<bool>(1);
+        let cancelled = channel.Channel<bool>(1);
+        queue.register("work", func(jobs.Job job): void {
+            started.send(true);
+            cancelled.recv();
+            afterCancel(job);
+        }, {"maxAttempts": 5, "backoffMs": [0]});
+        let id = queue.enqueue("work", {}, {"dedupeKey": "one"});
+        let handle = jobs.Worker(queue, {"drainOnce": true, "heartbeatMs": 5, ...workerOpts}).start();
+        started.recv();
+        this.assertTrue(queue.cancel(id));
+        this.assertEquals("running", this.status(queue, id));
+        cancelled.send(true);
+        let result = handle.wait(10000);
+        this.assertTrue(result.drained);
+        this.assertEquals(1, result.started);
+        this.assertEquals(result.cancelled, handle.status()["cancelled"]);
+        this.assertNotEquals(id, queue.enqueue("work", {}, {"dedupeKey": "one"}));
+        return [
+            this.status(queue, id),
+            result.cancelled,
+            result.completed,
+            result.failed + result.retry + result.lost,
+            kinds.get("job.cancelled") ?? 0,
+        ];
+    }
+
+    @test
+    func aRunningHandlerIsToldAndStops(): void {
+        let ended = this.cancelRunning(func(jobs.Job job): void {
+            int deadline = time.monotonic() + 10000;
+            while (time.monotonic() < deadline) {
+                job.throwIfCancelled();
+                async.await(async.sleep(1));
+            }
+        });
+
+        this.assertEquals(["cancelled", 1, 0, 0, 1], ended);
+    }
+
+    @test
+    func aHandlerThatFailsBeforeTheNextHeartbeatIsNotRetried(): void {
+        let ended = this.cancelRunning(func(jobs.Job job): void {
+            throw RuntimeError("other failure");
+        }, {"heartbeatMs": 10000});
+
+        this.assertEquals(["cancelled", 1, 0, 0, 1], ended);
+    }
+
+    @test
+    func aRunningHandlerThatReturnsIsCompleted(): void {
+        let ended = this.cancelRunning(func(jobs.Job job): void {});
+
+        this.assertEquals(["completed", 0, 1, 0, 0], ended);
+    }
+
+    @test
+    func otherJobsOfTheWorkerCarryOn(): void {
+        let queue = this.queue();
+        let started = channel.Channel<bool>(1);
+        queue.register("slow", func(jobs.Job job): void {
+            started.send(true);
+            while (true) {
+                job.throwIfCancelled();
+                async.await(async.sleep(1));
+            }
+        });
+        queue.register("next", func(jobs.Job job): void {
+            job.throwIfCancelled();
+        });
+        let slow = queue.enqueue("slow", {}, {"queue": "high"});
+        let next = queue.enqueue("next", {});
+        let handle = jobs.Worker(queue, {"drainOnce": true, "heartbeatMs": 5}).start();
+        started.recv();
+
+        queue.cancel(slow);
+        let result = handle.wait(10000);
+
+        this.assertEquals([1, 1], [result.cancelled, result.completed]);
+        this.assertEquals("completed", this.status(queue, next));
+    }
+
+    @test
+    func aCancelledJobOfADeadWorkerIsNotRetried(): void {
+        let clock = store.Store();
+        clock.set("now", 1704067200000);
+        let queue = CancelClockQueue(this.conn(), clock);
+        let id = queue.enqueue("work", {});
+        queue._claim(["default"], [], "dead", 1000);
+        this.assertTrue(queue.cancel(id));
+
+        clock.set("now", 1704067202000);
+        queue._recover();
+
+        this.assertEquals("cancelled", this.status(queue, id));
+        this.assertEquals(
+            ["cancelled"],
+            queue.attempts(id).map((dict<string, any> row) => row["outcome"])
+        );
+    }
+}

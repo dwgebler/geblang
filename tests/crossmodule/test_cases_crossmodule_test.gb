@@ -1,0 +1,21 @@
+/**
+ * @title Inherited @cases tables (1.58.0)
+ * @summary A table method may be declared, static or not, by a parent class in
+ * another module, and dict rows name parameters without regard to case.
+ */
+import test;
+import test_cases_donor as donor;
+
+class InheritedTablesTest extends donor.Tables {
+    @test
+    @cases("pairs")
+    func instanceTable(int a, int b): void {
+        this.assertEquals(a, b);
+    }
+
+    @test
+    @cases("labelled")
+    func staticTable(int a, int b): void {
+        this.assertEquals(a, b);
+    }
+}

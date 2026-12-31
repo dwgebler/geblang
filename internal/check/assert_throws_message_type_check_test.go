@@ -29,6 +29,11 @@ class A extends test.Test {
     func numericMessage(): void {
         this.assertThrowsOf(() => { throw ValueError("x"); }, ValueError, 5);
     }
+
+    func numericNote(): void {
+        this.assertEquals(1, 1, "row 1");
+        this.assertEquals(1, 1, 5);
+    }
 }
 `
 
@@ -41,7 +46,7 @@ class A extends test.Test {
 		}
 	}
 	joined := strings.Join(errs, "\n")
-	if len(errs) != 2 || !strings.Contains(joined, "A.assertThrows: got (class, func())") || !strings.Contains(joined, "A.assertThrowsOf: got (func(), class, int)") {
-		t.Fatalf("errors %v, want the swapped and numeric-message calls rejected", errs)
+	if len(errs) != 3 || !strings.Contains(joined, "A.assertEquals: got (int, int, int)") || !strings.Contains(joined, "A.assertThrows: got (class, func())") || !strings.Contains(joined, "A.assertThrowsOf: got (func(), class, int)") {
+		t.Fatalf("errors %v, want the swapped, numeric-substring and numeric-message calls rejected", errs)
 	}
 }

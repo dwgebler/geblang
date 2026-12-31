@@ -410,7 +410,7 @@ func (vm *VM) canonicalNominalName(name string) string {
 }
 
 func (vm *VM) canonicalNominalNameAt(name string, depth int) string {
-	if depth > 16 || vm.canonicalNames {
+	if depth > 16 || vm.canonicalNames || isBuiltinType(name) {
 		return name
 	}
 	scope := vm.importScopeChunk()

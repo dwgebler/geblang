@@ -634,7 +634,7 @@ func archiveStreamExtractEntry(args []runtime.Value) (runtime.Value, error) {
 	if remaining < limit {
 		limit = remaining
 	}
-	count, err := io.Copy(file, io.LimitReader(entry.reader, limit+1))
+	count, err := io.Copy(file, LimitedPast(entry.reader, limit))
 	if err != nil {
 		return nil, fmt.Errorf("archive.extract %q: %w", entry.name, err)
 	}

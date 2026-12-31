@@ -186,6 +186,7 @@ type Evaluator struct {
 	entryEnv            *runtime.Environment
 	AssertionsDisabled  bool
 	vmDispatcher        MethodDispatcher
+	testReporter        func(name string, run *native.TestRun)
 	builtinTypesMu      sync.Mutex
 	builtinTypesReady   atomic.Bool
 	messaging           *messagingState
@@ -208,7 +209,7 @@ type builtinFunc func(call *ast.CallExpression, args []runtime.Value) (runtime.V
 // on VM-owned instances and run test classes compiled to bytecode.
 type MethodDispatcher interface {
 	programHost
-	RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error)
+	RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error)
 	PatchNative(module, name string, fn native.Function)
 	UnpatchNative(module, name string)
 	NativeSnapshot() map[string]native.Function

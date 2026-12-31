@@ -1119,6 +1119,7 @@ geblang test --class UserTest --method login <path>
 geblang test --filter 'User*.login*' <path>     # Class.method glob, case-insensitive (repeatable)
 geblang test --verbose <path>                  # PASS/FAIL per method
 geblang test --format teamcity <path>          # JetBrains service messages
+geblang test --junit out.xml <path>            # also writes JUnit XML, for CI
 ```
 
 Each run gets its own temp directory (`TMPDIR`). Pass the same `--allow-*`
@@ -1183,9 +1184,12 @@ class HalfTest extends test.Test {
   `assertContains(container, needle)`, `assertNotContains`, `assertEmpty`,
   `assertNotEmpty`, `assertGreaterThan(threshold, actual)` (and
   `OrEqual` / `assertLessThan...`), `assertThrows(fn[, substring])`,
-  `assertThrowsOf(fn, Class[, substring])`, `fail(msg)`, `skip(reason)`.
+  `assertThrowsOf(fn, Class[, substring])`, `fail(msg)`, `skip(reason)`. Each
+  assertion takes an optional last message: `assertEquals(5, n, "row 3")`.
   `AssertionError` is not a `RuntimeError`, but a broad `catch (Error e)`
   around an assertion would still hide its failure.
+- Table tests: `@test @cases("rows")` runs the method once per row; `rows()` returns
+  a list or a dict of rows, each a list (by position) or dict (by name).
 - `test.mock(module, {name: fn})` replaces stdlib functions and
   `test.patch(ClassOrObject, method, fn)` replaces methods (the replacement
   takes the receiver first); both are undone after each method.

@@ -82,9 +82,12 @@ class TasksMapWorkersTest extends test.Test {
             tasks.map(range(1, 100), func(int i): int {
                 started.add(1);
                 if (i == 2) {
+                    while (started.load() < 2) {
+                        await async.sleep(1);
+                    }
                     throw ValueError("item 2");
                 }
-                await async.sleep(200);
+                await async.sleep(5000);
                 return i;
             }, {"concurrency": 2});
         } catch (ValueError error) {

@@ -66,6 +66,12 @@ func affected(any result): int {
     return (result as dict<string, any>)["rowsAffected"] as int;
 }
 
+/* Kept in the claim's stored policy, so tables made by earlier versions need no change. */
+func cancelRequested(dict<string, any> row): bool {
+    let policy = json.parse(row["retry_json"] as string);
+    return policy instanceof dict && (policy as dict<string, any>)["cancelRequested"] == true;
+}
+
 export class JobSnapshot {
     string id;
     string name;
@@ -640,20 +646,23 @@ export class Queue {
         }
     }
 
-    func _renew(dict<string, any> row, int leaseMs): bool {
+    /** Extends a claim and returns "owned", "cancel" when the job was asked to stop, or "lost". */
+    func _renew(dict<string, any> row, int leaseMs): string {
         let tx = this._begin();
         try {
             int now = this._now(tx);
             bool owned = affected(tx.exec("UPDATE " + this.prefix + "_items SET lease_until_ms = ? WHERE id = ? AND namespace = ? AND status = 'running' AND claim_token = ? AND lease_until_ms > ?", now + leaseMs, row["id"], this.namespace, row["claim_token"], now)) == 1;
+            bool cancel = owned && cancelRequested(tx.query("SELECT retry_json FROM " + this.prefix + "_items WHERE id = ? AND namespace = ?", row["id"], this.namespace).all()[0]);
             tx.commit();
-            return owned;
+            return cancel ? "cancel" : (owned ? "owned" : "lost");
         } catch (Error e) {
             tx.rollback();
             throw e;
         }
     }
 
-    func _finish(dict<string, any> claim, ?string error, bool permanent = false): bool {
+    /** Records the attempt's end and returns the job's new status, or null when the claim was lost. */
+    func _finish(dict<string, any> claim, ?string error, bool permanent = false): ?string {
         if (error != null && (error as string).length() > 4096) {
             error = (error as string).substring(0, 4096);
         }
@@ -663,17 +672,27 @@ export class Queue {
             let rows = tx.query("SELECT * FROM " + this.prefix + "_items WHERE id = ? AND namespace = ? AND status = 'running' AND claim_token = ? AND lease_until_ms > ?" + this._lock(), claim["id"], this.namespace, claim["claim_token"], now).all();
             if (rows.length() == 0) {
                 tx.commit();
-                return false;
+                return null;
             }
             let row = rows[0];
-            string status = error == null ? "completed" : (permanent || (row["attempts"] as int) >= (row["max_attempts"] as int) ? "failed" : "pending");
+            string status = "completed";
+            if (error != null) {
+                status = this._afterError(row, permanent);
+            }
             this._transition(tx, row, status, error, now);
             tx.commit();
-            return true;
+            return status;
         } catch (Error e) {
             tx.rollback();
             throw e;
         }
+    }
+
+    func _afterError(dict<string, any> row, bool permanent = false): string {
+        if (cancelRequested(row)) {
+            return "cancelled";
+        }
+        return permanent || (row["attempts"] as int) >= (row["max_attempts"] as int) ? "failed" : "pending";
     }
 
     func _transition(db.Transaction tx, dict<string, any> row, string status, ?string error, int now): void {
@@ -710,8 +729,13 @@ export class Queue {
             int now = this._now(tx);
             let rows = tx.query("SELECT * FROM " + this.prefix + "_items WHERE namespace = ? AND status = 'running' AND lease_until_ms <= ? ORDER BY lease_until_ms LIMIT 100" + this._lock(true), this.namespace, now).all();
             for (row in rows) {
-                string status = (row["attempts"] as int) >= (row["max_attempts"] as int) ? "failed" : "pending";
-                this._transition(tx, row, status, "worker lost: claim lease expired", now);
+                this._transition(
+                    tx,
+                    row,
+                    this._afterError(row),
+                    "worker lost: claim lease expired",
+                    now
+                );
             }
             tx.commit();
             return rows.length();
@@ -806,6 +830,60 @@ export class Queue {
         }
     }
 
+    /**
+     * Cancels a waiting job, or asks the worker of a running one to stop it.
+     * Returns false when the job is unknown or already finished.
+     */
+    func cancel(string id): bool {
+        let tx = this._begin();
+        try {
+            bool found = this._cancel(tx, id);
+            tx.commit();
+            return found;
+        } catch (Error e) {
+            tx.rollback();
+            throw e;
+        }
+    }
+
+    /** cancel inside `tx`, which must be open on the queue's connection. */
+    func cancelIn(db.Transaction tx, string id): bool {
+        if (!(tx._connection is this.conn)) {
+            throw ValueError("jobs: transaction belongs to another connection");
+        }
+        return this._cancel(tx, id);
+    }
+
+    func _cancel(db.Transaction tx, string id): bool {
+        if (this.dialect == "sqlite") {
+            /* Takes the write lock before the read, which could not be upgraded later. */
+            tx.exec(
+                "UPDATE " + this.prefix + "_items SET status = status WHERE id = ? AND namespace = ?",
+                id,
+                this.namespace
+            );
+        }
+        let rows = tx.query("SELECT * FROM " + this.prefix + "_items WHERE id = ? AND namespace = ? AND status IN ('pending', 'running')" + this._lock(), id, this.namespace).all();
+        if (rows.length() == 0) {
+            return false;
+        }
+        let row = rows[0];
+        if (row["status"] == "pending") {
+            this._transition(tx, row, "cancelled", row["last_error"] as ?string, this._now(tx));
+            return true;
+        }
+        let policy = json.parse(row["retry_json"] as string) as dict<string, any>;
+        policy["cancelRequested"] = true;
+        /* The attempt limit also stops retries by workers from before cancel existed. */
+        tx.exec(
+            "UPDATE " + this.prefix + "_items SET retry_json = ?, max_attempts = attempts WHERE id = ? AND namespace = ?",
+            json.stringify(policy),
+            id,
+            this.namespace
+        );
+        return true;
+    }
+
     func purge(string id): bool {
         let tx = this._begin();
         try {
@@ -861,6 +939,7 @@ export class WorkerResult {
     int failed;
     int retry;
     int lost;
+    int cancelled;
 
     func WorkerResult(store.Store state, bool drained = true) {
         this.drained = drained;
@@ -869,6 +948,7 @@ export class WorkerResult {
         this.failed = (state.get("failed") ?? 0) as int;
         this.retry = (state.get("retry") ?? 0) as int;
         this.lost = (state.get("lost") ?? 0) as int;
+        this.cancelled = (state.get("cancelled") ?? 0) as int;
     }
 }
 
@@ -917,6 +997,7 @@ export class WorkerHandle {
             "failed": this._state.get("failed") ?? 0,
             "retry": this._state.get("retry") ?? 0,
             "lost": this._state.get("lost") ?? 0,
+            "cancelled": this._state.get("cancelled") ?? 0,
         };
     }
 
@@ -1020,15 +1101,12 @@ export class Worker {
         if (state.get("lost") == true) {
             return "lost";
         }
-        bool owned = this.queue._finish(row, error, permanent);
+        let status = this.queue._finish(row, error, permanent);
         state.set("finalized", true);
-        if (!owned) {
+        if (status == null) {
             return "lost";
         }
-        if (error == null) {
-            return "completed";
-        }
-        return permanent || (row["attempts"] as int) >= (row["max_attempts"] as int) ? "failed" : "retry";
+        return status == "pending" ? "retry" : status as string;
     }
 
     func _attempt(dict<string, any> row, store.Store state, sync.Mutex gate): string {
@@ -1139,10 +1217,14 @@ export class Worker {
                             bool owned = true;
                             if (jobState.get("finalized") != true && jobState.get("lost") != true) {
                                 try {
-                                    owned = this.queue._renew(
+                                    string claimState = this.queue._renew(
                                         entry["claim"] as dict<string, any>,
                                         this.leaseMs
                                     );
+                                    owned = claimState != "lost";
+                                    if (claimState == "cancel") {
+                                        jobState.set("cancel", true);
+                                    }
                                     if (owned) {
                                         entry["leaseUntil"] = now + this.leaseMs;
                                     }

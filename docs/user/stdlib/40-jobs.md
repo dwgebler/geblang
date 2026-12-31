@@ -102,7 +102,7 @@ cycles `run()` raises `JobError`. A job whose retry policy cannot be evaluated
 permanently with `invalid retry policy` in its last error; other jobs continue.
 
 `run()` joins all owned tasks and returns `WorkerResult` with `drained`,
-`started`, `completed`, `failed`, `retry` and `lost` counts. `start()` returns a
+`started`, `completed`, `failed`, `retry`, `lost` and `cancelled` counts. `start()` returns a
 `WorkerHandle`; call `requestStop()` to stop admission, then `wait(timeoutMs)`.
 `handle.status()` exposes concurrent-safe health and approximate lifecycle counters.
 An incomplete wait reports `drained: false`; it does not detach or terminate the
@@ -113,12 +113,54 @@ Handlers receive `Job` with `id`, `name`, `queue`, `payload`, `attempt`,
 `occurrenceAtMs`. Check `isCancellationRequested()` or `throwIfCancelled()` in
 long work. Timeout is cooperative: the worker retains the slot and renews the
 claim until the handler stops, then records a timeout and applies the retry
-policy even if the handler returned normally. Cancellation requested only by
+policy even if the handler returned normally. A job stopped with
+[`cancel`](#cancelling-a-job) is not retried. Cancellation requested only by
 shutdown is different: a handler that returns normally is recorded as
 completed, and one that throws is retried. For hard deadlines run a supervised
 process.
 Expired owners cannot renew or finalize a newer attempt, but fencing cannot
 undo an external side effect already performed by an old owner.
+
+## Cancelling a job
+
+`cancel(id)` stops a job that has not finished:
+
+```gb
+import db;
+import io;
+import jobs;
+
+let queue = jobs.Queue(db.Connection("sqlite", ":memory:"), {"namespace": "reports"});
+let id = queue.enqueue("report", {"account": "a-123"}, {"delayMs": 60000});
+
+io.println(queue.cancel(id));
+io.println(queue.get(id)?.status);
+io.println(queue.cancel(id));
+```
+
+```text
+true
+cancelled
+false
+```
+
+- A waiting job, including one waiting for a retry, becomes `cancelled` at once and
+  never runs. Its dedupe key is free again, and its attempts and last error are kept.
+- A running job is asked to stop. Its worker sees the request at the next heartbeat
+  (`heartbeatMs`, 10 seconds by default), and `job.isCancellationRequested()` then
+  returns true. If the handler throws after `cancel` was called, or its worker dies,
+  the job ends as `cancelled` and is not retried. If it returns normally, the job is
+  `completed`. A handler that never checks runs to its end.
+- `cancel` returns false when the job is unknown, finished or in another namespace.
+
+`cancel` returns true for a running job before the job has stopped, so read
+`get(id)` for how it ended.
+
+`cancelIn(tx, id)` cancels in your own transaction, which must be open on the
+queue's connection; rolling back undoes it. A worker reports cancelled attempts as
+`job.cancelled` events and in the `cancelled` count of `WorkerResult`. Workers from
+before 1.58.0 do not pass the request on to a running handler, and record a handler
+that throws as `failed`, without a retry.
 
 ## Persistent schedules
 

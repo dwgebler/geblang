@@ -1136,7 +1136,7 @@ func (l *Loader) ConstructModuleClass(class runtime.BytecodeClass, args []runtim
 	return result, err
 }
 
-func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *bytecode.VM) (runtime.Value, error) {
+func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *bytecode.VM) (*native.TestRun, error) {
 	host, chunk, ok := l.hostChunk(class.Module)
 	if !ok {
 		if class.Module == "" {

@@ -2349,11 +2349,11 @@ func (vm *VM) callBuiltinParentMethod(classInfo *ClassInfo, instance *runtime.In
 		return nil, false, nil
 	}
 	if strings.EqualFold(name, "assertThrows") {
-		value, err := vm.assertThrowsImpl(args)
+		value, err := runtime.WithAssertionMessage(name, args, 2, vm.assertThrowsImpl)
 		return value, true, err
 	}
 	if strings.EqualFold(name, "assertThrowsOf") {
-		value, err := vm.assertThrowsOfImpl(args)
+		value, err := runtime.WithAssertionMessage(name, args, 3, vm.assertThrowsOfImpl)
 		return value, true, err
 	}
 	return runtime.RunTestAssertion(name, args)

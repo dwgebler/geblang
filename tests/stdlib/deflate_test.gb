@@ -1,0 +1,188 @@
+/**
+ * @title zlib and raw deflate (1.58.0)
+ * @summary compress.deflate, inflate and inflatePartial read and write the same
+ * data as other zlib programs, recover damaged data and keep to maxBytes.
+ */
+import compress;
+import random;
+import test;
+
+const string GEBLANG_ZLIB = "789c4b4f4dca49cc4b07000b3602d1";
+
+class DeflateTest extends test.Test {
+    func classOf(callable run): string {
+        try {
+            run();
+        } catch (Error e) {
+            return typeof(e) as string;
+        }
+        return "none";
+    }
+
+    @test
+    func readsWhatOtherProgramsWrote(): void {
+        this.assertEquals("geblang", compress.inflate(bytes.fromHex(GEBLANG_ZLIB)).toString());
+        this.assertEquals(
+            "geblang ".repeat(40),
+            compress.inflate(bytes.fromHex("78da4b4f4dca49cc4b57481fa5c9a201d45f7581")).toString()
+        );
+        this.assertEquals(
+            "geblang",
+            compress.inflate(bytes.fromHex("7801010700f8ff6765626c616e670b3602d1")).toString()
+        );
+        this.assertEquals(
+            "geblang ".repeat(40),
+            compress.inflate(bytes.fromHex("4b4f4dca49cc4b57481fa5c9a201"), {"format": "raw"}).toString()
+        );
+    }
+
+    @test
+    func everyLevelAndFormatComesBack(): void {
+        random.seed(7);
+        let noise = bytes.fromList([random.intRange(0, 255) for i in 0..<5000]);
+        for (data in [bytes.fromString(""), bytes.fromHex("00"), bytes.fromString("hello hello hello"), noise]) {
+            for (format in ["zlib", "raw"]) {
+                this.assertEquals(
+                    data,
+                    compress.inflate(compress.deflate(data, {"format": format}), {"format": format})
+                );
+                for (level in 0..9) {
+                    let packed = compress.deflate(data, {"format": format, "level": level});
+                    this.assertEquals(data, compress.inflate(packed, {"format": format}));
+                }
+            }
+        }
+        this.assertEquals("78", compress.deflate(bytes.fromString("x")).slice(0, 1).toHex());
+    }
+
+    @test
+    func cutOffDataRaisesAndIsPartlyRecovered(): void {
+        let text = [i.toString() for i in 0..<5000].join(",");
+        let packed = compress.deflate(bytes.fromString(text));
+        let noChecksum = packed.slice(0, packed.length() - 4);
+        this.assertEquals("IOError", this.classOf(func(): void {
+            compress.inflate(noChecksum);
+        }));
+        let almost = compress.inflatePartial(noChecksum);
+        this.assertEquals(text, (almost["data"] as bytes).toString());
+        this.assertFalse(almost["complete"] as bool);
+        this.assertContains(almost["error"] as string, "unexpected EOF");
+
+        let half = compress.inflatePartial(packed.slice(0, packed.length() // 2));
+        let start = (half["data"] as bytes).toString();
+        this.assertTrue(start.length() > 1000 && text.startsWith(start));
+        this.assertFalse(half["complete"] as bool);
+
+        for (format in ["zlib", "raw"]) {
+            this.assertEquals("IOError", this.classOf(func(): void {
+                compress.inflate(bytes.fromString(""), {"format": format});
+            }));
+            let none = compress.inflatePartial(bytes.fromString(""), {"format": format});
+            this.assertEquals(0, (none["data"] as bytes).length());
+            this.assertFalse(none["complete"] as bool);
+        }
+    }
+
+    @test
+    func damagedDataIsNeverReportedComplete(): void {
+        let packed = compress.deflate(bytes.fromString([i.toString() for i in 0..<500].join(",")));
+        for (int at = 0; at < packed.length(); at += 7) {
+            let values = packed.toList();
+            values[at] = (values[at] + 1) % 256;
+            let result = compress.inflatePartial(bytes.fromList(values));
+            this.assertEquals("${at} false", "${at} ${result["complete"]}");
+            this.assertTrue(result["error"] != null);
+        }
+        this.assertEquals("RuntimeError", this.classOf(func(): void {
+            compress.inflate(bytes.fromString("not zlib"));
+        }));
+        this.assertEquals(
+            "RuntimeError",
+            this.classOf(func(): void {
+                compress.inflate(bytes.fromHex("789c4b4f4dca49cc4b07000b3602d2"));
+            })
+        );
+        let preset = compress.inflatePartial(bytes.fromHex("78bb0b3602d14b87500a501a002ded05c1"));
+        this.assertContains(preset["error"] as string, "preset dictionary");
+    }
+
+    @test
+    func consumedFindsTheNextStream(): void {
+        let first = bytes.fromHex(GEBLANG_ZLIB);
+        let both = bytes.concat(first, compress.deflate(bytes.fromString("second")));
+        let one = compress.inflatePartial(both);
+        this.assertEquals(
+            {
+                "data": bytes.fromString("geblang"),
+                "complete": true,
+                "error": null,
+                "consumed": first.length(),
+            },
+            one
+        );
+        let two = compress.inflatePartial(both.slice(one["consumed"] as int, both.length()));
+        this.assertEquals("second", (two["data"] as bytes).toString());
+        this.assertEquals(
+            "geblang",
+            compress.inflate(bytes.concat(first, bytes.fromString("\r\n"))).toString()
+        );
+        let raw = compress.deflate(bytes.fromString("raw"), {"format": "raw"});
+        let tail = compress.inflatePartial(bytes.concat(raw, bytes.fromHex("ffffff")), {
+            "format": "raw",
+        });
+        this.assertEquals(raw.length(), tail["consumed"] as int);
+    }
+
+    @test
+    func outputOverMaxBytesAlwaysRaises(): void {
+        let packed = compress.deflate(bytes.fromString("z".repeat(100000)));
+        for (limit in [1, 99999]) {
+            let opts = {"maxBytes": limit};
+            this.assertEquals("IOError", this.classOf(func(): void {
+                compress.inflate(packed, opts);
+            }));
+            this.assertEquals("IOError", this.classOf(func(): void {
+                compress.inflatePartial(packed, opts);
+            }));
+            let cut = packed.slice(0, packed.length() - 4);
+            this.assertEquals("IOError", this.classOf(func(): void {
+                compress.inflatePartial(cut, opts);
+            }));
+        }
+        for (limit in [100000, 0, 9223372036854775807]) {
+            this.assertEquals(100000, compress.inflate(packed, {"maxBytes": limit}).length());
+        }
+    }
+
+    @test
+    func wrongOptionsAreValueErrors(): void {
+        let data = bytes.fromString("x");
+        list<dict<string, any>> forDeflate = [
+            {"format": "gzip"},
+            {"level": 10},
+            {"level": -1},
+            {"level": "9"},
+            {"maxBytes": 5},
+            {"size": 1},
+        ];
+        for (opts in forDeflate) {
+            this.assertEquals("${opts} ValueError", "${opts} " + this.classOf(func(): void {
+                compress.deflate(data, opts);
+            }));
+        }
+        list<dict<string, any>> forInflate = [
+            {"format": 1},
+            {"level": 5},
+            {"maxBytes": -1},
+            {"maxBytes": "5"},
+        ];
+        for (opts in forInflate) {
+            this.assertEquals("${opts} ValueError", "${opts} " + this.classOf(func(): void {
+                compress.inflate(data, opts);
+            }));
+            this.assertEquals("${opts} ValueError", "${opts} " + this.classOf(func(): void {
+                compress.inflatePartial(data, opts);
+            }));
+        }
+    }
+}

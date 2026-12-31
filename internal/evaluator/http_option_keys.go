@@ -14,7 +14,7 @@ var (
 	httpClientRequestKeys = []string{"method", "url", "body", "headers", "timeoutMs", "connectTimeoutMs", "readTimeoutMs", "followRedirects", "maxResponseBytes", "retries", "retryBackoffMs", "retryBackoffMaxMs", "retryStatuses"}
 	httpClientAsyncKeys   = []string{"method", "url", "body", "headers", "timeoutMs", "connectTimeoutMs", "readTimeoutMs", "followRedirects"}
 	httpBatchOptionKeys   = []string{"limit"}
-	httpServerOptionKeys  = []string{"maxConcurrent", "queueSize", "onOverload", "tls", "trustedProxies", "onError", "maxBodyBytes", "maxBodyValues", "debug", "shareHandler", "readHeaderTimeoutMs", "readBodyTimeoutMs", "idleTimeoutMs", "writeTimeoutMs", "maxWebSocketMessageBytes", "webSocketAllowedOrigins", "webSocketIdleTimeoutMs", "webSocketPingIntervalMs", "webSocketWriteTimeoutMs", "ipBlocklist", "maxConnections", "maxStreams"}
+	httpServerOptionKeys  = []string{"maxConcurrent", "queueSize", "onOverload", "tls", "trustedProxies", "trustedHeaders", "onError", "maxBodyBytes", "maxBodyValues", "debug", "shareHandler", "readHeaderTimeoutMs", "readBodyTimeoutMs", "idleTimeoutMs", "writeTimeoutMs", "maxWebSocketMessageBytes", "webSocketAllowedOrigins", "webSocketIdleTimeoutMs", "webSocketPingIntervalMs", "webSocketWriteTimeoutMs", "ipBlocklist", "maxConnections", "maxStreams"}
 )
 
 // checkHTTPBatchSpecs validates every dict request spec of a batch before any request starts.

@@ -1,0 +1,129 @@
+/**
+ * @title Pixels as bytes (1.58.0)
+ * @summary Image.pixels and image.fromPixels move whole pictures to and from
+ * bytes without changing a colour, whatever its transparency.
+ */
+import image;
+import test;
+
+class ImagePixelsTest extends test.Test {
+    func assertSameAsGetPixel(image.Image img): void {
+        let data = img.pixels();
+        let back = image.fromPixels(img.width(), img.height(), "rgba", data);
+        for (y in 0..<img.height()) {
+            for (x in 0..<img.width()) {
+                int at = 4 * (y * img.width() + x);
+                this.assertEquals(img.getPixel(x, y), "#" + data.slice(at, at + 4).toHex());
+                this.assertEquals(img.getPixel(x, y), back.getPixel(x, y));
+            }
+        }
+    }
+
+    func painted(): image.Image {
+        let img = image.blank(9, 7, "#12345601");
+        return img.setPixel(1, 0, "#ff000080").setPixel(2, 0, "#fe7f0302").setPixel(8, 6, "#abcdef00").rect(
+            3,
+            3,
+            4,
+            3,
+            {"fill": "teal"}
+        );
+    }
+
+    @test
+    func layoutsKeepColoursAsTheyAre(): void {
+        let img = image.blank(1, 1, "#ff000080");
+        this.assertEquals("ff000080", img.pixels().toHex());
+        this.assertEquals("ff0000", img.pixels("rgb").toHex());
+        this.assertEquals("80", img.pixels("alpha").toHex());
+        this.assertEquals("4c", img.pixels("gray").toHex());
+        this.assertEquals("4c", image.blank(1, 1, "#ff0000").pixels("gray").toHex());
+        this.assertEquals("ff000001", image.blank(1, 1, "#ff000001").pixels().toHex());
+    }
+
+    @test
+    func rowsRunFromTheTop(): void {
+        let img = image.blank(2, 2, "black").setPixel(1, 0, "red").setPixel(0, 1, "#0000ff");
+        this.assertEquals("000000ff00000000ff000000", img.pixels("rgb").toHex());
+    }
+
+    @test
+    func agreesWithGetPixelForEveryFormat(): void {
+        let img = this.painted();
+        this.assertSameAsGetPixel(img);
+        this.assertSameAsGetPixel(img.crop(1, 0, 5, 5));
+        for (format in ["png", "jpeg", "gif"]) {
+            this.assertSameAsGetPixel(image.loadBytes(img.encode(format)));
+        }
+    }
+
+    @test
+    func fromPixelsReadsEveryLayout(): void {
+        this.assertEquals(
+            "#010203ff",
+            image.fromPixels(1, 1, "rgb", bytes.fromHex("010203")).getPixel(0, 0)
+        );
+        this.assertEquals(
+            "#7f7f7fff",
+            image.fromPixels(1, 1, "gray", bytes.fromHex("7f")).getPixel(0, 0)
+        );
+        this.assertEquals(
+            "#00000040",
+            image.fromPixels(1, 1, "alpha", bytes.fromHex("40")).getPixel(0, 0)
+        );
+        this.assertEquals(
+            "#c8640a03",
+            image.fromPixels(1, 1, "rgba", bytes.fromHex("c8640a03")).getPixel(0, 0)
+        );
+    }
+
+    @test
+    func laterDrawingLeavesTheBytesAlone(): void {
+        let data = bytes.fromHex("01020304");
+        let img = image.fromPixels(1, 1, "rgba", data);
+        let taken = img.pixels();
+        img.fill("white");
+        this.assertEquals("01020304", data.toHex());
+        this.assertEquals("01020304", taken.toHex());
+    }
+
+    @test
+    func wrongArgumentsAreValueErrors(): void {
+        let four = bytes.fromHex("01020304");
+        list<callable> calls = [
+            func(): void {
+                image.blank(1, 1).pixels("bgr");
+            },
+            func(): void {
+                image.fromPixels(1, 1, "RGBA", four);
+            },
+            func(): void {
+                image.fromPixels(1, 1, "rgb", four);
+            },
+            func(): void {
+                image.fromPixels(2, 1, "rgba", four);
+            },
+            func(): void {
+                image.fromPixels(0, 1, "rgba", bytes.fromString(""));
+            },
+            func(): void {
+                image.fromPixels(1, -1, "rgba", four);
+            },
+            func(): void {
+                image.fromPixels(50000001, 1, "gray", four);
+            },
+            func(): void {
+                image.fromPixels(9223372036854775807, 4, "rgba", four);
+            },
+        ];
+        for (i in 0..<calls.length()) {
+            string kind = "none";
+            try {
+                calls[i]();
+            } catch (Error e) {
+                kind = typeof(e) as string;
+            }
+            this.assertEquals("${i} ValueError", "${i} " + kind);
+        }
+    }
+}

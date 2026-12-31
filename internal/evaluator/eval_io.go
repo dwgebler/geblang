@@ -11,6 +11,7 @@ import (
 	"geblang/internal/runtime"
 	"io"
 	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"sort"
@@ -655,8 +656,8 @@ func (e *Evaluator) ioReadAll(call *ast.CallExpression, args []runtime.Value) (r
 
 // readAllWithin reads to the end of reader, failing past limit bytes; 0 means no limit.
 func readAllWithin(reader io.Reader, limit int64) (string, error) {
-	if limit > 0 && limit < math.MaxInt64 {
-		reader = io.LimitReader(reader, limit+1)
+	if limit > 0 {
+		reader = native.LimitedPast(reader, limit)
 	}
 	data, err := io.ReadAll(reader)
 	if err != nil {
@@ -1328,6 +1329,30 @@ func ioLstat(call *ast.CallExpression, args []runtime.Value) (runtime.Value, err
 		return nil, err
 	}
 	return fileInfoDict(info.Name(), info), nil
+}
+
+func ioDiskSpace(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
+	path, err := singleStringValue(call, args)
+	if err != nil {
+		return nil, err
+	}
+	usage, err := native.DiskSpace(path)
+	if err != nil {
+		return nil, err
+	}
+	entries := map[string]runtime.DictEntry{}
+	putDict(entries, "total", diskBytes(usage.Total))
+	putDict(entries, "used", diskBytes(usage.Used))
+	putDict(entries, "available", diskBytes(usage.Available))
+	return runtime.DictFromEntries(entries, nil), nil
+}
+
+// diskBytes keeps a size past the 64-bit signed range, which some network filesystems report, exact.
+func diskBytes(n uint64) runtime.Value {
+	if n <= math.MaxInt64 {
+		return runtime.NewInt64(int64(n))
+	}
+	return runtime.Int{Value: new(big.Int).SetUint64(n)}
 }
 
 func ioScanDir(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

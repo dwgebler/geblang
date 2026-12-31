@@ -248,8 +248,8 @@ func (l fakeModuleLoader) ModuleChunk(module string) (*bytecode.Chunk, bool) {
 	return nil, false
 }
 
-func (l fakeModuleLoader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *bytecode.VM) (runtime.Value, error) {
-	return runtime.Null{}, fmt.Errorf("unexpected module test run %s", class.Name)
+func (l fakeModuleLoader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string, caller *bytecode.VM) (*native.TestRun, error) {
+	return nil, fmt.Errorf("unexpected module test run %s", class.Name)
 }
 
 func (l fakeModuleLoader) CallModuleOverloaded(module string, indices []int64, displayName string, args []runtime.Value, caller *bytecode.VM) (runtime.Value, error) {

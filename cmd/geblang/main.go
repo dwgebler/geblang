@@ -660,7 +660,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		return true
 	case "test":
 		fmt.Fprintln(writer, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern]")
-		fmt.Fprintln(writer, "                    [--runtime vm|evaluator] [--verbose|-v|--format <summary|verbose|teamcity>]")
+		fmt.Fprintln(writer, "                    [--runtime vm|evaluator] [--verbose|-v|--format <summary|verbose|teamcity>] [--junit <file>]")
 		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser]")
 		fmt.Fprintln(writer, "                    [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... <file-or-dir>...")
 		fmt.Fprintln(writer)
@@ -681,6 +681,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "A run whose filters match no tests fails with 'no tests matched the filters'.")
 		fmt.Fprintln(writer, "--verbose / -v prints each test class and method with PASS/FAIL status (testdox-style).")
 		fmt.Fprintln(writer, "--format teamcity emits ##teamcity[...] service messages for JetBrains IDE test runners.")
+		fmt.Fprintln(writer, "--junit file also writes the results as JUnit XML, which CI systems can show.")
 		fmt.Fprintln(writer, "--allow-ffi <glob> / --allow-process-control / --allow-onnx / --allow-browser grant the matching capability to the run (default-deny).")
 		writeRestrictHelp(writer)
 		fmt.Fprintln(writer, "Limits cover the whole run; with --jobs, --max-time does and each file gets the other limits to itself.")
@@ -692,6 +693,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "  geblang test --tag integration tests/")
 		fmt.Fprintln(writer, "  geblang test --verbose tests/")
 		fmt.Fprintln(writer, "  geblang test --format teamcity tests/")
+		fmt.Fprintln(writer, "  geblang test --junit build/tests.xml tests/")
 		fmt.Fprintln(writer, "  geblang test --class UserTest --method login tests/user_test.gb")
 		fmt.Fprintln(writer, "  geblang test tests/core/ tests/stdlib/web_router_test.gb")
 		fmt.Fprintln(writer, "  geblang test --filter 'User*.login*' tests/")
@@ -1883,6 +1885,7 @@ func runTests(args []string) {
 	allowFFI := []string{}
 	evaluatorLane := false
 	jobs := 1
+	junitPath := ""
 	workerResultPath := ""
 	workerLedgerRoot := ""
 	capabilityArgs := []string{}
@@ -1897,6 +1900,14 @@ func runTests(args []string) {
 			jobs, err = parseTestJobs(strings.TrimPrefix(args[i], "--jobs="))
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
+				profiling.Exit(2)
+			}
+			continue
+		}
+		if strings.HasPrefix(args[i], "--junit=") {
+			junitPath = strings.TrimPrefix(args[i], "--junit=")
+			if junitPath == "" {
+				fmt.Fprintln(os.Stderr, "geblang test --junit expects a file path")
 				profiling.Exit(2)
 			}
 			continue
@@ -1920,6 +1931,13 @@ func runTests(args []string) {
 				fmt.Fprintln(os.Stderr, err)
 				profiling.Exit(2)
 			}
+			i++
+		case "--junit":
+			if i+1 >= len(args) || args[i+1] == "" {
+				fmt.Fprintln(os.Stderr, "geblang test --junit expects a file path")
+				profiling.Exit(2)
+			}
+			junitPath = args[i+1]
 			i++
 		case "--internal-test-ledger-root":
 			if i+1 >= len(args) {
@@ -2011,12 +2029,20 @@ func runTests(args []string) {
 		profiling.Exit(2)
 	}
 	if len(paths) == 0 {
-		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern] [--verbose|--format <summary|verbose|teamcity>] <file-or-dir>...")
+		fmt.Fprintln(os.Stderr, "usage: geblang test [--jobs N] [--tag name] [--class pattern] [--method pattern] [--filter pattern] [--verbose|--format <summary|verbose|teamcity>] [--junit <file>] <file-or-dir>...")
 		profiling.Exit(2)
 	}
 	if err := sel.validate(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		profiling.Exit(2)
+	}
+	var junit *junitReport
+	if junitPath != "" {
+		var err error
+		if junit, err = newJUnitReport(junitPath); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang test --junit: %v\n", err)
+			profiling.Exit(2)
+		}
 	}
 	cleanupTemp := func() {}
 	if workerResultPath == "" {
@@ -2056,6 +2082,8 @@ func runTests(args []string) {
 		exitRestrict(err)
 	}
 	limits.OnExit(cleanupTemp)
+	junit.expect(files)
+	limits.OnExit(junit.stopped)
 	if workerResultPath != "" && workerLedgerRoot != "" {
 		for _, file := range files {
 			ledgerRoots[file] = workerLedgerRoot
@@ -2080,8 +2108,7 @@ func runTests(args []string) {
 			exit(2)
 		}
 		file := files[0]
-		total, failed, skipped, runErr := runTestFile(file, sel, format, allowFFI, evaluatorLane || annotations[file] != "")
-		result := testFileResult{Total: total, Failed: failed, Skipped: skipped}
+		result, runErr := runTestFile(file, sel, format, allowFFI, evaluatorLane || annotations[file] != "")
 		if runErr != nil {
 			result.Error = runErr.Error()
 		}
@@ -2089,7 +2116,7 @@ func runTests(args []string) {
 			fmt.Fprintln(os.Stderr, err)
 			exit(1)
 		}
-		if runErr != nil || failed > 0 {
+		if runErr != nil || result.Failed > 0 {
 			exit(1)
 		}
 		return
@@ -2116,7 +2143,7 @@ func runTests(args []string) {
 		}
 		workerArgs = append(workerArgs, capabilityArgs...)
 		workerArgs = append(workerArgs, launchArgs(launch)...)
-		results, err := runParallelTestFiles(files, ledgerRoots, jobs, workerArgs, launch.Limits)
+		results, err := runParallelTestFiles(files, ledgerRoots, jobs, workerArgs, launch.Limits, junit)
 		if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			exit(1)
@@ -2138,14 +2165,17 @@ func runTests(args []string) {
 	} else {
 		for _, file := range files {
 			useEval := evaluatorLane || annotations[file] != ""
-			fileTotal, fileFailed, fileSkipped, err := runTestFile(file, sel, format, allowFFI, useEval)
+			junit.start(file)
+			result, err := runTestFile(file, sel, format, allowFFI, useEval)
 			if err != nil {
-				reportTestFileFailure(file, err.Error(), format)
+				result.Error = err.Error()
+				reportTestFileFailure(file, result.Error, format)
 				fileErrors++
 			}
-			total += fileTotal
-			failed += fileFailed
-			skipped += fileSkipped
+			junit.add(file, result)
+			total += result.Total
+			failed += result.Failed
+			skipped += result.Skipped
 		}
 	}
 	if total == 0 && fileErrors == 0 && sel.active() {
@@ -2167,6 +2197,10 @@ func runTests(args []string) {
 		fmt.Printf("##teamcity[message text='tests: total=%d failed=%d passed=%d skipped=%d' status='NORMAL']\n", total, failed, passed, skipped)
 	} else {
 		fmt.Printf("tests: total=%d failed=%d passed=%d skipped=%d\n", total, failed, passed, skipped)
+	}
+	if err := junit.write(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		exit(1)
 	}
 	if limitCode != 0 {
 		exit(limitCode)
@@ -2238,22 +2272,22 @@ func discoverTestFiles(path string) ([]string, error) {
 }
 
 // runTestFile runs one file on the VM (default) or the evaluator when useEval is set (whole-run evaluator lane or an accepted per-file divergence).
-func runTestFile(path string, sel testSelection, format string, allowFFI []string, useEval bool) (int64, int64, int64, error) {
-	prep, err := prepareTestProgram(path, sel, format)
+func runTestFile(path string, sel testSelection, format string, allowFFI []string, useEval bool) (testFileResult, error) {
+	prep, err := prepareTestProgram(path, sel)
 	if err != nil {
-		return 0, 0, 0, err
+		return testFileResult{}, err
 	}
 	if prep == nil {
-		return 0, 0, 0, nil
+		return testFileResult{}, nil
 	}
 	limits.SetSubject(path)
 	defer limits.SetSubject("")
 	// Patches made outside a @test method must not reach the next file.
 	defer runtime.RestoreMethodPatches(runtime.MethodPatchSnapshot{})
 	if useEval {
-		return runTestFileEvaluator(prep, allowFFI)
+		return runTestFileEvaluator(prep, format, allowFFI)
 	}
-	return runTestFileVM(prep, path, allowFFI)
+	return runTestFileVM(prep, format, allowFFI)
 }
 
 // analyzeCrossModule runs the cross-module static checks (unknown members,
@@ -2319,113 +2353,6 @@ func testClasses(program *ast.Program, scope *ast.Program, resolver *modules.Res
 		}
 	}
 	return classes
-}
-
-func buildTestRunner(classes []string, sel testSelection, format string) string {
-	var b strings.Builder
-	b.WriteString("import io;\nimport sys;\nimport test;\n")
-	b.WriteString("let __geb_total = 0;\nlet __geb_failed = 0;\nlet __geb_skipped = 0;\n")
-	if format == "teamcity" {
-		// Helper that escapes a string per the TeamCity service-message
-		// spec: | -> ||, ' -> |', [ -> |[, ] -> |], \n -> |n, \r -> |r.
-		// IDEs reject unescaped messages, so this must run on every
-		// name / message / details value we splice into the output.
-		b.WriteString("func __geb_tc_escape(any value): string {\n")
-		b.WriteString("    string s = value as string;\n")
-		b.WriteString("    string out = \"\";\n")
-		b.WriteString("    for (let i = 0; i < s.length(); i = i + 1) {\n")
-		b.WriteString("        string c = s.substring(i, i + 1);\n")
-		b.WriteString("        if (c == \"|\") { out = out + \"||\"; }\n")
-		b.WriteString("        else if (c == \"'\") { out = out + \"|'\"; }\n")
-		b.WriteString("        else if (c == \"[\") { out = out + \"|[\"; }\n")
-		b.WriteString("        else if (c == \"]\") { out = out + \"|]\"; }\n")
-		b.WriteString("        else if (c == \"\\n\") { out = out + \"|n\"; }\n")
-		b.WriteString("        else if (c == \"\\r\") { out = out + \"|r\"; }\n")
-		b.WriteString("        else { out = out + c; }\n")
-		b.WriteString("    }\n")
-		b.WriteString("    return out;\n")
-		b.WriteString("}\n")
-	}
-	tagList := geblangStringList(sel.tags)
-	methodList := geblangStringList(sel.methods)
-	filterList := geblangStringList(sel.filters)
-	for i, className := range classes {
-		resultName := fmt.Sprintf("__geb_result_%d", i)
-		fmt.Fprintf(&b, "let %s = test.run(%s, {\"tags\": %s, \"methods\": %s, \"filter\": %s});\n", resultName, className, tagList, methodList, filterList)
-		fmt.Fprintf(&b, "__geb_total = __geb_total + %s[\"total\"];\n", resultName)
-		fmt.Fprintf(&b, "__geb_failed = __geb_failed + %s[\"failed\"];\n", resultName)
-		fmt.Fprintf(&b, "__geb_skipped = __geb_skipped + (%s[\"skipped\"] ?? 0);\n", resultName)
-		switch format {
-		case "teamcity":
-			classTC := strconvQuote(className)
-			fmt.Fprintf(&b, "io.println(\"##teamcity[testSuiteStarted name='\" + __geb_tc_escape(%s) + \"' locationHint='geblang_test://\" + __geb_tc_escape(%s) + \"']\");\n", classTC, classTC)
-			fmt.Fprintf(&b, "for (__geb_case in %s[\"tests\"]) {\n", resultName)
-			b.WriteString("    string __geb_tc_name = __geb_tc_escape(__geb_case[\"name\"]);\n")
-			fmt.Fprintf(&b, "    string __geb_tc_loc = \"geblang_test://\" + __geb_tc_escape(%s) + \"/\" + __geb_tc_name;\n", classTC)
-			b.WriteString("    io.println(\"##teamcity[testStarted name='\" + __geb_tc_name + \"' locationHint='\" + __geb_tc_loc + \"' captureStandardOutput='true']\");\n")
-			b.WriteString("    if (__geb_case[\"skipped\"] ?? false) {\n")
-			b.WriteString("        io.println(\"##teamcity[testIgnored name='\" + __geb_tc_name + \"' message='\" + __geb_tc_escape(__geb_case[\"message\"]) + \"']\");\n")
-			b.WriteString("    } else if (!__geb_case[\"passed\"]) {\n")
-			b.WriteString("        string __geb_tc_msg = __geb_tc_escape(__geb_case[\"message\"]);\n")
-			b.WriteString("        io.println(\"##teamcity[testFailed name='\" + __geb_tc_name + \"' message='\" + __geb_tc_msg + \"']\");\n")
-			b.WriteString("    }\n")
-			b.WriteString("    io.println(\"##teamcity[testFinished name='\" + __geb_tc_name + \"']\");\n")
-			b.WriteString("}\n")
-			fmt.Fprintf(&b, "io.println(\"##teamcity[testSuiteFinished name='\" + __geb_tc_escape(%s) + \"']\");\n", classTC)
-		case "verbose":
-			fmt.Fprintf(&b, "io.println(%q);\n", className)
-			fmt.Fprintf(&b, "for (__geb_case in %s[\"tests\"]) {\n", resultName)
-			b.WriteString("  if (__geb_case[\"skipped\"] ?? false) {\n")
-			b.WriteString("    io.println(\"  SKIP \" + __geb_case[\"name\"] + \": \" + __geb_case[\"message\"]);\n")
-			b.WriteString("  } else if (__geb_case[\"passed\"]) {\n")
-			b.WriteString("    io.println(\"  PASS \" + __geb_case[\"name\"]);\n")
-			b.WriteString("  } else {\n")
-			b.WriteString("    io.println(\"  FAIL \" + __geb_case[\"name\"] + \": \" + __geb_case[\"message\"]);\n")
-			b.WriteString("  }\n")
-			b.WriteString("}\n")
-		default:
-			fmt.Fprintf(&b, "for (__geb_failure in %s[\"failures\"]) { io.println(\"FAIL %s: \" + __geb_failure); }\n", resultName, className)
-		}
-	}
-	b.WriteString("io.println(\"__GEB_TEST_SUMMARY__ \" + (__geb_total as string) + \" \" + (__geb_failed as string) + \" \" + (__geb_skipped as string));\n")
-	return b.String()
-}
-
-func strconvQuote(value string) string {
-	return fmt.Sprintf("%q", value)
-}
-
-func parseTestSummary(output string) (int64, int64, int64, error) {
-	for _, line := range strings.Split(output, "\n") {
-		if !strings.HasPrefix(line, "__GEB_TEST_SUMMARY__ ") {
-			continue
-		}
-		parts := strings.Fields(line)
-		if len(parts) != 4 {
-			return 0, 0, 0, fmt.Errorf("invalid test summary")
-		}
-		var total, failed, skipped int64
-		if _, err := fmt.Sscan(parts[1], &total); err != nil {
-			return 0, 0, 0, err
-		}
-		if _, err := fmt.Sscan(parts[2], &failed); err != nil {
-			return 0, 0, 0, err
-		}
-		if _, err := fmt.Sscan(parts[3], &skipped); err != nil {
-			return 0, 0, 0, err
-		}
-		return total, failed, skipped, nil
-	}
-	return 0, 0, 0, fmt.Errorf("missing test summary")
-}
-
-func printTestOutput(output string) {
-	for _, line := range strings.SplitAfter(output, "\n") {
-		if strings.HasPrefix(strings.TrimSuffix(line, "\n"), "__GEB_TEST_SUMMARY__ ") {
-			continue
-		}
-		fmt.Print(line)
-	}
 }
 
 // crossModuleAnalyzer returns a closure that runs the cross-module static

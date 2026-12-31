@@ -49,18 +49,6 @@ func testConstructorFailure(err error, topLevelLine int) error {
 	return fmt.Errorf("constructor: %w", normalizeTestError(err, topLevelLine))
 }
 
-// testFailureWithTrace mirrors the evaluator's failureWithTrace: clean message plus the thrown error's full frame trace.
-func testFailureWithTrace(err error) string {
-	msg := err.Error()
-	var clean cleanTestError
-	if errors.As(err, &clean) {
-		if t := clean.err.FramesTrace(); t != "" {
-			return msg + "\n" + t
-		}
-	}
-	return msg
-}
-
 type testAncestorKey struct {
 	loader ModuleLoader
 	class  string
@@ -109,7 +97,7 @@ func (vm *VM) walkTestAncestor(classInfo *ClassInfo) (bool, bool) {
 
 func (vm *VM) assertThrowsOfImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
-		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring])")
+		return nil, fmt.Errorf("Test.assertThrowsOf expects (callable, classOrName[, expectedSubstring[, message]])")
 	}
 	if !vm.isCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrowsOf expects a callable as the first argument")
@@ -183,7 +171,7 @@ func (vm *VM) invokeAssertedCallable(callable runtime.Value) (runtime.Value, err
 
 func (vm *VM) assertThrowsImpl(args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring])")
+		return nil, fmt.Errorf("Test.assertThrows expects (callable[, expectedSubstring[, message]])")
 	}
 	if !vm.isCallableValue(args[0]) && !runtime.IsClassValue(args[0]) {
 		return nil, fmt.Errorf("Test.assertThrows expects a callable as the first argument")
@@ -282,28 +270,15 @@ func (vm *VM) invalidateNativeCache() {
 	}
 }
 
-func emptyTestRunResult() runtime.Value {
-	entries := map[string]runtime.DictEntry{}
-	for _, key := range []string{"total", "passed", "failed", "skipped"} {
-		k := runtime.String{Value: key}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.NewInt64(0)}
-	}
-	for _, key := range []string{"failures", "tests"} {
-		k := runtime.String{Value: key}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: &runtime.List{}}
-	}
-	return runtime.DictFromEntries(entries, nil)
-}
-
-// RunTestClass runs all @test-decorated methods on a bytecode class and returns a result dict.
-func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error) {
+// RunTestClass runs all @test-decorated methods on a bytecode class and returns their outcome.
+func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
 	if class.Module != vm.moduleName && vm.moduleLoader != nil {
 		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, nameFilter, vm)
 	}
 	return vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
 }
 
-func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string, nameFilter []string) (runtime.Value, error) {
+func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
 	if classIndex < 0 || int(classIndex) >= len(vm.chunk.Classes) {
 		return nil, fmt.Errorf("class index out of range")
 	}
@@ -323,6 +298,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 		displayName string
 		skip        bool
 		skipReason  string
+		tables      []string
 	}
 	var testMethods []testMethod
 	seenMethods := map[string]bool{}
@@ -377,7 +353,17 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 			}
 			skip := false
 			skipReason := ""
+			var tables []string
 			for _, dec := range decs {
+				if strings.EqualFold(dec.Name, "cases") {
+					table := ""
+					if len(dec.Args) > 0 {
+						if s, ok := dec.Args[0].(runtime.String); ok {
+							table = s.Value
+						}
+					}
+					tables = append(tables, native.TestTableName(len(dec.Args), table))
+				}
 				if strings.EqualFold(dec.Name, "skip") {
 					skip = true
 					if len(dec.Args) > 0 {
@@ -387,7 +373,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 					}
 				}
 			}
-			testMethods = append(testMethods, testMethod{callKey: methodKey, displayName: displayName, skip: skip, skipReason: skipReason})
+			testMethods = append(testMethods, testMethod{callKey: methodKey, displayName: displayName, skip: skip, skipReason: skipReason, tables: tables})
 		}
 		if info.ParentIndex >= 0 && int(info.ParentIndex) < len(chunk.Classes) {
 			collectMethods(chunk, chunk.Classes[info.ParentIndex])
@@ -397,188 +383,97 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	}
 	collectMethods(vm.chunk, classInfo)
 	if len(testMethods) == 0 && (len(tagFilter) > 0 || len(methodFilter) > 0 || len(nameFilter) > 0) {
-		return emptyTestRunResult(), nil
+		return &native.TestRun{Class: classInfo.Name}, nil
 	}
 
-	instanceValue, err := vm.ConstructClass(classIndex, nil)
-	instance, ok := instanceValue.(*runtime.Instance)
-	if err == nil && !ok {
-		err = fmt.Errorf("ConstructClass did not return an instance")
-	}
-	constructFailure := testConstructorFailure(err, topLevelLine)
-
-	hasMethod := func(name string) bool {
-		return instance != nil && vm.HasInstanceMethod(instance, name)
-	}
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
-	callHook := func(target *runtime.Instance, name string) error {
+	call := func(this *runtime.Instance, name string, args []runtime.Value, names []string) (runtime.Value, error) {
 		vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
-		_, err := runtime.SettleTasks(vm.CallMethodFast(target, name, nil))
-		vm.directEntryLine, vm.callSiteLine = 0, 0
-		return err
+		defer func() { vm.directEntryLine, vm.callSiteLine = 0, 0 }()
+		if len(names) > 0 {
+			return runtime.SettleTasks(vm.CallMethodFastNamed(this, name, args, names))
+		}
+		return runtime.SettleTasks(vm.CallMethodFast(this, name, args))
 	}
+	methods := make([]native.TestMethod, len(testMethods))
+	for i, m := range testMethods {
+		methods[i] = native.TestMethod{
+			Name:       m.displayName,
+			Skip:       m.skip,
+			SkipReason: m.skipReason,
+			Tables:     m.tables,
+			Call: func(this *runtime.Instance, args []runtime.Value, names []string) error {
+				_, err := call(this, m.callKey, args, names)
+				return err
+			},
+		}
+	}
+	return native.RunTestMethods(classInfo.Name, methods, native.TestDriver{
+		Construct: func() (*runtime.Instance, error) {
+			value, err := vm.ConstructClass(classIndex, nil)
+			instance, ok := value.(*runtime.Instance)
+			if err == nil && !ok {
+				err = fmt.Errorf("ConstructClass did not return an instance")
+			}
+			if err != nil {
+				return nil, testConstructorFailure(err, topLevelLine)
+			}
+			return instance, nil
+		},
+		Hook: func(this *runtime.Instance, name string) error {
+			if !vm.HasInstanceMethod(this, name) {
+				return nil
+			}
+			_, err := call(this, name, nil, nil)
+			return err
+		},
+		Table: func(this *runtime.Instance, name string) (runtime.Value, bool, error) {
+			if vm.HasInstanceMethod(this, name) {
+				rows, err := call(this, name, nil, nil)
+				return rows, true, err
+			}
+			if vm.memberOverloadCount(vm.moduleName, classInfo.Name, name, true) == 0 {
+				return nil, false, nil
+			}
+			vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
+			defer func() { vm.directEntryLine, vm.callSiteLine = 0, 0 }()
+			rows, err := runtime.SettleTasks(vm.CallStaticMethod(classIndex, name, nil))
+			return rows, true, err
+		},
+		Skipped: func(err error) (string, bool) {
+			var thrown vmThrownError
+			if errors.As(err, &thrown) && thrown.err.Class == "TestSkip" {
+				return thrown.err.Message, true
+			}
+			return "", false
+		},
+		Fault: func(err error) error { return normalizeTestError(err, topLevelLine) },
+		Trace: func(err error) string {
+			var clean cleanTestError
+			if errors.As(err, &clean) {
+				return clean.err.FramesTrace()
+			}
+			return ""
+		},
+		Isolate: vm.isolateTestPatches,
+	}), nil
+}
+
+// isolateTestPatches keeps the mocks and patches of one test, on this VM and on the bridge evaluator, from reaching the next.
+func (vm *VM) isolateTestPatches() func() {
+	natives, methods := vm.NativeSnapshot(), runtime.SnapshotMethodPatches()
 	bridge, _ := vm.statefulNative.(nativePatchController)
-	// snapshotPatches captures the test.mock overlay on both the VM registry and the bridge evaluator so a method's mocks roll back before the next, matching the evaluator runner.
-	snapshotPatches := func() func() {
-		vmSnap := vm.NativeSnapshot()
-		methodPatches := runtime.SnapshotMethodPatches()
-		var bridgeSnap map[string]native.Function
+	var bridged map[string]native.Function
+	if bridge != nil {
+		bridged = bridge.NativeSnapshot()
+	}
+	return func() {
+		vm.RestoreNatives(natives)
+		runtime.RestoreMethodPatches(methods)
 		if bridge != nil {
-			bridgeSnap = bridge.NativeSnapshot()
-		}
-		return func() {
-			vm.RestoreNatives(vmSnap)
-			runtime.RestoreMethodPatches(methodPatches)
-			if bridge != nil {
-				bridge.RestoreNatives(bridgeSnap)
-			}
+			bridge.RestoreNatives(bridged)
 		}
 	}
-
-	total := int64(0)
-	passed := int64(0)
-	failed := int64(0)
-	skipped := int64(0)
-	failures := []runtime.Value{}
-	tests := []runtime.Value{}
-	lastPassed, lastPassedName := -1, ""
-
-	buildTestEntry := func(name string, ok bool, message string) runtime.Value {
-		entries := map[string]runtime.DictEntry{}
-		k := runtime.String{Value: "name"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.String{Value: name}}
-		k = runtime.String{Value: "passed"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.Bool{Value: ok}}
-		if !ok {
-			k = runtime.String{Value: "message"}
-			entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.String{Value: message}}
-		}
-		return runtime.DictFromEntries(entries, nil)
-	}
-
-	buildSkippedEntry := func(name string, reason string) runtime.Value {
-		entries := map[string]runtime.DictEntry{}
-		k := runtime.String{Value: "name"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.String{Value: name}}
-		k = runtime.String{Value: "passed"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.Bool{Value: false}}
-		k = runtime.String{Value: "skipped"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.Bool{Value: true}}
-		k = runtime.String{Value: "message"}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: runtime.String{Value: reason}}
-		return runtime.DictFromEntries(entries, nil)
-	}
-
-	setupFailed := false
-	if constructFailure != nil {
-		setupFailed = true
-		failed = int64(len(testMethods))
-		for _, m := range testMethods {
-			total++
-			failures = append(failures, runtime.String{Value: m.displayName + ": " + testFailureWithTrace(constructFailure)})
-			tests = append(tests, buildTestEntry(m.displayName, false, constructFailure.Error()))
-		}
-	} else if hasMethod("setupClass") {
-		if err := callHook(instance, "setupClass"); err != nil {
-			err = normalizeTestError(err, topLevelLine)
-			setupFailed = true
-			failed = int64(len(testMethods))
-			for _, m := range testMethods {
-				total++
-				failures = append(failures, runtime.String{Value: m.displayName + ": setupClass: " + err.Error()})
-				tests = append(tests, buildTestEntry(m.displayName, false, "setupClass: "+err.Error()))
-			}
-		}
-	}
-
-	if !setupFailed {
-		for _, m := range testMethods {
-			total++
-			if m.skip {
-				skipped++
-				tests = append(tests, buildSkippedEntry(m.displayName, m.skipReason))
-				continue
-			}
-			restorePatches := snapshotPatches()
-			var bodyErr, teardownErr error
-			// Each test runs on its own instance so state never carries between tests.
-			testValue, constructErr := vm.ConstructClass(classIndex, nil)
-			testInstance, isInstance := testValue.(*runtime.Instance)
-			if constructErr != nil || !isInstance {
-				if constructErr == nil {
-					constructErr = fmt.Errorf("ConstructClass did not return an instance")
-				}
-				bodyErr = testConstructorFailure(constructErr, topLevelLine)
-			} else {
-				if hasMethod("setup") {
-					bodyErr = callHook(testInstance, "setup")
-				}
-				if bodyErr == nil {
-					bodyErr = callHook(testInstance, m.callKey)
-				}
-				if hasMethod("teardown") {
-					teardownErr = callHook(testInstance, "teardown")
-				}
-			}
-			restorePatches()
-			if bodyErr != nil && teardownErr == nil {
-				var thrown vmThrownError
-				if errors.As(bodyErr, &thrown) && thrown.err.Class == "TestSkip" {
-					skipped++
-					tests = append(tests, buildSkippedEntry(m.displayName, thrown.err.Message))
-					continue
-				}
-			}
-			bodyErr = normalizeTestError(bodyErr, topLevelLine)
-			teardownErr = normalizeTestError(teardownErr, topLevelLine)
-			testErr := bodyErr
-			if teardownErr != nil {
-				if testErr != nil {
-					testErr = fmt.Errorf("%v; teardown: %w", testErr, teardownErr)
-				} else {
-					testErr = fmt.Errorf("teardown: %w", teardownErr)
-				}
-			}
-			if testErr != nil {
-				failed++
-				failures = append(failures, runtime.String{Value: m.displayName + ": " + testFailureWithTrace(testErr)})
-				tests = append(tests, buildTestEntry(m.displayName, false, testErr.Error()))
-			} else {
-				passed++
-				lastPassed, lastPassedName = len(tests), m.displayName
-				tests = append(tests, buildTestEntry(m.displayName, true, ""))
-			}
-		}
-	}
-
-	if hasMethod("teardownClass") {
-		if err := callHook(instance, "teardownClass"); err != nil {
-			err = normalizeTestError(err, topLevelLine)
-			failed++
-			failures = append(failures, runtime.String{Value: "teardownClass: " + err.Error()})
-			// The failure takes the place of the last passing test so every format reports the same counts.
-			if lastPassed >= 0 {
-				passed--
-				tests[lastPassed] = buildTestEntry(lastPassedName, false, "teardownClass: "+err.Error())
-			} else {
-				total++
-				tests = append(tests, buildTestEntry("teardownClass", false, err.Error()))
-			}
-		}
-	}
-
-	setEntry := func(entries map[string]runtime.DictEntry, key string, val runtime.Value) {
-		k := runtime.String{Value: key}
-		entries[native.DictKey(k)] = runtime.DictEntry{Key: k, Value: val}
-	}
-	entries := map[string]runtime.DictEntry{}
-	setEntry(entries, "total", runtime.NewInt64(total))
-	setEntry(entries, "passed", runtime.NewInt64(passed))
-	setEntry(entries, "failed", runtime.NewInt64(failed))
-	setEntry(entries, "skipped", runtime.NewInt64(skipped))
-	setEntry(entries, "failures", &runtime.List{Elements: failures})
-	setEntry(entries, "tests", &runtime.List{Elements: tests})
-	return runtime.DictFromEntries(entries, nil), nil
 }
 
 func (vm *VM) crossModuleParentClass(info *ClassInfo) (*Chunk, *ClassInfo, bool) {

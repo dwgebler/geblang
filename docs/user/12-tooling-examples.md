@@ -296,9 +296,20 @@ These checks also run inside class method and constructor bodies, not just
 top-level and free-function code. Inside a method, `this` is typed as the
 enclosing class, so member access and argument types on `this.field` and on
 typed locals are validated, and a `return` expression is checked against the
-method's declared return type. Calls on `this` stay conservative: a missing
-method on `this` is not flagged (a subclass may provide it), while the
-arguments of a method that does exist are still validated.
+method's declared return type.
+
+Calling a method on `this` that the class does not have is a warning, not an
+error, because a subclass may provide it. It catches mistyped assertions in test
+classes too:
+
+```sh
+$ geblang check math_test.gb
+math_test.gb:6:14: warning[semantic]: MathTest has no method assertEqauls; declare it @abstract if only subclasses define it
+```
+
+When only subclasses define the method, declare it
+[`@abstract`](06b-decorators.md#abstract) on the class, or write
+`(this as any).step()`. The arguments of a method that does exist are validated.
 
 Calls on an object that a function returned are checked too. When every
 `return` in the function constructs the declared class, as in
@@ -328,6 +339,22 @@ when the receiver's type is known:
 $ geblang check app.gb
 app.gb:2:10: error[semantic]: string.substring does not accept 0 argument(s); expected substring(start, [end])
 ```
+
+A method called on the name of a built-in type or function, such as
+`datetime.Instant.now()` or `math.sqrt.round()`, is an error: these have no
+static methods. So is a method that an object from a built-in module does not
+have, for `db.Connection`, `db.Transaction`, `db.Statement`, `db.Rows`,
+`http.Request`, `http.Response`, `net.IpSet`, `re.Pattern`, `re.RegexSet`,
+`pcre.Pattern` and the objects of `process` and the HTTP client:
+
+```sh
+$ geblang check app.gb
+app.gb:3:28: error[semantic]: datetime.Instant has no method now
+app.gb:5:6: error[semantic]: db.Connection has no method fetch
+```
+
+A program with one of these calls still starts, and throws when it reaches the
+call.
 
 The result of a call is checked too, written as a chain or held in a `let` that
 is never reassigned, when its type is certain:

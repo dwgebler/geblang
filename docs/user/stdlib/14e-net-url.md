@@ -284,4 +284,5 @@ banned.contains("203.0.113.9");          # true
 | `contains(ip)` | `bool` | True when `ip` is in the set or one of its prefixes; false for an invalid address. IPv4-mapped IPv6 addresses match their IPv4 form. |
 | `size()` | `int` | Number of unexpired entries. |
 | `entries()` | `list<string>` | The unexpired entries sorted by address: a single address as `192.0.2.7`, a prefix as `10.0.0.0/8`, IPv4-mapped addresses in IPv4 form (1.53.0). |
+| `dropped()` | `int` | How many connections and requests the servers that use this set as `ipBlocklist` have dropped. `remove` and `clear` leave the count as it is (1.58.0). |
 | `clear()` | `void` | Removes every entry. |

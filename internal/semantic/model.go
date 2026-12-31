@@ -35,6 +35,8 @@ type ClassDecl struct {
 	Statics map[string]bool
 	// Instance holds the lowercased names of instance fields and methods.
 	Instance map[string]bool
+	// Declared maps a member name as written to true for a method, false for a field; constructors are left out.
+	Declared map[string]bool
 }
 
 // methodSignatureFromFunc captures a method's parameter types + arity for
@@ -234,6 +236,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 				MethodSigs: map[string][]MethodSignature{},
 				Statics:    map[string]bool{},
 				Instance:   map[string]bool{},
+				Declared:   map[string]bool{},
 			}
 			for _, g := range s.Generics {
 				if g != nil && g.Name != nil {
@@ -256,6 +259,9 @@ func ExtractModel(program *ast.Program) ModuleModel {
 					}
 					name := strings.ToLower(m.Name.Value)
 					decl.Methods[name] = true
+					if _, isField := decl.Declared[m.Name.Value]; !isField && m.Name.Value != decl.Name {
+						decl.Declared[m.Name.Value] = true
+					}
 					if m.Static {
 						decl.Statics[name] = false
 					} else {
@@ -271,6 +277,7 @@ func ExtractModel(program *ast.Program) ModuleModel {
 					if m.Name != nil {
 						lower := strings.ToLower(m.Name.Value)
 						decl.Fields[lower] = true
+						decl.Declared[m.Name.Value] = false
 						decl.FieldTypes[lower] = m.Type
 						if strings.HasPrefix(m.Kind, "static ") {
 							decl.Statics[lower] = true

@@ -99,8 +99,8 @@ value each file runs in an isolated child process, while methods within
 that file remain sequential. `--jobs=N` is also accepted; N must be a
 positive integer. The runner never starts more workers than there are files.
 
-Filters, runtime selection, accepted divergences, capability grants and all
-three output formats work in parallel mode. Output is buffered per file and
+Filters, runtime selection, accepted divergences, capability grants, all three
+output formats and `--junit` work in parallel mode. Output is buffered per file and
 printed in discovery order. The final summary aggregates test totals, failures
 and skips. A parse error or terminated worker is reported with its file name;
 other files still run and the command exits unsuccessfully. Divergence-ledger
@@ -182,6 +182,24 @@ count are still `RuntimeError`.
 | `fail(string message)` | Unconditional failure with `message` |
 | `skip()` | Stop and record the method as skipped, not failed |
 | `skip(string reason)` | Same, recording `reason` |
+
+Every assertion takes one more, optional argument: a message shown before the
+failure. For `assertThrows` and `assertThrowsOf` it comes after the substring,
+which may be `""`:
+
+```gb
+this.assertEquals(5, total, "row 3");    # row 3: expected 5, got 4
+this.assertThrows(run, "", "empty input");
+```
+
+A failed equality names the types when both values print the same, as in
+`expected 1 (int), got 1 (string)`. For longer values and text of several lines it
+also says where they first differ:
+
+```text
+expected {"id": 7, "tags": ["new", "red"], ...}, got {"id": 7, "tags": ["new", "blue"], ...}
+  first difference at ["tags"][1]: expected "red", got "blue"
+```
 
 Equality uses Geblang's value-equality rules: lists, dicts, sets, and
 class instances are compared field by field; enum variants compare on
@@ -526,27 +544,65 @@ code 2).
 
 ## Data-driven tests
 
-There is no separate parameterized-test decorator; a plain loop over a
-table of cases inside one `@test` method does the job. Each iteration
-asserts, and a failure reports which row failed via the assertion
-message:
+`@cases("name")` runs a test once for each row of a table. The name is that of a
+method of the class, its own or inherited, static or not, which returns the rows:
 
 ```gb
 import test;
 
 class LengthTest extends test.Test {
-    @test
-    func countsCharacters(): void {
-        let cases = [
-            {"input": "abc", "expected": 3},
-            {"input": "", "expected": 0},
-            {"input": "hello", "expected": 5},
-        ];
-        for (row in cases) {
-            let input = row["input"] as string;
-            this.assertEquals(row["expected"] as int, input.length());
-        }
+    func lengths(): dict<string, any> {
+        return {
+            "empty": ["", 0],
+            "word": ["abc", 3],
+            "accents": ["café", 4],
+        };
     }
+
+    @test
+    @cases("lengths")
+    func countsCharacters(string input, int expected): void {
+        this.assertEquals(expected, input.length());
+    }
+}
+```
+
+Each row is a test of its own, with its own instance, `setup` and `teardown`, and
+the remaining rows run after one fails:
+
+```text
+LengthTest
+  PASS countsCharacters[empty]
+  PASS countsCharacters[word]
+  PASS countsCharacters[accents]
+```
+
+| The table | Test names |
+|-----------|------------|
+| a dict | `countsCharacters[word]`, from the keys |
+| a list | `countsCharacters[0]`, `countsCharacters[1]`, ... |
+
+| A row | Fills |
+|-------|-------|
+| a list | the parameters in order |
+| a dict | the parameters of those names; the others need a default |
+| any other value | the only parameter |
+
+Put a list or dict that is itself the argument in a list: `[[1, 2]]`.
+
+The table method runs once, after `setupClass`, and may be `async`. If it throws,
+returns something else or returns no rows, the test fails. If it calls
+`this.skip()`, the test is skipped. `--method`, `--filter` and `--tag` select a test
+with all its rows. `geblang check` gives a `test-cases` warning for a table method
+that does not exist, for `@cases` without `@test`, and for a test with parameters but
+no rows.
+
+For a few values, a loop inside one test also works. Give the assertion a message to
+see which row failed; the first failure ends the test:
+
+```gb
+for (row in cases) {
+    this.assertEquals(row["expected"], (row["input"] as string).length(), "input ${row["input"]}");
 }
 ```
 
@@ -680,6 +736,18 @@ need it. Skipped tests do not cause a non-zero exit. When one or more
 files ran on the evaluator via an accepted divergence, an
 `accepted divergences: <N> file(s) ran on the evaluator` line precedes
 the summary.
+
+`--junit <file>` also writes the results as JUnit XML, which GitHub Actions, GitLab,
+Jenkins and others can show. It works with every `--format`, with `--jobs` and on both
+runtimes, and the file is written whether the tests pass or fail:
+
+```sh
+geblang test --jobs 4 --junit build/tests.xml tests/
+```
+
+Each test class is a `testsuite`, and each test a `testcase` with its time. A failed
+assertion is a `failure`; anything else that was thrown, and a file that could not run,
+is an `error`. Directories missing from the path are created.
 
 For JetBrains IDE test runners, `--format teamcity` emits
 `##teamcity[...]` service messages instead of the plain summary.

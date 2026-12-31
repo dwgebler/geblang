@@ -159,8 +159,11 @@ func init() {
 		},
 
 		// compress
-		"fn:compress.gzip":   {probes: []string{`compress.gzip(bytes.fromString("abc"))`}, uses: []string{"bytes"}},
-		"fn:compress.gunzip": {probes: []string{`compress.gunzip(compress.gzip(bytes.fromString("abc")))`, `compress.gunzip(compress.gzip(bytes.fromString("abc")), 10)`}, uses: []string{"bytes"}},
+		"fn:compress.gzip":           {probes: []string{`compress.gzip(bytes.fromString("abc"))`}, uses: []string{"bytes"}},
+		"fn:compress.gunzip":         {probes: []string{`compress.gunzip(compress.gzip(bytes.fromString("abc")))`, `compress.gunzip(compress.gzip(bytes.fromString("abc")), 10)`}, uses: []string{"bytes"}},
+		"fn:compress.deflate":        {probes: []string{`compress.deflate(bytes.fromString("abc"))`, `compress.deflate(bytes.fromString("abc"), {"format": "raw", "level": 9})`}, uses: []string{"bytes"}},
+		"fn:compress.inflate":        {probes: []string{`compress.inflate(compress.deflate(bytes.fromString("abc")))`, `compress.inflate(compress.deflate(bytes.fromString("abc")), {"maxBytes": 10})`}, uses: []string{"bytes"}},
+		"fn:compress.inflatePartial": {probes: []string{`compress.inflatePartial(compress.deflate(bytes.fromString("abc")))`, `compress.inflatePartial(bytes.fromString("x"), {})`}, uses: []string{"bytes"}},
 
 		// cron
 		"fn:cron.isValid":     {probes: []string{`cron.isValid("*/5 * * * *")`, `cron.isValid("nope")`}},
@@ -213,6 +216,9 @@ func init() {
 		"fn:crypt.bcryptVerify":           {probes: []string{`crypt.bcryptVerify("pw", crypt.bcryptHash("pw", 4))`}},
 		"fn:crypt.blake2b":                {probes: []string{`crypt.blake2b("x")`, `crypt.blake2b(bytes.fromString("x"))`}, uses: []string{"bytes"}},
 		"fn:crypt.crc32":                  {probes: []string{`crypt.crc32("x")`, `crypt.crc32(bytes.fromString("x"))`}, uses: []string{"bytes"}},
+		"fn:crypt.aesCbcEncrypt":          {probes: []string{`crypt.aesCbcEncrypt(bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), "x")`, `crypt.aesCbcEncrypt(bytes.fromHex("00".repeat(32)), bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), {"padding": "none"})`}, uses: []string{"bytes"}},
+		"fn:crypt.aesCbcDecrypt":          {probes: []string{`crypt.aesCbcDecrypt(bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), {"padding": "none"})`, `crypt.aesCbcDecrypt(bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), crypt.aesCbcEncrypt(bytes.fromHex("00".repeat(16)), bytes.fromHex("00".repeat(16)), "x"))`}, uses: []string{"bytes"}},
+		"fn:crypt.rc4":                    {probes: []string{`crypt.rc4(bytes.fromString("Key"), bytes.fromString("x"))`}, uses: []string{"bytes"}},
 		"fn:crypt.md5":                    {probes: []string{`crypt.md5("x")`}},
 		"fn:crypt.sha1":                   {probes: []string{`crypt.sha1("x")`}},
 		"fn:crypt.sha256":                 {probes: []string{`crypt.sha256("x")`, `crypt.sha256(bytes.fromString("x"))`}, uses: []string{"bytes"}},

@@ -3,7 +3,7 @@
 This chapter is a map of the protections the language runtime and standard
 library apply, organised by attack. Each entry says what is on by default,
 which option changes it (with a link to the reference section that documents
-the option), and what is left to your program. It describes Geblang 1.57.0.
+the option), and what is left to your program. It describes Geblang 1.58.0.
 
 Nothing here is a sandbox. A Geblang program can read and write any file,
 open any network connection and run any program the operating-system user
@@ -161,8 +161,8 @@ timeout on every match. Use `re` for patterns that come from users.
 50000000 pixels before decoding it (`opts.maxPixels`). `markdown.renderHtml`
 refuses nesting deeper than 100 levels (`opts.maxNesting`). `mailparse` limits
 a message to 10485760 bytes, 100 parts, 65536 bytes of headers and 5242880
-bytes per attachment. `archive.zipRead` and `archive.tarGzRead` stop at 256 MiB
-of decompressed data (`maxBytes`). Operations whose result size comes from an
+bytes per attachment. `archive.zipRead`, `archive.tarGzRead`, `compress.gunzip`
+and `compress.inflate` stop at 256 MiB of decompressed data (`maxBytes`). Operations whose result size comes from an
 argument raise `ValueError` instead of building it: `string.repeat`, padding
 and `range(...).toList()` above 1 GiB, `list.fill` above 67108864 elements,
 and `<<` and `**` above 67108864 bits. Source nested deeper than 1000 levels

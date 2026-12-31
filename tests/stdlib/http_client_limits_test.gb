@@ -65,4 +65,14 @@ class HttpClientLimitsTest extends test.Test {
         http.close(s);
         this.assertEquals("TimeoutError", outcome);
     }
+
+    @tag("integration")
+    @test
+    func theLargestLimitReadsTheWholeBody(): void {
+        let s = http.listen("127.0.0.1:0", clientLimitsHandler);
+        let url = "http://${http.serverAddr(s)}/";
+        let response = http.requestWithOptions({"url": url, "maxResponseBytes": 9223372036854775807});
+        http.close(s);
+        this.assertEquals(200, (response["body"] as string).length());
+    }
 }

@@ -71,6 +71,19 @@ class JobsBackendsLiveTest extends test.Test {
         let rolledBack = racing.enqueueIn(tx, "work", {});
         tx.rollback();
         this.assertEquals(null, racing.get(rolledBack));
+        let stopped = racing.enqueue("work", {}, {"dedupeKey": "cancel"});
+        this.assertTrue(racing.cancel(stopped));
+        this.assertFalse(racing.cancel(stopped));
+        this.assertEquals("cancelled", racing.get(stopped).status);
+        let cancelTx = conn.begin();
+        this.assertTrue(racing.cancelIn(cancelTx, shared));
+        cancelTx.rollback();
+        this.assertEquals("pending", racing.get(shared).status);
+        let claim = racing._claim(["default"], [], "live", 60000) as dict<string, any>;
+        this.assertEquals("owned", racing._renew(claim, 60000));
+        this.assertTrue(racing.cancel(shared));
+        this.assertEquals("cancel", racing._renew(claim, 60000));
+        this.assertEquals("cancelled", racing._finish(claim, "stopped"));
         for (i in 0..<32) {
             queue.enqueue("work", {"n": i});
         }

@@ -1,0 +1,15 @@
+module failing_rows;
+import test;
+
+/** Fixture for test_cases_test.gb: two of its three rows fail. */
+export class FailingRows extends test.Test {
+    func rows(): dict<string, any> {
+        return {"good": 1, "bad": 2, "worse": 3};
+    }
+
+    @test
+    @cases("rows")
+    func isOne(int value): void {
+        this.assertEquals(1, value);
+    }
+}

@@ -1,0 +1,12 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on this, such as a mistyped assertion.
+ */
+import test;
+
+class MistypedTest extends test.Test {
+    @test
+    func one(): void {
+        this.assertEqauls(1, 1);
+    }
+}

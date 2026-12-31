@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"geblang/internal/runtime"
 	"io"
+	"math"
 )
 
 func registerCompress(r *Registry) {
@@ -74,11 +75,19 @@ func bytesWithDecompressBudget(args []runtime.Value, label string) ([]byte, *dec
 	return data.Value, &decompressBudget{limit: limit, remaining: limit}, nil
 }
 
+// LimitedPast lets a reader deliver one byte more than limit, so the caller can tell that it was exceeded.
+func LimitedPast(r io.Reader, limit int64) io.Reader {
+	if limit == math.MaxInt64 {
+		return r
+	}
+	return io.LimitReader(r, limit+1)
+}
+
 func (b *decompressBudget) readAll(r io.Reader) ([]byte, error) {
 	if b == nil {
 		return io.ReadAll(r)
 	}
-	out, err := io.ReadAll(io.LimitReader(r, b.remaining+1))
+	out, err := io.ReadAll(LimitedPast(r, b.remaining))
 	if err != nil {
 		return nil, err
 	}

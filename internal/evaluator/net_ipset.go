@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"geblang/internal/ast"
@@ -22,6 +23,7 @@ type ipSet struct {
 	prefixes map[netip.Prefix]time.Time
 	lengths  map[int]int
 	adds     int
+	dropped  atomic.Int64
 }
 
 func newIPSet() *ipSet {
@@ -130,6 +132,15 @@ func (s *ipSet) containsHost(hostport string) bool {
 	}
 	addr, err := netip.ParseAddr(host)
 	return err == nil && s.contains(addr)
+}
+
+// dropsHost reports whether a server must refuse hostport, and counts it when so.
+func (s *ipSet) dropsHost(hostport string) bool {
+	if !s.containsHost(hostport) {
+		return false
+	}
+	s.dropped.Add(1)
+	return true
 }
 
 func (s *ipSet) size() int {
@@ -257,6 +268,12 @@ func buildIPSetClass() *runtime.Class {
 		}
 		return &runtime.List{Elements: values}, nil
 	})
+	method("dropped", func(set *ipSet, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 0 {
+			return nil, fmt.Errorf("net.IpSet.dropped expects no arguments")
+		}
+		return runtime.NewInt64(set.dropped.Load()), nil
+	})
 	method("clear", func(set *ipSet, args []runtime.Value) (runtime.Value, error) {
 		set.clear()
 		return runtime.Null{}, nil
@@ -334,7 +351,7 @@ func (l *blocklistListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if l.set.containsHost(conn.RemoteAddr().String()) {
+		if l.set.dropsHost(conn.RemoteAddr().String()) {
 			_ = conn.Close()
 			continue
 		}

@@ -1,0 +1,74 @@
+module builtin_type_shadow_donor;
+
+/** Classes, an enum and an interface named like built-in types in another case. */
+export class List {
+    int count = 0;
+}
+
+export interface Dict {
+    func size(): int;
+}
+
+export enum Set {
+    One,
+    Two
+}
+
+export class Callable {
+    int count = 0;
+}
+
+export class Counted implements Dict {
+    func size(): int {
+        return 3;
+    }
+}
+
+export class Holder {
+    list<any> items = [];
+
+    func put(any value): int {
+        this.items = value as list<any>;
+        return this.items.length();
+    }
+}
+
+export class SubHolder extends Holder {
+    func putBoth(any value): int {
+        return this.put(value) + (value as list<int>).length();
+    }
+}
+
+export func listSize(any value): int {
+    return (value as list<any>).length();
+}
+
+export func dictSize(any value): int {
+    return (value as dict<string, any>).length();
+}
+
+export func called(any value): any {
+    return (value as callable)();
+}
+
+export func isIntList(any value): bool {
+    return value instanceof list<int>;
+}
+
+export func isOwnList(any value): bool {
+    return value instanceof List;
+}
+
+export func ownSize(any value): int {
+    return (value as Dict).size();
+}
+
+export func kind(any value): string {
+    return match (value) {
+        case list<any> items => "list";
+        case List own => "List";
+        case set<int> numbers => "set";
+        case Set own => "Set";
+        default => "other";
+    };
+}

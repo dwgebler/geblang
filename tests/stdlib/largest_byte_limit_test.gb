@@ -1,0 +1,49 @@
+/**
+ * @title The largest int as a byte limit (1.58.0)
+ * @summary A size limit of 9223372036854775807 reads everything; it read
+ * nothing and raised no error.
+ */
+import archive;
+import compress;
+import mailparse;
+import test;
+
+const int LARGEST = 9223372036854775807;
+
+class LargestByteLimitTest extends test.Test {
+    list<dict<string, any>> entries = [{"name": "a.txt", "data": bytes.fromString("hello")}];
+
+    func only(list<dict<string, any>> read): string {
+        return (read[0]["data"] as bytes).toString();
+    }
+
+    @test
+    func gunzipAndArchiveReadersReadEverything(): void {
+        this.assertEquals(
+            "hello",
+            compress.gunzip(compress.gzip(bytes.fromString("hello")), LARGEST).toString()
+        );
+        this.assertEquals(
+            "hello",
+            this.only(archive.zipRead(archive.zipWrite(this.entries), LARGEST))
+        );
+        this.assertEquals(
+            "hello",
+            this.only(archive.tarGzRead(archive.tarGzWrite(this.entries), LARGEST))
+        );
+    }
+
+    @test
+    func mailparseReadsTheBody(): void {
+        for (encoding in ["7bit", "quoted-printable"]) {
+            let raw = bytes.fromString(
+                "Content-Type: text/plain\r\nContent-Transfer-Encoding: ${encoding}\r\n\r\nhello"
+            );
+            let message = mailparse.parse(raw, {
+                "maxMessageBytes": LARGEST,
+                "maxAttachmentBytes": LARGEST,
+            });
+            this.assertEquals("hello", message.textBody());
+        }
+    }
+}

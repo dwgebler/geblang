@@ -213,7 +213,7 @@ func parseMailEntity(headers textproto.MIMEHeader, body io.Reader, state *mailSt
 	if err != nil {
 		return err
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	data, err := io.ReadAll(LimitedPast(reader, limit))
 	if err != nil {
 		return fmt.Errorf("mailparse: %s transfer encoding: %w", label, err)
 	}
@@ -247,7 +247,7 @@ func parseMailEntity(headers textproto.MIMEHeader, body io.Reader, state *mailSt
 	if err != nil {
 		return fmt.Errorf("mailparse: %s charset %s: %w", label, encoding, err)
 	}
-	text, err := io.ReadAll(io.LimitReader(decoded, state.limits.message+1))
+	text, err := io.ReadAll(LimitedPast(decoded, state.limits.message))
 	if err != nil {
 		return fmt.Errorf("mailparse: %s charset %s: %w", label, encoding, err)
 	}
@@ -271,7 +271,7 @@ func mailTransferReader(body io.Reader, encoding, label string, maxBytes int64) 
 	case "base64":
 		return base64.NewDecoder(base64.StdEncoding.Strict(), body), nil
 	case "quoted-printable":
-		raw, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
+		raw, err := io.ReadAll(LimitedPast(body, maxBytes))
 		if err != nil {
 			return nil, fmt.Errorf("mailparse: %s transfer encoding: %w", label, err)
 		}

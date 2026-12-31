@@ -300,6 +300,10 @@ the order described in [Which classes and methods run](../10-testing.md#which-cl
 - `failed`: number that threw an assertion or runtime error
 - `skipped`: number that were skipped (see below)
 - `failures`: list of failure strings, prefixed with the test method name
+- `tests`: one dict for each test, with `name`, `passed`, and `message` when it failed
+  or was skipped; `skipped` is `true` for a skipped test
+
+Each row of a [`@cases` table](../10-testing.md#data-driven-tests) counts as a test.
 
 ## Skipping Tests
 
@@ -363,6 +367,11 @@ failure, and the test runner records the thrown error as a failed test.
 | `assertThrows(callable)` / `assertThrows(callable, substring)` | Fails unless the no-arg callable raises; the optional `substring` must appear in the thrown error's `Class: message` text (for example `ValueError: bad value`), never its stack trace |
 | `assertThrowsOf(callable, classOrName)` / `assertThrowsOf(callable, classOrName, substring)` | Fails unless the no-arg callable raises an error whose class matches (walking the parent chain); pass either a class value or a class name string |
 | `fail()` / `fail(message)` | Fails immediately |
+
+Every assertion also takes an optional last `string message`, shown before the
+failure: `this.assertEquals(5, total, "row 3")` fails with
+`row 3: expected 5, got 4`. In `assertThrows` and `assertThrowsOf` it follows the
+substring.
 
 A failed assertion raises `AssertionError`, which extends `Error` but not
 `RuntimeError`.

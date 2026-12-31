@@ -1,0 +1,7 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a method call on the name of a built-in type.
+ */
+import datetime;
+
+let now = datetime.Instant.nowhere();

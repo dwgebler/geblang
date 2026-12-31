@@ -119,3 +119,58 @@ let f = remote.Remote().add.__invoke(1);
 		}
 	}
 }
+
+func TestCheck_FieldNamedLikeAConstructorOrMethod_IsNotFlagged(t *testing.T) {
+	dir := t.TempDir()
+	writeCheckModules(t, dir, map[string]string{
+		"remote.gb": "module remote;\nexport class Held {\n    string held = \"\";\n    func Held() {}\n}\nexport class HeldSub extends Held {}\n",
+	})
+	src := `import remote;
+class Data {
+    string data = "";
+    int Size = 3;
+    static string conf = "";
+    func Data() {}
+    func size(): string { return ""; }
+    static func Conf(): string { return ""; }
+    func own(): int { return this.data.length(); }
+}
+class SubData extends Data { func SubData() { parent(); } }
+let d = Data();
+d.data.length();
+SubData().data.length();
+let held = d.data;
+held.length();
+d.data = "x";
+d.Size = 4;
+d.Size.toString();
+Data.conf.length();
+remote.Held().held.length();
+remote.HeldSub().held.length();
+`
+
+	_, diags := Source(filepath.Join(dir, "main.gb"), src, classCheckOpts(dir))
+
+	if len(diags) != 0 {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+}
+
+func TestCheck_MethodBesideALikeNamedField_IsStillFlagged(t *testing.T) {
+	dir := t.TempDir()
+	src := `class Box {
+    int Size = 3;
+    func Box() {}
+    func size(): string { return ""; }
+}
+let b = Box();
+b.size.length();
+b.size = 4;
+`
+
+	_, diags := Source(filepath.Join(dir, "main.gb"), src, classCheckOpts(dir))
+
+	if len(methodValueDiags(diags)) != 1 || !hasDiag(diags, "semantic", "Box.size is a method and cannot be assigned") {
+		t.Fatalf("diagnostics %v", diags)
+	}
+}

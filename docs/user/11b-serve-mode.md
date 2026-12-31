@@ -154,6 +154,7 @@ The options most often set:
 | `maxBodyBytes` | 10 MiB | Largest request body; a larger one gets `413` |
 | `readHeaderTimeoutMs`, `readBodyTimeoutMs`, `idleTimeoutMs`, `writeTimeoutMs` | 10 s, 15 s, 120 s, 60 s | Limits on slow clients (see [Read and write timeouts](stdlib/14c-http-server.md#read-and-write-timeouts)) |
 | `trustedProxies` | none | Proxies whose `X-Forwarded-*` headers are believed (see [Trusted proxies](stdlib/14c-http-server.md#trusted-proxies)) |
+| `trustedHeaders` | none | Headers only a trusted proxy may set; removed from other requests (see [Trusted headers](stdlib/14c-http-server.md#trusted-headers)) |
 | `shareHandler` | `false` | Keep module variables across requests instead of isolating them (see [Isolated and shared handlers](11a-requests-state.md#isolated-and-shared-handlers) and [Handler isolation](stdlib/14c-http-server.md#handler-isolation-sharehandler)) |
 
 `serverOptions()` cannot set `tls`; use the HTTPS flags. `--dev` turns on

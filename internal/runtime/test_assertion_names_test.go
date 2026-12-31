@@ -16,7 +16,7 @@ func TestTestAssertionNamesMatchRunTestAssertion(t *testing.T) {
 	cases := map[string]bool{}
 	for _, decl := range file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
-		if !ok || fn.Name.Name != "RunTestAssertion" {
+		if !ok || fn.Name.Name != "runTestAssertion" {
 			continue
 		}
 		sw := fn.Body.List[0].(*ast.SwitchStmt)

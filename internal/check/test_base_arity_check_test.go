@@ -16,6 +16,8 @@ from test import Test as Base;
 class A extends test.Test {
     func ok(?int maybe): void {
         this.assertTrue(true);
+        this.assertTrue(true, "message");
+        this.assertThrowsOf(() => 1, ValueError, "x", "message");
         this.assertNull(maybe);
         this.assertEquals(null, maybe);
         this.assertThrows(() => 1);
@@ -29,7 +31,7 @@ class A extends test.Test {
     func helper(): void {}
 
     func bad(): void {
-        this.assertTrue(true, "message");
+        this.assertTrue(true, "message", 1);
     }
 }
 

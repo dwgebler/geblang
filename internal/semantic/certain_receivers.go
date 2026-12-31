@@ -73,14 +73,22 @@ func (a *Analyzer) certainCallResult(call *ast.CallExpression) (typeInfo, bool) 
 	return certainBuiltin(result)
 }
 
-// constructedClass types a call that constructs an instance of a source class.
+// constructedClass types a call that constructs an instance of a source class or of an exactly catalogued native one.
 func (a *Analyzer) constructedClass(call *ast.CallExpression) (typeInfo, bool) {
 	if ident, ok := call.Callee.(*ast.Identifier); ok {
 		if _, ok := a.unshadowedClass(ident.Value); ok {
 			return a.expressionTypeName(call), true
 		}
 	}
-	return a.importedConstructorType(call)
+	if class, ok := a.importedConstructorType(call); ok {
+		return class, true
+	}
+	if !a.missingMethodReports {
+		return typeInfo{}, false
+	}
+	class := a.nativeConstruction(call)
+	_, exact := a.nativeClassMembers(class.name)
+	return class, class.known && exact
 }
 
 // certainDeclaredResult types a call by its callee's declared return, which only a built-in type or a function that always constructs its own class makes exact.

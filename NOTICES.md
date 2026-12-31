@@ -15,7 +15,7 @@ The following components are licensed under the MIT license or an
 Expat-style MIT license:
 
 - `github.com/aymerick/douceur` v0.2.0 - Copyright (c) 2015 Aymerick JEHANNE.
-- `github.com/boombuler/barcode` v1.1.0 - Copyright (c) 2014 Florian
+- `github.com/boombuler/barcode` v1.2.0 - Copyright (c) 2014 Florian
   Sundermann.
 - `github.com/BurntSushi/toml` v1.6.0 - Copyright (c) 2013 TOML authors.
 - `github.com/creack/pty` v1.1.24 - Copyright (c) 2011 Keith Rarick.

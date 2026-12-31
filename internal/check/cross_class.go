@@ -511,6 +511,28 @@ func (g *classGraph) surface(className string) (map[string]bool, bool) {
 	return members, true
 }
 
+// namesNoMethod reports that member, compared by case, is a field of className or matches only its constructor.
+func (g *classGraph) namesNoMethod(className, member string) bool {
+	seen := map[classKey]bool{}
+	method, constructor := false, false
+	for scope, name := g.file, className; name != ""; {
+		c, ok := g.lookupClass(scope, name)
+		key := classKey{c.scope, c.decl.Name}
+		if !ok || seen[key] {
+			break
+		}
+		seen[key] = true
+		if isMethod, declared := c.decl.Declared[member]; declared && !isMethod {
+			return true
+		} else if declared {
+			method = true
+		}
+		constructor = constructor || strings.EqualFold(member, c.decl.Name) && c.decl.Methods[strings.ToLower(member)]
+		scope, name = c.scope, c.decl.Parent
+	}
+	return constructor && !method
+}
+
 // staticMember reports whether memberLower reaches a static member through an instance of className, and whether it is a field; ok is false on any uncertainty.
 func (g *classGraph) staticMember(className, memberLower string) (static, field, ok bool) {
 	seen := map[classKey]bool{}
@@ -871,9 +893,9 @@ func (g *classGraph) addInterfaceMembers(scope *moduleScope, name string, member
 	return true
 }
 
-// testBaseParamType types the expected message of assertThrows/assertThrowsOf; the callable stays any because the static callable type excludes classes.
+// testBaseParamType types an assertion's message and the text assertThrows/assertThrowsOf expect; the callable stays any because the static callable type excludes classes.
 func testBaseParamType(methodLower, param string) *ast.TypeRef {
-	if (methodLower == "assertthrows" || methodLower == "assertthrowsof") && strings.HasPrefix(param, "string ") {
+	if methodLower != "fail" && methodLower != "skip" && strings.HasPrefix(param, "string ") {
 		return &ast.TypeRef{Name: "string"}
 	}
 	return &ast.TypeRef{Name: "any", Nullable: true}

@@ -1,0 +1,13 @@
+module test_cases_donor;
+import test;
+
+/** Tables that a test class in another file inherits. */
+export class Tables extends test.Test {
+    func pairs(): list<any> {
+        return [[1, 1], [2, 2]];
+    }
+
+    static func labelled(): dict<string, any> {
+        return {"three": {"A": 3, "b": 3}};
+    }
+}

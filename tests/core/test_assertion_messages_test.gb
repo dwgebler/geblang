@@ -1,0 +1,222 @@
+/**
+ * @title Assertion messages and differences (1.58.0)
+ * @summary Every assertion takes an optional last message, and a failed
+ * equality says where long values first differ and names types that print alike.
+ */
+import test;
+
+class Point {
+    int x;
+    list<int> tags;
+
+    func Point(int x, list<int> tags) {
+        this.x = x;
+        this.tags = tags;
+    }
+}
+
+class SharedChecks extends test.Test {
+    func failure(callable run): string {
+        try {
+            run();
+        } catch (AssertionError e) {
+            return e.message;
+        }
+        return "passed";
+    }
+
+    func assertPositive(int value, string message = ""): void {
+        this.assertGreaterThan(0, value, message);
+    }
+}
+
+class AssertionMessagesTest extends SharedChecks {
+    @test
+    func everyAssertionShowsItsMessageFirst(): void {
+        list<callable> calls = [
+            func(): void {
+                this.assertEquals(1, 2, "m");
+            },
+            func(): void {
+                this.assertEqual(1, 2, "m");
+            },
+            func(): void {
+                this.equal(1, 2, "m");
+            },
+            func(): void {
+                this.assertNotEquals(1, 1, "m");
+            },
+            func(): void {
+                this.assertNotEqual(1, 1, "m");
+            },
+            func(): void {
+                this.assertTrue(false, "m");
+            },
+            func(): void {
+                this.isTrue(false, "m");
+            },
+            func(): void {
+                this.assertFalse(true, "m");
+            },
+            func(): void {
+                this.isFalse(true, "m");
+            },
+            func(): void {
+                this.assertNull(1, "m");
+            },
+            func(): void {
+                this.assertNotNull(null, "m");
+            },
+            func(): void {
+                this.notNull(null, "m");
+            },
+            func(): void {
+                this.assertContains([1], 2, "m");
+            },
+            func(): void {
+                this.assertNotContains([1], 1, "m");
+            },
+            func(): void {
+                this.assertEmpty([1], "m");
+            },
+            func(): void {
+                this.assertNotEmpty([], "m");
+            },
+            func(): void {
+                this.assertGreaterThan(2, 1, "m");
+            },
+            func(): void {
+                this.assertGreaterThanOrEqual(2, 1, "m");
+            },
+            func(): void {
+                this.assertLessThan(1, 2, "m");
+            },
+            func(): void {
+                this.assertLessThanOrEqual(1, 2, "m");
+            },
+            func(): void {
+                this.assertThrows(func(): void {}, "", "m");
+            },
+            func(): void {
+                this.assertThrowsOf(func(): void {}, "Error", "", "m");
+            },
+        ];
+        for (i in 0..<calls.length()) {
+            this.assertTrue(this.failure(calls[i]).startsWith("m: "), "call ${i}");
+        }
+        this.assertEquals("row 3: expected 1, got 2", this.failure(func(): void {
+            this.assertEquals(1, 2, "row 3");
+        }));
+    }
+
+    @test
+    func passingAndEmptyMessagesChangeNothing(): void {
+        this.assertEquals(1, 1, "unused");
+        this.assertThrows(func(): void {
+            throw ValueError("bad");
+        }, "bad", "unused");
+        this.assertThrowsOf(func(): void {
+            throw ValueError("bad");
+        }, ValueError, "bad", "unused");
+        this.assertEquals("expected 1, got 2", this.failure(func(): void {
+            this.assertEquals(1, 2, "");
+        }));
+        this.assertEquals("low: expected -1 to satisfy > 0", this.failure(func(): void {
+            this.assertPositive(-1, "low");
+        }));
+    }
+
+    @test
+    func aMessageMustBeAString(): void {
+        any number = 5;
+        any self = this;
+        this.assertThrowsOf(func(): void {
+            self.assertTrue(true, number);
+        }, RuntimeError, "message argument must be a string");
+    }
+
+    @test
+    func emptinessLooksInsideDicts(): void {
+        this.assertEmpty({});
+        this.assertNotEmpty({"a": 1});
+        dict<string, int> filled = {};
+        filled["x"] = 1;
+        this.assertNotEmpty(filled);
+        filled.delete("x");
+        this.assertEmpty(filled);
+        this.assertEquals("expected empty value, got {\"a\": 1}", this.failure(func(): void {
+            this.assertEmpty({"a": 1});
+        }));
+    }
+
+    func difference(any expected, any actual): string {
+        let text = this.failure(func(): void {
+            this.assertEquals(expected, actual);
+        });
+        let at = text.indexOf("first difference");
+        return at < 0 ? text : text.substring(at + "first difference".length());
+    }
+
+    @test
+    func valuesThatPrintAlikeNameTheirTypes(): void {
+        this.assertEquals("expected 1 (int), got 1 (string)", this.difference(1, "1"));
+        this.assertEquals("expected [1, 2], got [1, 3]", this.difference([1, 2], [1, 3]));
+    }
+
+    @test
+    func longValuesSayWhereTheyDiffer(): void {
+        let filler = "x".repeat(60);
+        this.assertEquals(
+            " at [1][\"k\"]: expected 2, got 9",
+            this.difference([filler, {"k": 2}], [filler, {"k": 9}])
+        );
+        this.assertEquals(" at [1]: missing 2", this.difference([filler, 2], [filler]));
+        this.assertEquals(" at [1]: unexpected 2", this.difference([filler], [filler, 2]));
+        this.assertEquals(
+            " at [\"b\"]: missing 2",
+            this.difference({"a": filler, "b": 2}, {"a": filler})
+        );
+        this.assertEquals(
+            " at [\"b\"]: unexpected 2",
+            this.difference({"a": filler}, {"a": filler, "b": 2})
+        );
+        this.assertEquals(
+            " at [1]: expected 1 (int), got 1 (string)",
+            this.difference([filler, 1], [filler, "1"])
+        );
+        this.assertEquals(": missing 1", this.difference({filler, 1} as set, {filler} as set));
+        this.assertEquals(
+            " at [0].tags[1]: expected 2, got 3",
+            this.difference([Point(1, [1, 2]), filler], [Point(1, [1, 3]), filler])
+        );
+    }
+
+    @test
+    func textSaysWhichLineOrCharacter(): void {
+        this.assertEquals(
+            ": line 2, column 6: expected \"line two\\n\", got \"line 2\\n\"",
+            this.difference("line one\nline two\nend", "line one\nline 2\nend")
+        );
+        let long = "0123456789".repeat(10);
+        this.assertEquals(
+            ": character 51: expected ...\"0123456789012345678901234567890123456789\"..., got ...\"0123456789X\"",
+            this.difference(long, long.substring(0, 50) + "X")
+        );
+        this.assertEquals(
+            " at [\"name\"]: expected \"Zoë\", got \"Zoe\"",
+            this.difference({"id": "x".repeat(60), "name": "Zoë"}, {
+                "id": "x".repeat(60),
+                "name": "Zoe",
+            })
+        );
+    }
+
+    @test
+    func cyclicValuesStillReport(): void {
+        list<any> a = ["x".repeat(60), 1];
+        a.push(a);
+        list<any> b = ["x".repeat(60), 2];
+        b.push(b);
+        this.assertEquals(" at [1]: expected 1, got 2", this.difference(a, b));
+    }
+}

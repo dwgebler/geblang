@@ -23,7 +23,7 @@ func TestPrepareTestProgram_ValidatesFilesWithoutSelectedTests(t *testing.T) {
 			if filter != "" {
 				sel.classes = []string{filter}
 			}
-			_, err := prepareTestProgram(path, sel, "summary")
+			_, err := prepareTestProgram(path, sel)
 
 			if err == nil || !strings.Contains(err.Error(), "return") {
 				t.Fatalf("filter %q: expected return type diagnostic, got %v", filter, err)
