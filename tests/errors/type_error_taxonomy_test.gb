@@ -35,7 +35,9 @@ class TypeErrorTaxonomyTest extends test.Test {
 
     @test
     func castsDistinguishTypeAndValueFailures(): void {
-        this.assertThrowsOf(func(): void { let result = [1] as int; }, "TypeError", "cannot cast list to int");
+        # Typed any so the cast fails at run time; geblang check rejects it otherwise.
+        any numbers = [1];
+        this.assertThrowsOf(func(): void { let result = numbers as int; }, "TypeError", "cannot cast list to int");
         this.assertThrowsOf(func(): void { let result = "abc" as int; }, "ValueError", "invalid integer literal");
         this.assertThrowsOf(func(): void { let result = "abc".toInt(); }, "ValueError", "invalid integer literal");
     }

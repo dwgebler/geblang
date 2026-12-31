@@ -108,6 +108,8 @@ type Analyzer struct {
 	methodChecks         bool
 	unsetFieldWarnings   bool
 	missingMethodReports bool
+	// instanceofOperands holds the text of every expression the program tests with instanceof, built on first use.
+	instanceofOperands map[string]bool
 	// callee is the callee of the call being analyzed, so a selector can tell a member read from a method call.
 	callee ast.Expression
 	// deprecated registries (from @deprecated): lowercased function name and
@@ -300,8 +302,10 @@ type typeInfo struct {
 	declared *typeInfo
 	// untypedLet marks a binding whose type was inferred from a let or const initializer.
 	untypedLet bool
-	// callResult is the declared return of the method call a never-reassigned untyped let holds, used only to type it as a receiver.
+	// callResult is the declared type of the method result or element a never-reassigned untyped let or loop variable holds, used only to type it as a receiver.
 	callResult *typeInfo
+	// elements is the collection type whose element types the value of a never-reassigned untyped let or loop variable enforces.
+	elements *typeInfo
 	// certain is the exact run-time type of the value a never-reassigned untyped let holds.
 	certain *typeInfo
 	// letType is the inferred type an untyped let written through any still checks writes against.
@@ -1179,17 +1183,21 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 		if stmt.Update != nil {
 			a.analyzeStatement(stmt.Update, fn)
 		}
-		// for-in loop variables shadow outer names in the body (typed only when annotated).
-		a.pushScope()
 		names := stmt.VarNames
 		if stmt.VarName != nil {
 			names = []*ast.Identifier{stmt.VarName}
 		}
-		for _, name := range names {
+		elements := a.loopVariableTypes(stmt.Iterable, len(names))
+		// for-in loop variables shadow outer names in the body.
+		a.pushScope()
+		for i, name := range names {
 			if name == nil {
 				continue
 			}
 			var t typeInfo
+			if i < len(elements) {
+				t = a.asLoopVariable(name.Value, elements[i], stmt.Body)
+			}
 			if stmt.VarType != nil {
 				t = a.typeInfoFromRef(stmt.VarType)
 				t.tagged = true
@@ -1707,13 +1715,17 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 		declared = a.expressionTypeName(stmt.Value)
 		declared.untypedLet = true
 		if !declared.known && !a.reassignedNames[stmt.Name.Value] {
-			if result := a.receiverTypeName(stmt.Value); result.known {
+			_, element := stmt.Value.(*ast.IndexExpression)
+			if result := a.receiverTypeName(stmt.Value); result.known && !(element && a.instanceofOperand(stmt.Name)) {
 				declared.callResult = &result
 			}
 		}
 		if a.methodChecks && !a.reassignedNames[stmt.Name.Value] {
 			if result, ok := a.certainReceiver(stmt.Value); ok {
 				declared.certain = &result
+			}
+			if container, ok := a.elementContainer(stmt.Value); ok {
+				declared.elements = &container
 			}
 		}
 	}
@@ -2138,6 +2150,9 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 			} else if a.missingMethodReports {
 				a.warningAt(selector.Name.Token, "%s has no method %s; declare it @abstract if only subclasses define it", receiverType.name, selector.Name.Value)
 			}
+			return
+		}
+		if a.testedMember(selector.Object) {
 			return
 		}
 		if present {
@@ -4303,6 +4318,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.analyzeExpression(expr.Value)
 	case *ast.CastExpression:
 		a.analyzeExpression(expr.Value)
+		a.checkImpossibleCast(expr)
 	case *ast.AwaitExpression:
 		a.analyzeExpression(expr.Value)
 	case *ast.SpreadExpression:
@@ -5238,6 +5254,10 @@ func (a *Analyzer) narrowingsForCondition(expr ast.Expression) (map[string]typeI
 	// record them so binder uses inside conditions get typed.
 	if a.exprTypes != nil {
 		a.analyzeExpression(expr)
+	}
+	if prefix, ok := expr.(*ast.PrefixExpression); ok && prefix.Operator == "!" {
+		cons, alt := a.narrowingsForCondition(prefix.Right)
+		return alt, cons
 	}
 	infix, ok := expr.(*ast.InfixExpression)
 	if !ok {

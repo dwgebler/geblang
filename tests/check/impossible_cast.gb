@@ -1,0 +1,11 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag a cast that fails for every value.
+ */
+import io;
+
+func last(list<int> numbers): int {
+    return numbers.pop() as int;
+}
+
+io.println(last([1]));

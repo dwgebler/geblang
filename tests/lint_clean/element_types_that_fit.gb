@@ -1,0 +1,38 @@
+/**
+ * @category Tests
+ * @summary geblang check --strict MUST accept correct use of list and dict elements.
+ */
+import io;
+
+class Row {
+    list<string> words = ["a"];
+
+    func size(): int {
+        return this.words.length();
+    }
+}
+
+class Wide extends Row {
+    func width(): int {
+        return 9;
+    }
+}
+
+func total(list<Row> rows, dict<string, Row> named): int {
+    int sum = rows[0:1].length() + rows[0].words[0].length();
+    for (row in rows) {
+        if (!(row instanceof Wide)) {
+            continue;
+        }
+        sum += row.width();
+    }
+    for (name, row in named) {
+        sum += name.length() + row.size();
+    }
+    for (entry in named) {
+        sum += entry.length();
+    }
+    return sum;
+}
+
+io.println(total([Wide(), Row()], {"a": Row()}));

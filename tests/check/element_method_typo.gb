@@ -1,0 +1,19 @@
+/**
+ * @category Tests
+ * @summary geblang check MUST flag an unknown method on an element of a typed list.
+ */
+import io;
+
+class Row {
+    func size(): int {
+        return 1;
+    }
+}
+
+func show(list<Row> rows): void {
+    for (row in rows) {
+        io.println(row.sizes());
+    }
+}
+
+show([Row()]);

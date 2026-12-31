@@ -18,6 +18,10 @@ func (a *Analyzer) certainReceiver(expr ast.Expression) (typeInfo, bool) {
 			// A narrowed binding is no longer the type its declaration recorded.
 			return *bound.certain, !bound.known || bound.name == bound.certain.name
 		}
+	case *ast.IndexExpression:
+		if elem, ok := a.elementType(e); ok {
+			return certainBuiltin(elem)
+		}
 	}
 	return certainBuiltin(a.expressionTypeName(expr))
 }

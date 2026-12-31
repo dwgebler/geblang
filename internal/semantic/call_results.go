@@ -125,6 +125,10 @@ func (a *Analyzer) receiverTypeName(expr ast.Expression) typeInfo {
 		if bound, ok := a.lookup(e.Value); ok && bound.callResult != nil {
 			return *bound.callResult
 		}
+	case *ast.IndexExpression:
+		if elem, ok := a.elementType(e); ok {
+			return elem
+		}
 	}
 	return typeInfo{}
 }

@@ -452,6 +452,11 @@ Type-level checks include:
   `error[semantic]: process.Result has no method ok`
 - So is an unknown method on the result of a call whose type is certain, such as
   `words.map((w) => w.trim()).size()`: `error[semantic]: list has no method size`
+- Elements of a typed list, dict or set are checked as their declared type, in
+  `rows[0].sizes()` and in `for (row in rows)`:
+  `error[semantic]: Row has no method sizes`
+- A cast between built-in types that fails for every value is an error:
+  `error[semantic]: cannot cast list to int`
 
 Static-analysis errors are also enforced by `geblang run`: a script that fails
 `check` because of a no-matching-overload call, a type mismatch, or any other

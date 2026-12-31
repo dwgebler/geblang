@@ -1888,12 +1888,12 @@ type TaskResult struct {
 }
 
 type Task struct {
-	once       sync.Once
 	cancelOnce sync.Once
 	done       chan struct{}
 	cancel     chan struct{}
 	mu         sync.Mutex
 	result     TaskResult
+	completed  bool
 	cancelled  bool
 	running    int
 	counted    bool
@@ -1913,15 +1913,21 @@ func (v *Task) TypeName() string { return "Task" }
 func (v *Task) Inspect() string  { return "<Task>" }
 
 func (v *Task) Complete(value Value, err error) {
-	v.once.Do(func() {
-		if value == nil {
-			value = Null{}
-		}
-		v.mu.Lock()
-		v.result = TaskResult{Value: value, Err: err}
-		v.mu.Unlock()
-		close(v.done)
-	})
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.completeLocked(value, err)
+}
+
+func (v *Task) completeLocked(value Value, err error) {
+	if v.completed {
+		return
+	}
+	if value == nil {
+		value = Null{}
+	}
+	v.completed = true
+	v.result = TaskResult{Value: value, Err: err}
+	close(v.done)
 }
 
 // Cancel signals that the task should stop. Producers that respect
@@ -1936,9 +1942,9 @@ func (v *Task) Cancel() {
 			v.counted = true
 			cancelledRunning.Add(1)
 		}
+		// Resolve under the same lock, or a body that sees the cancel and catches it can complete the task with its own value first.
+		v.completeLocked(Null{}, ErrTaskCancelled)
 		v.mu.Unlock()
-		// Resolve before signalling, or a body that catches the cancel can complete the task with its own value first.
-		v.Complete(Null{}, ErrTaskCancelled)
 		close(v.cancel)
 		announceCancel()
 	})

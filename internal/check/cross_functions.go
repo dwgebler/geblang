@@ -1,6 +1,7 @@
 package check
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -65,7 +66,7 @@ func moduleFunctionResolver(program *ast.Program, opts Options, cache *ModuleCac
 			sigs[i].Params = portableParams(graph, scope, sigs[i], canonicalize)
 			sigs[i].Return = portableModuleReturn(prog, types, sigs[i].Return, func(class string) bool {
 				return froms[class] == fromName{canonical: canonical, member: class}
-			})
+			}, opts.Lint)
 		}
 		return sigs, ok
 	}
@@ -82,19 +83,27 @@ func sourceProgramLoader(opts Options, cache *ModuleCache) func(string) (*ast.Pr
 	}
 }
 
-// portableModuleReturn rewrites a return type declared in another module as the checked file reads it, or nil when it cannot.
-func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef, imported func(string) bool) *ast.TypeRef {
+// portableModuleReturn rewrites a return type declared in another module as the checked file reads it, or nil when it cannot; elements also rewrites the module's classes inside a collection.
+func portableModuleReturn(prog *ast.Program, qualifier string, ref *ast.TypeRef, imported func(string) bool, elements bool) *ast.TypeRef {
 	if ref == nil || ref.Left != nil || ref.Right != nil || ref.Signature {
 		return nil
 	}
 	ref = typealias.Expand(ref, native.ScopedTypeLookup(prog, "", noAliases))
 	if namesSameTypeEverywhere(ref.Name) {
-		for _, arg := range ref.Arguments {
-			if !namesSameTypeEverywhere(arg.Name) || len(arg.Arguments) > 0 || arg.Left != nil {
+		out := *ref
+		out.Arguments = slices.Clone(ref.Arguments)
+		for i, arg := range ref.Arguments {
+			if namesSameTypeEverywhere(arg.Name) && len(arg.Arguments) == 0 && arg.Left == nil {
+				continue
+			}
+			if !elements {
+				return nil
+			}
+			if out.Arguments[i] = portableModuleReturn(prog, qualifier, arg, imported, true); out.Arguments[i] == nil {
 				return nil
 			}
 		}
-		return ref
+		return &out
 	}
 	if len(ref.Arguments) > 0 {
 		return nil

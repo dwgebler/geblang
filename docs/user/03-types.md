@@ -464,7 +464,8 @@ called **narrowing**: inside `if (name != null)`, a `?string` counts as a
 
 - `!= null` or `is not null`, and `== null` or `is null`, which mean the same;
 - an `instanceof` test, also inside `&&` chains and `?:`;
-- an early return, as in `greet` above.
+- an early return, `continue`, `break` or `throw`, as in `greet` above, also with
+  a negated test such as `if (!(row instanceof Wide)) { return; }`.
 
 In a `?:` expression the condition narrows the first branch, and its opposite
 narrows the second. The whole expression has the narrowed type wherever you use
@@ -500,6 +501,11 @@ func reset(?string s): ?string {
     return s;
 }
 ```
+
+**Fields and elements.** Only variables are narrowed. In
+`if (holder.row instanceof Wide)`, `geblang check` lets you call the methods of
+`Wide` on `holder.row`, but does not check the calls against `Wide`. For full
+checking, copy the value into a variable first.
 
 **When narrowing ends.** After an assignment in a nested block, a loop body or a
 closure, the variable goes back to its declared type once that block ends,

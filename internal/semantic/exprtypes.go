@@ -1,6 +1,7 @@
 package semantic
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/ast"
@@ -291,27 +292,46 @@ func (a *Analyzer) forInBindingTypes(iter ast.Expression, n int) []typeInfo {
 	t := a.expressionTypeName(iter)
 	if !t.known {
 		if recv, ok := dictItemsCallReceiver(iter); ok {
-			rt := a.expressionTypeName(recv)
-			if rt.known && rt.name == "dict" && len(rt.args) == 2 {
-				return rt.args
+			if rt := a.expressionTypeName(recv); rt.known && rt.name == "dict" {
+				return dictLoopTypes(rt, n)
 			}
 		}
 		return nil
 	}
+	return loopTypes(t, n)
+}
+
+// loopTypes types the n variables of a for-in loop over a value of type t; nil when they are not known.
+func loopTypes(t typeInfo, n int) []typeInfo {
 	switch t.name {
 	case "list", "set", "generator", "iterable":
-		if len(t.args) == 1 {
-			return []typeInfo{t.args[0]}
+		if len(t.args) != 1 {
+			return nil
+		}
+		elem := t.args[0]
+		if n == 1 {
+			return []typeInfo{elem}
+		}
+		if elem.known && elem.name == "list" && len(elem.args) == 1 {
+			return slices.Repeat(elem.args, n)
 		}
 	case "string":
-		return []typeInfo{{name: "string", known: true}}
-	case "dict":
-		if len(t.args) == 2 {
-			if n >= 2 {
-				return t.args
-			}
-			return []typeInfo{t.args[0]}
+		if n == 1 {
+			return []typeInfo{{name: "string", known: true}}
 		}
+	case "dict":
+		return dictLoopTypes(t, n)
+	}
+	return nil
+}
+
+// dictLoopTypes types loop variables over a dict's entries: one variable takes the whole [key, value] list.
+func dictLoopTypes(dict typeInfo, n int) []typeInfo {
+	switch {
+	case n == 1:
+		return []typeInfo{{name: "list", known: true}}
+	case n == 2 && len(dict.args) == 2:
+		return dict.args
 	}
 	return nil
 }

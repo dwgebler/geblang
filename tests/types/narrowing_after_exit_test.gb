@@ -1,0 +1,69 @@
+import test;
+
+class Row {
+    int count = 1;
+}
+
+class Wide extends Row {
+    int extra = 5;
+
+    func width(): int {
+        return 9;
+    }
+}
+
+class Holder {
+    Row row = Wide();
+
+    func width(): int {
+        if (this.row instanceof Wide) {
+            return this.row.width();
+        }
+        return 0;
+    }
+}
+
+class NarrowingAfterExitTest extends test.Test {
+    func width(Row row): int {
+        if (!(row instanceof Wide)) {
+            return 0;
+        }
+        return row.width() + row.extra;
+    }
+
+    @test
+    func anEarlyReturnNarrowsTheRestOfTheBlock(): void {
+        this.assertEquals(14, this.width(Wide()));
+        this.assertEquals(0, this.width(Row()));
+    }
+
+    @test
+    func continueNarrowsTheRestOfALoopBody(): void {
+        list<Row> rows = [Wide(), Row(), Wide()];
+        int total = 0;
+        for (Row row in rows) {
+            if (!(row instanceof Wide)) {
+                continue;
+            }
+            total += row.width();
+        }
+
+        this.assertEquals(18, total);
+    }
+
+    @test
+    func aTestedFieldMayUseTheSubclass(): void {
+        this.assertEquals(9, Holder().width());
+    }
+
+    @test
+    func oneLoopVariableTakesTheWholeDictEntry(): void {
+        dict<string, int> ages = {"ann": 3};
+        list<any> seen = [];
+        for (list<any> entry in ages) {
+            seen.push(entry[0]).push(entry[1]);
+        }
+
+        this.assertEquals(["ann", 3], seen);
+    }
+}
