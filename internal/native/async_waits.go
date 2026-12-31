@@ -32,6 +32,9 @@ func (m *cancellableLock) notify() {
 }
 
 func (m *cancellableLock) lock(read bool) error {
+	if runtime.CancelledRunning() == 0 && m.tryLock(read) {
+		return nil
+	}
 	cancel := taskCancellation()
 	m.mu.Lock()
 	if !read {
@@ -129,7 +132,16 @@ func (w *cancellableWaitGroup) add(delta int64) error {
 	return nil
 }
 
+func (w *cancellableWaitGroup) isDone() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.count == 0
+}
+
 func (w *cancellableWaitGroup) wait() error {
+	if runtime.CancelledRunning() == 0 && w.isDone() {
+		return nil
+	}
 	cancel := taskCancellation()
 	select {
 	case <-cancel:

@@ -170,6 +170,13 @@ func registerAsyncSyncSemaphore(r *Registry) {
 		if err != nil {
 			return nil, err
 		}
+		if runtime.CancelledRunning() == 0 {
+			select {
+			case <-ch:
+				return runtime.Null{}, nil
+			default:
+			}
+		}
 		current := runtime.CurrentTask()
 		if current == nil {
 			<-ch
