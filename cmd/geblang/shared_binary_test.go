@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -25,9 +26,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	sharedBinDir = dir
-	if err := os.Setenv("XDG_CACHE_HOME", filepath.Join(dir, "cache-home")); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		os.Exit(1)
+	for _, name := range []string{"XDG_CACHE_HOME", "LocalAppData"} {
+		if err := os.Setenv(name, filepath.Join(dir, "cache-home")); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	}
 	removeTemp, err := tmpenv.Isolate("geblang-cli-tmp-")
 	if err != nil {
@@ -59,6 +62,9 @@ func buildGeblangBinary(t testing.TB, raceDetector bool) string {
 		env = append(env, "CGO_ENABLED=1")
 	}
 	bin := filepath.Join(sharedBinDir, sub, "geblang")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	args = append(args, "-o", bin, ".")
 	build := exec.Command("go", args...)
 	build.Env = env
@@ -89,5 +95,6 @@ func isolatedBytecodeCache(t testing.TB) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("XDG_CACHE_HOME", home)
+	t.Setenv("LocalAppData", home)
 	return filepath.Join(home, "geblang", "bytecode")
 }

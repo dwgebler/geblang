@@ -1,0 +1,46 @@
+module decorated_call_trace_donor;
+import errors;
+
+/** Returns the names of the functions in an error's trace, innermost first. */
+export func names(Error e): string {
+    list<string> found = [];
+    for (f in errors.frames(e)) {
+        found.push(f["function"] as string);
+    }
+    return found.join(" < ");
+}
+
+export func seen(): string {
+    try {
+        throw ValueError("seen");
+    } catch (ValueError e) {
+        return names(e);
+    }
+}
+
+/** Calls the decorated function unchanged. */
+export func passes(func f): func {
+    return func(any ... args): any { return f(...args); };
+}
+
+export func calls(any f): any {
+    return f();
+}
+
+export class Resource {
+    list<string> log = [];
+
+    func __enter(): Resource {
+        this.log.push(seen());
+        return this;
+    }
+
+    func __exit(): void {
+        this.log.push(seen());
+    }
+
+    func __contains(any item): bool {
+        this.log.push(seen());
+        return true;
+    }
+}

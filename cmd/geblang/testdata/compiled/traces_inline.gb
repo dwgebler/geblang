@@ -1,0 +1,39 @@
+import io;
+import errors;
+import traces_base as base;
+
+func show(string at, Error e): void {
+    string text = "${at}: ${e.message}";
+    for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+    io.println(text);
+}
+
+func here(string at): int {
+    try { throw ValueError("seen from ${at}"); } catch (ValueError e) { show(at, e); }
+    return 1;
+}
+
+func squares(int n): list<int> {
+    return [
+        base.check(x) * here("list")
+        for x in 0..n
+    ];
+}
+
+func nested(int n): dict<int, list<int>> {
+    return {x: [here("nested") + base.check(y) for y in 0..x] for x in 0..n};
+}
+
+func attempt(string at, any f): void {
+    try {
+        io.println("${at} gives ${f()}");
+    } catch (Error e) {
+        show(at, e);
+    }
+}
+
+attempt("list", func(): any { return squares(1); });
+attempt("list", func(): any { return squares(3); });
+attempt("nested", func(): any { return nested(1); });
+attempt("nested", func(): any { return nested(3); });
+attempt("direct", func(): any { return [base.check(x + 1) for x in [0, 1]]; });

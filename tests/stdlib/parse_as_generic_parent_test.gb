@@ -1,0 +1,169 @@
+/**
+ * @title json.parseAs fills the fields of a generic parent class
+ * @summary A field typed `T` in the parent takes the type argument of the
+ * extends clause, which names a class of the file that wrote it even when
+ * the parent's module has one of the same name.
+ */
+import test;
+import db;
+import json;
+import parse_as_generic_parent_donor as donor;
+
+enum Color {
+    Red,
+    Blue
+}
+
+class Leaf {
+    int size;
+}
+
+class LeafBox extends donor.Box<Leaf> {}
+
+class DonorLeafBox extends donor.Box<donor.Leaf> {}
+
+class DeepPair extends donor.Pair<string, Leaf> {}
+
+class Swapped<B, A> extends donor.Pair<B, list<A>> {}
+
+class SwappedHolder {
+    Swapped<int, Leaf> held;
+}
+
+class FloatBox extends donor.Box<float> {}
+
+class ColorBox extends donor.Box<Color> {}
+
+class ShadeBox extends donor.Box<donor.Shade> {}
+
+class NestedBox extends donor.Box<donor.Box<Leaf>> {}
+
+class UnionBox extends donor.Box<Leaf | int> {}
+
+class BuiltLeaf extends donor.Built<Leaf> {}
+
+class FlagBox extends donor.Box<bool> {}
+
+class TextBox extends donor.Box<?string> {}
+
+/** Named like a built-in type, and like a class of the donor. */
+class Task {
+    int size;
+}
+
+class TaskPage extends donor.Box<donor.Box<Task>> {}
+
+class TaskHolder {
+    donor.Box<Task> held;
+}
+
+class LeafHolder {
+    donor.Box<Leaf> held;
+}
+
+class FloatHolder {
+    donor.Box<float> held;
+}
+
+class ParseAsGenericParentTest extends test.Test {
+    @test
+    func classArgumentFillsEveryPositionOfT(): void {
+        LeafBox box = json.parseAs(
+            "{\"item\":{\"size\":1},\"many\":[{\"size\":2}],\"maybe\":{\"size\":3}}",
+            LeafBox
+        );
+
+        this.assertEquals(6, box.item.size + box.many[0].size + box.maybe.size);
+        this.assertTrue(box.item instanceof Leaf);
+    }
+
+    @test
+    func argumentNamesTheClassOfItsOwnFile(): void {
+        DonorLeafBox box = json.parseAs("{\"item\":{\"text\":\"t\"}}", DonorLeafBox);
+        LeafHolder holder = json.parseAs("{\"held\":{\"item\":{\"size\":4}}}", LeafHolder);
+
+        this.assertEquals("t", box.item.text);
+        this.assertEquals(4, holder.held.item.size);
+    }
+
+    @test
+    func argumentsFollowSeveralExtendsClauses(): void {
+        DeepPair pair = json.parseAs("{\"first\":\"f\",\"item\":{\"size\":5}}", DeepPair);
+        SwappedHolder holder = json.parseAs(
+            "{\"held\":{\"first\":6,\"item\":[{\"size\":7}]}}",
+            SwappedHolder
+        );
+
+        this.assertEquals("f5", pair.first + pair.item.size.toString());
+        this.assertEquals(13, holder.held.first + holder.held.item[0].size);
+    }
+
+    @test
+    func numbersConvertToTheArgument(): void {
+        FloatBox box = json.parseAs("{\"item\":1.5,\"many\":[2,2.5]}", FloatBox);
+        FloatHolder holder = json.parseAs("{\"held\":{\"item\":3}}", FloatHolder);
+
+        this.assertEquals(4.0f, box.item + box.many[1]);
+        this.assertEquals(3.0f, holder.held.item);
+    }
+
+    @test
+    func enumNestedAndUnionArguments(): void {
+        ColorBox color = json.parseAs("{\"item\":\"Blue\"}", ColorBox);
+        ShadeBox shade = json.parseAs("{\"item\":\"Light\"}", ShadeBox);
+        NestedBox nested = json.parseAs("{\"item\":{\"item\":{\"size\":8}}}", NestedBox);
+        UnionBox either = json.parseAs("{\"item\":{\"size\":9},\"many\":[1]}", UnionBox);
+
+        this.assertEquals(Color.Blue, color.item);
+        this.assertEquals(donor.Shade.Light, shade.item);
+        this.assertEquals(8, nested.item.item.size);
+        this.assertEquals(9, (either.item as Leaf).size);
+    }
+
+    @test
+    func inheritedConstructorTakesTheArgument(): void {
+        BuiltLeaf built = json.parseAs("{\"item\":{\"size\":10}}", BuiltLeaf);
+
+        this.assertEquals(10, built.item.size);
+    }
+
+    @test
+    func databaseRowsFillTheSameFields(): void {
+        let conn = db.connect("sqlite", ":memory:");
+
+        let row = conn.query("select 'Blue' as item").as(ColorBox).first();
+
+        this.assertEquals(Color.Blue, row.item);
+        conn.close();
+    }
+
+    @test
+    func databaseColumnsConvertByTheArgument(): void {
+        let conn = db.connect("sqlite", ":memory:");
+
+        let flag = conn.query("select 1 as item").as(FlagBox).first();
+        let leaf = conn.query("select '{\"size\":3}' as item").as(LeafBox).first();
+        let text = conn.query("select null as item").as(TextBox).first();
+
+        this.assertEquals(true, flag.item);
+        this.assertEquals(3, leaf.item.size);
+        this.assertTrue(text.item == null);
+        conn.close();
+    }
+
+    @test
+    func classNamedLikeABuiltinTypeIsNotMixedUp(): void {
+        TaskPage page = json.parseAs("{\"item\":{\"item\":{\"size\":4}}}", TaskPage);
+        TaskHolder holder = json.parseAs("{\"held\":{\"item\":{\"size\":5}}}", TaskHolder);
+
+        this.assertEquals(9, page.item.item.size + holder.held.item.size);
+    }
+
+    @test
+    func wrongDataIsStillRefused(): void {
+        this.assertThrowsOf(
+            () => json.parseAs("{\"item\":{\"size\":\"no\"}}", LeafBox),
+            "TypeError"
+        );
+    }
+}

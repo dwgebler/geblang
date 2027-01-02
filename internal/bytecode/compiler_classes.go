@@ -524,8 +524,7 @@ func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, 
 		}
 	}
 	defaults := astDefaultSet{}
-	fieldSource := map[string]string{}
-	fieldDecl := map[string]*ast.DeclarationStatement{}
+	fieldSource := map[string]runtime.InterfaceFieldSource{}
 	for _, ifaceRef := range stmt.Implements {
 		iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]
 		if !ok {
@@ -541,43 +540,59 @@ func (c *Compiler) interfaceMembers(stmt *ast.ClassStatement) ([]ast.Statement, 
 		}
 	}
 	members := append([]ast.Statement(nil), stmt.Members...)
-	visited := map[*ast.InterfaceStatement]bool{}
-	var collectFields func(*ast.InterfaceStatement) error
-	collectFields = func(iface *ast.InterfaceStatement) error {
-		if visited[iface] {
+	visited := map[string]bool{}
+	classParams := typeParameterNames(stmt.Generics)
+	entered := map[*ast.InterfaceStatement]bool{}
+	var collectFields func(ref *ast.TypeRef, ownerParams []string, outer runtime.InterfaceArguments) error
+	collectFields = func(ref *ast.TypeRef, ownerParams []string, outer runtime.InterfaceArguments) error {
+		ref = c.nominalTypeRef(ref)
+		iface, ok := c.interfaceAST[strings.ToLower(ref.Name)]
+		if !ok || entered[iface] {
 			return nil
 		}
-		visited[iface] = true
+		params := typeParameterNames(iface.Generics)
+		clause := c.clauseArguments(ref)
+		for i, arg := range clause {
+			clause[i] = c.expandRecordedTypeAlias(arg)
+		}
+		args := outer.Bind(params, clause, clause, ownerParams)
+		key := iface.Name.Value + "<" + args.Key(params)
+		if visited[key] {
+			return nil
+		}
+		visited[key], entered[iface] = true, true
+		defer delete(entered, iface)
 		for _, field := range iface.Fields {
 			key := strings.ToLower(field.Name.Value)
 			if declaredFields[key] {
 				continue
 			}
+			typ, bound := runtime.BindTypeRef(field.Type, args.Shown)
+			source := runtime.InterfaceFieldSource{Interface: iface.Name.Value, Type: typ.String(), Check: c.qualifyImports(c.expandRecordedTypeAlias(c.resolveTypeRef(typ).String()), classParams, params), Bound: bound}
 			if prev, seen := fieldSource[key]; seen {
-				prevField := fieldDecl[key]
-				if prevField.Type.String() != field.Type.String() {
-					return c.withStatementLocation(stmt, fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.Name.Value, prev, prevField.Type.String(), iface.Name.Value, field.Type.String()))
+				if !prev.Agrees(source) {
+					return c.withStatementLocation(stmt, fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.Name.Value, prev.Interface, prev.Type, source.Interface, source.Type))
 				}
 				continue
 			}
-			fieldSource[key] = iface.Name.Value
-			fieldDecl[key] = field
+			fieldSource[key] = source
+			if bound {
+				typed := *field
+				typed.Type = typ
+				field = &typed
+			}
 			members = append(members, field)
 		}
 		for _, parentRef := range iface.Parents {
-			if parent, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(parentRef).Name)]; ok {
-				if err := collectFields(parent); err != nil {
-					return err
-				}
+			if err := collectFields(parentRef, params, args); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
 	for _, ifaceRef := range stmt.Implements {
-		if iface, ok := c.interfaceAST[strings.ToLower(c.nominalTypeRef(ifaceRef).Name)]; ok {
-			if err := collectFields(iface); err != nil {
-				return nil, err
-			}
+		if err := collectFields(ifaceRef, nil, runtime.InterfaceArguments{}); err != nil {
+			return nil, err
 		}
 	}
 	for _, key := range defaults.order {
@@ -680,6 +695,21 @@ func (c *Compiler) clauseArguments(ref *ast.TypeRef) []string {
 		args = append(args, c.resolveTypeRef(arg).String())
 	}
 	return args
+}
+
+// qualifyImports spells each imported name in typ with its module, leaving out the type parameters in scope.
+func (c *Compiler) qualifyImports(typ string, typeParams ...[]string) string {
+	return native.QualifyTypeNames(typ, func(name string) string {
+		for _, params := range typeParams {
+			if slices.Contains(params, name) {
+				return name
+			}
+		}
+		if imported, ok := c.fromImports[name]; ok {
+			return imported
+		}
+		return c.resolveQualifiedClassName(name)
+	})
 }
 
 func (c *Compiler) compileInterfaceStatement(stmt *ast.InterfaceStatement) error {

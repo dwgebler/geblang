@@ -1,0 +1,36 @@
+/**
+ * @title Helpers for the detached body trace tests
+ * @summary Catches an error and lists its frames, and calls back into the importing file.
+ */
+module detached_body_trace_donor;
+import errors;
+import test;
+
+func names(Error e): string {
+    return (errors.frames(e).map((any f) => f["function"]) as list<string>).join(" < ");
+}
+
+export func caughtHere(): string {
+    try {
+        throw ValueError("caught");
+    } catch (Error e) {
+        return names(e);
+    }
+}
+
+export func namesOf(callable f): string {
+    try {
+        f();
+    } catch (Error e) {
+        return names(e);
+    }
+    return "";
+}
+
+export func call(callable f): any {
+    return f();
+}
+
+export func run(any cls): void {
+    test.run(cls, {});
+}

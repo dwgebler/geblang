@@ -61,6 +61,10 @@ let x = 42;
 io.println(x.type);   # int
 ```
 
+An object whose class has a [field named
+`type`](06-classes-interfaces.md#names-a-field-can-have) gives that field instead.
+Use `typeof` when the value can be any object.
+
 `reflect.typeOf(x)` returns the same `Type` value:
 
 ```gb
@@ -74,12 +78,14 @@ io.println(reflect.typeOf([1, 2, 3]));  # list
 
 A `Type` value has no methods: `typeof(1).toString()` raises `RuntimeError`
 "unknown method Type.toString", whatever the method name and argument count,
-and `geblang check` reports it, also on a `.type` result (`x.type.toString()`)
+and `geblang check` reports it, also on the `.type` of a value known to have no
+such field (`x.type.toString()`)
 and on a built-in type name used as a value (`int.toString()`). Reading any
 member other than `.type` from a Type value raises "unknown method
 Type.name" when the line runs, and so does assigning one
 (`typeof(1).name = "n"`, `t.name += "n"`); `geblang check` reports the
-read on a `typeof`, `reflect.typeOf` or `.type` result, or on a `let`
+read on a `typeof`, `reflect.typeOf` or `.type` result (unless the value might have a
+field named `type`), or on a `let`
 initialised from one (`typeof(1).name` is "Type has no member name"). Use
 interpolation (`"${typeof(1)}"`) or
 `as string` for its name. `.type` on a `Type` value is `Type`, like

@@ -1,7 +1,6 @@
 package evaluator
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"geblang/internal/ast"
@@ -11,8 +10,6 @@ import (
 	mrand "math/rand"
 	"net/http"
 	neturl "net/url"
-	"os"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,12 +17,8 @@ import (
 	"github.com/gorilla/websocket"
 )
 
-func newHTTPRequest(method, address string, body io.Reader) (*http.Request, error) {
-	return http.NewRequest(method, native.EncodeAddressQuery(address), body)
-}
-
 // batch helpers so a Builder can be passed directly to fetchAll.
-func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client, error) {
+func (e *Evaluator) httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client, error) {
 	urlVal, ok := this.Field("_url").(runtime.String)
 	if !ok {
 		return nil, nil, fmt.Errorf("Builder: url is not set")
@@ -43,31 +36,16 @@ func httpRequestFromBuilder(this *runtime.Instance) (*http.Request, *http.Client
 		if err := native.RequireRestrictGroup(native.GroupFS, "http.Builder.withBodyFile"); err != nil {
 			return nil, nil, err
 		}
-		// Stream the file as the body; the http client closes it after Do.
-		file, err := os.Open(pathVal.Value)
-		if err != nil {
-			return nil, nil, fmt.Errorf("withBodyFile: %w", err)
-		}
-		info, err := file.Stat()
-		if err != nil {
-			file.Close()
-			return nil, nil, fmt.Errorf("withBodyFile: %w", err)
-		}
-		req, err = newHTTPRequest(method, finalURL, file)
-		if err != nil {
-			file.Close()
-			return nil, nil, err
-		}
-		req.ContentLength = info.Size()
+		req, err = newHTTPFileRequest(method, finalURL, pathVal.Value)
 	} else {
-		body := ""
-		if b, ok := this.Field("_body").(runtime.String); ok {
-			body = b.Value
+		body, bodyErr := e.builderBodyReader(this)
+		if bodyErr != nil {
+			return nil, nil, bodyErr
 		}
-		req, err = newHTTPRequest(method, finalURL, strings.NewReader(body))
-		if err != nil {
-			return nil, nil, err
-		}
+		req, err = newHTTPRequest(method, finalURL, body)
+	}
+	if err != nil {
+		return nil, nil, err
 	}
 	if hdrs, ok := this.Field("_headers").(runtime.HTTPHeaders); ok {
 		for key, vals := range hdrs.Values {
@@ -116,57 +94,6 @@ func applyBuilderQuery(rawURL string, queryVal runtime.Value) (string, error) {
 	}
 	parsed.RawQuery = existing + q.Encode()
 	return parsed.String(), nil
-}
-
-// httpBodyReader converts a Geblang body value into an io.Reader the
-// HTTP client can consume. Strings and bytes use in-memory readers
-// (Content-Length is set automatically by net/http). An IOStream
-// hands back its underlying reader, which produces chunked
-// transfer-encoding for unknown-length bodies. Returns (nil, nil) for
-// runtime.Null so callers can build requests without a body.
-func (e *Evaluator) httpBodyReader(value runtime.Value, label string) (io.Reader, error) {
-	switch v := value.(type) {
-	case nil, runtime.Null:
-		return nil, nil
-	case runtime.String:
-		return strings.NewReader(v.Value), nil
-	case runtime.Bytes:
-		return bytes.NewReader(v.Value), nil
-	case runtime.NativeObject:
-		if v.Kind == "IOStream" || v.Kind == "IOCapture" {
-			handle, err := e.ioStreamHandle(v)
-			if err != nil {
-				return nil, err
-			}
-			if handle.reader == nil {
-				return nil, fmt.Errorf("%s body stream is not readable", label)
-			}
-			if handle.bufReader != nil {
-				return handle.bufReader, nil
-			}
-			return handle.reader, nil
-		}
-		if native.FileHandle.Is(v) {
-			file, err := e.fileHandle(v)
-			if err != nil {
-				return nil, err
-			}
-			// The handle is borrowed: hiding Close stops the HTTP client closing the caller's file.
-			return struct{ io.Reader }{file}, nil
-		}
-	case *runtime.Instance:
-		if v == nil {
-			break
-		}
-		inner, ok := v.GetField("handle")
-		if !ok {
-			break
-		}
-		if _, ok := inner.(runtime.NativeObject); ok {
-			return e.httpBodyReader(inner, label)
-		}
-	}
-	return nil, native.OptionValueError("%s body must be string, bytes, or IOStream (got %s)", label, value.TypeName())
 }
 
 func (e *Evaluator) httpRequest(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -358,7 +285,7 @@ func (e *Evaluator) httpRequestWithOptions(call *ast.CallExpression, args []runt
 	if value, found := dictField(options, "body"); found {
 		bodyReader, err = e.httpBodyReader(value, call.Callee.String())
 		if err != nil {
-			return nil, native.OptionValueError("%s", err.Error())
+			return nil, httpBodyOptionError(err)
 		}
 	}
 	req, err := newHTTPRequest(method, url, bodyReader)
@@ -528,8 +455,8 @@ func defaultRetryStatuses() map[int]struct{} {
 }
 
 // doHTTPRequestWithRetries wraps doHTTPRequest with attempt looping and
-// exponential backoff plus full jitter. The request body is buffered up
-// front so it can be re-sent on each attempt.
+// exponential backoff plus full jitter. A body that cannot be read again
+// gets a single attempt.
 func doHTTPRequestWithRetries(client *http.Client, req *http.Request, opts httpRetryOptions) (runtime.Value, error) {
 	ev := native.StartCapturedCall(native.CaptureHTTP)
 	if ev == nil {
@@ -554,31 +481,35 @@ func doHTTPRequestAttempts(client *http.Client, req *http.Request, opts httpRetr
 	if statuses == nil {
 		statuses = defaultRetryStatuses()
 	}
-	var bodyBytes []byte
-	if req.Body != nil {
-		var err error
-		bodyBytes, err = io.ReadAll(req.Body)
-		_ = req.Body.Close()
+	if owned, ok := req.Body.(ownedFileBody); ok {
+		defer owned.file.Close()
+	}
+	if req.Body != nil && req.GetBody == nil {
+		attempts = 1
+	}
+	retry := func(attempt int) error {
+		httpRetrySleep(opts, attempt)
+		if req.GetBody == nil {
+			return nil
+		}
+		body, err := req.GetBody()
 		if err != nil {
-			return nil, 0, err
+			return err
 		}
+		// The transport may still hold the request of the last attempt.
+		req = req.WithContext(req.Context())
+		req.Body = body
+		return nil
 	}
-	resetBody := func() {
-		if bodyBytes == nil {
-			return
-		}
-		req.Body = io.NopCloser(bytes.NewReader(bodyBytes))
-		req.ContentLength = int64(len(bodyBytes))
-	}
-	resetBody()
 	var lastErr error
 	for attempt := 1; attempt <= attempts; attempt++ {
 		resp, err := doWatchedHTTP(client, req, opts.phase)
 		if err != nil {
 			lastErr = err
 			if attempt < attempts {
-				httpRetrySleep(opts, attempt)
-				resetBody()
+				if err := retry(attempt); err != nil {
+					return nil, 0, err
+				}
 				continue
 			}
 			return nil, 0, err
@@ -588,16 +519,18 @@ func doHTTPRequestAttempts(client *http.Client, req *http.Request, opts httpRetr
 		if readErr != nil {
 			lastErr = readErr
 			if attempt < attempts {
-				httpRetrySleep(opts, attempt)
-				resetBody()
+				if err := retry(attempt); err != nil {
+					return nil, 0, err
+				}
 				continue
 			}
 			return nil, resp.StatusCode, readErr
 		}
 		_, shouldRetry := statuses[resp.StatusCode]
 		if shouldRetry && attempt < attempts {
-			httpRetrySleep(opts, attempt)
-			resetBody()
+			if err := retry(attempt); err != nil {
+				return nil, 0, err
+			}
 			continue
 		}
 		status := runtime.NewInt64(int64(resp.StatusCode))
@@ -1111,7 +1044,12 @@ func (e *Evaluator) closeWebSocketID(id int64) error {
 		delete(e.websockets, id)
 		e.releaseHandle(id)
 	}
+	shut := e.shutWebsockets[id]
+	delete(e.shutWebsockets, id)
 	e.wsMu.Unlock()
+	if shut {
+		return nil
+	}
 	if !ok {
 		return fmt.Errorf("unknown websocket connection %d", id)
 	}
@@ -1310,7 +1248,7 @@ func (e *Evaluator) httpBuild(call *ast.CallExpression, args []runtime.Value) (r
 	}), nil
 }
 
-func httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
+func (e *Evaluator) httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
 	method, body, err := requestSpecShape(spec, "request spec ")
 	if err != nil {
 		return nil, "", err
@@ -1328,7 +1266,11 @@ func httpBuildReqFromSpec(spec runtime.Dict) (*http.Request, string, error) {
 		return nil, "", native.OptionValueError("request spec url must be a string")
 	}
 	urlStr := urlText.Value
-	req, err := newHTTPRequest(method, urlStr, strings.NewReader(body))
+	bodyReader, err := e.httpBodyReader(body, "request spec")
+	if err != nil {
+		return nil, urlStr, httpBodyOptionError(err)
+	}
+	req, err := newHTTPRequest(method, urlStr, bodyReader)
 	if err != nil {
 		return nil, urlStr, err
 	}
@@ -1370,14 +1312,14 @@ func httpStreamResult(result runtime.Value, idx int, url string) runtime.Value {
 
 // httpPrepareElement materialises a request from a batch element, which may
 // be a request-spec dict or a Builder instance.
-func httpPrepareElement(el runtime.Value) (*http.Request, *http.Client, error) {
+func (e *Evaluator) httpPrepareElement(el runtime.Value) (*http.Request, *http.Client, error) {
 	switch v := el.(type) {
 	case runtime.Dict:
-		req, _, err := httpBuildReqFromSpec(v)
+		req, _, err := e.httpBuildReqFromSpec(v)
 		return req, defaultHTTPClient, err
 	case *runtime.Instance:
 		if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
-			return httpRequestFromBuilder(v)
+			return e.httpRequestFromBuilder(v)
 		}
 	}
 	return nil, nil, fmt.Errorf("request must be a dict spec or a request Builder")
@@ -1406,27 +1348,27 @@ func httpBatchLimit(args []runtime.Value, from int, label string) (int, error) {
 // httpRunBatch runs prepare+request for each element concurrently, capped at
 // limit (0 = unbounded), preserving input order. Returns a Task resolving to
 // a list where each element is a Response or an {error} dict.
-func httpRunBatch(items []runtime.Value, limit int, prepare func(runtime.Value) (*http.Request, *http.Client, error)) *runtime.Task {
+func httpRunBatch(items []runtime.Value, limit int, prepare httpPrepare) *runtime.Task {
 	task := runtime.NewTask()
-	items = slices.Clone(items)
+	requests := httpBatchRequests(items, prepare)
 	runtime.AsyncEnter()
 	go func() {
 		defer runtime.AsyncLeave()
-		results := make([]runtime.Value, len(items))
+		results := make([]runtime.Value, len(requests))
 		var sem chan struct{}
 		if limit > 0 {
 			sem = make(chan struct{}, limit)
 		}
 		var wg sync.WaitGroup
-		for i, item := range items {
+		for i, request := range requests {
 			wg.Add(1)
-			go func(idx int, it runtime.Value) {
+			go func(idx int) {
 				defer wg.Done()
 				if sem != nil {
 					sem <- struct{}{}
 					defer func() { <-sem }()
 				}
-				req, client, err := prepare(it)
+				req, client, err := request()
 				if err != nil {
 					results[idx] = httpErrorResult(err)
 					return
@@ -1437,7 +1379,7 @@ func httpRunBatch(items []runtime.Value, limit int, prepare func(runtime.Value) 
 					return
 				}
 				results[idx] = result
-			}(i, item)
+			}(i)
 		}
 		wg.Wait()
 		task.Complete(&runtime.List{Elements: results}, nil)
@@ -1460,7 +1402,7 @@ func (e *Evaluator) httpFetchAll(call *ast.CallExpression, args []runtime.Value)
 	if err != nil {
 		return nil, err
 	}
-	return httpRunBatch(list.Items(), limit, httpPrepareElement), nil
+	return httpRunBatch(list.Items(), limit, e.httpPrepareElement), nil
 }
 
 func (e *Evaluator) httpGetAll(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
@@ -1507,11 +1449,11 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 	id := e.newHandleIDFor(e.callOwner(call))
 	ensureMap(&e.httpFetchStreams)[id] = sh
 	e.httpFetchStreamMu.Unlock()
-	for i, specVal := range specs {
+	for i, request := range httpBatchRequests(specs, e.httpPrepareElement) {
 		runtime.AsyncEnter()
-		go func(idx int, sv runtime.Value) {
+		go func(idx int) {
 			defer runtime.AsyncLeave()
-			req, client, prepErr := httpPrepareElement(sv)
+			req, client, prepErr := request()
 			resolvedURL := ""
 			if req != nil {
 				resolvedURL = req.URL.String()
@@ -1526,7 +1468,7 @@ func (e *Evaluator) httpFetchStream(call *ast.CallExpression, args []runtime.Val
 				return
 			}
 			ch <- httpStreamResult(result, idx, resolvedURL)
-		}(i, specVal)
+		}(i)
 	}
 	return runtime.NewInstance(e.httpFetchStreamClass, map[string]runtime.Value{"handle": native.HTTPFetchStreamHandle.Value(id)}), nil
 }
@@ -1548,7 +1490,7 @@ func buildResponseInstance(class *runtime.Class, label string, args []runtime.Va
 	// single-dict form above stays keyed.
 	if len(args) >= 1 {
 		switch args[0].(type) {
-		case runtime.String, runtime.Bytes, runtime.Int, runtime.NativeObject:
+		case runtime.String, runtime.Bytes, runtime.NativeObject:
 			body = args[0]
 		default:
 			body = runtime.String{Value: args[0].Inspect()}

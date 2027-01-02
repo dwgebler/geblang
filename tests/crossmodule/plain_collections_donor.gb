@@ -1,0 +1,38 @@
+module plain_collections_donor;
+
+export func total(any values): int {
+    int sum = 0;
+    for (value in values as list<any>) {
+        if (value instanceof callable) {
+            sum = sum + (value() as int);
+        } else {
+            sum = sum + (value as int);
+        }
+    }
+    return sum;
+}
+
+export func put(dict<string, any> target, string key, any value): void {
+    target[key] = value;
+}
+
+export class Animal {
+    string name;
+    list<string> tags = [];
+    dict<string, int> seen = {};
+
+    func Animal(string name) {
+        this.name = name;
+    }
+
+    func push(string tag): Animal {
+        this.tags.push(tag);
+        return this;
+    }
+}
+
+export class Dog extends Animal {
+    func Dog(string name) {
+        parent(name);
+    }
+}

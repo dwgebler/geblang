@@ -238,6 +238,100 @@ same file. It leaves out:
   be a data class that `parseAs`, `rows.as(Class)` or a similar mapper fills in;
 - a class with a class decorator, or whose parent is in another module.
 
+### Declaring a parent's field again
+
+A subclass can declare a field its parent already has, with another type or
+another starting value. The subclass's declaration then replaces the parent's for
+objects of the subclass:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Event {
+    any kind = 5;
+}
+
+class Charge extends Event {
+    string kind = "charge";
+}
+
+io.println(Event().kind);
+io.println(Charge().kind);
+```
+
+```text
+5
+charge
+```
+
+- **The starting value** is the subclass's. Without one the field starts as
+  `null`. The parent's default is not evaluated.
+- **The type** is the subclass's. A parent constructor or method that assigns a
+  value of another type throws `TypeError`.
+- **Field decorators** are the subclass's too. Those on the parent's field do not
+  run.
+
+An interface that asks for a field the class already inherits does not declare it
+again. The field keeps the parent's starting value, decorators and `@immutable`.
+Its values must fit the type the interface gives:
+
+<!-- doctest:run -->
+```gb
+import io;
+
+interface Labelled {
+    string label;
+}
+
+class Item {
+    string label = "item";
+}
+
+class Product extends Item implements Labelled {}
+
+io.println(Product().label);
+```
+
+```text
+item
+```
+
+### Names a field can have
+
+A field of a class or an interface can have any name, including reserved words
+such as `type`, `parent` and `class`. Variables and parameters cannot use
+reserved words.
+
+<!-- doctest:run -->
+```gb
+import io;
+
+class Event {
+    string type = "payment";
+    ?string parent = null;
+}
+
+class Ping {}
+
+let event = Event();
+event.parent = "evt_1";
+io.println("${event.type} ${event.parent}");
+io.println(Ping().type);
+io.println(typeof(event));
+```
+
+```text
+payment evt_1
+Ping
+Event
+```
+
+`.type` normally gives the [type of a value](17-reflection.md), as it does for
+`Ping()` above. When the class has a field named `type`, it gives the field. Use
+`typeof(value)` to get the type of any value. `Event.type` is always the type,
+so a static field cannot be named `type`.
+
 ### Only declared fields exist
 
 You cannot add a field to an object by assigning to it. That catches spelling
@@ -452,9 +546,22 @@ u.name = "Ada L.";          # ok
 u.id = "u2";                # throws ImmutableError
 ```
 
-A set-once field inherited from a parent class is locked too. It cannot have a
-default value: `@immutable int x = 5;` is a compile error, because the
-constructor must set it.
+It cannot have a default value: `@immutable int x = 5;` is a compile error,
+because the constructor must set it.
+
+**Inherited set-once fields** are locked too:
+
+- When the parent has a constructor, the field is locked as soon as that
+  constructor returns, so the subclass's constructor cannot change it after
+  `parent(...)`.
+- When the parent has none, the subclass's constructor may set the field, and it
+  is locked when construction ends.
+- A class without any constructor locks its set-once fields, its own and
+  inherited, as soon as the object exists. `parseAs` and `rows.as(Class)` still
+  fill them in.
+- When a subclass [declares the field
+  again](#declaring-a-parents-field-again), only its own declaration counts. Without
+  `@immutable` there, the field can change.
 
 ## Data classes
 

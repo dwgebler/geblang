@@ -29,6 +29,13 @@ func parsedBindingRef(bound string) *ast.TypeRef {
 //
 //go:noinline
 func (vm *VM) execRare(instruction *Instruction, ip int) (int, error) {
+	if instruction.Op == opStop {
+		vm.stopIP = ip
+		return 0, errStopped
+	}
+	if instruction.Op == opCompiled {
+		return vm.runCompiled(instruction, ip)
+	}
 	if instruction.Op != OpCallBody {
 		return ip, vm.execRareOp(*instruction)
 	}
@@ -126,8 +133,11 @@ func (vm *VM) execRareOp(instruction Instruction) error {
 // OpGetField's optional second operand: the receiver is a built-in type written by name, not a held Type value.
 const getFieldTypeNamespace int64 = 1
 
-// OpTypeOf's optional operand: the operand spells an imported type by name, not a held value.
-const typeOfNamedType int64 = 1
+// OpTypeOf's optional operand for `x.type`, where a field named type comes first; typeOfNamedType when x spells an imported type by name.
+const (
+	typeOfNamedType int64 = 1
+	typeOfMember    int64 = 2
+)
 
 // OpLoadTypeParam's optional third operand: the value is constructed, or its .type is taken.
 const (

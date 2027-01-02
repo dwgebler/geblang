@@ -104,7 +104,7 @@ func TestLimitsApplyToEveryCommandThatRunsCode(t *testing.T) {
 		{"check takes none", "geblang check does not run the program and takes no --max-* limits", []string{"check", "--max-time", "1s", "app.gb"}, 2},
 		{"serve takes none", "geblang serve does not support limits", []string{"serve", "--max-time", "1s", "app.gb"}, 2},
 		{"worker takes none", "worker: limits are not supported", []string{"worker", "--max-time", "1s", "--entry", "app"}, 2},
-		{"native build takes none", "build --serve and build --native do not support restricted mode or limits", []string{"build", "--native", "--max-time", "1s", "--entry", "app", "--out", "x.bin", "."}, 2},
+		{"build --serve takes none", "build --serve does not support restricted mode or limits", []string{"build", "--serve", "--max-time", "1s", "--entry", "app", "--out", "x.bin", "."}, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

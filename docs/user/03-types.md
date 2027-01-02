@@ -502,6 +502,26 @@ func reset(?string s): ?string {
 }
 ```
 
+**Collections and generic types.** After `v instanceof dict<string, any>`, or
+any other collection, generic class, nullable type or alias, you can use `v`
+wherever that type is expected. The test does not change the collection itself,
+so it takes the same elements as before:
+
+```gb
+import io;
+
+func count(list<int> numbers): int {
+    return numbers.length();
+}
+
+any v = [1, 2];
+if (v instanceof list<int>) {
+    list<int> numbers = v;
+    io.println(count(v));    # 2
+    v.push("x");             # ok: the list was not declared list<int>
+}
+```
+
 **Fields and elements.** Only variables are narrowed. In
 `if (holder.row instanceof Wide)`, `geblang check` lets you call the methods of
 `Wide` on `holder.row`, but does not check the calls against `Wide`. For full

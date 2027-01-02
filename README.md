@@ -3,7 +3,7 @@
 **Geblang is a statically typed scripting language**: quick to write, checked
 before it runs, parallel on every core, and built into a single self-contained
 executable. It is a general-purpose language implemented in Go. Current
-version: **1.58.1**. It combines the ergonomics of PHP and Python with strong
+version: **1.59.0**. It combines the ergonomics of PHP and Python with strong
 static typing, generics, decorators, async, and runtime reflection.
 
 [Website](https://geblang.com) | [Documentation](https://geblang.com/docs/) |
@@ -255,7 +255,7 @@ docker run --rm -v "$PWD":/app dwgebler/geblang hello.gb
 docker run --rm -it dwgebler/geblang repl
 
 # Pin a version instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.58.1 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.59.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed
@@ -708,8 +708,8 @@ cp -r .claude/skills/geblang ~/.claude/skills/geblang
 - `cmd/geblang/` - CLI and REPL.
 - `cmd/docsite/` - static reference manual generator.
 - `internal/` - lexer, parser, semantic analyzer, AST,
-  evaluator, bytecode compiler + VM, runtime, LSP, DAP,
-  transpiler.
+  evaluator, bytecode compiler + VM, runtime, native
+  compiler, LSP, DAP.
 - `stdlib/` - source-distributed Geblang stdlib (loaded at
   runtime alongside the binary).
 - `internal/native/` - pure stdlib functions shared by

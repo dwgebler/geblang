@@ -15,7 +15,7 @@ machine that built it. No Geblang installation, no stdlib directory, and no
 | Put the program in a container | [Docker output](#docker-output) |
 | Follow a complete example | [A CLI tool](#full-example-a-cli-tool), [A web server](#full-example-a-web-server) |
 | See what a binary contains | [Inspecting a bundle](#inspecting-a-bundle) |
-| Compile through Go instead | [Native compilation](#native-compilation-experimental) (experimental) |
+| Make a program that computes a lot run faster | [Native builds](#native-builds) |
 
 ## How Bundling Works
 
@@ -137,7 +137,8 @@ absolute path (and `resources.exists("templates")` is `true`), which suits APIs
 that take a directory; `readText` and friends stay file-only. A path must be
 declared and cannot traverse outside the root. A `--resource src=dest` remap
 introduces `dest` only in the built binary. Scripts without a manifest can use
-`resources.withRoot(root)` to select an explicit directory.
+`resources.withRoot(root)` to select an explicit directory. A loop written as
+`for (line in resources.open(name))` closes the file when it ends; otherwise close it yourself.
 
 For a small file whose content should become part of the program itself
 rather than a file extracted at launch, see [Compile-Time File
@@ -168,8 +169,7 @@ io.println("${icon.length()} bytes");
 `bytes`. Both forms require `path` to be a string literal, not a variable or
 an interpolated expression, because the file has to be resolved while the
 program compiles. `embed` works the same way under `geblang run`, `geblang
-test`, `geblang check`, the REPL, and built binaries, and the experimental
-`geblang build --native` path supports it too, including binary embeds.
+test`, `geblang check`, the REPL, and built binaries.
 
 ### Path rules
 
@@ -224,8 +224,8 @@ alternative.
 A bundle is built from a Geblang package. The package needs:
 
 - A `geblang.yaml` manifest that declares the package name and source root.
-- At least one source module that exports a `main(list<string> args)` function
-  to serve as the entry point.
+- An entry point: a source module that exports a `main(list<string> args)`
+  function, or a [script](#building-a-script).
 
 Minimal package layout:
 
@@ -263,7 +263,7 @@ The same entry file runs directly during development: `geblang <file>`
 auto-invokes an exported top-level `main` when the file declares one, forwarding
 command-line arguments and using an `int` return value as the exit code. So a
 `module` that `export func main(list<string> args)` behaves identically whether
-run directly or built. A file with no exported `main` runs as a plain script.
+run directly or built.
 
 A built binary runs its entry module as the program, exactly as `geblang <file>`
 does, rather than importing it. Classes, enums and interfaces declared in the
@@ -274,6 +274,22 @@ binary alike. A file compiled as the program and the same file imported as a
 module are cached separately, so running a module directly never changes how it
 behaves when another program imports it.
 
+### Building a script
+
+A plain script needs no `main` and no manifest. Name it with `--entry`, without
+the `.gb`:
+
+```sh
+geblang build --entry hello --out hello
+```
+
+The binary runs the file from top to bottom, as `geblang hello.gb` does. Every
+argument reaches it through `sys.args()`, including `--help` and `--version`.
+
+The build stops when the entry has nothing to run: a file that starts with
+`module` and exports no `main`, or a script that only declares functions, classes
+and values.
+
 ## Running geblang build
 
 ```sh
@@ -282,7 +298,7 @@ geblang build --entry <module.name> --out <output-path> [<package-dir>]
 
 | Argument | Required | Description |
 |---|---|---|
-| `--entry` | yes, except for a folder of pages | Canonical name of the entry module (must export `main`) |
+| `--entry` | yes, except for a folder of pages | Canonical name of the entry: a module that exports `main`, or a script |
 | `--out` | yes | Path for the output binary |
 | `--resource` | no | Extra resource to embed, in addition to the manifest `resources:`. Repeatable. `--resource <path>` keeps the project-relative path; `--resource <path>=<bundlePath>` remaps it (a directory's contents mirror under `<bundlePath>`), so a build step can embed processed copies without altering the source tree |
 | `--allow-ffi` | no | Bake an FFI allow-list entry (path or glob) into the binary. Repeatable. Adds to the manifest `permissions.ffi`. See Capabilities below |
@@ -422,7 +438,7 @@ restrict a binary built without the flag. Nothing they set can loosen it.
 
 The build itself follows the policy too, so `embed(...)` needs `--grant fs`.
 Resources can be bundled, but the program needs `fs` to read them. `--restrict`
-cannot be combined with `--serve`, `--native` or an `--allow-*` flag, and a
+cannot be combined with `--serve` or an `--allow-*` flag, and a
 `--runtime` binary older than 1.55.0 is refused.
 
 [Limits](17a-security.md#resource-limits) are put into the binary the same way,
@@ -436,7 +452,7 @@ geblang build --entry app.main --out ./dist/app --restrict pure \
 Limits in the project's manifest count too, and the lowest value is used. The
 time starts when the program starts, after the binary has unpacked itself.
 Nothing changes the limits of a built binary. They cannot be combined with
-`--serve` or `--native`.
+`--serve`.
 
 Restricted mode limits which functions the program can call. It is not by
 itself, or together with limits, a safe way to run hostile code.
@@ -553,8 +569,8 @@ when they are the first argument:
 | `--geblang-version` | `<name> <version>` from `geblang.yaml`, then `geblang <version>` and each bundled dependency package's name and version, one per line |
 | `--geblang-notices` | Prints the embedded third-party licence notices |
 
-When the entry `main` takes arguments (`main(list<string> args)`), every
-other argument reaches the application unchanged, including `--help`,
+When the entry `main` takes arguments (`main(list<string> args)`), or the entry
+is a script, every other argument reaches the application unchanged, including `--help`,
 `--version` and `--`, so the application owns its own options. An
 application can print the same identity with `sys.appInfo()`.
 
@@ -839,142 +855,137 @@ unzip ./dist/myapp -d ./bundle-contents
 the bundle was built with, and the canonical name, zip path, and source hash
 for every bundled module.
 
-## Native Compilation (Experimental)
+## Native builds
 
-> **Experimental and unstable.** `geblang build --native` is a preview of an
-> ahead-of-time path that compiles a Geblang program to a standalone native
-> binary by transpiling it to Go. The set of supported language features and
-> stdlib modules below WILL change between releases, and the flag, its output,
-> and its diagnostics are not yet covered by any stability guarantee. For
-> production builds use plain `geblang build` (the bundled-interpreter binary),
-> which supports the whole language.
-
-Instead of bundling the interpreter, `geblang build --native` lowers the entry
-program (and the stdlib modules it uses) to self-contained Go source and
-compiles it with the local Go toolchain. For dispatch-bound code (tight loops,
-recursion, virtual method dispatch) the result runs several times faster than
-the bundled VM; gains shrink for allocation- or string-heavy code.
+`geblang build --native` makes a faster program from the same source. It compiles your
+functions to machine code through Go, and keeps the Geblang runtime in the file for
+everything else.
 
 ```sh
-geblang build --native --entry <module> --out <path> [<package-dir>]
+geblang build --native --entry app.main --out build/app
 ```
 
-It requires a local Go toolchain at least as new as the one that built your
-`geblang`, and builds offline (no module downloads). The entry convention is the
-same as plain `geblang build`: the entry module must `export func main()` (or
-`export func main(list<string> args)`, optionally returning `: int`); a missing
-main is a build error.
+- **Every program builds.** Dynamic values, reflection, decorators, `async`, packages and
+  the whole standard library work as they do under `geblang run`.
+- **Results are the same**, including error messages, stack traces and integers of any
+  size.
+- All the options of `geblang build` work with it, such as `--serve`, `--docker`,
+  `--restrict` and resources. The exception is `--runtime`.
 
-### Safety: it fails at build time, never silently
+It needs Go on the computer that builds, not on the one that runs the program.
+[Setting up Go](#setting-up-go) covers finding and installing it. The first build on a
+computer takes about a minute because it compiles the Geblang runtime too. Later builds
+take seconds. Builds download nothing except Go itself, when you ask for that.
 
-The native compiler is a growing subset of the language. When it meets a feature
-or stdlib function it does not yet support, it **fails the build with a clear
-diagnostic** naming the file, line, and reason, and writes no binary. It never
-emits a binary that behaves differently from the interpreter: supported programs
-are byte-for-byte identical to `geblang run` / `geblang test`, and unsupported
-ones do not build. So it is safe to try `--native` on any program and fall back
-to `geblang build` if it reports something unsupported.
+### What gets faster
 
-### What is supported
+Your own code runs faster; the standard library is compiled already, so time spent there
+stays the same.
 
-- The core language: functions, classes (inheritance and virtual dispatch),
-  interfaces, generics, enums (data variants, instance methods, interface
-  implementation, and the `values()` / `fromName()` static surface), `match`
-  (type / list / enum / guard patterns), exceptions, generators, async/await,
-  list and dict comprehensions, destructuring, closures and arrow functions, optional chaining, spread,
-  named/optional/variadic arguments, `with`, string interpolation, slicing, and dynamic navigation of
-  `any`-typed values (indexing and `as` casts, e.g. over a `json.parse` result).
-- List and dict literals typed by where they go: `list<any> xs = [1, 2]`,
-  `list<int | float>`, a union alias such as `type Num = int | float;
-  list<Num>`, nested literals, and literals passed as arguments, returned,
-  assigned or used as field defaults all take the declared element type.
-- Lists and dicts are shared by reference exactly as in the interpreter:
-  assignment, parameters, returns, fields, closure captures, collection
-  elements, generators and async functions all alias one collection, so a
-  mutation through any name is visible through every other.
-- An existing typed list or dict (`list<int>`, `dict<string, int>`) used where
-  a wider element type (`list<any>`, `list<int | float>`, `dict<string, any>`)
-  is declared shares the same storage too, and a write through the wider name
-  keeps the original element type (`cannot push string to list<int>`, as in
-  the interpreter). Only the outer element, key or value type may widen:
-  `list<list<int>>` to `list<any>` works, to `list<list<any>>` is a build
-  diagnostic.
-- Classes, interfaces and enums declared in another module of the package,
-  whether imported by name (`from m import Store`, including `as` aliases) or
-  used through the module (`m.Store(...)`, `m.Store` in type annotations,
-  `m.Store.make()`, `catch (m.NotFound e)`): construction, fields, instance
-  and static methods, inheritance, interface implementation and generic
-  classes behave as in a single file. All modules compile into one native
-  namespace, so two modules of one program may not declare a type with the
-  same name (a build diagnostic).
-- Reading a missing key from a typed dict (`d["x"]`, `d.get("x")`, nested,
-  through a wider view) gives `null` as in the interpreter: printed,
-  interpolated, compared with `==`, stored in a nullable or `any` slot, or
-  defaulted with `??`. Where that `null` reaches a non-nullable slot or
-  operator (a typed declaration, assignment, field, argument or return, an
-  arithmetic or comparison operand, a condition, an index or a `for` loop),
-  the program raises the interpreter's own error, such as `type error: cannot
-  assign null to int`.
-- Static fields, read and written through the class (`Config.level`,
-  `Config.level += 1`, `Sub.level` for an inherited static) from top-level
-  code, functions, methods, static methods, closures and other modules
-  (`from m import Config` or `m.Config.level`). As in the interpreter, a class
-  is declared when its statement runs: literal statics hold their value from
-  then, computed ones run in member order, and reaching a static before the
-  class is declared raises `"Config" is not declared`.
-- Standard-library modules backed by the Go standard library: `io`, `sys`,
-  `collections`, `math`, `json`, `strings` (including the regex methods),
-  `encoding` (except `sanitizeHtml`, `decodeText` and `encodeText`), `crypt` (the hash functions), `time`,
-  `random`, `re` (including compiled patterns), `bytes`, `url` (including the
-  `URL` object), `csv`, `xml`, `datetime` (functional and object surfaces),
-  `template`, `reflect`.
+| Code | Typical gain over `geblang run` |
+|---|---|
+| Loops, arithmetic and recursion | About 4 times |
+| Calls of functions and methods, other modules' included | 2 to 3 times |
+| Creating objects, calling closures and callbacks | 1.5 to 2 times |
+| Web applications | 10 to 20% less processor time for each request |
+| JSON, regular expressions, dicts, string building, databases | About the same |
 
-### What is not supported yet (these diagnose, use `geblang build`)
+Types help. `int`, `float` and `bool` variables that have a declared type become plain
+machine values, while a value of type `any` is checked at each use.
 
-- Modules backed by third-party libraries: `yaml`, `toml`, `uuid`, `markdown`,
-  `pcre`, `unicode` normalization, and `encoding.sanitizeHtml`, `decodeText` and
-  `encodeText`. A host name with characters outside ASCII in `url` raises
-  `ValueError` when the program runs; write it in its `xn--` form.
-- Stateful / I/O modules: `db`, `http`, `net`, `sockets`, `log`, messaging, and
-  similar.
-- Calling a method on an `any`-typed value (cast it to a concrete type first);
-  assigning into an `any`-typed index.
-- Async function literals and async arrow functions; a `sortBy` / `maxBy`-style
-  key callback whose key type the compiler cannot see (give the callback a
-  return type with `func(...): int { ... }`).
-- Arbitrary-precision integers: native arithmetic uses a fast machine-width path
-  that wraps on overflow rather than promoting to big integers. An integer
-  constant that does not fit in 64 bits is a diagnostic.
-- Decimal arithmetic and comparison operators (casts to and from `decimal` are
-  supported), and `int / int`, whose result is an exact decimal: cast an
-  operand to `float` instead.
-- An `int` value (not a literal) passed, returned, assigned or stored where a
-  `float` or `decimal` is declared: convert it with `as float` or `as decimal`.
-- Partial-application `_` placeholder arguments: use a typed wrapper function instead.
-- Set literals, set comprehensions and generator comprehensions: use a list
-  comprehension, or a generator function for lazy production. A typed set used
-  where a wider element type is declared is also a diagnostic.
-- The identity operators `is` and `is not`.
-- Some static field forms, where the interpreter's `null` has no native
-  equivalent or the initialisation order cannot be reproduced: decorators on a
-  static field, statics on generic or error classes, a static of a
-  non-nullable type without an initializer, a computed (non-literal) static
-  initializer outside the entry module, and a computed initializer that reads
-  a later computed non-nullable static of its own class. A computed
-  non-nullable static read before its initializer runs by any other route
-  stops the program with a runtime error instead of reading `null`.
-- A missing key read from a typed dict of `int`, `float`, `bool`, `string`,
-  list or enum values at a site whose `null` has no native form and whose
-  interpreter error cannot be reproduced (for example a `?T` generic return, a
-  nullable-return function literal, or an operand next to a call with side
-  effects) stops the program with an uncatchable runtime error naming the
-  key. Guard such reads with `hasKey()` or `??`.
+A native program is a larger file than a normal build. It also takes some more memory,
+because more machine code is loaded: up to 60 MB more at the busiest moment in our web
+applications. Start-up time is about the same. Measure with your own program before
+you choose.
 
-### Performance note
+### What still runs on the VM
 
-Repeated string concatenation in a loop (`acc = acc + part`) is O(n^2) in the
-generated Go because Go strings are immutable, so a tight concat loop can be
-slower than the VM. Build large strings with a list and `join`.
+A native program also carries its bytecode, and nearly all functions are compiled
+completely. The VM still runs:
+
+- `yield`; the code around it is compiled
+- a `try` in code outside functions
+- short functions without a loop, a calculation or a call to gain from
+- everything while a [profile](16-deployment.md#profiling) is being taken, so that the
+  profile shows your functions
+
+Results are the same wherever a function runs.
+
+`--explain` lists what the VM runs in your program. It builds nothing, so it does not
+need Go:
+
+```sh
+geblang build --native --explain --entry main
+```
+
+```text
+main.gb
+  numbers (line 21) compiled, except
+    line 21: yield
+  later (line 36) runs on the VM: no loop or calculation worth compiling
+11 functions: 9 compiled completely, 1 in part, 1 run on the VM
+```
+
+### Setting up Go
+
+`geblang build --native --check` reports whether this computer is ready, and
+builds nothing:
+
+```text
+Native builds are ready: Go 1.27.4 at /usr/local/go/bin/go
+```
+
+It exits with 1 when no suitable Go is found, and lists what it found instead
+and how to set Go up on your system. `geblang doctor` has the same answer in its
+`native builds:` line.
+
+The Go release must be at least the one your `geblang` was built with. Geblang
+looks for it in this order:
+
+1. The command that `GEBLANG_GO` names. When it is set, nothing else is tried.
+2. `go` on your `PATH`.
+3. The copy Geblang installed, the usual install folders, and releases that Go
+   has downloaded for itself.
+
+When none is suitable, a build in a terminal offers to download the official Go
+from `go.dev`, about 70 MB and 280 MB unpacked. Geblang checks the download
+against its published checksum and keeps it in its own cache folder:
+
+| System | Folder |
+|--------|--------|
+| Linux | `~/.cache/geblang/go` |
+| macOS | `~/Library/Caches/geblang/go` |
+| Windows | `%LocalAppData%\geblang\go` |
+
+Only native builds use that copy; your own Go and your `PATH` do not change.
+Delete the folder to remove it.
+
+Without a terminal, for example in CI, a build never asks and never downloads:
+it stops with the setup instructions. Pass `--install-go` to allow the download.
+On its own it only sets Go up:
+
+```sh
+geblang build --native --install-go
+```
+
+### Building for another platform
+
+`--target` names the platform the program will run on. Any supported platform
+can build for any other:
+
+```sh
+geblang build --native --target windows/amd64 --entry app.main --out build/app
+geblang build --native --target darwin/arm64 --entry app.main --out build/app-mac
+```
+
+| Target | Runs on |
+|--------|---------|
+| `linux/amd64`, `linux/arm64` | Linux on Intel or AMD, and on ARM |
+| `darwin/amd64`, `darwin/arm64` | macOS on Intel, and on Apple silicon |
+| `windows/amd64`, `windows/arm64` | Windows on Intel or AMD, and on ARM |
+
+Without `--target` the program is for the computer that builds it. For Windows,
+`.exe` is added when `--out` has no extension.
 
 ## Limitations
 

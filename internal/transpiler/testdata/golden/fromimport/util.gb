@@ -1,4 +1,0 @@
-module util;
-
-export func twice(int n): int { return n * 2; }
-export func label(string s): string { return "[" + s + "]"; }

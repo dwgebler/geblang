@@ -477,9 +477,14 @@ func (g *classGraph) lookupAlias(scope *moduleScope, name string) (*moduleScope,
 
 // surface returns a class's methods and fields across its hierarchy; ok is false on any uncertainty so callers stay silent.
 func (g *classGraph) surface(className string) (map[string]bool, bool) {
+	return g.surfaceIn(g.file, className)
+}
+
+// surfaceIn is surface for a class name written in scope.
+func (g *classGraph) surfaceIn(scope *moduleScope, className string) (map[string]bool, bool) {
 	members := map[string]bool{}
 	seen := map[classKey]bool{}
-	for scope, name, parent := g.file, className, ""; name != ""; {
+	for name, parent := className, ""; name != ""; {
 		if g.testBase[parent] {
 			for m := range native.TestBaseMethods {
 				members[strings.ToLower(m)] = true
@@ -571,20 +576,25 @@ func (g *classGraph) staticMember(className, memberLower string) (static, field,
 
 // subclassShadows reports a known subclass of className that declares memberLower as an instance member, which an instance of it reads instead.
 func (g *classGraph) subclassShadows(className, memberLower string) bool {
-	target, ok := g.lookupClass(g.file, className)
-	if !ok {
-		return true
-	}
-	targetKey := classKey{target.scope, target.decl.Name}
 	scopes := []*moduleScope{g.file}
 	for _, scope := range g.modules {
 		if scope != nil {
 			scopes = append(scopes, scope)
 		}
 	}
+	return g.anySubclass(className, scopes, func(c scopedClass) bool { return c.decl.Instance[memberLower] })
+}
+
+// anySubclass reports whether match accepts a subclass of className declared in scopes, or className is unknown.
+func (g *classGraph) anySubclass(className string, scopes []*moduleScope, match func(scopedClass) bool) bool {
+	target, ok := g.lookupClass(g.file, className)
+	if !ok {
+		return true
+	}
+	targetKey := classKey{target.scope, target.decl.Name}
 	for _, scope := range scopes {
 		for _, decl := range scope.model.Classes {
-			if !decl.Instance[memberLower] {
+			if decl.Parent == "" || !match(scopedClass{decl, scope}) {
 				continue
 			}
 			seen := map[classKey]bool{}
@@ -799,12 +809,8 @@ func (g *classGraph) fieldType(className, fieldLower string) (*ast.TypeRef, bool
 			}
 			return ref, true
 		}
-		for _, iface := range c.decl.Implements {
-			if ref, found, ok := g.interfaceFieldType(c.scope, iface, fieldLower, map[classKey]bool{}); !ok {
-				return nil, false
-			} else if found {
-				return ref, ref != nil
-			}
+		if ref, found, ok := g.implementedFieldType(c, fieldLower, nil); !ok || found {
+			return ref, ref != nil
 		}
 		scope, name = c.scope, c.decl.Parent
 	}
@@ -831,6 +837,9 @@ func (g *classGraph) boundFieldType(className, fieldLower string, typeArguments 
 			bound := g.boundMethodRef(c.scope, ref, c.decl.TypeParams, nil, bindings)
 			return bound, bound != nil
 		}
+		if ref, found, ok := g.implementedFieldType(c, fieldLower, bindings); !ok || found {
+			return ref, ref != nil
+		}
 		parentArguments := make([]*ast.TypeRef, len(c.decl.ParentArguments))
 		for i, ref := range c.decl.ParentArguments {
 			parentArguments[i] = g.boundMethodRef(c.scope, ref, c.decl.TypeParams, nil, bindings)
@@ -841,9 +850,20 @@ func (g *classGraph) boundFieldType(className, fieldLower string, typeArguments 
 	return nil, false
 }
 
-// interfaceFieldType reports an interface-provided field's declared type; ok is false only on an ambiguous name.
-func (g *classGraph) interfaceFieldType(scope *moduleScope, name, fieldLower string, seen map[classKey]bool) (*ast.TypeRef, bool, bool) {
-	i, _, found, ok := g.resolveInterface(scope, name)
+// implementedFieldType is interfaceFieldType over the interfaces c implements, with c's own type parameters bound by bindings.
+func (g *classGraph) implementedFieldType(c scopedClass, fieldLower string, bindings map[string]*ast.TypeRef) (*ast.TypeRef, bool, bool) {
+	for i, iface := range c.decl.Implements {
+		arguments := g.boundArguments(c.scope, c.decl.ImplementsArguments[i], c.decl.TypeParams, bindings)
+		if ref, found, ok := g.interfaceFieldType(c.scope, iface, arguments, fieldLower, map[classKey]bool{}); !ok || found {
+			return ref, found, ok
+		}
+	}
+	return nil, false, true
+}
+
+// interfaceFieldType reports an interface-provided field's declared type with the clause's type arguments; ok is false only on an ambiguous name.
+func (g *classGraph) interfaceFieldType(scope *moduleScope, name string, typeArguments []*ast.TypeRef, fieldLower string, seen map[classKey]bool) (*ast.TypeRef, bool, bool) {
+	i, aliasArguments, found, ok := g.resolveInterface(scope, name)
 	if !ok {
 		return nil, false, false
 	}
@@ -852,15 +872,23 @@ func (g *classGraph) interfaceFieldType(scope *moduleScope, name, fieldLower str
 		return nil, false, true
 	}
 	seen[key] = true
+	if len(aliasArguments) > 0 {
+		typeArguments = aliasArguments
+	}
+	bindings := typeBindings(i.decl.TypeParams, typeArguments)
 	if ref, found := i.decl.FieldTypes[fieldLower]; found {
+		if len(i.decl.TypeParams) > 0 {
+			return g.boundMethodRef(i.scope, ref, i.decl.TypeParams, nil, bindings), true, true
+		}
 		ref = i.scope.nativeSpelling(ref)
-		if ref == nil || len(i.decl.TypeParams) > 0 || !g.portableRef(i.scope, ref) {
+		if ref == nil || !g.portableRef(i.scope, ref) {
 			return nil, true, true
 		}
 		return ref, true, true
 	}
-	for _, parent := range i.decl.Parents {
-		if ref, found, ok := g.interfaceFieldType(i.scope, parent, fieldLower, seen); !ok || found {
+	for p, parent := range i.decl.Parents {
+		arguments := g.boundArguments(i.scope, i.decl.ParentArguments[p], i.decl.TypeParams, bindings)
+		if ref, found, ok := g.interfaceFieldType(i.scope, parent, arguments, fieldLower, seen); !ok || found {
 			return ref, found, ok
 		}
 	}

@@ -1,0 +1,22 @@
+module imports_base;
+import imports_deep;
+
+export int calls = 0;
+
+export func plus(int a, int b): int { return a + b; }
+export func viaDeep(int n): int { calls = calls + 1; return imports_deep.step(n) + plus(n, 1); }
+export func risky(int n): int { calls = calls + 1; int r = imports_deep.guard(n); calls = calls + 1; return r + 1; }
+export func power(int n): int { int t = 1; for (int i = 0; i < n; i++) { t = t * 3; calls = calls + 1; } return t; }
+export func wide(float f): float { return f * 1.5f; }
+export func maybe(?int n): int { return n == null ? -1 : n + 1; }
+export func sum(list<int> xs): int { int t = 0; for (x in xs) { t += x; } return t; }
+export func apply(any f, int n): int { return f(n); }
+export func bump(imports_deep.Counter c, int n): int { return c.add(n) + c.add(1); }
+
+export class Shape {
+    string name;
+    func Shape(string name) { this.name = name; }
+    func scale(int n): int { return n * this.size(); }
+    func size(): int { return 3; }
+    func fail(int n): int { if (n == 7) { throw RuntimeError("shape ${this.name}"); } return n; }
+}

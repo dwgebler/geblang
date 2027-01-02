@@ -12,7 +12,7 @@ func TestRun_MethodOnTypeNameOrTypeSelector_RejectedBeforeRunningOnBothRuntimes(
 	dir := t.TempDir()
 	writeCheckFiles(t, dir, map[string]string{
 		"name.gb":     "import io;\nio.println(\"started\");\nio.println(int.toString());\n",
-		"selector.gb": "import io;\nio.println(\"started\");\nany v = 1;\nio.println(v.type.toString());\n",
+		"selector.gb": "import io;\nio.println(\"started\");\nint v = 1;\nio.println(v.type.toString());\n",
 	})
 	want := "Type has no method toString"
 

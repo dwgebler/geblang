@@ -3,6 +3,7 @@ package native
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,7 +75,11 @@ func xmlElementFields(ctx ConversionContext, class runtime.Value, element runtim
 				continue
 			}
 			text, _ := entry.Value.(runtime.String)
-			value, err = xmlScalar(ctx, text.Value, field.Type, field.Name)
+			if members := unionMembers(field.Type); len(members) > 1 {
+				value, _, err = xmlUnionOf(ctx, members, field.Declaring).text(ctx, text.Value, field.Name)
+			} else {
+				value, err = xmlScalar(ctx, text.Value, field.Type, field.Name)
+			}
 		default:
 			continue
 		}
@@ -111,6 +116,11 @@ func xmlTypedValue(ctx ConversionContext, declared string, declaring runtime.Val
 	if inner, ok := xmlListElementType(base); ok {
 		return xmlTypedList(ctx, inner, declaring, elements, field, depth)
 	}
+	if strings.ContainsAny(base, "|(") {
+		if members := unionMembers(declared); len(members) > 1 {
+			return xmlUnionOf(ctx, members, declaring).value(ctx, declaring, elements, field, depth)
+		}
+	}
 	untyped := base == "" || base == "any"
 	if untyped && len(elements) > 1 {
 		return xmlTypedList(ctx, base, declaring, elements, field, depth)
@@ -130,6 +140,104 @@ func xmlTypedValue(ctx ConversionContext, declared string, declaring runtime.Val
 		return xmlElementFields(ctx, class, element, depth+1)
 	}
 	return xmlScalar(ctx, text, declared, field)
+}
+
+// xmlUnion is the members of a union by the shape of the elements they are written as.
+type xmlUnion struct {
+	members, lists, dicts, classes, scalars []string
+	enums                                   []*runtime.EnumDef
+}
+
+func xmlUnionOf(ctx ConversionContext, members []string, declaring runtime.Value) xmlUnion {
+	u := xmlUnion{members: members}
+	for _, member := range members {
+		member = stripOptionalType(member)
+		name, _ := SplitGenericTypeName(member)
+		_, isList := xmlListElementType(member)
+		switch {
+		case isList:
+			u.lists = append(u.lists, member)
+		case member == "list":
+			u.lists = append(u.lists, "list<any>")
+		case name == "dict" || name == "any":
+			u.dicts = append(u.dicts, member)
+		case builtinTypeNames[name] || ctx.ResolveType == nil:
+			u.scalars = append(u.scalars, member)
+		default:
+			class, enum := ctx.ResolveType(declaring, member)
+			if enum != nil {
+				u.enums = append(u.enums, enum)
+			} else if class != nil {
+				u.classes = append(u.classes, member)
+			}
+		}
+	}
+	return u
+}
+
+// value reads elements as the kind of member that their shape allows: a list, a class or dict, or text.
+func (u xmlUnion) value(ctx ConversionContext, declaring runtime.Value, elements []runtime.Dict, field string, depth int) (runtime.Value, error) {
+	as := func(member string) (runtime.Value, error) {
+		return xmlTypedValue(ctx, member, declaring, elements, field, depth+1)
+	}
+	several := func(members ...string) error {
+		return runtime.ClassifiedError{Class: "TypeError", Message: fmt.Sprintf("xml.parseAs: field %s could be %s", field, strings.Join(members, " or "))}
+	}
+	attrs, children, text := xmlElementParts(elements[len(elements)-1])
+	if len(elements) > 1 && len(u.lists) > 0 {
+		if len(u.lists) > 1 {
+			return nil, several(u.lists...)
+		}
+		return as(u.lists[0])
+	}
+	if len(children) > 0 || attrs.Len() > 0 && text == "" {
+		switch {
+		case len(u.dicts) > 0 && (len(children) > 0 || len(u.classes) != 1):
+			return as(u.dicts[0])
+		case len(u.classes) == 1:
+			for _, list := range u.lists {
+				if item, _ := xmlListElementType(list); stripOptionalType(item) != u.classes[0] && xmlClassAt(ctx, stripOptionalType(item), declaring) != nil {
+					return nil, several(u.classes[0], list)
+				}
+			}
+			return as(u.classes[0])
+		case len(u.classes) > 1:
+			return as("any")
+		case len(u.lists) == 1:
+			return as(u.lists[0])
+		}
+	}
+	value, found, err := u.text(ctx, text, field)
+	if err == nil && !found && len(u.lists) == 1 {
+		return as(u.lists[0])
+	}
+	return value, err
+}
+
+// text converts text to a scalar member, or reports false and returns it unchanged.
+func (u xmlUnion) text(ctx ConversionContext, text, field string) (runtime.Value, bool, error) {
+	if text == "" && u.members[0][0] == '?' {
+		return runtime.Null{}, true, nil
+	}
+	unchanged := runtime.String{Value: text}
+	if slices.Contains(u.scalars, "string") {
+		return unchanged, true, nil
+	}
+	if text == "" && slices.ContainsFunc(u.members, func(member string) bool { return member[0] == '?' || member == "null" }) {
+		return runtime.Null{}, true, nil
+	}
+	for _, scalar := range []string{"int", "decimal", "float", "bool"} {
+		if slices.Contains(u.scalars, scalar) {
+			if value, err := xmlScalar(ctx, text, scalar, field); err == nil || errors.Is(err, runtime.ErrExponentBudget) {
+				return value, true, err
+			}
+		}
+	}
+	isCase := slices.ContainsFunc(u.enums, func(enum *runtime.EnumDef) bool {
+		_, err := EnumFromData(enum, unchanged)
+		return err == nil
+	})
+	return unchanged, isCase, nil
 }
 
 func xmlTypedList(ctx ConversionContext, element string, declaring runtime.Value, elements []runtime.Dict, field string, depth int) (runtime.Value, error) {

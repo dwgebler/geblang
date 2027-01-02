@@ -1,0 +1,42 @@
+import db;
+import io;
+
+const Q = "select 1 as id union select 2";
+let c = db.Connection({"driver": "sqlite", "dsn": "file:cursor_loops?mode=memory&cache=shared", "maxOpenConns": 20});
+
+class Keeper {
+    any kept = null;
+    func query(string sql): any { this.kept = c.query(sql); return this.kept; }
+}
+
+func show(string name): void { let n = c.stats()["inUse"]; io.println("${name} ${n}"); }
+
+func sum(int stop): int {
+    int total = 0;
+    for (r in c.query(Q)) {
+        int id = r["id"] as int;
+        if (id == stop) { break; }
+        total = total + id;
+    }
+    return total;
+}
+
+func first(): int { for (r in c.query(Q)) { return r["id"] as int; } return 0; }
+
+func fail(): void { for (r in c.query(Q)) { throw ValueError("body"); } }
+
+func resume(any source): int {
+    for (r in source.query(Q)) { break; }
+    source.kept.next();
+    int id = source.kept.row()["id"] as int;
+    source.kept.close();
+    return id;
+}
+
+for (i in 1..3) { io.println(sum(i)); show("break"); }
+io.println(first());
+show("return");
+try { fail(); } catch (ValueError e) { show(e.message); }
+io.println(resume(Keeper()));
+show("kept");
+c.close();

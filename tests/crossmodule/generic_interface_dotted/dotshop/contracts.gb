@@ -1,0 +1,10 @@
+module dotshop.contracts;
+import dotshop.models;
+
+export interface Keyed<T> {
+    T key;
+}
+
+export interface Owned {
+    list<models.User> key;
+}

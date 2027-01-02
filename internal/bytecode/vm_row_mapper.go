@@ -83,6 +83,11 @@ func (vm *VM) RowMapFieldsForChunkClass(class runtime.BytecodeClass) ([]native.R
 		return nil, err
 	}
 	fields := native.RowMapFieldsFromReflect(list, vm.rowMapEnum)
+	infos, err := vm.classFieldsForConversion(resolved)
+	if err != nil {
+		return nil, err
+	}
+	native.BindRowMapFields(fields, infos, vm.resolveConversionType)
 	native.MarkConstructorDefaults(fields, vm.constructorParams(resolved))
 	return fields, nil
 }

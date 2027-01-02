@@ -3,6 +3,7 @@ package runtime
 import (
 	"iter"
 	"sync/atomic"
+	"unsafe"
 )
 
 // asyncDepth counts live async tasks; while nonzero, field access locks so
@@ -70,7 +71,36 @@ func (s *FieldShape) Len() int { return len(s.names) }
 
 // NewShapedInstance returns an empty instance whose shape's fields live in slots.
 func NewShapedInstance(class *Class, shape *FieldShape) *Instance {
+	switch len(shape.names) {
+	case 1:
+		return inlineInstance[[1]Value](class, shape)
+	case 2:
+		return inlineInstance[[2]Value](class, shape)
+	case 3:
+		return inlineInstance[[3]Value](class, shape)
+	case 4:
+		return inlineInstance[[4]Value](class, shape)
+	case 5:
+		return inlineInstance[[5]Value](class, shape)
+	case 6:
+		return inlineInstance[[6]Value](class, shape)
+	case 7:
+		return inlineInstance[[7]Value](class, shape)
+	case 8:
+		return inlineInstance[[8]Value](class, shape)
+	}
 	return &Instance{Class: class, shape: shape, slots: make([]Value, len(shape.names))}
+}
+
+// inlineInstance allocates an instance and its slots together; A is an array of one Value for each field.
+func inlineInstance[A any](class *Class, shape *FieldShape) *Instance {
+	made := &struct {
+		Instance
+		fields A
+	}{}
+	made.Class, made.shape = class, shape
+	made.slots = unsafe.Slice((*Value)(unsafe.Pointer(&made.fields)), len(shape.names))
+	return &made.Instance
 }
 
 // SlotOf returns the instance's shape and name's slot in it; k is -1 when name has no slot.
@@ -102,6 +132,27 @@ func (i *Instance) getSlotLocked(shape *FieldShape, k int) (Value, bool) {
 	}
 	v := i.slots[k]
 	return v, v != nil
+}
+
+// ReadSlot is GetSlot for a value that goes on a VM's stack.
+func (i *Instance) ReadSlot(shape *FieldShape, k int) (VMValue, bool) {
+	if asyncActive() {
+		v, ok := i.GetSlot(shape, k)
+		return VMValueFromValue(v), ok
+	}
+	if i.shape != shape || shape == nil {
+		return VMValue{}, false
+	}
+	switch v := i.slots[k].(type) {
+	case nil:
+		return VMValue{}, false
+	case SmallInt:
+		return VMValue{Kind: VMKindSmallInt, I64: v.Value}, true
+	case String, *Instance, *List:
+		return VMValue{Kind: VMKindBoxed, Boxed: v}, true
+	default:
+		return VMValueFromValue(v), true
+	}
 }
 
 // SetSlot writes slot k of shape; it reports false when the instance no longer has that shape.

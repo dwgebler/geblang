@@ -1478,7 +1478,7 @@ io.println(natpath.clean("/a/../b"));
 // TestRunScriptVMStrictRejectsUnsupportedBytecode: under --vm-strict,
 // a script that imports a native module under an alias must compile
 // cleanly. Prior to the alias-aware compiler change this failed with
-// "unknown bytecode name natpath".
+// "unknown name 'natpath'".
 func TestRunScriptVMStrictAcceptsAliasedNativeImport(t *testing.T) {
 	dir := t.TempDir()
 	previous, _ := os.Getwd()

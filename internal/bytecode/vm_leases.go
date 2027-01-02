@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"geblang/internal/native"
+	"geblang/internal/profiling"
 	"geblang/internal/runtime"
 )
 
@@ -20,6 +21,10 @@ type ModuleLeaseHost interface {
 	EndLeasedCall(worker *VM)
 	// ReleaseLease hands the worker back; err is the error of the call that ended the lease, if any.
 	ReleaseLease(worker *VM, err error)
+	// KeepLease ends the worker's work for its caller but leaves it with the lease, for RenewLease; false when it cannot be used again.
+	KeepLease(worker *VM) bool
+	// RenewLease gets a kept worker ready for caller, or returns false when caller must not have one.
+	RenewLease(worker, caller *VM) bool
 }
 
 type moduleLeaser interface {
@@ -59,27 +64,9 @@ func leaseArgNeedsBridge(value runtime.VMValue) bool {
 	switch value.Boxed.(type) {
 	case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction:
 		return true
-	case *runtime.List, runtime.Dict:
-		return !scalarCollection(value.Boxed)
 	}
 	return false
 }
-
-// scalarCollection reports a collection whose enforced element types cannot hold a callable needing a bridge.
-func scalarCollection(value runtime.Value) bool {
-	declared := runtime.CollectionDeclaredType(value)
-	if declared == nil || len(declared.Arguments) == 0 {
-		return false
-	}
-	for _, arg := range declared.Arguments {
-		if arg == nil || arg.Operator != "" || arg.Signature || arg.ListAlias || len(arg.Arguments) > 0 || !scalarTypeNames[strings.ToLower(arg.Name)] {
-			return false
-		}
-	}
-	return true
-}
-
-var scalarTypeNames = map[string]bool{"int": true, "float": true, "decimal": true, "string": true, "bool": true, "bytes": true}
 
 // leasedModuleCall runs a plain imported function on the worker this VM leases for its module, with the arguments taken from the stack; handled is false when the pooled path must run.
 func (vm *VM) leasedModuleCall(instruction Instruction, ip int, function *runtime.BytecodeFunction, base, argc int, literals []bool) (int, error, bool) {
@@ -143,11 +130,14 @@ func (vm *VM) runOnLease(lease *moduleLease, instruction Instruction, ip int, fu
 	host.BeginLeasedCall(worker)
 	var result runtime.VMValue
 	var err error
-	if label != "" {
+	switch {
+	case label != "":
 		restore := worker.labelFunctionName(function.Name, label)
 		result, err = worker.runLeasedFunction(function, vm, base, from, frameName)
 		restore()
-	} else {
+	case compiledPrograms != nil:
+		result, err = worker.runLeasedCompiled(function, vm, base, from, frameName)
+	default:
 		result, err = worker.runLeasedFunction(function, vm, base, from, frameName)
 	}
 	if err != nil || !worker.Recyclable() || !worker.leaseIdle() {
@@ -191,6 +181,29 @@ func (vm *VM) leasedEntryEligible(index int64) (direct, literalSafe bool) {
 	return true, true
 }
 
+// runLeasedCompiled is runLeasedFunction for a program with compiled code.
+func (vm *VM) runLeasedCompiled(function *FunctionInfo, caller *VM, base, from int, frameName string) (runtime.VMValue, error) {
+	outcome := entryDeclined
+	oldDepth := vm.adoptCallDepth(caller)
+	var result runtime.VMValue
+	if entry := vm.compiledEntry(function); entry != nil && frameName == "" && !profiling.Active.Load() {
+		host, line, owned := vm.traceHost, vm.traceHostLine, vm.traceHostOwned
+		vm.setTraceHost(caller)
+		result, outcome = vm.runEntryForCaller(entry, vm.CompiledCallBudget(), caller.stack[from:])
+		vm.restoreTraceHost(host, line, owned)
+	}
+	vm.restoreCallDepth(oldDepth)
+	switch outcome {
+	case entryReturned:
+		caller.truncateStackRange(base)
+		return result, nil
+	case entryFailed:
+		caller.truncateStackRange(base)
+		return result, vm.native.takeError()
+	}
+	return vm.runLeasedFunction(function, caller, base, from, frameName)
+}
+
 // runLeasedFunction enters function with caller's stack values from `from` up, truncates caller's stack to base, then runs it to completion as executeFunctionDirect does; frameName renames the entered frame.
 func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from int, frameName string) (runtime.VMValue, error) {
 	baseline := len(vm.frames)
@@ -201,7 +214,9 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 	entryHandlers, entryDefers := len(vm.exceptionHandlers), len(vm.defers)
 	vm.runHandlerBaseline, vm.runDeferBaseline, vm.runSuppressCleanup = entryHandlers, entryDefers, true
 	oldDepthBase := vm.adoptCallDepth(caller)
+	oldInDispatch := vm.inDispatchLoop
 	defer func() {
+		vm.leaveDispatch(oldInDispatch)
 		vm.restoreCallDepth(oldDepthBase)
 		vm.runEntryIP, vm.runInlineExitDepth, vm.traceFrameBaseline = oldEntryIP, oldExitDepth, oldTraceBaseline
 		vm.restoreTraceHost(oldTraceHost, oldTraceHostLine, oldTraceHostOwned)
@@ -214,9 +229,11 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 			vm.defers = vm.defers[:entryDefers]
 		}
 	}()
-	nextIP, lean := vm.enterLeanLeased(function, caller.stack[from:])
+	var nextIP int
 	var err error
-	if !lean {
+	entered := false
+	nextIP, entered = vm.enterLeanLeased(function, caller.stack[from:])
+	if !entered {
 		nextIP, err = vm.enterFunctionVMValue(Instruction{}, 0, function, caller.stack[from:], nil, false)
 	}
 	caller.truncateStackRange(base)
@@ -224,13 +241,15 @@ func (vm *VM) runLeasedFunction(function *FunctionInfo, caller *VM, base, from i
 		return runtime.VMValueNull, err
 	}
 	if frameName != "" && len(vm.frames) > baseline {
-		vm.frames[len(vm.frames)-1].functionName = frameName
+		vm.frames[baseline].functionName = frameName
 	}
 	vm.runEntryIP = nextIP + 1
 	vm.runInlineExitDepth = baseline
 	vm.traceFrameBaseline = baseline
 	vm.setTraceHost(caller)
-	if err := vm.Run(); err != nil {
+	vm.enterRun()
+	vm.inDispatchLoop = true
+	if err := vm.runToEnd(); err != nil {
 		return runtime.VMValueNull, err
 	}
 	return vm.popVM()
@@ -313,6 +332,10 @@ func (vm *VM) releaseLeases() {
 		if !leases[i].worker.reentryActive {
 			leases[i].host.ReleaseLease(leases[i].worker, nil)
 		}
+	}
+	clear(leases)
+	if vm.leases == nil {
+		vm.leases = leases[:0]
 	}
 }
 
@@ -510,6 +533,17 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 	if !ok || instance.Class == nil || instance.HasTypeBindings() {
 		return 0, nil, false
 	}
+	lease, function, label := vm.leasedMethodTarget(ip, instance, name, nameIndex, vm.stack[base+1:], literals != nil)
+	if lease == nil {
+		return 0, nil, false
+	}
+	next, err := vm.runOnLease(lease, instruction, ip, function, base, base, "", label)
+	return next, err, true
+}
+
+// leasedMethodTarget finds the worker and the function for a method of an imported class; lease is nil when the generic path must run.
+func (vm *VM) leasedMethodTarget(ip int, instance *runtime.Instance, name string, nameIndex int64, args []runtime.VMValue, literals bool) (lease *moduleLease, function *FunctionInfo, label string) {
+	argc := len(args)
 	if vm.leaseSites == nil {
 		vm.leaseSites = new(leaseSiteCache)
 	}
@@ -518,15 +552,12 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 		*site = leaseSite{class: instance.Class, ip: ip, nameIndex: nameIndex, argc: argc, index: -1, defaultFn: -1}
 		vm.leaseMethodTarget(site, instance.Class, name)
 	}
-	if site.module == "" {
-		return 0, nil, false
+	if site.module == "" || site.nativeModule && literals {
+		return nil, nil, ""
 	}
-	if site.nativeModule && literals != nil {
-		return 0, nil, false
-	}
-	lease := vm.idleLease(site.module, vm.stack[base+1:])
+	lease = vm.idleLease(site.module, args)
 	if lease == nil {
-		return 0, nil, false
+		return nil, nil, ""
 	}
 	worker := lease.worker
 	if site.worker != worker {
@@ -537,15 +568,14 @@ func (vm *VM) leasedMethodCall(instruction Instruction, ip int, name string, nam
 			site.index, site.literalSafe = worker.leasedMethodIndex(site.target, name, argc)
 		}
 	}
-	if site.index < 0 || (literals != nil && !site.literalSafe) {
-		return 0, nil, false
+	if site.index < 0 || literals && !site.literalSafe {
+		return nil, nil, ""
 	}
-	function := &worker.curMod.Chunk.Functions[site.index]
-	if !worker.stackArgsMatch(function, vm.stack[base+1:]) {
-		return 0, nil, false
+	function = &worker.curMod.Chunk.Functions[site.index]
+	if !worker.stackArgsMatch(function, args) {
+		return nil, nil, ""
 	}
-	next, err := vm.runOnLease(lease, instruction, ip, function, base, base, "", site.label)
-	return next, err, true
+	return lease, function, site.label
 }
 
 // leasedValueCall runs a function or closure value from another module on the leased worker with its arguments left on the stack; handled is false when the generic path must run.

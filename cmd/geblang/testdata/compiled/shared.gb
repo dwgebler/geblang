@@ -1,0 +1,49 @@
+import io;
+import async;
+import shapes_base;
+
+class Tile extends shapes_base.Formatter {
+    func Tile() {}
+    func add(int n): int { return n + 1; }
+}
+
+int total = 0;
+bool stop = false;
+string text = "";
+float mean = 0.0f;
+
+func bump(int n): int { total = total + n; return total; }
+
+func spin(int n): int {
+    for (int i = 0; i < n; i++) { total = total + i; mean = mean + 0.5f; }
+    return total;
+}
+
+let tile = Tile();
+for (int i = 0; i < 300; i++) { total = total + tile.add(i) + tile.twice(1); }
+io.println(total);
+
+/* A callback changes what the loop keeps in a Go variable. */
+list<int> seen = [];
+for (int i = 0; i < 50; i++) {
+    total = total + 1;
+    seen = [1, 2, 3].map(bump);
+    total = total - 2;
+    if (i % 10 == 0) { text += "${total},"; }
+}
+io.println("${seen} ${total} ${text}");
+io.println(spin(100));
+io.println("${[10, 20].map(spin)} ${mean}");
+
+/* A task ends a loop that assigns the same variable. */
+stop = false;
+int turns = 0;
+let task = async.run(() => { stop = true; return bump(1000); });
+while (!stop) { turns++; if (turns < 0) { stop = false; } await async.sleep(1); }
+await task;
+io.println("${stop} ${turns > 0} ${total}");
+
+list<any> tasks = [];
+for (int i = 0; i < 4; i++) { tasks.push(async.run(() => { int t = 0; for (int j = 0; j < 500; j++) { t = t + tile.add(j); } return t; })); }
+for (t in tasks) { total = total + (await t as int); }
+io.println(total);

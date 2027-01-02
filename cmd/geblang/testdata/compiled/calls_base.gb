@@ -1,0 +1,17 @@
+module calls_base;
+
+export func add(int a, int b): int { return a + b; }
+export func half(float a): float { return a / 2.0f; }
+export func at(list<int> xs, int i): int { return xs[i]; }
+export func apply(callable f, int n): int { int t = 0; for (int i = 0; i < n; i++) { t += f(i); } return t; }
+export func counter(int start): func(int): int { int n = start; return (int by_) => { n += by_; return n; }; }
+int calls = 0;
+export func bump(): int { calls += 1; return calls; }
+
+export class Adder {
+    int base;
+    func Adder(int base) { this.base = base; }
+    func plus(int n): int { return this.base + n; }
+    func fail(int n): int { if (n > 1) { throw ValueError("too big: ${n}"); } return n; }
+    static func twice(int n): int { return n * 2; }
+}

@@ -1,6 +1,7 @@
 package evaluator
 
 import (
+	"bytes"
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/native"
@@ -12,7 +13,7 @@ import (
 
 // receivedHeadersDict renders wire headers as one string per name; Set-Cookie becomes a list when repeated because its values cannot be comma-joined.
 func receivedHeadersDict(header http.Header) runtime.Dict {
-	entries := map[string]runtime.DictEntry{}
+	entries := make(map[string]runtime.DictEntry, len(header))
 	for name, values := range header {
 		key := runtime.String{Value: http.CanonicalHeaderKey(name)}
 		var value runtime.Value
@@ -162,21 +163,6 @@ func copyHTTPHeaders(headers runtime.HTTPHeaders) runtime.HTTPHeaders {
 
 func httpHeadersToDict(headers runtime.HTTPHeaders) runtime.Dict {
 	return httpHeadersToSpelledDict(headers, nil)
-}
-
-// headerSpellings maps each canonical header name to the latest spelling a dict used for it.
-func headerSpellings(value runtime.Value) map[string]string {
-	dict, ok := value.(runtime.Dict)
-	if !ok {
-		return map[string]string{}
-	}
-	out := map[string]string{}
-	for _, entry := range dict.ForEachEntry {
-		if key, ok := entry.Key.(runtime.String); ok {
-			out[http.CanonicalHeaderKey(key.Value)] = key.Value
-		}
-	}
-	return out
 }
 
 func httpHeadersToSpelledDict(headers runtime.HTTPHeaders, spellings map[string]string) runtime.Dict {
@@ -800,14 +786,25 @@ func nativeResponseIsNotFound(this *runtime.Instance, args []runtime.Value) (run
 	return runtime.Bool{Value: responseStatusInt64(this) == http.StatusNotFound}, nil
 }
 
+// responseBodyText is the body as writeHTTPBody sends it.
 func responseBodyText(this *runtime.Instance) string {
 	switch v := this.Field("body").(type) {
+	case nil, runtime.Null:
+		return ""
 	case runtime.String:
 		return v.Value
+	case runtime.Bytes:
+		return string(v.Value)
 	case *runtime.Bytes:
 		return string(v.Value)
+	case runtime.NativeObject:
+		if buffer, ok := v.Payload.(*bytes.Buffer); ok {
+			return buffer.String()
+		}
+		return v.Inspect()
+	default:
+		return v.Inspect()
 	}
-	return ""
 }
 
 func nativeResponseText(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -1032,21 +1029,6 @@ func nativeResponseInspect(this *runtime.Instance, args []runtime.Value) (runtim
 		status = value.String()
 	}
 	return runtime.String{Value: "HTTP " + status}, nil
-}
-
-func builtinClass(env *runtime.Environment, name string) (*runtime.Class, error) {
-	if env == nil {
-		return nil, fmt.Errorf("%s class is not available", name)
-	}
-	value, ok := env.Get(name)
-	if !ok {
-		return nil, fmt.Errorf("%s class is not available", name)
-	}
-	class, ok := value.(*runtime.Class)
-	if !ok {
-		return nil, fmt.Errorf("%s is not a class", name)
-	}
-	return class, nil
 }
 
 // nativeInstance gives every declared field a value, as construction does, so unset fields stay assignable.

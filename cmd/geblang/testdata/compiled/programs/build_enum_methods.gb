@@ -1,0 +1,40 @@
+import io;
+
+interface Describable {
+    func describe(): string;
+}
+
+enum Status implements Describable {
+    Active, Suspended, Closed;
+
+    func describe(): string {
+        return match (this) {
+            case Status.Active => "active";
+            case Status.Suspended => "suspended";
+            default => "closed";
+        };
+    }
+
+    func isTerminal(): bool {
+        return match (this) {
+            case Status.Closed => true;
+            default => false;
+        };
+    }
+
+    func loud(): string { return this.describe() + "!"; }
+}
+
+func report(Describable d): string { return d.describe(); }
+
+export func main(): int {
+    for (Status s in [Status.Active, Status.Suspended, Status.Closed]) {
+        io.println(s.describe() + " terminal=" + (s.isTerminal() as string));
+    }
+    io.println(Status.Closed.loud());
+    Describable d = Status.Suspended;
+    io.println(report(d));
+    io.println(report(Status.Active));
+    io.println(Status.Active);
+    return 0;
+}

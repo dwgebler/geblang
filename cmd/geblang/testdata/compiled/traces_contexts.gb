@@ -1,0 +1,165 @@
+import io;
+import errors;
+import json;
+import traces_base as base;
+
+func show(string at, Error e): void {
+    string text = "${at}: ${e.message}";
+    for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+    io.println(text);
+}
+
+func here(string at): void {
+    try { throw ValueError("seen from ${at}"); } catch (ValueError e) { show(at, e); }
+}
+
+func fails(int n): int {
+    list<int> l = [1, 2];
+    return l[n];
+}
+
+func logged(any f): any {
+    return func(int n): int {
+        here("decorator");
+        return f(n) + 1;
+    };
+}
+
+@logged
+func decorated(int n): int {
+    here("decorated");
+    return fails(n);
+}
+
+func callsDecorated(int n): int { return decorated(n) + 1; }
+
+func defers(int n): int {
+    defer here("defer");
+    int m = fails(n);
+    return m + 1;
+}
+
+func defersTwice(int n): int {
+    defer base.seen("defer in module");
+    return defers(n) + 1;
+}
+
+interface Named {
+    func name(): string;
+    func label(int n): string {
+        here("default");
+        return this.name() + "${fails(n)}";
+    }
+}
+
+class Item implements Named {
+    any f;
+    static int made = 0;
+    func Item(any f) { this.f = f; Item.made = Item.made + 1; }
+    func name(): string { here("name"); return "item"; }
+    func run(int n): int { any f = this.f; return f(n) + 1; }
+    func viaJson(): string { return json.stringify({"n": this.run(5)}); }
+    func sum(int a, int b): int { return this.run(a) + this.run(b); }
+    func __lt(Item other): bool { here("less"); return Item.made > fails(5); }
+    func __index(int n): int { return fails(n) + 1; }
+}
+
+class Special extends Item {
+    func Special(any f) { parent(f); here("special"); }
+    func run(int n): int { return parent.run(n) + 1; }
+}
+
+func pick(int n): int { return fails(n); }
+func pick(string s): int { return fails(s.length()); }
+
+func generic<T>(T value, int n): T {
+    here("generic");
+    fails(n);
+    return value;
+}
+
+func optional(int n, int m = fails(n)): int { return n + m; }
+
+func several(int first, int... rest): int {
+    int t = first;
+    for (r in rest) { t += fails(r); }
+    return t;
+}
+
+func matches(any v): int {
+    return match (v) {
+        case int n => fails(n);
+        case string s => fails(s.length());
+        default => 0;
+    };
+}
+
+func widens(any v, int depth): int {
+    if (depth > 0) { return widens(v, depth - 1) + 1; }
+    int n = v;
+    return fails(n);
+}
+
+func tails(any v, int depth): int {
+    if (depth > 0) { return tails(v, depth - 1); }
+    return pick(v as int);
+}
+
+func attempt(string at, any f): void {
+    try {
+        io.println("${at} gives ${f()}");
+    } catch (Error e) {
+        show(at, e);
+    }
+}
+
+func again(int n, string at): int {
+    for (int i = 0; i < 2; i++) {
+        try {
+            try {
+                fails(n);
+            } catch (IOError e) {
+                io.println("not this");
+            } finally {
+                here(at);
+            }
+        } catch (Error e) {
+            show(at, e);
+            if (i == 1) { throw e; }
+        }
+    }
+    return n;
+}
+
+Item plain = Item(fails);
+Special special = Special(func(int n): int { here("field"); return fails(n); });
+attempt("decorated", func(): any { return callsDecorated(1); });
+attempt("decorated", func(): any { return callsDecorated(4); });
+attempt("defers", func(): any { return defers(1); });
+attempt("defers", func(): any { return defersTwice(4); });
+attempt("default", func(): any { return plain.label(0); });
+attempt("default", func(): any { return special.label(3); });
+attempt("field", func(): any { return plain.run(1); });
+attempt("field", func(): any { return special.run(3); });
+attempt("sum", func(): any { return special.sum(0, 2); });
+attempt("json", func(): any { return plain.viaJson(); });
+attempt("less", func(): any { return plain < special; });
+attempt("index", func(): any { return plain[3]; });
+attempt("overload", func(): any { return pick(3) + 1; });
+attempt("overload", func(): any { return pick("three") + 1; });
+attempt("generic", func(): any { return generic<string>("a", 1); });
+attempt("generic", func(): any { return generic(1, 3); });
+attempt("optional", func(): any { return optional(1); });
+attempt("optional", func(): any { return optional(3); });
+attempt("several", func(): any { return several(1, 0, 1, 2); });
+attempt("match", func(): any { return matches(5); });
+attempt("match", func(): any { return matches("five"); });
+attempt("widens", func(): any { return widens("text", 3); });
+attempt("widens", func(): any { return widens(6, 3); });
+attempt("tails", func(): any { return tails(6, 3); });
+attempt("tails", func(): any { return tails("x", 3); });
+attempt("again", func(): any { return again(6, "again"); });
+attempt("filter", func(): any { return [1, 2].filter(func(int n): bool { return [n].map(func(int m): int { return fails(m + 1); })[0] > 0; }); });
+for (int i = 0; i < 2; i++) {
+    try { fails(i + 1); } catch (Error e) { show("top", e); } finally { here("top finally"); }
+}

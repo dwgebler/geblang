@@ -1,0 +1,134 @@
+/**
+ * @title Errors rethrown in other modules and inherited through them list every caller
+ * @summary An error rethrown by another module inside a task, and one caught
+ * inside an interface default, inherited method, constructor or field default
+ * that a further module declares, name each calling function.
+ */
+import test;
+import relayed_call_trace_donor as donor;
+import relayed_call_trace_relay as relay;
+
+class Pup extends relay.Dog {}
+
+class Cat extends relay.Dog {
+    func name(): string {
+        return donor.seen();
+    }
+}
+
+async func work(any f): any {
+    return f();
+}
+
+func waits(any f): string {
+    try {
+        await work(f);
+    } catch (Error e) {
+        return donor.names(e);
+    }
+    return "";
+}
+
+func numbers(any f): generator<any> {
+    yield f();
+}
+
+func drains(any f): string {
+    try {
+        for (x in numbers(f)) {}
+    } catch (Error e) {
+        return donor.names(e);
+    }
+    return "";
+}
+
+class RelayedCallTraceTest extends test.Test {
+    @test
+    func caughtWhileTheRelayingModuleRuns(): void {
+        this.assertEquals(
+            "seen < Dog.describe < <closure> < runs < RelayedCallTraceTest.caughtWhileTheRelayingModuleRuns < <top level>",
+            relay.runs(func(): any { return Pup().describe(); })
+        );
+    }
+
+    @test
+    func rethrownInATask(): void {
+        this.assertEquals(
+            "fails < rethrows < work < waits < RelayedCallTraceTest.rethrownInATask < <top level>",
+            waits(donor.rethrows)
+        );
+    }
+
+    @test
+    func rethrownByTwoModulesInATask(): void {
+        this.assertEquals(
+            "fails < rethrows < rethrows < work < waits < RelayedCallTraceTest.rethrownByTwoModulesInATask < <top level>",
+            waits(relay.rethrows)
+        );
+    }
+
+    @test
+    func rethrownInAGenerator(): void {
+        this.assertEquals(
+            "fails < rethrows < numbers < drains < RelayedCallTraceTest.rethrownInAGenerator < <top level>",
+            drains(donor.rethrows)
+        );
+    }
+
+    @test
+    func replacedInATask(): void {
+        this.assertEquals(
+            "replaces < work < waits < RelayedCallTraceTest.replacedInATask < <top level>",
+            waits(donor.replaces)
+        );
+    }
+
+    @test
+    func rethrownByAnInterfaceDefaultInATask(): void {
+        this.assertEquals(
+            "fails < rethrows < Dog.breaks < work < waits < RelayedCallTraceTest.rethrownByAnInterfaceDefaultInATask < <top level>",
+            waits(Pup().breaks)
+        );
+    }
+
+    @test
+    func caughtInAnInterfaceDefault(): void {
+        let want = "seen < Dog.describe < RelayedCallTraceTest.caughtInAnInterfaceDefault < <top level>";
+
+        this.assertEquals(want, relay.Dog().describe());
+        this.assertEquals(want, Pup().describe());
+    }
+
+    @test
+    func caughtInAMethodAnInterfaceDefaultCalls(): void {
+        let rest = " < Dog.describeName < RelayedCallTraceTest.caughtInAMethodAnInterfaceDefaultCalls < <top level>";
+
+        this.assertEquals("seen < Dog.name" + rest, relay.Dog().describeName());
+        this.assertEquals("seen < Dog.name" + rest, Pup().describeName());
+        this.assertEquals("seen < Cat.name" + rest, Cat().describeName());
+    }
+
+    @test
+    func caughtInAnInheritedMethod(): void {
+        this.assertEquals(
+            "seen < Child.hook < Base.report < RelayedCallTraceTest.caughtInAnInheritedMethod < <top level>",
+            relay.Child().report()
+        );
+    }
+
+    @test
+    func caughtInAnInheritedConstructor(): void {
+        this.assertEquals(
+            "seen < Child.hook < Base.Base < RelayedCallTraceTest.caughtInAnInheritedConstructor < <top level>",
+            relay.Child().built
+        );
+    }
+
+    @test
+    func caughtInAFieldDefault(): void {
+        this.assertEquals(
+            "seen < Plain < RelayedCallTraceTest.caughtInAFieldDefault < <top level>",
+            relay.Plain().own
+        );
+    }
+}

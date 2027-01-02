@@ -1,0 +1,57 @@
+import io;
+import calls_base as base;
+
+int seen = 0;
+
+func note(int n): int { seen = seen + n; return seen; }
+func square(int n): int { return n * n; }
+func asFloat(float f): string { return "${f}"; }
+func apply(callable f, int n): int { int t = 0; for (int i = 0; i < n; i++) { t += f(i); } return t; }
+func twice(callable f, any v): any { return f(f(v)); }
+func deep(callable f, int n): int { if (n == 0) { return f(0); } return deep(f, n - 1) + f(n); }
+
+class Offset {
+    int by_;
+    func Offset(int by_) { this.by_ = by_; }
+    func move(int n): int { return n + this.by_; }
+    func __invoke(int n): int { return n - this.by_; }
+}
+
+func risky(int n): int { if (n == 3) { throw ValueError("three"); } return n * 10; }
+
+export func main(): void {
+    int total = 5;
+    let add = (int n) => { total += n; return total; };
+    io.println(apply(add, 5));
+    io.println(total);
+    io.println(apply(square, 5));
+    io.println(apply(note, 5));
+    io.println(seen);
+    Offset o = Offset(100);
+    io.println(apply(o.move, 3));
+    io.println(apply(o, 3));
+    io.println(twice(square, 3));
+    io.println(deep(note, 4));
+    io.println("${twice((string s) => s + "!", "hey")}");
+    let wide = asFloat;
+    for (int i = 0; i < 3; i++) { io.println(wide(2)); }
+    io.println("${[1, 2, 3].map(square)} ${[1, 2, 3, 4].filter((int n) => n % 2 == 0)} ${[3, 1, 2].map(o.move)}");
+    io.println([1, 2, 3].reduce((int a, int b) => a + b, 0));
+    for (int i = 0; i < 3; i++) {
+        io.println("${base.add(i, 2)} ${base.half(3)} ${base.Adder(i).plus(4)} ${base.Adder.twice(i)} ${base.bump()}");
+    }
+    io.println(base.apply(square, 4));
+    io.println(base.apply(add, 4));
+    let count = base.counter(10);
+    io.println("${count(1)} ${count(2)} ${[1, 2].map(count)}");
+    base.Adder far = base.Adder(1);
+    for (int i = 0; i < 4; i++) { try { io.println(far.fail(i)); } catch (ValueError e) { io.println(e.message); } }
+    for (int i = 0; i < 2; i++) { try { io.println("${[1, 2, 3, 4].map(risky)}"); } catch (ValueError e) { io.println(e.message); } }
+    try { io.println(apply(risky, 5)); } catch (ValueError e) { io.println(e.message); }
+    try { io.println(apply((string s) => 1, 5)); } catch (Error e) { io.println(e.message); }
+    try { base.at([1], 4); } catch (Error e) { io.println(e.message); }
+    let named = (int n) => { list<int> l = [1]; return l[n]; };
+    io.println("${[0, 0].map(named)}");
+    apply(named, 3);
+}
+main();

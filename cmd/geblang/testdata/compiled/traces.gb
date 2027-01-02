@@ -1,0 +1,197 @@
+import io;
+import errors;
+import traces_base as base;
+import traces_mid as mid;
+
+func show(string at, Error e): void {
+    string text = "${at}: ${e.message}";
+    for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+    io.println(text);
+}
+
+func here(string at): void {
+    try { throw ValueError("seen from ${at}"); } catch (ValueError e) { show(at, e); }
+}
+
+func deep(int n, string at): int {
+    if (n == 0) {
+        here(at);
+        return 0;
+    }
+    return deep(n - 1, at) + 1;
+}
+
+func fails(int n): int {
+    list<int> l = [1, 2];
+    return l[n];
+}
+
+func catches(int n): int {
+    try {
+        return fails(n) + 1;
+    } catch (Error e) {
+        show("catches", e);
+        here("handler");
+        return -1;
+    } finally {
+        here("finally");
+    }
+}
+
+func rethrows(int n): int {
+    try {
+        return fails(n) + 1;
+    } catch (Error e) {
+        show("rethrows", e);
+        throw e;
+    }
+}
+
+func wraps(int n): int {
+    try {
+        return rethrows(n) + 1;
+    } catch (Error e) {
+        show("wraps", e);
+        throw RuntimeError("wrapped ${e.message}");
+    }
+}
+
+func countdown(int n): int {
+    if (n == 0) { return fails(9); }
+    return countdown(n - 1);
+}
+
+func even(int n): int {
+    if (n == 0) { return fails(8); }
+    return odd(n - 1);
+}
+
+func odd(int n): int {
+    if (n == 0) { return fails(7); }
+    return even(n - 1);
+}
+
+func thenTail(int n): int {
+    int m = n * 2;
+    return countdown(m);
+}
+
+func mixed(int n): int {
+    if (n == 0) { return fails(6); }
+    if (n % 2 == 0) { return mixed(n - 1); }
+    return mixed(n - 1) + 1;
+}
+
+class Amount {
+    int n;
+    func Amount(int n) {
+        if (n > 50) { fails(n); }
+        this.n = n;
+    }
+    func __add(Amount other): Amount { return Amount(this.n + other.n); }
+    func __eq(any other): bool {
+        here("eq");
+        return true;
+    }
+    func __string(): string {
+        here("string");
+        return "amount ${this.n}";
+    }
+    func apply(any f): int { return f(this.n) + 1; }
+    static func of(int n): Amount { return Amount(n); }
+}
+
+class Doubled extends Amount {
+    func Doubled(int n) {
+        parent(n * 2);
+        here("constructor");
+    }
+}
+
+func adder(int more): any {
+    return func(int n): int {
+        here("closure");
+        if (n + more > 20) { throw ValueError("over ${more}"); }
+        return n + more;
+    };
+}
+
+func callbacks(int n): int {
+    list<int> l = [1, 2, n];
+    any f = adder(5);
+    list<int> m = l.map(func(int x): int {
+        return [x].map(f)[0];
+    });
+    return m.reduce(func(int a, int b): int { return a + b; }, 0);
+}
+
+func sorted(): string {
+    list<int> l = [3, 1, 2];
+    bool once = false;
+    l.sort(func(int a, int b): int {
+        if (!once) {
+            once = true;
+            here("sort");
+        }
+        return a - b;
+    });
+    return "${l}";
+}
+
+func attempt(string at, any f): void {
+    try {
+        io.println("${at} gives ${f()}");
+    } catch (Error e) {
+        show(at, e);
+    }
+}
+
+func loops(int n): int {
+    int t = 0;
+    for (int i = 0; i < n; i++) {
+        t += i;
+        try {
+            if (i == 2) { t += fails(t + 5); }
+        } catch (Error e) {
+            show("loop", e);
+        }
+    }
+    return t;
+}
+
+deep(3, "deep");
+deep(300, "deeper");
+io.println(catches(0));
+io.println(catches(5));
+attempt("rethrow", func(): int { return rethrows(3); });
+attempt("wrap", func(): int { return wraps(3); });
+attempt("countdown", func(): int { return countdown(4); });
+attempt("even", func(): int { return even(3); });
+attempt("odd", func(): int { return odd(3) + 1; });
+attempt("thenTail", func(): int { return thenTail(3); });
+attempt("mixed", func(): int { return mixed(5); });
+Amount a = Amount(20);
+attempt("plus", func(): any { return (a + Amount(40)).n; });
+attempt("static", func(): any { return Amount.of(77); });
+attempt("parent", func(): any { return Doubled(30); });
+attempt("built", func(): any { return Doubled(10).n; });
+attempt("equal", func(): any { return a == Amount(1); });
+attempt("string", func(): any { return "${a}"; });
+attempt("method", func(): any { return a.apply(adder(3)); });
+attempt("callbacks", func(): any { return callbacks(3); });
+attempt("callbacks", func(): any { return callbacks(30); });
+attempt("sort", func(): any { return sorted(); });
+io.println(loops(5));
+for (int i = 0; i < 3; i++) {
+    try { io.println(base.twice(i, fails)); } catch (Error e) { show("module", e); }
+    try { io.println(mid.around(i, func(int n): int { return base.twice(n, adder(18 + i)); })); } catch (Error e) { show("modules", e); }
+    try { io.println(mid.stays(i)); } catch (Error e) { show("stays", e); }
+}
+attempt("object", func(): any { return base.Part(3).use(fails); });
+attempt("inherits", func(): any { return mid.Wider(4).use(adder(40)); });
+attempt("parent in module", func(): any { return mid.Wider(-1); });
+attempt("default", func(): any { return mid.Plain().describe(0); });
+attempt("list", func(): any { return base.each([1, 2, 3], func(int n): int { return fails(n); }); });
+attempt("re-entry", func(): any { return mid.nest(6, fails); });
+attempt("tail", func(): any { return mid.last(4); });
+attempt("module rethrow", func(): any { return mid.again(4); });

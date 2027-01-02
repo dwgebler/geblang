@@ -170,6 +170,13 @@ for (message in sub) {
 }
 ```
 
+When the loop itself subscribes, as in `for (message in client.subscribe("orders"))`, the
+subscription ends with the loop, also after `break`, `return` or an error. Messages that the
+loop did not reach are dropped, and the client is ready for normal commands or another
+subscription. A loop over `redis.connect(address).subscribe("orders")` also closes the
+connection. A `Subscription` in a variable stays open until you close it. A `FatalError`
+leaves the subscription of a client that you keep open; close that client.
+
 The per-command `timeoutMs` deadline applies to subscribe and unsubscribe
 round trips but not to waiting for messages, so an idle subscription stays
 open. If the server closes the connection, `next` raises `IOError`; connect a

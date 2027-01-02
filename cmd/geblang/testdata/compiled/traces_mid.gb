@@ -1,0 +1,50 @@
+module traces_mid;
+import io;
+import traces_base as base;
+
+export func around(int n, any f): int {
+    int t = 0;
+    for (int i = 0; i < 2; i++) { t += f(n + i); }
+    return t;
+}
+
+export func stays(int n): int {
+    try {
+        return base.check(n) + 1;
+    } catch (ValueError e) {
+        io.println(base.trail(e));
+        base.seen("caught");
+        return -n;
+    }
+}
+
+export func nest(int n, any f): int {
+    if (n == 0) {
+        base.seen("nest");
+        return f(4);
+    }
+    return base.twice(n, func(int m): int { return nest(n - 1, f) + m; });
+}
+
+export func last(int n): int {
+    if (n == 0) { return base.check(9); }
+    return last(n - 1);
+}
+
+export func again(int n): int {
+    try {
+        return last(n) + 1;
+    } catch (Error e) {
+        io.println(base.trail(e));
+        throw e;
+    }
+}
+
+export class Wider extends base.Part {
+    func Wider(int n) { parent(n); }
+    func use(any f): int { return parent.use(f) + 1; }
+}
+
+export class Plain implements base.Described {
+    func name(): string { return "plain"; }
+}

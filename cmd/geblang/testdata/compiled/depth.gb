@@ -1,0 +1,10 @@
+import io;
+
+class Loop {
+    func again(int n): int { return this.again(n + 1) + 1; }
+}
+
+func forever(int n): int { return Loop().again(n) + forever(n); }
+
+io.println("start");
+forever(0);

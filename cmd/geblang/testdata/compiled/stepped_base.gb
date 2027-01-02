@@ -1,0 +1,27 @@
+module stepped_base;
+
+int visits = 0;
+
+export func square(int n): int {
+    visits = visits + 1;
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum = sum + n;
+    }
+    return sum;
+}
+
+export func during(int n, callable action): string {
+    visits = visits + 1000;
+    string got = action(n) as string;
+    visits = visits + 1;
+    return "${got} ${visits}";
+}
+
+export func count(): int {
+    return visits;
+}
+
+export func clear(): void {
+    visits = 0;
+}

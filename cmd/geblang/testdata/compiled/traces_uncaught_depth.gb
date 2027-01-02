@@ -1,0 +1,10 @@
+import traces_mid as mid;
+
+class Tree {
+    func grow(int n): int {
+        if (n == 0) { return mid.nest(50, func(int x): int { return this.grow(20000); }); }
+        return this.grow(n - 1) + 1;
+    }
+}
+
+Tree().grow(40);

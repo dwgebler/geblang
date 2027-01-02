@@ -28,10 +28,22 @@ func (vm *VM) constructFrom(classInfo *ClassInfo, instance *runtime.Instance, li
 	if err != nil {
 		return err
 	}
-	for _, f := range classInfo.ImmutableFields {
-		instance.LockField(f)
-	}
+	instance.LockFields(vm.setOnceOf(classInfo, instance))
 	return nil
+}
+
+// setOnceOf names the set-once fields that classInfo's constructor locks on instance when it returns.
+func (vm *VM) setOnceOf(classInfo *ClassInfo, instance *runtime.Instance) []string {
+	return instance.SetOnceIn(classInfo.ImmutableFields, func(c *runtime.Class) bool {
+		return c.Name == classInfo.Name && c.Module == vm.moduleName
+	})
+}
+
+// lockModuleFields is setOnceOf for a parent class of another module, locking at once.
+func (vm *VM) lockModuleFields(instance *runtime.Instance, module, class string) {
+	instance.LockFields(instance.SetOnceIn(vm.moduleLoader.ImmutableFieldsForModuleClass(module, class), func(c *runtime.Class) bool {
+		return c.Name == class && c.Module == module
+	}))
 }
 
 // constructAbove runs the inherited zero-argument constructor of a class that declares none.

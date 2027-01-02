@@ -233,10 +233,6 @@ func wordAtPosition(source string, line, char int) string {
 	return text[start:end]
 }
 
-func isIdentByte(b byte) bool {
-	return b == '_' || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
-}
-
 // findDefinition returns the line (0-based) of the definition of name in source, or -1.
 func findDefinition(source, name string) int {
 	syms := extractSymbols(source)

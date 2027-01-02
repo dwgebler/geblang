@@ -1,0 +1,13 @@
+module parse_as_unions_donor;
+
+export class Customer {
+    string id;
+    ?string email = null;
+}
+
+export type CustomerRef = string | Customer;
+
+export class Charge {
+    string id = "";
+    ?CustomerRef customer = null;
+}

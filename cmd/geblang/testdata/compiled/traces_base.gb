@@ -1,0 +1,46 @@
+module traces_base;
+import errors;
+import io;
+
+export func trail(Error e): string {
+    string text = e.message;
+    for (f in errors.frames(e)) { text += " ${f["module"]}.${f["function"]}:${f["line"]}"; }
+    return text;
+}
+
+export func seen(string at): void {
+    try { throw RuntimeError(at); } catch (RuntimeError e) { io.println(trail(e)); }
+}
+
+export func check(int n): int {
+    if (n > 1) { throw ValueError("check ${n}"); }
+    return n;
+}
+
+export func twice(int n, any f): int {
+    int first = f(n);
+    return first + f(n + 1);
+}
+
+export func each(list<int> l, any f): list<int> {
+    return l.map(func(int n): int { return f(n) + 1; });
+}
+
+export class Part {
+    int n;
+    func Part(int n) {
+        if (n < 0) { throw ValueError("part ${n}"); }
+        this.n = n;
+    }
+    func use(any f): int {
+        seen("use");
+        return f(this.n) + 1;
+    }
+}
+
+export interface Described {
+    func name(): string;
+    func describe(int n): string {
+        return this.name() + "${check(n + 2)}";
+    }
+}

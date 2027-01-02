@@ -1,0 +1,24 @@
+module decorated_lease_base;
+
+int calls = 0;
+
+func label(string at): string { return "seen ${at}"; }
+
+export func seen(string at): string {
+    try {
+        throw ValueError(label(at));
+    } catch (ValueError e) {
+        calls = calls + 1;
+        return "${calls} ${e.message}";
+    }
+}
+
+export func wrap(any f): any { return () => f(); }
+
+export class Deco {
+    @wrap
+    func run(): string { return seen("deco"); }
+
+    @wrap
+    static func make(): string { return seen("made"); }
+}

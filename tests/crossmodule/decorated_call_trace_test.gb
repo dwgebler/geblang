@@ -1,0 +1,126 @@
+/**
+ * @title Traces keep every caller through decorators, with blocks and in
+ * @summary An error caught in code that a decorated function calls, or inside
+ * __enter, __exit and __contains, lists each calling function.
+ */
+import errors;
+import test;
+import decorated_call_trace_donor as donor;
+from decorated_call_trace_donor import passes;
+
+@passes
+func plain(): string {
+    return donor.seen();
+}
+
+@passes
+async func later(): string {
+    return donor.seen();
+}
+
+class Box {
+    @passes
+    func look(): string {
+        return donor.seen();
+    }
+
+    @passes
+    func __add(any other): string {
+        return donor.seen();
+    }
+}
+
+class Small extends Box {}
+
+class Kept extends donor.Resource {}
+
+class DecoratedCallTraceTest extends test.Test {
+    @test
+    func decoratedFunction(): void {
+        this.assertEquals(
+            "seen < plain < plain < DecoratedCallTraceTest.decoratedFunction < <top level>",
+            plain()
+        );
+    }
+
+    @test
+    func decoratedFunctionCalledByAnotherModule(): void {
+        this.assertEquals(
+            "seen < plain < plain < calls < DecoratedCallTraceTest.decoratedFunctionCalledByAnotherModule < <top level>",
+            donor.calls(plain)
+        );
+    }
+
+    @test
+    func decoratedAsyncFunction(): void {
+        this.assertEquals("seen < later < later < <top level>", await later());
+    }
+
+    @test
+    func decoratedMethodOfASubclass(): void {
+        this.assertEquals(
+            "seen < look < Box.look < DecoratedCallTraceTest.decoratedMethodOfASubclass < <top level>",
+            Small().look()
+        );
+    }
+
+    @test
+    func decoratedOperator(): void {
+        this.assertEquals(
+            "seen < __add < Box.__add < DecoratedCallTraceTest.decoratedOperator < <top level>",
+            Box() + 1
+        );
+    }
+
+    @test
+    func withBlockAndMembership(): void {
+        let kept = Kept();
+        with (open = kept) {
+            bool found = 1 in open;
+        }
+        string tail = " < DecoratedCallTraceTest.withBlockAndMembership < <top level>";
+        this.assertEquals(
+            [
+                "seen < Resource.__enter" + tail,
+                "seen < Resource.__contains" + tail,
+                "seen < Resource.__exit" + tail,
+            ],
+            kept.log
+        );
+    }
+
+    @test
+    func exitHookReportsTheWithLine(): void {
+        let kept = Failing();
+        int entered = 0;
+        try {
+            with (open = kept) {
+                entered = entered + 1;
+                entered = entered + 1;
+            }
+        } catch (ValueError e) {
+            let frames = errors.frames(e);
+            this.assertEquals("Failing.__exit", frames[0]["function"]);
+            this.assertEquals(97, frames[1]["line"]);
+        }
+        this.assertEquals(2, entered);
+    }
+
+    @test
+    func callsThroughAnotherModuleHundredsDeep(): void {
+        this.assertEquals(2404, (dive(600) as string).split(" < ").length());
+    }
+}
+
+func dive(int n): any {
+    if (n == 0) {
+        return donor.seen();
+    }
+    return [n].map(func(int i): any { return donor.calls(func(): any { return dive(i - 1); }); })[0];
+}
+
+class Failing {
+    func __exit(): void {
+        throw ValueError("exit");
+    }
+}

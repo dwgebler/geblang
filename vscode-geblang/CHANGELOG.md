@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.7.5
+
+- New snippet: `testcases` (a test that runs once for each row of a table, with
+  `@cases`).
+- A reserved word used as a field name, as in `event.type`, is highlighted as a
+  field. Geblang 1.59.0 allows such names.
+- The `serveentry` snippet writes `http.Request` and `http.Response`, so it needs
+  no changes to pass `geblang check`.
+- The Test Explorer leaves out tests in `vendor` and hidden folders, as
+  `geblang test` does since Geblang 1.59.0.
+
 ## 1.7.4
 
 - New snippet: `serveentry` (an entry for `geblang serve`: `handle`, with

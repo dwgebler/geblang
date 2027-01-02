@@ -10,7 +10,7 @@ func (c *Compiler) compileIncrement(operand ast.Expression, operator string, pre
 	if ident, ok := operand.(*ast.Identifier); ok {
 		resolved, found := c.resolveName(ident.Value)
 		if !found {
-			return c.unknownNameError(ident.Value)
+			return c.unknownNameError(ident.Value, ident.Token)
 		}
 		if resolved.typ == "int" {
 			c.emitIntSlotIncrement(resolved, operator, line, column)

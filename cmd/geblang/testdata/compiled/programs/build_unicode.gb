@@ -1,0 +1,7 @@
+import io;
+import unicode;
+
+export func main(): int {
+    io.println(unicode.normalize("a", "NFC"));
+    return 0;
+}

@@ -1,0 +1,5 @@
+module dotshop.other;
+
+export class User {
+    string name = "other";
+}

@@ -1,0 +1,84 @@
+import io;
+
+class Animal {
+    string name;
+    func Animal(string name) { this.name = name; }
+}
+
+class Dog extends Animal {
+    func Dog(string name) { parent(name); }
+}
+
+class Rock {
+    string name = "rock";
+}
+
+class Crate<T> {
+    T held;
+    func Crate(T held) { this.held = held; }
+}
+
+type Names = list<string>;
+
+func greet(Animal a): string { return "hi ${a.name}"; }
+func total(list<int> items): int {
+    let sum = 0;
+    for (int i in items) { sum = sum + i; }
+    return sum;
+}
+func sizes(dict<string, int> counts): int { return counts.length(); }
+func optional(?Animal a): string { return a == null ? "none" : "some"; }
+func giveInts(any value): list<int> { return value; }
+func giveAnimal(any value): Animal { return value; }
+func open(Crate<int> crate): int { return crate.held; }
+func text(string s): string { return s; }
+
+func attempt(string label, callable action): void {
+    try {
+        io.println("${label}: ${action()}");
+    } catch (Error e) {
+        io.println("${label}: refused");
+    }
+}
+
+func describe(any value): string {
+    return "${value instanceof Animal} ${value instanceof Dog} ${value instanceof Rock} ${value instanceof string} ${value instanceof list} ${value instanceof dict} ${value instanceof list<int>} ${value instanceof Names} ${value instanceof int}";
+}
+
+func asAnimal(any value): string { return (value as Animal).name; }
+func asInts(any value): int { return (value as list<int>).length(); }
+
+func round(int turn): void {
+    list<any> animals = [Animal("a${turn}"), Dog("d${turn}"), Rock(), null, 4, "text"];
+    for (any value in animals) {
+        attempt("greet", func(): string { return greet(value); });
+        attempt("optional", func(): string { return optional(value); });
+        attempt("give", func(): string { return giveAnimal(value).name; });
+        attempt("cast", func(): string { return asAnimal(value); });
+        attempt("text", func(): string { return text(value); });
+        io.println(describe(value));
+    }
+    list<int> ints = [1, 2, turn];
+    list<any> mixed = [1, 2, turn];
+    list<string> words = ["a", "b"];
+    dict<string, int> counts = {"a": 1};
+    dict<string, string> labels = {"a": "b"};
+    for (any value in [ints, mixed, words, counts, labels, [], [3]]) {
+        attempt("total", func(): string { return "${total(value)}"; });
+        attempt("sizes", func(): string { return "${sizes(value)}"; });
+        attempt("ints", func(): string { return "${giveInts(value)}"; });
+        attempt("as ints", func(): string { return "${asInts(value)}"; });
+        io.println(describe(value));
+    }
+    list<any> growing = [1, 2];
+    attempt("before", func(): string { return "${total(growing)} ${asInts(growing)} ${growing instanceof list<int>}"; });
+    growing.push("three");
+    attempt("after", func(): string { return "${total(growing)}"; });
+    attempt("after cast", func(): string { return "${asInts(growing)}"; });
+    io.println("${growing instanceof list<int>}");
+    attempt("crate", func(): string { return "${open(Crate<int>(turn))}"; });
+    any other = Crate<string>("s");
+    attempt("crate of text", func(): string { return "${open(other)}"; });
+}
+
+for (int turn in 1..4) { round(turn); }

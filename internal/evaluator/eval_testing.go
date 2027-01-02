@@ -43,7 +43,7 @@ func (e *Evaluator) runTestClass(call *ast.CallExpression, target runtime.Value,
 		for tag := range options.tags {
 			tags = append(tags, tag)
 		}
-		return e.vmDispatcher.RunTestClass(bytecodeClass, tags, options.methods, options.filters)
+		return e.vmDispatcher.RunTestClass(call.NativeHost, bytecodeClass, tags, options.methods, options.filters)
 	}
 	class, ok := target.(*runtime.Class)
 	if !ok {

@@ -1,0 +1,11 @@
+import io;
+import calls_base as base;
+
+func pick(int n): int { list<int> l = [1, 2]; return l[n]; }
+
+io.println("${[0, 1].map(pick)}");
+try { [0, 5].map(pick); } catch (Error e) { io.println(e.message); }
+int t = 0;
+for (int i = 0; i < 50; i++) { t += base.add(i, 1); }
+io.println(t);
+base.at([1, 2], 7);

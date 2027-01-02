@@ -1,0 +1,46 @@
+module narrowed_types_donor;
+
+export class Part {
+    string name;
+
+    func Part(string name) {
+        this.name = name;
+    }
+}
+
+export class Gear extends Part {
+    func Gear() {
+        parent("gear");
+    }
+}
+
+export class Crate<T> {
+    T value;
+
+    func Crate(T value) {
+        this.value = value;
+    }
+}
+
+export type Row = dict<string, any>;
+
+export class Reader {
+    func size(Row row): int {
+        return row.length();
+    }
+
+    func first(list<Part> parts): string {
+        return parts[0].name;
+    }
+
+    func open(Crate<int> crate): int {
+        return crate.value;
+    }
+}
+
+export func asRow(any v): Row {
+    if (v instanceof dict<string, any>) {
+        return v;
+    }
+    return {};
+}

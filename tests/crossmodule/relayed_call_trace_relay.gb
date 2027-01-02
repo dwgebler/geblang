@@ -1,0 +1,34 @@
+/**
+ * @title Middle module for the relayed call trace test
+ * @summary Classes whose inherited members come from a further module.
+ */
+module relayed_call_trace_relay;
+import relayed_call_trace_donor as donor;
+
+export class Dog implements donor.Named {
+    func name(): string {
+        return donor.seen();
+    }
+}
+
+export class Child extends donor.Base {
+    func hook(): string {
+        return donor.seen();
+    }
+}
+
+export class Plain {
+    string own = donor.seen();
+}
+
+export func rethrows(): int {
+    try {
+        return donor.rethrows();
+    } catch (ValueError e) {
+        throw e;
+    }
+}
+
+export func runs(any f): any {
+    return f();
+}

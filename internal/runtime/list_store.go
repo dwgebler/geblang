@@ -63,6 +63,15 @@ func (l *List) Items() []Value {
 	return l.Elements
 }
 
+// AnyItem reports whether match accepts an element; match runs under the store lock, so it must only inspect the value.
+func (l *List) AnyItem(match func(Value) bool) bool {
+	if asyncActive() {
+		mu := l.storeLock()
+		defer mu.Unlock()
+	}
+	return slices.ContainsFunc(l.Elements, match)
+}
+
 func (l *List) itemsLocked() []Value {
 	mu := l.storeLock()
 	out := slices.Clone(l.Elements)

@@ -1,0 +1,57 @@
+import io;
+import async;
+import watch;
+import escaped_base as base;
+
+func change(string path, int calls): void {
+    io.writeText(path, "x".repeat(calls));
+    for (int i = 0; i < 2000 && base.calls() < calls; i++) {
+        await async.sleep(1);
+    }
+}
+
+let dir = io.tempDir();
+string path = "${dir}/watched.txt";
+io.writeText(path, "");
+
+/* A callback sees what the module did after registering it, and the module sees the callback's writes. */
+let handle = base.listen(path);
+io.println(base.add(5));
+io.println(base.add(5));
+change(path, 1);
+io.println(base.state());
+io.println(base.add(1));
+change(path, 2);
+io.println(base.state());
+watch.stop(handle);
+
+/* A returned function keeps using the module's variables. */
+let add = base.adder(100);
+io.println(add(1));
+io.println(base.add(1));
+io.println(await async.run(() => add(2)));
+io.println(base.state());
+
+/* The module works while callbacks run. */
+func busy(int n): int {
+    int sum = 0;
+    for (int i = 0; i < n; i++) {
+        sum = sum + (base.add(0) >= 0 ? 1 : 0);
+    }
+    return sum;
+}
+
+let again = base.listen(path);
+let writer = async.run(() => {
+    for (int i = 3; i < 9; i++) {
+        change(path, i);
+    }
+});
+int done = 0;
+while (base.calls() < 8) {
+    done = busy(200);
+    await async.sleep(0);
+}
+await writer;
+watch.stop(again);
+io.println(done);

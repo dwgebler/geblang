@@ -1,0 +1,22 @@
+import io;
+import test;
+import errors;
+func here(string at): void {
+    try { throw ValueError(at); } catch (ValueError e) {
+        string t = at;
+        for (f in errors.frames(e)) { t += " ${f["function"]}:${f["line"]}"; }
+        io.println(t);
+    }
+}
+class Inner extends test.Test {
+    func setup(): void { here("setup"); }
+    @test
+    func catches(): void { here("catches"); }
+    func teardown(): void { here("teardown"); }
+}
+func runs(int n): int {
+    test.run(Inner, {});
+    return n + 1;
+}
+func outer(int n): int { return runs(n) + 1; }
+io.println(outer(1));

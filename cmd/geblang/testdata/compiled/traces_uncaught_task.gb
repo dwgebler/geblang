@@ -1,0 +1,13 @@
+import async;
+import traces_mid as mid;
+
+func down(int n): int {
+    if (n == 0) { return mid.last(2); }
+    return down(n - 1) + 1;
+}
+
+async func work(int n): int { return down(n) + 1; }
+
+func waits(int n): int { return await work(n) + 1; }
+
+waits(3);

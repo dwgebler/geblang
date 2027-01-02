@@ -26,8 +26,9 @@ func TestCloneClassPreservesPublicMetadata(t *testing.T) {
 		StaticTypes:           map[string]*ast.TypeRef{"counter": {Name: "int"}},
 		StaticFieldDecorators: map[string][]ast.Decorator{"counter": {decorator}},
 		FieldChecks:           &sync.Map{}, Constructors: []Function{{Name: "Child", Env: env}},
-		Destructor: &Function{Name: "~Child", Env: env}, DestructorCallsParent: true, Env: env, Immutable: true, Declared: true,
+		Destructor: &Function{Name: "~Child", Env: env}, DestructorCallsParent: true, Env: env, Immutable: true, Declared: true, OpensCursors: true,
 		ImmutableFields: []string{"value"}, TypeNamed: func(string) bool { return false },
+		SkippedFields: map[FieldAt]bool{{Depth: 1, Name: "value"}: true}, SetOnceFields: []string{"value"},
 	}
 	original := reflect.ValueOf(cls).Elem()
 	for i := 0; i < original.NumField(); i++ {

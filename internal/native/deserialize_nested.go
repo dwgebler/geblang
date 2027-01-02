@@ -150,6 +150,10 @@ func BindFieldTypes(fields []ClassFieldInfo, bindings map[string]string, parse f
 	if len(bindings) == 0 {
 		return fields
 	}
+	marked := make(map[string]string, len(bindings))
+	for param, bound := range bindings {
+		marked[param] = QualifyTypeNames(bound, runtime.EntryTypeName)
+	}
 	out := make([]ClassFieldInfo, len(fields))
 	for i, f := range fields {
 		out[i] = f
@@ -160,8 +164,22 @@ func BindFieldTypes(fields []ClassFieldInfo, bindings map[string]string, parse f
 		if ref == nil {
 			continue
 		}
-		if bound, changed := runtime.SubstituteTypeBindings(ref, bindings, parse); changed {
-			out[i].Type = bound.String()
+		if bound, changed := runtime.SubstituteTypeBindings(ref, marked, parse); changed {
+			out[i].Type, out[i].Bound = bound.String(), true
+		}
+	}
+	return out
+}
+
+// BoundTypes lists the types of the fields that BindFieldTypes changed, by field name.
+func BoundTypes(fields []ClassFieldInfo) map[string]string {
+	var out map[string]string
+	for _, f := range fields {
+		if f.Bound {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[f.Name] = f.Type
 		}
 	}
 	return out
@@ -234,6 +252,7 @@ type typedHydrator struct {
 	className   string
 	field       string
 	declaring   runtime.Value
+	chose       bool // a member of a union was built, or refused the data
 	resolve     TypeResolver
 	deserialize ClassDeserializerFunc
 	budget      *runtime.ExponentBudget
@@ -263,8 +282,12 @@ func (h *typedHydrator) value(declared string, val runtime.Value) (runtime.Value
 		}
 		t = stripOptionalType(t)
 	}
-	if strings.Contains(t, "|") {
-		return val, nil
+	if strings.ContainsAny(t, "|(") {
+		members := unionMembers(t)
+		if len(members) > 1 {
+			return h.union(members, val)
+		}
+		t = stripOptionalType(members[0])
 	}
 	if element, ok := strings.CutSuffix(t, "[]"); ok {
 		return h.list(element, val)
@@ -363,23 +386,6 @@ func (h *typedHydrator) dict(valueType string, val runtime.Value) (runtime.Value
 			return nil, err
 		}
 		out.PutEntry(k, runtime.DictEntry{Key: e.Key, Value: converted})
-	}
-	return out, nil
-}
-
-// DeserializeVariadicArgs spreads a variadic constructor parameter's list value into positional arguments.
-func DeserializeVariadicArgs(className, paramName, elementType string, value runtime.Value, budget *runtime.ExponentBudget) ([]runtime.Value, error) {
-	list, ok := value.(*runtime.List)
-	if !ok {
-		return nil, fmt.Errorf("deserialize %s: variadic field %q expects a list, got %s", className, paramName, value.TypeName())
-	}
-	out := make([]runtime.Value, len(list.Elements))
-	for i, element := range list.Elements {
-		converted, err := ConvertParsedNumbers(element, elementType, budget)
-		if err != nil {
-			return nil, err
-		}
-		out[i] = converted
 	}
 	return out, nil
 }

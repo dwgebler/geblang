@@ -1,0 +1,61 @@
+/**
+ * @title Functions inside a list or dict given to another module
+ * @summary A list or dict reaches another module as it is, and the functions
+ * inside it still read and change the variables of the module they come from.
+ */
+import test;
+import function_collection_donor as donor;
+
+int count = 0;
+
+func add(int n): int {
+    count += n;
+    return count;
+}
+
+class Counter {
+    int seen = 0;
+
+    func add(int n): int {
+        this.seen += n;
+        return this.seen;
+    }
+}
+
+class FunctionCollectionTest extends test.Test {
+    @test
+    func functionsUseTheirOwnModule(): void {
+        count = 0;
+        this.assertEqual(2, donor.run({"f": add}));
+        this.assertEqual(7, donor.first({"all": [add]}));
+        this.assertEqual(10, donor.named(c: {"f": add}, times: 3));
+        this.assertEqual(11, donor.Runner.once({"f": add}));
+        this.assertEqual(15, donor.Runner({"f": add}).go(4));
+        this.assertEqual(15, count);
+    }
+
+    @test
+    func closuresAndMethodsKeepTheirState(): void {
+        int total = 10;
+        let grow = func(int n): int {
+            total += n;
+            return total;
+        };
+        let counter = Counter();
+        donor.run({"f": grow});
+        donor.keep({"f": grow});
+        donor.callKept();
+        donor.run({"f": counter.add});
+        this.assertEqual(15, total);
+        this.assertEqual(2, counter.seen);
+    }
+
+    @test
+    func theCollectionItselfIsShared(): void {
+        dict<string, any> shared = {"f": add};
+        donor.put(shared);
+        this.assertEqual(["f", "g"], shared.keys());
+        this.assertEqual(300, shared["g"](3));
+        this.assertTrue(shared["f"] == add);
+    }
+}

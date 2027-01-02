@@ -1,0 +1,21 @@
+module kept_base;
+
+import kept_store;
+
+int visits = 0;
+
+export func visit(string who): string {
+    visits = visits + 1;
+    kept_store.remember(who);
+    return "${who} ${visits} ${kept_store.count()}";
+}
+
+export func refuse(string who): string {
+    visits = visits + 1;
+    kept_store.remember(who);
+    throw ValueError("no ${who} after ${visits}");
+}
+
+export func each(list<int> items, callable action): list<any> {
+    return items.map((int n) => action(n + visits));
+}

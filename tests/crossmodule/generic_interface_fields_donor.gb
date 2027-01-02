@@ -1,0 +1,17 @@
+module generic_interface_fields_donor;
+
+export class Tag {
+    string name = "tag";
+}
+
+export interface Keyed<T> {
+    T key;
+}
+
+export interface Listed<A> extends Keyed<list<A>> {}
+
+export interface Tagged extends Keyed<Tag> {}
+
+export type TextKeyed = Keyed<string>;
+
+export class Holder<V> implements Keyed<V> {}

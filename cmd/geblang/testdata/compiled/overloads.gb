@@ -1,0 +1,67 @@
+import io;
+import async;
+import overloads_base;
+
+class Named {
+    string name;
+    func Named(string name) { this.name = name; }
+    func __string(): string { return "<${this.name}>"; }
+}
+
+func attempt(callable action): string {
+    try {
+        return action() as string;
+    } catch (Error error) {
+        return "${typeof(error)}: ${error.message}";
+    }
+}
+
+func mixed(list<any> values): void {
+    for (value in values) {
+        io.println(attempt(() => overloads_base.show(value)));
+    }
+}
+
+func untyped(any value): string { return overloads_base.items(value as list<any>); }
+
+func kinds(list<any> values): string {
+    string out = "";
+    for (value in values) { out = out + overloads_base.typed(value) + " "; }
+    return out;
+}
+
+func names(list<any> values): string {
+    string out = "";
+    for (value in values) { out = out + (typeof(value) as string) + "/" + (value as string) + " "; }
+    return out;
+}
+
+mixed([1, "a", overloads_base.Dog("rex"), overloads_base.Animal("cat"), [1, 2], [], ["x"], null, 2.5, {"a": 1}, 7]);
+io.println(overloads_base.show("b", 3));
+dict<string, any> state = {"a": 1};
+list<any> others = [overloads_base.Dog("rex"), {"b": 2}, {"c": [1]}, overloads_base.Animal("cat"), 5];
+for (other in others) {
+    io.println(attempt(() => overloads_base.answer(state, other)));
+}
+for (list<any> list in [[1], ["a"], [2], [1, "a"], []]) {
+    io.println(attempt(() => untyped(list)));
+}
+list<any> perhaps = [1, null, "x", null, 2];
+for (value in perhaps) { io.println(attempt(() => overloads_base.maybe(value))); }
+list<any> numbers = [1, 1.5, "x", 2];
+for (value in numbers) { io.println(attempt(() => overloads_base.number(value))); }
+io.println(overloads_base.number(3));
+list<any> failing = [1, 3, "x", 2];
+for (value in failing) { io.println(attempt(() => overloads_base.fails(value))); }
+io.println(kinds([1, 1.5f, true, {"a": 1}, {}, 2, 1.5f]));
+io.println(attempt(() => kinds([{"a": 1}, {"a": "b"}])));
+io.println(attempt(() => kinds([1, null])));
+io.println(names([1, "s", true, 1.5f, 2.5, Named("n")]));
+io.println(attempt(() => names([1, [1, 2], {"a": 1}])));
+let tasks = (0..<8).toList().map((int n) => async.run(() => {
+    string out = "";
+    for (int i in 0..<50) { out = overloads_base.typed(i % 2 == 0 ? n : 1.5f); }
+    return out;
+}));
+for (task in tasks) { io.print("${await task} "); }
+io.println("");

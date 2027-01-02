@@ -1914,13 +1914,6 @@ func reflectClassArg(call *ast.CallExpression, value runtime.Value) (*runtime.Cl
 	}
 }
 
-func reflectFunctionValue(name string, overloads []runtime.Function) runtime.Value {
-	if len(overloads) == 1 {
-		return overloads[0]
-	}
-	return runtime.OverloadedFunction{Name: name, Overloads: append([]runtime.Function(nil), overloads...)}
-}
-
 func reflectTargetDecorators(call *ast.CallExpression, value runtime.Value) ([]ast.Decorator, string, *runtime.Environment, error) {
 	switch value := value.(type) {
 	case runtime.Function:

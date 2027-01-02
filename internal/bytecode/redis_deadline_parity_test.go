@@ -76,6 +76,9 @@ func serveFakeRedis(conn net.Conn) {
 			for len(channels) > 0 {
 				ch := channels[0]
 				channels = channels[1:]
+				if ch == "late" {
+					fmt.Fprintf(&out, "*3\r\n%s%s%s", bulk("message"), bulk(ch), bulk("sent before the reply"))
+				}
 				fmt.Fprintf(&out, "*3\r\n%s%s:%d\r\n", bulk("unsubscribe"), bulk(ch), count())
 			}
 		case "PUNSUBSCRIBE":

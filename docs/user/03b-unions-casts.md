@@ -91,7 +91,7 @@ false
 ### Exact types with typeof
 
 `typeof(value)` gives the type itself, and `value.type` is a shorter way to
-write it. Compare it with a type name, a class name or a string. Unlike
+write it for values without a field named `type`. Compare it with a type name, a class name or a string. Unlike
 `instanceof`, it is an exact match, so a subclass is not equal to its parent:
 
 <!-- doctest:run -->
@@ -309,8 +309,9 @@ looking for the name ada
 ```
 
 Test the value with `instanceof` to find out which branch you have. Inside the
-test it is narrowed; to bind it to a variable of one type, use `as`. If the code
-that uses the value accepts any of the branches, or `any`, you need no test.
+test a variable counts as that type, so you can assign it to a variable of that
+type without a cast. If the code that uses the value accepts any of the branches,
+or `any`, you need no test.
 
 **With null.** `?int | string` accepts an `int`, a `string` or `null`. It does
 not matter whether you put the `?` on the whole union or on one of its members:

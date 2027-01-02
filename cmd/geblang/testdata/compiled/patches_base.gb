@@ -1,0 +1,22 @@
+module patches_base;
+
+export class Greeter {
+    func Greeter() {}
+    func greet(string who): string {
+        return "hello ${who}";
+    }
+    func twice(string who): string {
+        return "${this.greet(who)}, ${this.greet(who)}";
+    }
+}
+
+export class Loud extends Greeter {
+    func Loud() {}
+    func greet(string who): string {
+        return "${parent.greet(who)}!";
+    }
+}
+
+export func meet(Greeter g, string who): string {
+    return g.greet(who);
+}

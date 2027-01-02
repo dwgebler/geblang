@@ -3,6 +3,8 @@ version: 0.1.0
 source: .
 paths: []
 dependencies: {}
+resources:
+  - "extensions/python/*.py"
 extensions:
   python_example:
     command: ["python3", "extensions/python/extension.py"]

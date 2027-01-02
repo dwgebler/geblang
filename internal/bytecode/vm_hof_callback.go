@@ -81,7 +81,7 @@ func (cb *hofCallback) call1(vm *VM, a runtime.Value) (runtime.Value, error) {
 	if !cb.direct(1) {
 		return vm.callCallable(cb.fn, []runtime.Value{a})
 	}
-	cb.buf = append(append(cb.buf[:0], cb.prefix...), runtime.VMValueFromValue(a))
+	cb.buf = append(append(cb.buf[:0], cb.prefix...), runtime.VMValueOfResult(a))
 	return cb.run(vm)
 }
 
@@ -89,7 +89,7 @@ func (cb *hofCallback) call2(vm *VM, a, b runtime.Value) (runtime.Value, error) 
 	if !cb.direct(2) {
 		return vm.callCallable(cb.fn, []runtime.Value{a, b})
 	}
-	cb.buf = append(append(cb.buf[:0], cb.prefix...), runtime.VMValueFromValue(a), runtime.VMValueFromValue(b))
+	cb.buf = append(append(cb.buf[:0], cb.prefix...), runtime.VMValueOfResult(a), runtime.VMValueOfResult(b))
 	return cb.run(vm)
 }
 
@@ -100,7 +100,7 @@ func (cb *hofCallback) call(vm *VM, args []runtime.Value) (runtime.Value, error)
 	}
 	cb.buf = append(cb.buf[:0], cb.prefix...)
 	for _, a := range args {
-		cb.buf = append(cb.buf, runtime.VMValueFromValue(a))
+		cb.buf = append(cb.buf, runtime.VMValueOfResult(a))
 	}
 	return cb.run(vm)
 }

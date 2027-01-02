@@ -1,0 +1,26 @@
+module file_loop_close_donor;
+import file;
+
+/** Keeps the file it returns, so its caller's loop must leave it open. */
+export class KeepingStore {
+    ?file.File kept = null;
+
+    func open(string path): file.File {
+        let opened = file.open(path);
+        this.kept = opened;
+        return opened;
+    }
+
+    func first(string path): string {
+        for (line in file.open(path)) {
+            return line as string;
+        }
+        return "";
+    }
+
+    func fail(string path): void {
+        for (line in file.open(path)) {
+            throw ValueError("line ${line}");
+        }
+    }
+}

@@ -196,3 +196,11 @@ func (e HandleTypeError) Error() string {
 }
 
 func (e HandleTypeError) ErrorClass() string { return "TypeError" }
+
+// CloseModule is the module whose close function closes a file, stream or socket handle of that kind.
+func CloseModule(kind string) string {
+	if kind == SocketHandle.Name {
+		return SocketHandle.Module
+	}
+	return FileHandle.Module
+}

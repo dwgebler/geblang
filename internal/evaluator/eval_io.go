@@ -996,8 +996,9 @@ func (e *Evaluator) ioBuffer(call *ast.CallExpression, args []runtime.Value) (ru
 	e.bufferMu.Lock()
 	defer e.bufferMu.Unlock()
 	id := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.buffers)[id] = &bytes.Buffer{}
-	return runtime.NativeObject{Kind: "IOBuffer", ID: id}, nil
+	buffer := &bytes.Buffer{}
+	ensureMap(&e.buffers)[id] = buffer
+	return runtime.NativeObject{Kind: "IOBuffer", ID: id, Payload: buffer}, nil
 }
 
 func (e *Evaluator) ioBufferToString(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {

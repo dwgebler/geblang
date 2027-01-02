@@ -69,6 +69,7 @@ func TestCheckTypesOnlyTheOverloadTheArgumentsSelect(t *testing.T) {
 	cases := map[string]string{
 		"request form":      "import http;\nlet r = http.request(\"GET\", \"http://x/\", null);\nint s = r.status();\n",
 		"request annotated": "import http;\nhttp.Response r = http.request(\"GET\", \"http://x/\", null, {});\n",
+		"body kinds":        "import http;\nimport io;\nfunc send(http.Client c, http.Builder b, any x): void {\n    for (body in [null, \"s\", bytes.fromList([0, 255]), io.memory(\"m\"), x]) { c.post(\"/\", body); b.withBody(body); b.body(body); }\n    c.post(\"/\", bytes.fromList([1]));\n    c.postAsync(\"/\", null);\n    b.withBody(null).withBody(io.memory(\"m\"));\n}\n",
 		"named arguments":   "import http;\nlet r = http.request(url: \"http://x/\");\nr.status();\n",
 	}
 	for name, src := range cases {

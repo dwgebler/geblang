@@ -92,7 +92,8 @@ language (the string-cast hook is `__string`, not `toString`).
 14. **Catch clauses need a type**: `catch (Error e)`. `Error` is the base;
     malformed `json`/`yaml`/`toml`/`xml`/`csv` input throws `ParseError`.
 15. **`type` is a keyword** (`type UserId = string;`) and cannot name a
-    variable. There is no `do`/`while` loop and no `public`/`private`: module
+    variable or parameter. Any reserved word can name a field: `event.type` is
+    the field if the class has one, else the type (`typeof(x)` always). There is no `do`/`while` loop and no `public`/`private`: module
     `export` is the visibility boundary.
 16. **Decimals print short** (`12.5`, `1.0`); floats print in shortest form
     (`1.0f` prints `1`). For fixed places use `d.format(2)` (rounds half away

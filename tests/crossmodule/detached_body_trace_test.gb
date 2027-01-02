@@ -1,0 +1,108 @@
+/**
+ * @title Errors caught in another module, inside tasks, generators and test.run
+ * @summary An error that an imported module catches lists every caller: an
+ * async function, a generator body, a callback into the module that is calling
+ * it, or the function that called test.run.
+ */
+import test;
+import detached_body_trace_donor as donor;
+
+list<string> seen = [];
+
+async func inTask(): string {
+    return donor.caughtHere();
+}
+
+func inGenerator(): generator<string> {
+    yield donor.caughtHere();
+}
+
+func callsBack(): string {
+    return donor.caughtHere();
+}
+
+async func failingTask(): void {
+    donor.call(() => {
+        throw ValueError("escapes");
+    });
+}
+
+func awaits(): void {
+    await failingTask();
+}
+
+class Inner extends test.Test {
+    func setup(): void {
+        seen.push(donor.caughtHere());
+    }
+
+    @test
+    func catches(): void {
+        seen.push(donor.caughtHere());
+    }
+}
+
+func runsTests(): void {
+    test.run(Inner, {});
+}
+
+class DetachedBodyTraceTest extends test.Test {
+    @test
+    func asyncFunction(): void {
+        this.assertEquals("caughtHere < inTask < <top level>", await inTask());
+    }
+
+    @test
+    func generatorBody(): void {
+        for (trace in inGenerator()) {
+            this.assertEquals("caughtHere < inGenerator < <top level>", trace);
+        }
+    }
+
+    @test
+    func callbackIntoTheCallingModule(): void {
+        let trace = donor.call(callsBack) as string;
+        this.assertTrue(
+            trace.startsWith(
+                "caughtHere < callsBack < call < DetachedBodyTraceTest.callbackIntoTheCallingModule"
+            ),
+            trace
+        );
+    }
+
+    @test
+    func errorLeavingATaskReachesTheAwaitingCode(): void {
+        let trace = donor.namesOf(awaits);
+        this.assertTrue(
+            trace.startsWith(
+                "<closure> < call < failingTask < awaits < namesOf < DetachedBodyTraceTest."
+            ),
+            trace
+        );
+    }
+
+    @test
+    func functionThatCallsTestRun(): void {
+        seen = [];
+        runsTests();
+        this.assertEquals(2, seen.length());
+        this.assertTrue(
+            seen[0].startsWith("caughtHere < Inner.setup < runsTests < DetachedBodyTraceTest."),
+            seen[0]
+        );
+        this.assertTrue(
+            seen[1].startsWith("caughtHere < Inner.catches < runsTests < DetachedBodyTraceTest."),
+            seen[1]
+        );
+    }
+
+    @test
+    func moduleThatCallsTestRun(): void {
+        seen = [];
+        donor.run(Inner);
+        this.assertTrue(
+            seen[1].startsWith("caughtHere < Inner.catches < run < DetachedBodyTraceTest."),
+            seen[1]
+        );
+    }
+}

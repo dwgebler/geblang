@@ -3,6 +3,7 @@ package native
 import (
 	"fmt"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -66,6 +67,27 @@ func RowMapFieldsFromReflect(list runtime.Value, resolveEnum func(typeName strin
 		fields = append(fields, field)
 	}
 	return fields
+}
+
+// BindRowMapFields retypes the fields whose type parameters conversion replaced in infos.
+func BindRowMapFields(fields []RowMapField, infos []ClassFieldInfo, resolve TypeResolver) {
+	for _, info := range infos {
+		i := slices.IndexFunc(fields, func(f RowMapField) bool { return f.Name == info.Name })
+		if !info.Bound || i < 0 {
+			continue
+		}
+		field := &fields[i]
+		field.Type = info.Type
+		field.Nullable = field.Nullable || strings.HasPrefix(strings.TrimSpace(info.Type), "?")
+		className, elementName := runtime.ParameterClassNames(info.Type)
+		field.Class, field.Element, field.Enum = nil, nil, nil
+		if className != "" {
+			field.Class, field.Enum = resolve(info.Declaring, className)
+		}
+		if elementName != "" {
+			field.Element, _ = resolve(info.Declaring, elementName)
+		}
+	}
 }
 
 // MarkConstructorDefaults applies a constructor's parameter list (name -> required): only required parameters need a column, since construction ignores every other field.
@@ -219,7 +241,7 @@ func (m *RowMapper) convert(field RowMapField, column string, value runtime.Valu
 	}
 	converted, ok := convertRowValue(field, base, value)
 	if !ok {
-		return nil, m.typeError(field, column, fmt.Sprintf("cannot convert %s %s to %s", value.TypeName(), rowValueText(value), field.Type))
+		return nil, m.typeError(field, column, fmt.Sprintf("cannot convert %s %s to %s", value.TypeName(), rowValueText(value), runtime.DisplayTypeText(field.Type)))
 	}
 	return converted, nil
 }

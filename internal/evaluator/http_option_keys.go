@@ -83,11 +83,14 @@ func optionNonNegativeInt(opts runtime.Dict, key, name string) (int64, bool, err
 }
 
 // requestSpecShape reads the method and body of a request spec or Client.requestAsync options dict.
-func requestSpecShape(spec runtime.Dict, prefix string) (string, string, error) {
+func requestSpecShape(spec runtime.Dict, prefix string) (string, runtime.Value, error) {
 	method, _, err := optionString(spec, "method", prefix+"method")
 	if err != nil {
-		return "", "", err
+		return "", nil, err
 	}
-	body, _, err := optionString(spec, "body", prefix+"body")
-	return method, body, err
+	body, _ := dictField(spec, "body")
+	if _, ok := httpBodySource(body); !ok {
+		return "", nil, native.OptionValueError("%sbody must be a string", prefix)
+	}
+	return method, body, nil
 }

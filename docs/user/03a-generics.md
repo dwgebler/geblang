@@ -136,7 +136,9 @@ interface Container<T> {
 ```
 
 You call the method with `Converter().to<int>("42")`, and implement the
-interface with `class Shelf implements Container<string>`.
+interface with `class Shelf implements Container<string>`. A field that the
+interface asks for gets the type argument as well: see [interface
+properties](06a-inheritance-interfaces.md#interface-properties).
 
 ## Type inference
 

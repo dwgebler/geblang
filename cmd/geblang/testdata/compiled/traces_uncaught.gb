@@ -1,0 +1,23 @@
+import io;
+import traces_base as base;
+import traces_mid as mid;
+
+func down(int n): int {
+    if (n == 0) { return mid.nest(2, base.check); }
+    return down(n - 1) + 1;
+}
+
+class Runner {
+    int n;
+    func Runner(int n) { this.n = [n].map(func(int x): int { return down(x); })[0]; }
+}
+
+func start(int n): int {
+    try {
+        return Runner(n).n;
+    } finally {
+        io.println("leaving");
+    }
+}
+
+start(3);

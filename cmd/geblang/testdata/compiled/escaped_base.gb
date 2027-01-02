@@ -1,0 +1,38 @@
+module escaped_base;
+import io;
+import watch;
+
+int count = 0;
+int fired = 0;
+
+/* The callback outlives the call that registers it. */
+export func listen(string path): any {
+    return watch.start(path, func(dict<string, any> event): void {
+        /* One write can be reported more than once. */
+        int size = io.readText(path).length();
+        if (size > fired) {
+            count = count * 2;
+            fired = size;
+        }
+    }, {"debounceMs": 10});
+}
+
+export func add(int n): int {
+    count = count + n;
+    return count;
+}
+
+export func state(): string {
+    return "${count} ${fired}";
+}
+
+export func calls(): int {
+    return fired;
+}
+
+export func adder(int step): callable {
+    return func(int n): int {
+        count = count + step;
+        return count + n;
+    };
+}

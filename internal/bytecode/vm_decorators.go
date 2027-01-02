@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -633,10 +634,10 @@ func (vm *VM) chainHasNoFieldDecorators(classInfo *ClassInfo) bool {
 	}
 }
 
-// applyInheritedFieldDecorators finds the nearest class in the chain declaring decorators for the field, crossing into a parent's module when the chain leaves this chunk.
+// applyInheritedFieldDecorators finds the nearest class in the chain declaring the field, crossing into a parent's module when the chain leaves this chunk.
 func (vm *VM) applyInheritedFieldDecorators(instruction Instruction, classInfo *ClassInfo, name string, value runtime.Value) (runtime.Value, error) {
 	for ci := classInfo; ; {
-		if fieldHasDecorators(ci, name) {
+		if declaresField(ci, name) {
 			return vm.applyFieldDecorators(instruction, ci, name, value)
 		}
 		if ci.ParentIndex >= 0 && int(ci.ParentIndex) < len(vm.curMod.Chunk.Classes) {
@@ -669,14 +670,19 @@ func fieldHasInitialiser(classInfo *ClassInfo, i int) bool {
 	return (i < len(classInfo.FieldDefaultFuncs) && classInfo.FieldDefaultFuncs[i] >= 0) || (i < len(classInfo.FieldDefaults) && classInfo.FieldDefaults[i] >= 0)
 }
 
-func fieldHasDecorators(classInfo *ClassInfo, name string) bool {
-	return len(fieldDecoratorsOf(classInfo, name)) > 0
+// declaresField reports whether the class body itself declares the instance or static field.
+func declaresField(classInfo *ClassInfo, name string) bool {
+	if i := slices.Index(classInfo.FieldNames, name); i >= 0 && int64(i) < classInfo.OwnFieldCount {
+		return true
+	}
+	_, static := classInfo.StaticValues[name]
+	return static
 }
 
 // fieldDecoratorsOf is the decorators of classInfo's instance or static field name.
 func fieldDecoratorsOf(classInfo *ClassInfo, name string) []runtime.DecoratorMetadata {
 	for i, fname := range classInfo.FieldNames {
-		if strings.EqualFold(fname, name) {
+		if fname == name {
 			if i < len(classInfo.FieldDecorators) {
 				return classInfo.FieldDecorators[i]
 			}

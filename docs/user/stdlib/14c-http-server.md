@@ -228,7 +228,7 @@ File contents travel as a stream, never as a number. `io.open` returns an opaque
 | Direction | Use | Notes |
 |-----------|-----|-------|
 | Request body | `.withBodyFile(path)` on the request builder | Opened at `send()`, sets `Content-Length`, never loaded into memory |
-| Request body | `"body": io.open(path, "r")`, `streams.open(path)` or `file.open(path)` | Works with `requestWithOptions`, `post`, `request`, `requestStream`; close the handle or stream afterwards |
+| Request body | `"body": io.open(path, "r")`, `streams.open(path)` or `file.open(path)` | Works with every call that [takes a body](14-http-net.md#request-bodies); close the handle or stream afterwards |
 | Response body | `web.http.serveFile(path, opts?)` | Streams from disk with `Content-Length`, `HEAD`, `Range`, `ETag` and `304` handling; see [Serving files](15-web-router.md#serving-files) |
 | Response body | `"body": io.readBytes(path)` | Loads the whole file into memory; fine for small files |
 | Response body | `http.stream(handler)` / `web.sse.streaming` | For [content you generate](#streaming-a-response) bit by bit, not for files on disk |

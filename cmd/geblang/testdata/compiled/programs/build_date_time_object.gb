@@ -1,0 +1,20 @@
+import io;
+import datetime;
+
+export func main(): int {
+    let a = datetime.Instant(1700000000);
+    io.println(a.toString());
+    io.println(a.year());
+    io.println(a.weekday());
+    let b = a.addDays(10).addSeconds(3600);
+    io.println(b.toString());
+    let span = datetime.Instant(1700086400).diff(a);
+    io.println(span.toString());
+    io.println(span.inSeconds());
+    io.println(a.format("%Y-%m-%d"));
+    io.println(a.parts());
+    io.println(a.inZone("UTC"));
+    let z = datetime.Zone("UTC");
+    io.println(z.name());
+    return 0;
+}

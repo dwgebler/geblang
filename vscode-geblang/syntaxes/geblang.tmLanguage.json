@@ -69,6 +69,10 @@
     "keywords": {
       "patterns": [
         {
+          "name": "variable.other.geblang",
+          "match": "(?<=\\.)(?<!\\.\\.)[a-z_][a-zA-Z0-9_]*\\b(?!\\s*\\()"
+        },
+        {
           "name": "keyword.control.geblang",
           "match": "\\b(if|else|elseif|while|for|return|break|continue|match|case|default|try|catch|finally|defer|throw|yield|await|in|by|as|instanceof|with|del|parent)\\b"
         },

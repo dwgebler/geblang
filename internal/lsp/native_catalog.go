@@ -43,14 +43,3 @@ func CatalogNativeSymbols() map[string]map[string]struct{} {
 	})
 	return nativeSymbolsCache
 }
-
-// nativeModuleNames returns the canonical names of every native
-// (stdlib) module. Used by the code-action quick-fix suggester.
-func nativeModuleNames() []string {
-	cat := CatalogNativeSymbols()
-	names := make([]string, 0, len(cat))
-	for name := range cat {
-		names = append(names, name)
-	}
-	return names
-}

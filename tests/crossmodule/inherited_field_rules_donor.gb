@@ -1,0 +1,26 @@
+module inherited_field_rules_donor;
+
+export interface Kinded {
+    string kind;
+}
+
+export class Event {
+    string kind = "event";
+}
+
+export class Record {
+    @immutable
+    any id;
+    string note = "";
+}
+
+export class Stored extends Record {}
+
+export class Numbered {
+    @immutable
+    any id;
+
+    func Numbered() {
+        this.id = 1;
+    }
+}

@@ -153,7 +153,7 @@ func jsonParseAsCtx(ctx ConversionContext, args []runtime.Value) (runtime.Value,
 		return nil, err
 	}
 	if !opts.allowMissingFields {
-		if missing := missingRequiredFields(result, value, "", nil); len(missing) > 0 {
+		if missing := missingRequiredFields(result, value, "", ctx.exponents.Arguments, nil); len(missing) > 0 {
 			return nil, missingFieldsError(missing)
 		}
 	}

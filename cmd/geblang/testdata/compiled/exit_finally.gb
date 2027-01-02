@@ -1,0 +1,119 @@
+import io;
+import sys;
+import test;
+import exit_base as base;
+
+bool gate = false;
+
+func quit(int code): int {
+    if (gate) { sys.exit(code); }
+    return code;
+}
+
+func called(int n): int {
+    int t = n;
+    try { t = t + quit(1); } finally { io.println("called ${t}"); }
+    return t;
+}
+
+func outer(int n): int {
+    try { return called(n) + 1; } finally { io.println("outer ${n}"); }
+}
+
+func inLoop(int n): int {
+    int t = 0;
+    for (int i = 0; i < n; i++) {
+        try { t = t + i; if (i == 2) { t = t + quit(2); } } finally { io.println("loop ${i} ${t}"); }
+    }
+    return t;
+}
+
+func notCaught(int n): int {
+    try { return quit(n); } catch (any e) { io.println("caught"); } finally { io.println("not caught"); }
+    return 0;
+}
+
+func exitsAgain(int n): int {
+    try { return quit(n); } finally { quit(n + 1); }
+}
+
+func throwsInstead(int n): int {
+    try { return quit(n); } finally { if (gate) { throw ValueError("instead"); } }
+}
+
+func takesOver(int n): int {
+    try { return throwsInstead(n); } catch (ValueError e) { io.println("took ${e.message}"); return 5; }
+}
+
+func deferred(int n): int {
+    defer io.println("deferred ${n}");
+    try { return quit(n); } finally { io.println("before deferred"); }
+}
+
+func holds(int n): int {
+    with (h = base.Held("held ${n}")) { return base.bail(gate, n); }
+}
+
+func away(int n): int {
+    try { return base.guarded(gate, n); } finally { io.println("away ${n}"); }
+}
+
+func direct(int n): int {
+    int t = n * 2;
+    try { if (gate) { sys.exit(t); } } finally { io.println("direct ${t}"); }
+    return t;
+}
+
+func fault(any a, int n): int {
+    int t = n;
+    try { t = t + (a[n] as int); } catch (Error e) { io.println("fault ${e.message}"); t = -1; } finally { io.println("after fault ${t}"); }
+    return t;
+}
+
+class Runner {
+    int n = 3;
+    func Runner(bool now) {
+        if (now) { try { this.n = quit(4); } finally { io.println("constructor ${this.n}"); } }
+    }
+    func run(int k): int {
+        try { return quit(k) + this.n; } finally { io.println("method ${k}"); }
+    }
+    static func make(int k): int {
+        try { return quit(k); } finally { io.println("static ${k}"); }
+    }
+}
+
+class Kid extends Runner {
+    func Kid() { parent(false); }
+}
+
+class Exits extends test.Test {
+    @test func first(): void { outer(1); }
+    @test func second(): void { inLoop(4); }
+    @test func third(): void { notCaught(3); }
+    @test func fourth(): void { exitsAgain(4); }
+    @test func fifth(): void { io.println(takesOver(5)); }
+    @test func sixth(): void { deferred(6); }
+    @test func seventh(): void { holds(7); }
+    @test func eighth(): void { away(8); }
+    @test func ninth(): void { direct(9); }
+    @test func tenth(): void { Runner(true); }
+    @test func eleventh(): void { Runner(false).run(11); }
+    @test func twelfth(): void { Kid().run(12); }
+    @test func thirteenth(): void { Runner.make(13); }
+    @test func fourteenth(): void { [1].map(func(int n): int { return called(n); }); }
+}
+
+func all(): void {
+    let r = test.run(Exits);
+    for (f in r["failures"] as list<any>) { io.println(f); }
+}
+
+all();
+io.println(fault([1, 2], 1));
+io.println(fault([1, 2], 7));
+io.println(fault(5, 0));
+gate = true;
+all();
+outer(20);
+io.println("never");

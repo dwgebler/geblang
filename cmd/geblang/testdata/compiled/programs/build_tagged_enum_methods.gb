@@ -1,0 +1,36 @@
+import io;
+
+interface Describable {
+    func describe(): string;
+}
+
+enum Result implements Describable {
+    Ok(int), Err(string);
+
+    func describe(): string {
+        return match (this) {
+            case Result.Ok(int v) => "ok=" + (v as string);
+            case Result.Err(string e) => "err=" + e;
+        };
+    }
+
+    func loud(): string {
+        return this.describe() + "!";
+    }
+}
+
+func report(Describable d): string {
+    return d.describe();
+}
+
+export func main(): int {
+    let all = [Result.Ok(1), Result.Err("boom")];
+    for (Result r in all) {
+        io.println(r.describe());
+    }
+    io.println(Result.Ok(7).loud());
+    Describable d = Result.Err("via-iface");
+    io.println(report(d));
+    io.println(Result.Ok(5));
+    return 0;
+}

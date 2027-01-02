@@ -1,0 +1,18 @@
+module exit_base;
+import io;
+import sys;
+
+export func bail(bool really, int code): int {
+    if (really) { sys.exit(code); }
+    return code;
+}
+
+export func guarded(bool really, int code): int {
+    try { return bail(really, code); } finally { io.println("base finally ${code}"); }
+}
+
+export class Held {
+    string name;
+    func Held(string name) { this.name = name; }
+    func __exit(): void { io.println("let go of ${this.name}"); }
+}

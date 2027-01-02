@@ -22,8 +22,10 @@ import (
 	"geblang/internal/bundle"
 	"geblang/internal/bytecode"
 	"geblang/internal/check"
+	_ "geblang/internal/compiled"
 	"geblang/internal/embedfold"
 	"geblang/internal/evaluator"
+	"geblang/internal/gotool"
 	"geblang/internal/idehost"
 	"geblang/internal/lexer"
 	"geblang/internal/limits"
@@ -533,19 +535,24 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "Restricted mode and limits are not supported: worker stops with an error when a flag, geblang.yaml or GEBLANG_RESTRICT asks for them.")
 		return true
 	case "build":
-		fmt.Fprintln(writer, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--resource <path>] [--allow-ffi <glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(writer, "usage: geblang build --entry module.name --out <path> [--native [--target <os/arch>] [--install-go] | --native --check | --native --explain] [--runtime <path>] [--resource <path>] [--allow-ffi <glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Produces a self-contained executable from a Geblang package.")
 		fmt.Fprintln(writer, "The output binary bundles reachable source files, precompiled bytecode,")
 		fmt.Fprintln(writer, "source stdlib modules, and imported vendored package dependencies.")
 		fmt.Fprintln(writer, "Running the output binary requires no separate geblang installation.")
 		fmt.Fprintln(writer, "The entry module must `export func main()` or `export func main(list<string> args)`,")
-		fmt.Fprintln(writer, "optionally returning : int used as the process exit code. A missing or")
-		fmt.Fprintln(writer, "incompatible main is a build error and produces no binary.")
-		fmt.Fprintln(writer, "--entry  canonical module name whose exported main is the entry point (required)")
+		fmt.Fprintln(writer, "optionally returning : int used as the process exit code, or be a script: a file")
+		fmt.Fprintln(writer, "with no module line that runs its own code. An incompatible main, or an entry")
+		fmt.Fprintln(writer, "with nothing to run, is a build error and produces no binary.")
+		fmt.Fprintln(writer, "--entry  canonical name of the entry module or script, without .gb (required)")
 		fmt.Fprintln(writer, "--out    output file path (required)")
-		fmt.Fprintln(writer, "--native compile to a standalone native binary via the Go transpiler (experimental);")
-		fmt.Fprintln(writer, "         calls the entry module's exported main, same as the bundled build")
+		fmt.Fprintln(writer, "--native compile the program's functions to machine code through Go, which makes code that computes run faster;")
+		fmt.Fprintln(writer, "         every program builds and behaves as it does without --native")
+		fmt.Fprintf(writer, "--target <os/arch>  platform the --native program runs on (default: this one): %s\n", strings.Join(nativeTargets, ", "))
+		fmt.Fprintln(writer, "--native --check  report whether this computer has the Go that --native needs, and build nothing")
+		fmt.Fprintln(writer, "--native --explain  list the functions that are not compiled, or only in part, and build nothing")
+		fmt.Fprintln(writer, "--install-go     let --native download the official Go into Geblang's own folder without asking")
 		fmt.Fprintln(writer, "--runtime <p> embed the bundle into the runtime binary at p instead of this one")
 		fmt.Fprintln(writer, "         (for cross-platform builds; p must be the same geblang version - see scripts/cross-build.sh)")
 		fmt.Fprintln(writer, "--docker        also write a Dockerfile next to the binary")
@@ -558,9 +565,9 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "--allow-process-control  bake process-control access into the binary (capability)")
 		fmt.Fprintln(writer, "--allow-browser          bake headless-browser access into the binary (capability)")
 		fmt.Fprintln(writer, "--restrict pure [--grant <group>]...  bake restricted mode into the binary; GEBLANG_RESTRICT can only tighten it")
-		fmt.Fprintln(writer, "         (not with --serve, --native or an --allow-* flag)")
+		fmt.Fprintln(writer, "         (not with --serve or an --allow-* flag)")
 		fmt.Fprintln(writer, "--max-<limit> <value>...  bake limits into the binary: time, cpu, memory, output, tasks, depth or value")
-		fmt.Fprintln(writer, "         (not with --serve or --native; `geblang help run` describes them)")
+		fmt.Fprintln(writer, "         (not with --serve; `geblang help run` describes them)")
 		fmt.Fprintln(writer, "<package-dir>  package root directory containing geblang.yaml (default: .)")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
@@ -664,7 +671,8 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer, "                    [--allow-ffi <glob>] [--allow-process-control] [--allow-onnx] [--allow-browser]")
 		fmt.Fprintln(writer, "                    [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... <file-or-dir>...")
 		fmt.Fprintln(writer)
-		fmt.Fprintln(writer, "Runs Geblang test files. Directory paths discover *_test.gb files recursively.")
+		fmt.Fprintln(writer, "Runs Geblang test files. Directory paths discover *_test.gb files recursively,")
+		fmt.Fprintln(writer, "skipping vendor/ and hidden directories unless you name them.")
 		fmt.Fprintln(writer, "Several paths run in the order given; a file named twice runs once.")
 		fmt.Fprintln(writer, "Tests run on the bytecode VM by default; a file the VM cannot compile fails loudly.")
 		fmt.Fprintln(writer, "--jobs N runs up to N files in isolated processes (default 1); methods remain sequential.")
@@ -703,7 +711,7 @@ func printHelp(writer io.Writer, topic string) bool {
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Parses, semantically checks, and lints Geblang files without executing them.")
 		fmt.Fprintln(writer, "--json writes a structured report for CI and editor tooling.")
-		fmt.Fprintln(writer, "--no-lint disables lint diagnostics. --strict exits non-zero on warnings.")
+		fmt.Fprintln(writer, "--no-lint hides lint warnings and keeps every error. --strict exits non-zero on warnings.")
 		fmt.Fprintln(writer)
 		fmt.Fprintln(writer, "Examples:")
 		fmt.Fprintln(writer, "  geblang check src/")
@@ -803,6 +811,7 @@ func runDoctor(args []string) {
 		fmt.Fprintln(os.Stderr, err)
 		profiling.Exit(1)
 	}
+	report.NativeBuild = nativeBuildReport()
 	if config.JSON {
 		if err := writeDoctorJSON(os.Stdout, report); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -830,6 +839,7 @@ type doctorReport struct {
 	Permissions      doctorPermissions   `json:"permissions"`
 	TestPermissions  doctorPermissions   `json:"testPermissions"`
 	Restrict         *doctorRestrict     `json:"restrict,omitempty"`
+	NativeBuild      *doctorNativeBuild  `json:"nativeBuild,omitempty"`
 }
 
 // doctorRestrict is the restricted mode the manifest or GEBLANG_RESTRICT asks for.
@@ -963,6 +973,11 @@ func writeDoctorReport(writer io.Writer, report doctorReport) {
 		fmt.Fprintf(writer, "go: %s\n", report.GoPath)
 	} else {
 		fmt.Fprintln(writer, "go: not found")
+	}
+	if n := report.NativeBuild; n != nil && n.Go != nil {
+		fmt.Fprintf(writer, "native builds: ready with Go %s at %s\n", gotool.Display(n.Go.Version), n.Go.Path)
+	} else if n != nil {
+		fmt.Fprintln(writer, "native builds: no suitable Go; run `geblang build --native --check`")
 	}
 	if report.ManifestError != "" {
 		fmt.Fprintf(writer, "manifest: error: %v\n", report.ManifestError)
@@ -1331,6 +1346,7 @@ func checkOptions(config checkConfig, file string) check.Options {
 	return check.Options{
 		Restriction:   launch.Policy,
 		Lint:          config.Lint,
+		RunErrors:     true,
 		Resolver:      checkResolver(config, file),
 		CrossModule:   true,
 		NativeSymbols: config.nativeSymbols,
@@ -2256,11 +2272,15 @@ func discoverTestFiles(path string) ([]string, error) {
 		return []string{path}, nil
 	}
 	files := []string{}
+	root := path
 	err = filepath.WalkDir(path, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() {
+			if path != root && skippedSourceDir(entry.Name()) {
+				return filepath.SkipDir
+			}
 			return nil
 		}
 		if strings.HasSuffix(entry.Name(), "_test.gb") {

@@ -1,0 +1,119 @@
+/**
+ * @title Redeclared fields
+ * @summary A subclass that declares a parent's field again replaces the type,
+ * the initial value and the decorators, in one file and across modules.
+ */
+import json;
+import test;
+import redeclared_fields_donor as donor;
+
+class Shape {
+    any kind = 5;
+    any sides = null;
+}
+
+class Square extends Shape {
+    string kind = "square";
+    int sides;
+}
+
+class Tile extends Square {
+    int kind = 9;
+}
+
+class Refund extends donor.Event {
+    string kind = "refund";
+    string detail;
+    list<int> tags = [1];
+}
+
+class Dispute extends donor.Charge {
+    int kind = 2;
+}
+
+class Far extends donor.Through {
+    string kind = "far";
+}
+
+class Plain extends donor.Through {}
+
+class Unwatched extends donor.Watched {
+    string kind = "quiet";
+}
+
+class RedeclaredFieldsTest extends test.Test {
+    @test
+    func subclassInitialValueReplacesTheParents(): void {
+        this.assertEquals("square", Square().kind);
+        this.assertEquals(9, Tile().kind);
+        this.assertEquals(5, Shape().kind);
+    }
+
+    @test
+    func fieldWithoutInitialValueStartsAsNull(): void {
+        let square = Square();
+
+        this.assertNull(square.sides);
+        square.sides = 4;
+        this.assertEquals(4, square.sides);
+    }
+
+    @test
+    func parentsInitialiserDoesNotRun(): void {
+        donor.takeRan();
+
+        this.assertEquals("refund", Refund().kind);
+        this.assertEquals("charge", donor.Charge().kind);
+        this.assertEquals(2, Dispute().kind);
+        this.assertEquals("far", Far().kind);
+        this.assertEquals([], donor.takeRan());
+
+        this.assertEquals("Event.kind", Plain().kind);
+        this.assertEquals(["Event.kind"], donor.takeRan());
+    }
+
+    @test
+    func containersAreFreshPerInstance(): void {
+        let first = Refund();
+        first.tags.push(2);
+
+        this.assertEquals([1, 2], first.tags);
+        this.assertEquals([1], Refund().tags);
+    }
+
+    @test
+    func laterWritesUseTheSubclassType(): void {
+        let refund = Refund();
+        refund.rename("partial");
+
+        this.assertEquals("partial", refund.kind);
+        try {
+            refund.rename(3);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals("cannot assign int to string field Refund.kind", e.message);
+        }
+    }
+
+    @test
+    func parentsDecoratorsAreReplaced(): void {
+        donor.takeRan();
+        let quiet = Unwatched();
+        quiet.kind = "still";
+
+        this.assertEquals([], donor.takeRan());
+
+        let watched = donor.Watched();
+        watched.kind = 2;
+        this.assertEquals(["seen 1", "seen 2"], donor.takeRan());
+    }
+
+    @test
+    func parseAsStartsFromTheSubclassValue(): void {
+        this.assertEquals("square", (json.parseAs("{\"sides\": 4}", Square) as Square).kind);
+        this.assertEquals(
+            "q",
+            (json.parseAs("{\"kind\": \"q\", \"detail\": \"d\"}", Refund) as Refund).kind
+        );
+    }
+}

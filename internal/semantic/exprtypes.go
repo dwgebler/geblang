@@ -75,8 +75,7 @@ func resolveExpressionTypes(program *ast.Program, bound map[string]*ast.TypeRef,
 	a.exprTypes = map[ast.Expression]ExprType{}
 	// A within-program field resolver types `this.f` / `obj.f` accesses
 	// for classes declared in the program. Direct fields only; inherited
-	// and cross-module fields fall back to unknown (the transpiler then
-	// uses its own local certainty).
+	// and cross-module fields fall back to unknown.
 	if fields := programFieldTypes(program); len(fields) > 0 {
 		a.classFieldType = func(className, fieldLower string) (*ast.TypeRef, bool) {
 			if byField, ok := fields[className]; ok {

@@ -1,0 +1,30 @@
+import io;
+
+/* A caught error may be kept where an earlier variable was, which compiled code could still hold. */
+func risky(int i): int { if (i % 2 == 1) { throw ValueError("odd ${i}"); } return i; }
+func inner(int n): string {
+    string s = "";
+    for (int i = 0; i < n; i++) {
+        for (int j = 0; j < 2; j++) { int k = j * i; if (k > 2) { s += "${k}"; } }
+        try { int got = risky(i); s += " ${got}"; } catch (Error e) { s += " ${e.message}"; }
+        if (i > 1) { int z = i * 7; s += " ${z}"; }
+        try { s += " ${[1, 2].get(i)}"; } catch (Error e) { s += " none"; } finally { int f = i * 3; s += " ${f}"; }
+    }
+    return s;
+}
+func scoped(int n): string {
+    string s = "";
+    int i = 0;
+    while (i < n) {
+        if (i >= 0) { int a = i + 1; float b = 1.5f * a; bool c = a > 2; if (c) { s += "${b} "; } }
+        try { risky(i); let t = i * 2; s += "${t} "; } catch (ValueError first) { s += "${first.message} "; } catch (Error other) { s += "other "; }
+        i++;
+    }
+    return s;
+}
+io.println(inner(5));
+io.println(scoped(6));
+for (int i = 0; i < 4; i++) {
+    for (int j = 0; j < 2; j++) { int k = j * i; if (k > 2) { io.println(k); } }
+    try { io.println(risky(i)); } catch (Error e) { io.println(e.message); }
+}

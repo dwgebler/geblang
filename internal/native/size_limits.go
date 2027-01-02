@@ -45,14 +45,6 @@ func IntBitsError(label string) error {
 	return runtime.ClassifiedError{Class: "ValueError", Message: fmt.Sprintf("%s: result exceeds %d bits", label, MaxIntBits)}
 }
 
-// CheckResultSize rejects count items of unit bytes each when they exceed the value limit.
-func CheckResultSize(label string, count, unit int) error {
-	if count > 0 && unit > 0 && count > valueBytes/unit {
-		return SizeLimitError(label)
-	}
-	return nil
-}
-
 // CheckShiftBits rejects value << shift when the result would exceed MaxIntBits.
 func CheckShiftBits(value *big.Int, shift *big.Int) error {
 	if value.Sign() == 0 || shift.Sign() == 0 {

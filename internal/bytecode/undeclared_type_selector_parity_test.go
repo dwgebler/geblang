@@ -32,7 +32,7 @@ func TestTypeSelector_UndeclaredName_IsACompileErrorParity(t *testing.T) {
 			_, vmErr := bytecode.Compile(program, []byte(src), "parity")
 
 			// Assert
-			if evErr == nil || vmErr == nil || !strings.Contains(evErr.Error(), "unknown bytecode name") || evErr.Error() != vmErr.Error() || out.Len() != 0 {
+			if evErr == nil || vmErr == nil || !strings.Contains(evErr.Error(), "unknown name") || evErr.Error() != vmErr.Error() || out.Len() != 0 {
 				t.Fatalf("evaluator %v (output %q), compile %v", evErr, out.String(), vmErr)
 			}
 		})

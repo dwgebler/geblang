@@ -1,0 +1,86 @@
+import io;
+import traces_base as base;
+import traces_mid as mid;
+
+/* Calls members inherited through another module from callbacks. */
+func decorate(func f): func {
+    return func(any ... args): any { return f(...args); };
+}
+
+@decorate
+func decorated(any f): any {
+    return f();
+}
+
+class Loud extends mid.Plain {
+    func name(): string {
+        base.seen("name");
+        return "loud";
+    }
+}
+
+class Part extends mid.Wider {
+    int first = base.check(1);
+
+    func Part(int n) {
+        parent(n);
+    }
+}
+
+func here(any f): any {
+    return f();
+}
+
+func mapped(any f): any {
+    return [1].map(func(int i): any { return f(); })[0];
+}
+
+func inModule(any f): any {
+    return mid.around(1, func(int n): int {
+        f();
+        return n;
+    });
+}
+
+func inBoth(any f): any {
+    return inModule(func(): any { return mapped(f); });
+}
+
+func decoratedInMap(any f): any {
+    return mapped(func(): any { return decorated(f); });
+}
+
+async func task(any f): any {
+    return f();
+}
+
+func inTask(any f): any {
+    return mapped(func(): any { return await task(f); });
+}
+
+let contexts = {
+    "here": here,
+    "mapped": mapped,
+    "module": inModule,
+    "both": inBoth,
+    "decorated": decoratedInMap,
+    "task": inTask,
+};
+let calls = {
+    "default": func(): any { return mid.Plain().describe(2); },
+    "override": func(): any { return Loud().describe(-1); },
+    "inherited": func(): any { return Part(1).use(func(int n): int { return n; }); },
+    "constructor": func(): any { return Part(-1).n; },
+};
+for (context in contexts.keys().sorted()) {
+    for (call in calls.keys().sorted()) {
+        any runs = contexts[context];
+        io.println("${context} ${call}");
+        try {
+            io.println("${runs(calls[call])}");
+        } catch (Error e) {
+            io.println(base.trail(e));
+        }
+    }
+}
+mapped(calls["default"]);

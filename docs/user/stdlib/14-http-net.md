@@ -104,8 +104,45 @@ let c = http.newClient({"headers": {"User-Agent": "MyApp/2.0"}});
 ### Request bodies
 
 A request body is a string, bytes, an `io.open` file handle or an `IOStream`.
+Every call that takes a body accepts all four: the functions above, the methods
+of a [client](#client-configuration), the request builder and the batch calls.
 Any other value, including an `int`, is an error, so a number is never read as a
-file. See [Uploading a file](#uploading-a-file) and
+file.
+
+```gb
+let image = io.open("photo.png", "r");
+let sent = client.request({
+    "method": "POST",
+    "url": uploadUrl,
+    "headers": {"Content-Type": "image/png"},
+    "body": image,
+});
+io.close(image);
+```
+
+| Body | Sent from | `Content-Length` | On a retry, or a `307` or `308` redirect |
+|---|---|---|---|
+| string, bytes, `io.memory` stream | The start (a stream: what is left of it) | Yes | Sent again in full |
+| File handle, or an `IOStream` over a file | The handle's position | Yes | Sent again from the same position |
+| Pipe, socket or other stream | What is left of it | No (chunked) | Not sent again: you get the error or the response as it is |
+
+- **Files stay open.** The request never closes a handle or stream you pass.
+  Close it yourself, and not before the response has arrived: an async or batch
+  request is still reading it until then. A file is read in pieces, not loaded
+  into memory.
+- **Position.** A request leaves the handle at the end of the file. Call
+  `io.seek` before you pass the same handle to another request, otherwise that
+  body is empty. A [request builder](#the-request-builder) is the exception: it
+  remembers where the file stood when you called `withBody`, and sends it from
+  there every time.
+- **Streams are read once.** Do not give one stream to two requests, or send a
+  builder that holds one twice.
+- **Streams that stall.** A timeout cannot interrupt a pipe or socket that has no
+  data: the call ends when the stream next delivers data or closes.
+- **Content type.** No body sets a `Content-Type`, so add the header when the
+  server needs one. Only the JSON calls, `http.postJson` and `withJson`, set it.
+
+See [Uploading a file](#uploading-a-file) and
 [Sending and serving files](14c-http-server.md#sending-and-serving-files).
 
 ### Special characters in a query
@@ -158,6 +195,9 @@ methods and `fetchAll` all give you a `Response`:
 | `url()` | The final address after any [redirects](#redirects); empty for a response that did not come from a request |
 | `isError()`, `error()` | Whether a request in a [batch](#parallel-requests) never reached the server, and the failure message |
 | `toDict()` | A plain `dict<string, any>` snapshot |
+
+On a response your program built, `text()`, `json()` and `bytes()` read the body as it
+would be sent, whatever its type.
 
 You can also read a response like a dict, the shape used in earlier versions:
 `r["status"]`, `r["body"]`, `r["headers"]` and `r["url"]` match the methods of
@@ -288,7 +328,9 @@ loop, raises `IOError` ("stopped after 10 redirects"). The `Response` you get is
 the final one, and `r.url()` gives its address.
 
 A `301`, `302` or `303` repeats the request as a `GET` without a body. `307` and
-`308` repeat the original method and body.
+`308` repeat the original method and body, except that a
+[stream that can only be read once](#request-bodies) is not sent again: you get
+the redirect response itself.
 
 **Your headers stay with the original site.** Headers you set (directly, through
 the request builder, or as a client's default `headers`) go to every hop on the
@@ -347,7 +389,7 @@ POST page 2: {"name":"ada"}
 | `withMethod(method)` | The HTTP method |
 | `withHeader(name, value)`, `withHeaders(dict)` | One header, or several |
 | `withQuery(name, value)` | A query parameter, added after any the address already has |
-| `withBody(body)` | The body |
+| `withBody(body)` | The body: a string, bytes, a file handle or an `IOStream` |
 | `withJson(value)` | The body as JSON, and its `Content-Type` |
 | `withBodyFile(path)` | The body from a file (1.16.0) |
 | `withBearer(token)` | `Authorization: Bearer <token>` |
@@ -698,6 +740,10 @@ let safe = http.newClient({"blockPrivateNetworks": true});
 | `retryBackoffMs` | int | `100` | Base wait before attempt 2; doubled each retry, with full jitter |
 | `retryBackoffMaxMs` | int | `5000` | Upper bound on a single wait |
 | `retryStatuses` | list<int> | `[502, 503, 504, 429]` | Status codes that trigger a retry |
+
+Every attempt sends the whole body. A request whose body is a
+[stream that can only be read once](#request-bodies) gets one attempt, whatever
+`retries` says.
 
 `Client.requestAsync` takes no `maxResponseBytes` or retry keys.
 

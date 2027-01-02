@@ -137,13 +137,16 @@ func (vm *VM) checkFieldDefault(instruction Instruction) error {
 }
 
 // initializeForeignFieldDefaults fills fields declared by an ancestor compiled in another module.
-func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *runtime.Class, line int32) error {
+func (vm *VM) initializeForeignFieldDefaults(instance *runtime.Instance, class *runtime.Class, depth int, skipped map[runtime.FieldAt]bool, line int32) error {
 	if class.Parent != nil {
-		if err := vm.initializeForeignFieldDefaults(instance, class.Parent, line); err != nil {
+		if err := vm.initializeForeignFieldDefaults(instance, class.Parent, depth+1, skipped, line); err != nil {
 			return err
 		}
 	}
 	for _, field := range class.Fields {
+		if skipped != nil && skipped[runtime.FieldAt{Depth: depth, Name: field.Name}] {
+			continue
+		}
 		value := field.DefaultValue
 		initialised := value != nil || field.DefaultFunc != nil
 		if field.DefaultFunc != nil {

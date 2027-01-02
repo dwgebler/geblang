@@ -27,6 +27,14 @@ func NumericToRat(v Value) (*big.Rat, bool) {
 	return nil, false
 }
 
+// numericRatView is NumericToRat without the copy; the result may be the value's own and must not be changed.
+func numericRatView(v Value) (*big.Rat, bool) {
+	if d, ok := v.(Decimal); ok {
+		return d.Value, true
+	}
+	return NumericToRat(v)
+}
+
 // NumericToFloat returns the float64 value of any number, ok=false otherwise.
 func NumericToFloat(v Value) (float64, bool) {
 	switch n := v.(type) {
@@ -48,8 +56,17 @@ func NumericToFloat(v Value) (float64, bool) {
 // int/decimal/float; bothNumeric is false when either operand is not a number.
 // Non-finite floats fall back to float64 equality.
 func NumericValuesEqual(left Value, right Value) (equal bool, bothNumeric bool) {
-	if lr, ok := NumericToRat(left); ok {
-		if rr, ok := NumericToRat(right); ok {
+	switch l := left.(type) {
+	case SmallInt:
+		if r, ok := right.(SmallInt); ok {
+			return l.Value == r.Value, true
+		}
+	case Int, Decimal, Float:
+	default:
+		return false, false
+	}
+	if lr, ok := numericRatView(left); ok {
+		if rr, ok := numericRatView(right); ok {
 			return lr.Cmp(rr) == 0, true
 		}
 	}

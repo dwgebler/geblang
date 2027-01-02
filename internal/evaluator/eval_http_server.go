@@ -973,7 +973,7 @@ func cleanRequestPath(p string) string {
 }
 
 func httpRequestEntries(request *http.Request, body []byte) map[string]runtime.DictEntry {
-	entries := map[string]runtime.DictEntry{}
+	entries := make(map[string]runtime.DictEntry, 12)
 	put := func(key string, value runtime.Value) {
 		keyValue := runtime.String{Value: key}
 		entries[native.DictKey(keyValue)] = runtime.DictEntry{Key: keyValue, Value: value}
@@ -1979,6 +1979,21 @@ func (p *progressWriter) Write(b []byte) (int, error) {
 			return written, err
 		}
 		b = b[n:]
+	}
+	return written, nil
+}
+
+func (p *progressWriter) WriteString(s string) (int, error) {
+	written := 0
+	for len(s) > 0 {
+		n := min(len(s), progressWriteChunk)
+		_ = p.rc.SetWriteDeadline(time.Now().Add(p.timeout))
+		m, err := io.WriteString(p.ResponseWriter, s[:n])
+		written += m
+		if err != nil {
+			return written, err
+		}
+		s = s[n:]
 	}
 	return written, nil
 }

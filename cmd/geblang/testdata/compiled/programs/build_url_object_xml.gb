@@ -1,0 +1,18 @@
+import io;
+import url;
+import xml;
+
+export func main(): int {
+    let u = url.URL("https://example.com:8443/a/b?q=1#frag");
+    io.println(u.scheme());
+    io.println(u.host());
+    io.println(u.port());
+    let v = u.withScheme("http").withHost("other.test").withPath("/x").toString();
+    io.println(v);
+    let n = url.URL("https://e.com/a/./b/../c?x=1").normalize().toString();
+    io.println(n);
+    io.println("valid=" + (xml.validate("<a><b>x</b></a>") as string));
+    let el = {"name": "to", "attributes": {"k": "v"}, "children": [], "text": "Tove & co"};
+    io.println(xml.stringify(el));
+    return 0;
+}

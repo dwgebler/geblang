@@ -137,44 +137,6 @@ func (vm *VM) declaresNominalType(name string) bool {
 	return chunkDeclares(&vm.curMod.Chunk, name)
 }
 
-func (vm *VM) identityElementTags(spec vmTypeSpec, n int) []string {
-	key := spec.raw
-	if vm.canonicalNames {
-		key = "\x00" + key
-	}
-	if cached, ok := vm.identityTags[key]; ok && len(cached) == n {
-		return cached
-	}
-	tags := spec.elementTags(n)
-	var out []string
-	for i := 0; i < n && i < len(spec.args); i++ {
-		arg := spec.args[i]
-		if arg.kind != vmTypeOther || len(arg.args) > 0 {
-			continue
-		}
-		module, bare, ok := vm.nominalIdentity(arg.base)
-		if !ok {
-			continue
-		}
-		if out == nil {
-			out = append([]string(nil), tags...)
-		}
-		written := strings.TrimPrefix(tags[i], "?")
-		out[i] = runtime.IdentityTag(written, runtime.QualifiedTypeName(module, bare))
-		if strings.HasPrefix(tags[i], "?") {
-			out[i] = "?" + out[i]
-		}
-	}
-	if out == nil {
-		out = tags
-	}
-	if vm.identityTags == nil {
-		vm.identityTags = map[string][]string{}
-	}
-	vm.identityTags[key] = out
-	return out
-}
-
 func (vm *VM) bindEnum(enum *runtime.EnumDef) {
 	if enum.InterfacesBound() {
 		return

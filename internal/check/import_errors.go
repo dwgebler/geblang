@@ -68,7 +68,7 @@ func importedModuleErrors(file, display string, resolver *modules.Resolver, opts
 	}
 	opts.Resolver = resolver
 	opts.CrossModule = true
-	opts.Lint = false
+	opts.Lint, opts.RunErrors = false, opts.Lint || opts.RunErrors
 	key := newAnalysisKey(file, source, opts)
 	key.importCheck = true
 	if diags, ok := opts.ModuleCache.lookupAnalysis(key, display); ok {

@@ -96,12 +96,45 @@ func (vm *VM) interfaceFieldType(module string, info InterfaceInfo, index int, w
 		return written, ""
 	}
 	shown := vm.expandAliasesIn(module, info.FieldCheckTypes[index])
-	check := native.QualifyTypeNames(shown, func(name string) string {
-		if slices.Contains(info.TypeParameters, name) {
+	return vm.qualifyTypeIn(module, shown, info.TypeParameters), shown
+}
+
+// qualifyTypeIn spells every name of a type written in module, except typeParams, so that it means the same in any module.
+func (vm *VM) qualifyTypeIn(module, typ string, typeParams []string) string {
+	return native.QualifyTypeNames(typ, func(name string) string {
+		if slices.Contains(typeParams, name) {
 			return name
 		}
-		return vm.bindingTypeName(name, runtime.BytecodeClass{Module: module})
+		if target, ok := vm.importScopeFor(module).fromImports[name]; ok {
+			return target
+		}
+		if qualified := vm.bindingTypeName(name, runtime.BytecodeClass{Module: module}); qualified != name || strings.Contains(name, ".") {
+			return qualified
+		}
+		if _, ok := vm.interfaceIn(module, name); ok {
+			return runtime.QualifiedTypeName(module, name)
+		}
+		return name
 	})
+}
+
+func (vm *VM) interfaceIn(module, name string) (InterfaceInfo, bool) {
+	if module == vm.moduleName {
+		return vm.localInterface(name)
+	}
+	return vm.remoteInterface(module, name)
+}
+
+// clauseArguments gives the i-th clause's type arguments, written in module, as values are checked and as messages name them.
+func (vm *VM) clauseArguments(module string, clauses [][]string, i int, ownerParams []string) (check, shown []string) {
+	if i >= len(clauses) {
+		return nil, nil
+	}
+	for _, arg := range clauses[i] {
+		arg = vm.expandAliasesIn(module, arg)
+		shown = append(shown, arg)
+		check = append(check, vm.qualifyTypeIn(module, arg, ownerParams))
+	}
 	return check, shown
 }
 

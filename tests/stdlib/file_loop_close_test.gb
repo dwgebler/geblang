@@ -1,0 +1,161 @@
+/**
+ * @title Leaving a file loop early
+ * @summary A for-in loop whose source opens a file closes it however the loop
+ *          ends; a file the program keeps stays open and can be read on.
+ */
+import file;
+import file_loop_close_donor as donor;
+import io;
+import path;
+import resources;
+import streams;
+import test;
+
+class FileLoopCloseTest extends test.Test {
+    string dir = "";
+    string lines;
+
+    func setUp(): void {
+        if (!io.exists("/proc/self/fd")) {
+            this.skip("open descriptors are counted through /proc/self/fd");
+        }
+        this.dir = path.real(io.tempDir("geb-file-loop-*"));
+        this.lines = path.join(this.dir, "lines.txt");
+        io.writeText(this.lines, "one\ntwo\n");
+    }
+
+    func tearDown(): void {
+        if (this.dir == "") {
+            return;
+        }
+        io.remove(this.lines);
+        io.remove(this.dir);
+    }
+
+    func held(): int {
+        int count = 0;
+        for (fd in io.listDir("/proc/self/fd")) {
+            try {
+                if (io.readLink("/proc/self/fd/${fd}") == this.lines) {
+                    count++;
+                }
+            } catch (Error e) {
+                continue;
+            }
+        }
+        return count;
+    }
+
+    func each(): generator<string> {
+        for (line in file.open(this.lines)) {
+            yield line as string;
+        }
+    }
+
+    @test
+    func breakClosesTheFile(): void {
+        for (line in file.open(this.lines)) {
+            this.assertEquals(1, this.held());
+            break;
+        }
+        this.assertEquals(0, this.held());
+        for (line in file.open(this.lines).lines()) {
+            break;
+        }
+        for (line in streams.open(this.lines)) {
+            break;
+        }
+        for (line in file.File(this.lines)) {
+            break;
+        }
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func readingToTheEndClosesTheFile(): void {
+        list<string> read = [line for line in file.open(this.lines)];
+        for (line in streams.open(this.lines)) {
+            read.push(line as string);
+        }
+
+        this.assertEquals(["one", "two", "one", "two"], read);
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func errorClosesTheFileAndIsKept(): void {
+        let message = "";
+        try {
+            donor.KeepingStore().fail(this.lines);
+        } catch (ValueError e) {
+            message = e.message;
+        }
+
+        this.assertEquals("line one", message);
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func returnClosesTheFileInAnotherModule(): void {
+        this.assertEquals("one", donor.KeepingStore().first(this.lines));
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func leavingAGeneratorClosesItsFile(): void {
+        for (line in this.each()) {
+            break;
+        }
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func readLinesClosesTheHandleTheLoopOpened(): void {
+        for (line in file.open(this.lines).readLines()) {
+            this.assertEquals(0, this.held());
+            break;
+        }
+        for (line in io.readLines(io.open(this.lines, "r"))) {
+            this.assertEquals(0, this.held());
+            break;
+        }
+    }
+
+    @test
+    func breakClosesTheResource(): void {
+        for (line in resources.withRoot(this.dir).open("lines.txt")) {
+            break;
+        }
+        for (line in resources.withRoot(this.dir).open("lines.txt").lines()) {
+            break;
+        }
+        this.assertEquals(0, this.held());
+    }
+
+    @test
+    func aFileInAVariableStaysOpen(): void {
+        let source = file.open(this.lines);
+        for (line in source) {
+            break;
+        }
+        this.assertEquals("two", source.readLine());
+        source.seek(0);
+        for (line in source.readLines()) {
+            break;
+        }
+        source.seek(0);
+        this.assertEquals("one", source.readLine());
+        source.close();
+    }
+
+    @test
+    func aFileTheProgramsOwnMethodKeepsStaysOpen(): void {
+        let store = donor.KeepingStore();
+        for (line in store.open(this.lines)) {
+            break;
+        }
+        let kept = store.kept as file.File;
+        this.assertEquals("two", kept.readLine());
+        kept.close();
+    }
+}

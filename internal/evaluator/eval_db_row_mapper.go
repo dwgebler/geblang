@@ -62,6 +62,11 @@ func (e *Evaluator) rowMapFields(cls *runtime.Class) ([]native.RowMapField, erro
 		return nil, err
 	}
 	fields := native.RowMapFieldsFromReflect(list, e.rowMapEnum)
+	infos, err := e.classFieldsForConversion(cls)
+	if err != nil {
+		return nil, err
+	}
+	native.BindRowMapFields(fields, infos, e.resolveConversionType)
 	native.MarkConstructorDefaults(fields, constructorParams(cls))
 	e.rowMapCache.Store(cls, fields)
 	return fields, nil

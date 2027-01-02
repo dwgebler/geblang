@@ -1,0 +1,62 @@
+import io;
+
+class Deep {
+    static func drop(int n): int {
+        if (n == 0) { throw RuntimeError("bottom"); }
+        return Deep.drop(n - 1) + 1;
+    }
+    func index(int n): int {
+        if (n == 0) { return [1, 2][5]; }
+        return this.index(n - 1) + 1;
+    }
+}
+
+class Half {
+    int a;
+    func Half(int n) {
+        this.a = n;
+        list<int> l = [1, 2];
+        this.a = l[n];
+    }
+}
+
+class Whole extends Half {
+    func Whole(int n) { parent(n); this.a += 10; }
+}
+
+func tries(int n): string {
+    string r = "";
+    for (int i = 0; i < n; i++) {
+        try {
+            if (i % 3 == 0) { throw ValueError("v${i}"); }
+            r += "ok${i} ";
+            list<int> l = [1, 5];
+            r += "${l[i]}";
+        } catch (ValueError e) {
+            r += e.message + "|";
+        } finally {
+            r += ".";
+        }
+    }
+    return r;
+}
+
+func wrongType(any v): int {
+    int n = v;
+    return n + 1;
+}
+
+export func main(): void {
+    Deep d = Deep();
+    for (int i = 0; i < 3; i++) {
+        try { Deep.drop(3); } catch (RuntimeError e) { io.println(e.message); }
+        try { d.index(3); } catch (Error e) { io.println(e.message); }
+        try { io.println(Whole(i).a); } catch (Error e) { io.println(e.message); }
+        try { io.println(wrongType(i == 1 ? "text" : i)); } catch (Error e) { io.println(e.message); }
+    }
+    io.println(tries(7));
+    any untyped = d;
+    try { untyped.missing(1); } catch (Error e) { io.println(e.message); }
+    Whole(4);
+}
+main();

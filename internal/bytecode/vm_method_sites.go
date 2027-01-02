@@ -66,6 +66,18 @@ func (vm *VM) guardedClassMatchesSlow(class *runtime.Class, classIndex int64, in
 	return class == site.class || (class.Module == vm.moduleName && class.Name == info.Name)
 }
 
+func (vm *VM) fillMethodSite(site *methodSite, instance *runtime.Instance, ip int, name string, nameIndex int64, argc int) {
+	*site = methodSite{class: instance.Class, name: name, ip: ip, argc: argc, index: -1}
+	index, ok := vm.resolveMethodSite(instance.Class.Name, name, nameIndex, argc)
+	if !ok {
+		return
+	}
+	site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index], 1)
+	if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
+		site.exact = vm.hasForeignAncestor(classInfo)
+	}
+}
+
 // fastMethodCall enters a plain method on a same-module instance with its arguments left on the stack; handled is false when the generic path must run.
 func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameIndex int64, argc int, literals []bool) (next int, err error, handled bool) {
 	base := len(vm.stack) - 1 - argc
@@ -81,13 +93,7 @@ func (vm *VM) fastMethodCall(instruction Instruction, ip int, name string, nameI
 	}
 	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
 	if site.ip != ip || site.class != instance.Class || site.argc != argc || site.name != name {
-		*site = methodSite{class: instance.Class, name: name, ip: ip, argc: argc, index: -1}
-		if index, ok := vm.resolveMethodSite(instance.Class.Name, name, nameIndex, argc); ok {
-			site.index, site.literalSafe = index, vm.literalsNeverWiden(&vm.curMod.Chunk.Functions[index], 1)
-			if classInfo, ok := vm.classInfo(instance.Class.Name); ok {
-				site.exact = vm.hasForeignAncestor(classInfo)
-			}
-		}
+		vm.fillMethodSite(site, instance, ip, name, nameIndex, argc)
 	}
 	if site.index < 0 {
 		return 0, nil, false
@@ -224,7 +230,7 @@ func (vm *VM) moduleFunctionCall(instruction Instruction, ip int, name string, a
 	}
 	vm.truncateStackRange(base)
 	vm.literalHandoff = literals
-	result, err := vm.moduleLoader.CallModuleFunction(function, vm.wrapOwnedCallArgs(args), vm)
+	result, err := vm.moduleLoader.CallModuleFunction(function, vm.moduleCallArgs(args), vm)
 	vm.literalHandoff = nil
 	if err != nil {
 		next, err = vm.propagateModuleError(instruction, ip, err)
@@ -245,7 +251,7 @@ func (vm *VM) constructImportedClass(instruction Instruction, ip int, class *run
 		vm.pendingReturn = vm.returnSiteOf(instruction)
 	}
 	vm.literalHandoff = literals
-	result, err := vm.moduleLoader.ConstructModuleClass(*class, vm.wrapOwnedCallArgs(args), nil, vm)
+	result, err := vm.moduleLoader.ConstructModuleClass(*class, vm.moduleCallArgs(args), nil, vm)
 	vm.literalHandoff, vm.pendingReturn = nil, returnSite{}
 	if err != nil {
 		return vm.propagateModuleError(instruction, ip, err)
@@ -367,6 +373,18 @@ func holdsFunction(args []runtime.VMValue) bool {
 	return false
 }
 
+func (vm *VM) closureSite(ip int, index int64, argc int) *methodSite {
+	if vm.methodSites == nil {
+		vm.methodSites = new(methodSiteCache)
+	}
+	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
+	if site.ip != ip || !site.closure || site.index != index || site.argc != argc {
+		*site = methodSite{ip: ip, argc: argc, index: index, closure: true}
+		site.direct, site.literalSafe = vm.closureSiteDirect(&vm.curMod.Chunk.Functions[index], argc)
+	}
+	return site
+}
+
 // fastClosureCall enters a plain same-module closure value with its upvalues and arguments laid out on the stack; handled is false when the generic path must run.
 func (vm *VM) fastClosureCall(instruction Instruction, ip int, argc int, literals []bool) (next int, err error, handled bool) {
 	base := len(vm.stack) - 1 - argc
@@ -377,14 +395,7 @@ func (vm *VM) fastClosureCall(instruction Instruction, ip int, argc int, literal
 	if !ok || closure.Module != vm.moduleName || len(closure.TypeBindings) > 0 || closure.FunctionIndex < 0 || int(closure.FunctionIndex) >= len(vm.curMod.Chunk.Functions) {
 		return 0, nil, false
 	}
-	if vm.methodSites == nil {
-		vm.methodSites = new(methodSiteCache)
-	}
-	site := &vm.methodSites[ip&(methodSiteCacheSize-1)]
-	if site.ip != ip || !site.closure || site.index != closure.FunctionIndex || site.argc != argc {
-		*site = methodSite{ip: ip, argc: argc, index: closure.FunctionIndex, closure: true}
-		site.direct, site.literalSafe = vm.closureSiteDirect(&vm.curMod.Chunk.Functions[closure.FunctionIndex], argc)
-	}
+	site := vm.closureSite(ip, closure.FunctionIndex, argc)
 	if !site.direct || (literals != nil && !site.literalSafe) {
 		return 0, nil, false
 	}
@@ -442,30 +453,25 @@ func (vm *VM) closureSiteDirect(fn *FunctionInfo, argc int) (direct, literalSafe
 	return true, literalSafe
 }
 
-// fastMethodValueCall enters a same-module bound method value's method with the receiver in place of the value; handled is false when the generic path must run.
-func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, literals []bool) (next int, err error, handled bool) {
-	base := len(vm.stack) - 1 - argc
-	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
-		return 0, nil, false
-	}
-	boxed := vm.stack[base].Boxed
+// methodValueTarget returns the receiver and the function that calling a method value enters directly; the receiver is nil when it cannot.
+func (vm *VM) methodValueTarget(boxed runtime.Value, ip, argc int, literals bool) (*runtime.Instance, int64) {
 	// A comma-ok assertion zeroes and copies the whole Function struct even when the value is not one.
 	switch boxed.(type) {
 	case runtime.Function:
 	default:
-		return 0, nil, false
+		return nil, 0
 	}
 	target := boxed.(runtime.Function).MethodTarget
 	if target == nil {
-		return 0, nil, false
+		return nil, 0
 	}
 	instance := target.Instance
 	if target.Module != vm.moduleName || instance == nil || instance.HasTypeBindings() || target.Index < 0 || int(target.Index) >= len(vm.curMod.Chunk.Functions) {
-		return 0, nil, false
+		return nil, 0
 	}
 	// Elsewhere the loader runs the method on a different worker, with that worker's globals.
 	if !vm.decoratorsApplied || vm.applyingDecorators || (vm.moduleLoader != nil && !vm.reentryActive && vm.reentryHost != nil) {
-		return 0, nil, false
+		return nil, 0
 	}
 	if vm.methodSites == nil {
 		vm.methodSites = new(methodSiteCache)
@@ -477,15 +483,28 @@ func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, lit
 		site.direct = methodValueDirect(function, argc)
 		site.literalSafe = site.direct && vm.literalsNeverWiden(function, 1)
 	}
-	if !site.direct || (literals != nil && !site.literalSafe) {
-		return 0, nil, false
+	if !site.direct || (literals && !site.literalSafe) {
+		return nil, 0
 	}
 	if len(vm.decoratedFuncs) > 0 {
 		if _, decorated := vm.decoratedFuncs[target.Index]; decorated {
-			return 0, nil, false
+			return nil, 0
 		}
 	}
-	function := &vm.curMod.Chunk.Functions[target.Index]
+	return instance, target.Index
+}
+
+// fastMethodValueCall enters a same-module bound method value's method with the receiver in place of the value; handled is false when the generic path must run.
+func (vm *VM) fastMethodValueCall(instruction Instruction, ip int, argc int, literals []bool) (next int, err error, handled bool) {
+	base := len(vm.stack) - 1 - argc
+	if base < 0 || vm.stack[base].Kind != runtime.VMKindBoxed {
+		return 0, nil, false
+	}
+	instance, index := vm.methodValueTarget(vm.stack[base].Boxed, ip, argc, literals != nil)
+	if instance == nil {
+		return 0, nil, false
+	}
+	function := &vm.curMod.Chunk.Functions[index]
 	vm.stack[base] = runtime.VMValueFromValue(instance)
 	if next, ok := vm.enterLeanMethod(function, instance, base, ip, instruction.Line); ok {
 		if vm.moduleLoader != nil {

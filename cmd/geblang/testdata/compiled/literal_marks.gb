@@ -1,0 +1,53 @@
+import io;
+import async;
+
+/* Which arguments were written as literals decides between overloads, and must not carry over from one call to another. */
+class Page {
+    int n;
+    func Page(int n) { this.n = n; }
+    func size(): int { return this.n; }
+    func size(int unit): int { return this.n * unit; }
+    func rows(): generator<int> { yield this.n; yield 2; }
+    func wide(int a = 3, int b = 4): int { return a * b; }
+    async func later(): int { return this.n; }
+    func pick(int v): string { return "int"; }
+    func pick(float v): string { return "float"; }
+    func k(float a, int b): string { return "float int"; }
+    func k(float a, float b): string { return "float float"; }
+    func one(any v): string { return "any"; }
+    func one(float v): string { return "float"; }
+}
+class Box<T> { T v; func Box(T v) { this.v = v; } func get(): T { return this.v; } func get(T other): T { return other; } }
+
+func mixed(list<int> xs, any page, any box): int {
+    int t = 0;
+    for (int i = 0; i < 20; i++) {
+        t += xs.get(0); t += page.size() as int;
+        t += xs.get(1); t += page.wide() as int;
+        t += xs[0]; t += xs.get(0); for (r in page.rows()) { t += r; }
+        t += xs.get(0); t += box.get() as int;
+        t += xs.get(1); t += async.await(page.later()) as int;
+        xs.push(3); t += page.size() as int; xs.pop(); t += page.size() as int;
+        xs.set(0, 5); t += page.size() as int;
+    }
+    return t;
+}
+/* Without the literal, no overload fits better than the others. */
+func branches(list<int> xs, any page, bool flag, ?int gap, int n): string {
+    string s = "";
+    for (int i = 0; i < 4; i++) {
+        bool now = i % 2 == 0 ? flag : !flag;
+        try { s += page.k(now ? 1 : n, 2) as string; } catch (Error e) { s += e.message; }
+        try { s += ", ${page.k(gap ?? 1, now ? 2 : n)}"; } catch (Error e) { s += ", ${e.message}"; }
+        try { s += ", ${page.one(now ? 1 : n)}"; } catch (Error e) { s += ", ${e.message}"; }
+        xs.set(0, now ? 1 : n); s += ", ${page.pick(n)}";
+        xs.push(now ? 1 : n); s += ", ${page.size()}; ";
+    }
+    return s;
+}
+func kept(list<int> xs, any page, int n): string { string s = ""; for (int i = 0; i < 4; i++) { int a = xs.get(0); s += page.one(n) as string; s += page.pick(n) as string; s += page.pick(7) as string; } return s; }
+
+io.println(mixed([1, 2, 3], Page(4), Box<int>(6)));
+io.println(branches([1, 2, 3], Page(4), true, null, 9));
+io.println(branches([1, 2, 3], Page(4), false, 8, 9));
+io.println(kept([1, 2, 3], Page(4), 9));

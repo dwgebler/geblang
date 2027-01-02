@@ -1,0 +1,12 @@
+import io;
+import re;
+
+export func main(): int {
+    io.println("digits=" + ("abc123".matchesRegex("[0-9]+") as string));
+    io.println("a1b2".replaceRegex("[0-9]", "#"));
+    let p = re.compile("[0-9]+");
+    io.println("test=" + (p.test("x42") as string));
+    io.println("find=${p.find("foo7bar")}");
+    io.println(p.findAll("a1b22c333"));
+    return 0;
+}

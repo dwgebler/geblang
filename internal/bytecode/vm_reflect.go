@@ -1593,11 +1593,11 @@ func (vm *VM) reflectStaticMethodCallable(class runtime.BytecodeClass, key, disp
 			Identity: identity,
 			Name:     key,
 			Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
-				return vm.moduleLoader.CallModuleStaticMethod(class, key, vm.wrapStatefulNativeArgs("", "", args), vm)
+				return vm.moduleLoader.CallModuleStaticMethod(class, key, vm.moduleCallArgs(args), vm)
 			},
 			NativeFrom: func(caller any, _ *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 				invoker := vm.invokerOr(caller)
-				return vm.moduleLoader.CallModuleStaticMethod(class, key, invoker.wrapStatefulNativeArgs("", "", args), invoker)
+				return vm.moduleLoader.CallModuleStaticMethod(class, key, invoker.moduleCallArgs(args), invoker)
 			},
 		}
 	}
@@ -1711,7 +1711,7 @@ func (vm *VM) receiverStaticTarget(result runtime.Value, class runtime.BytecodeC
 		if invoker.moduleName == class.Module {
 			return invoker.CallStaticMethod(class.Index, name, args)
 		}
-		return invoker.moduleLoader.CallModuleStaticMethod(class, name, invoker.wrapStatefulNativeArgs("", "", args), invoker)
+		return invoker.moduleLoader.CallModuleStaticMethod(class, name, invoker.moduleCallArgs(args), invoker)
 	}
 	display := name
 	if target.Function != nil && strings.EqualFold(target.Function.Name, name) {
@@ -3297,15 +3297,7 @@ func (vm *VM) classFieldsForConversion(classValue runtime.Value) ([]native.Class
 	if !ok {
 		return nil, fmt.Errorf("deserialize: expected class, got %s", classValue.TypeName())
 	}
-	fields, err := vm.unboundClassFields(class)
-	if err != nil || len(typeArgs) == 0 {
-		return fields, err
-	}
-	return native.BindFieldTypes(fields, classTypeBindings(vm.classTypeParameters(class), typeArgs), parsedBindingRef), nil
-}
-
-func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFieldInfo, error) {
-	key := class.Module + "." + class.Name
+	key := class.Module + "." + class.Name + "<" + strings.Join(typeArgs, ",")
 	if cached, hit := vm.classFieldsCache[key]; hit {
 		return cached, nil
 	}
@@ -3325,6 +3317,9 @@ func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFie
 			declaring := nonNullValue(dict.EntryValue(native.DictKey(runtime.String{Value: "declaringClass"})))
 			if owner, isClass := declaring.(runtime.BytecodeClass); isClass {
 				typ.Value = vm.resolvedFieldType(owner, name.Value, typ.Value)
+				field := native.ClassFieldInfo{Name: name.Value, Type: typ.Value, Declaring: declaring}
+				out = append(out, native.BindFieldTypes([]native.ClassFieldInfo{field}, vm.declaringBindings(class, owner, typeArgs), parsedBindingRef)...)
+				continue
 			}
 			out = append(out, native.ClassFieldInfo{Name: name.Value, Type: typ.Value, Declaring: declaring})
 		}
@@ -3334,6 +3329,22 @@ func (vm *VM) unboundClassFields(class runtime.BytecodeClass) ([]native.ClassFie
 	}
 	vm.classFieldsCache[key] = out
 	return out, nil
+}
+
+// declaringBindings is what the type parameters of owner, class or one of its ancestors, stand for in class<typeArgs>.
+func (vm *VM) declaringBindings(class, owner runtime.BytecodeClass, typeArgs []string) map[string]string {
+	if len(vm.classTypeParameters(owner)) == 0 {
+		return nil
+	}
+	bindings := classTypeBindings(vm.classTypeParameters(class), typeArgs)
+	if owner.Module == class.Module && owner.Name == class.Name {
+		return bindings
+	}
+	target, ok := vm.runtimeClassByIdentity(class.Module, class.Name)
+	if !ok {
+		return bindings
+	}
+	return runtime.AncestorBindings(target, runtime.DeclaringAncestor(target, owner.Module, owner.Name), bindings)
 }
 
 // classTypeParameters reads a class's type parameters from its declaring chunk, which may belong to another module.
@@ -3390,6 +3401,10 @@ func (vm *VM) lookupConversionType(declaring runtime.Value, name string) (runtim
 	base, args := native.SplitGenericTypeName(name)
 	var found runtime.Value
 	class, scoped := declaring.(runtime.BytecodeClass)
+	bare, entry := runtime.CutEntryTypeName(base)
+	if entry {
+		base, class, scoped = bare, runtime.BytecodeClass{}, true
+	}
 	if scoped {
 		found = nonNullValue(vm.resolveScopedClass(base, class.Module))
 		if found == nil && len(args) == 0 {
@@ -3406,7 +3421,12 @@ func (vm *VM) lookupConversionType(declaring runtime.Value, name string) (runtim
 	}
 	if scoped {
 		for i, arg := range args {
-			args[i] = native.QualifyTypeNames(arg, func(name string) string { return vm.bindingTypeName(name, class) })
+			args[i] = native.QualifyTypeNames(arg, func(name string) string {
+				if bare, entry := runtime.CutEntryTypeName(name); entry {
+					return runtime.QualifiedTypeName("", bare)
+				}
+				return vm.bindingTypeName(name, class)
+			})
 		}
 	}
 	return runtime.BoundClass{Class: found, TypeArgs: args}, nil
@@ -3417,16 +3437,13 @@ func (vm *VM) bindingTypeName(name string, declaring runtime.BytecodeClass) stri
 	if strings.Contains(name, ".") {
 		return vm.canonicalTypeQualifiers(name, declaring.Module)
 	}
-	module := ""
 	if class, ok := nonNullValue(vm.resolveScopedClass(name, declaring.Module)).(runtime.BytecodeClass); ok {
-		module = class.Module
-	} else if enum := vm.rowMapEnum(name, declaring); enum != nil {
-		module = enum.Module
+		return runtime.QualifiedTypeName(class.Module, name)
 	}
-	if module == "" {
-		return name
+	if enum := vm.rowMapEnum(name, declaring); enum != nil {
+		return runtime.QualifiedTypeName(enum.Module, name)
 	}
-	return module + "." + name
+	return name
 }
 
 func nonNullValue(v runtime.Value) runtime.Value {

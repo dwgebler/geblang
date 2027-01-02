@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,6 +22,7 @@ type chunkSharedMeta struct {
 	expecting                    constantSet
 	typeAssertSpecs              typeAssertTable
 	requiresCallSitePolymorphism bool
+	compiled                     *compiledChunk
 
 	// staticOverlay carries static-member assignments keyed by the
 	// declared constant-pool index; the pool itself stays immutable.
@@ -72,15 +74,25 @@ type wrapperCode struct {
 	instructions []Instruction
 }
 
+// wrapperEnd follows a module's code in its wrapper VMs; decoded code has it in the spare room behind it already.
+var wrapperEnd = [2]Instruction{{Op: OpWrapperTail}, {Op: OpReturn}}
+
+func withWrapperEnd(base []Instruction) []Instruction {
+	if n := len(base); cap(base) >= n+len(wrapperEnd) {
+		if whole := base[:n+len(wrapperEnd)]; whole[n].Op == OpWrapperTail && whole[n+1].Op == OpReturn {
+			return whole
+		}
+	}
+	return append(slices.Clone(base), wrapperEnd[:]...)
+}
+
 func (meta *chunkSharedMeta) wrapperInstructions(base []Instruction) []Instruction {
 	for {
 		current := meta.wrapperCode.Load()
 		if current != nil && sameInstructionBase(current.base, base) {
 			return current.instructions
 		}
-		instructions := make([]Instruction, len(base), len(base)+2)
-		copy(instructions, base)
-		instructions = append(instructions, Instruction{Op: OpWrapperTail}, Instruction{Op: OpReturn})
+		instructions := withWrapperEnd(base)
 		if meta.wrapperCode.CompareAndSwap(current, &wrapperCode{base: base, instructions: instructions}) {
 			return instructions
 		}
@@ -183,6 +195,7 @@ func (meta *chunkSharedMeta) prepare(chunk Chunk) {
 		meta.expecting = chunk.expectingCalls()
 		meta.typeAssertSpecs = buildTypeAssertTable(chunk, spec)
 		meta.requiresCallSitePolymorphism = hasPoly
+		meta.compiled = linkCompiled(chunk)
 	})
 }
 

@@ -1,0 +1,82 @@
+/**
+ * @title Reserved words as field names across modules
+ * @summary A field named type or parent can be declared in one module, and
+ *          inherited, read and written in another, whatever the static type
+ *          of the value.
+ */
+import test;
+import reserved_field_names_donor as donor;
+from reserved_field_names_donor import Event, shared;
+
+class Charge extends donor.Event {
+    func Charge(string kind) {
+        this.type = kind;
+        this.parent = "evt_0";
+    }
+
+    func label(): string {
+        return "charge " + parent.label();
+    }
+}
+
+class CardFailure extends donor.Failure {
+    func CardFailure() {
+        parent("card_error");
+    }
+}
+
+class ReservedFieldNamesCrossModuleTest extends test.Test {
+    @test
+    func testInheritedFieldIsReadAndWritten(): void {
+        let charge = Charge("paid");
+        charge.type += "!";
+        this.assertEquals("paid!", charge.type);
+        this.assertEquals("evt_0", charge.parent);
+        this.assertEquals("charge paid!/evt_0", charge.label());
+    }
+
+    @test
+    func testFieldIsReadThroughOtherStaticTypes(): void {
+        let charge = Charge("paid");
+        donor.Event base = charge;
+        donor.Typed typed = charge;
+        any loose = charge;
+        this.assertEquals(["paid", "paid", "paid", "paid"], [
+            base.type,
+            typed.type,
+            loose.type,
+            donor.typeOf(charge),
+        ]);
+    }
+
+    @test
+    func testTypeOfClassesAndOtherValuesIsUnchanged(): void {
+        this.assertEquals(
+            "Event Event Charge Plain Plain int",
+            "${donor.Event.type} ${Event.type} ${Charge.type} ${donor.Plain().type} ${donor.typeOf(donor.Plain())} ${donor.typeOf(1)}"
+        );
+        this.assertEquals("Charge", "${typeof(Charge("paid"))}");
+    }
+
+    @test
+    func testCaughtErrorKeepsItsField(): void {
+        try {
+            throw CardFailure();
+        } catch (donor.Failure e) {
+            this.assertEquals("card_error", e.type);
+        }
+        try {
+            throw CardFailure();
+        } catch (Error e) {
+            any caught = e;
+            this.assertEquals("card_error", caught.type);
+        }
+    }
+
+    @test
+    func testImportedAndLaterObjectsAreReadAsObjects(): void {
+        this.assertEquals("NONE NONE PAID", "${shared.type.upper()} ${donor.shared.type.upper()} ${later.type.upper()}");
+    }
+}
+
+let later = Charge("paid");

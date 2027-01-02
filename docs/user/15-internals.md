@@ -592,8 +592,9 @@ The typical path for adding a language feature is:
 13. Add new stdlib functions and their signatures to the editor catalog
     (`internal/native/catalog.go`); the catalog guard tests fail when an engine
     symbol is missing.
-14. In the transpiler (`internal/transpiler/lower`), either lower the construct
-    or report a diagnostic for it; it must never emit invalid Go.
+14. Native builds (`internal/gocompile`) run an instruction without a compiled form
+    on the VM. Add a new instruction to its lists, and give it a Go form if
+    programs run it often. `make test-compiled` runs the suite on compiled code.
 15. Add parity tests in a new `internal/bytecode/*_parity_test.go` file to
     verify that the evaluator and VM produce the same result, plus a
     Geblang-level test under `tests/`. Extend the generator in

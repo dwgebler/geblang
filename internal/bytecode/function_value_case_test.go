@@ -14,8 +14,8 @@ func TestFunctionValueLookupIsCaseSensitive(t *testing.T) {
 		source string
 		err    string
 	}{
-		{"func helper(): int { return 1; }\nlet f = Helper;", "unknown bytecode name Helper"},
-		{"func hidden(): any { return Hidden; }", "unknown bytecode name Hidden"},
+		{"func helper(): int { return 1; }\nlet f = Helper;", "line 2:9: unknown name 'Helper'"},
+		{"func hidden(): any { return Hidden; }", "line 1:29: unknown name 'Hidden'"},
 		{"func helper(): int { return 1; }\nlet f = helper;", ""},
 		{"interface Hidden { func x(): int; }\nfunc hidden(): any { return Hidden; }", ""},
 	} {

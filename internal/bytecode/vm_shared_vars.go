@@ -37,7 +37,7 @@ func newGlobalUse(chunk *Chunk) *GlobalUse {
 	use := &GlobalUse{count: int(chunk.GlobalCount)}
 	use.reassigned = make([]bool, use.count)
 	for i := range chunk.Instructions {
-		instruction := &chunk.Instructions[i]
+		instruction := chunk.at(i)
 		if !assignsGlobal(instruction) || len(instruction.Operands) == 0 {
 			continue
 		}

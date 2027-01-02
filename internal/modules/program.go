@@ -16,6 +16,8 @@ type Program struct {
 	files     map[string]chosenFile
 	importers map[string]Importer
 	checked   map[importEdge]struct{}
+	// bundled holds the loaded modules whose file is the stdlib's own.
+	bundled map[string]bool
 }
 
 type chosenFile struct {
@@ -40,7 +42,7 @@ func (e *ClashError) Error() string {
 
 // NewProgram starts a program whose entry file is entry.
 func NewProgram(entry Importer) *Program {
-	return &Program{entry: entry, files: map[string]chosenFile{}, importers: map[string]Importer{}, checked: map[importEdge]struct{}{}}
+	return &Program{entry: entry, files: map[string]chosenFile{}, importers: map[string]Importer{}, checked: map[importEdge]struct{}{}, bundled: map[string]bool{}}
 }
 
 // Entry returns the program's entry file.
@@ -97,8 +99,19 @@ func (p *Program) Loading(from Importer, canonical, file string) Importer {
 	module := from.Imported(canonical, file)
 	p.mu.Lock()
 	p.importers[canonical] = module
+	if p.names == nil {
+		p.names = p.entry.Resolver()
+	}
+	p.bundled[canonical] = p.names.underStdlib(file)
 	p.mu.Unlock()
 	return module
+}
+
+// Bundled reports whether the loaded module of that name is the stdlib's own source, not a file of the program's.
+func (p *Program) Bundled(module string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.bundled[module] && p.entry.Name != module
 }
 
 // Check reports a clash when module's import of canonical, already loaded by name, resolves to another file.

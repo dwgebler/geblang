@@ -17,6 +17,7 @@ import (
 	"geblang/internal/inheritance"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
+	"geblang/internal/token"
 	"geblang/internal/typealias"
 )
 
@@ -76,9 +77,16 @@ type Compiler struct {
 	// Registry index of the function body being compiled (-1 at top level); gates TCE to self-calls.
 	currentFuncIndex int64
 	// literalDepth counts function literals open inside the current function body; their returns never tail-call it.
-	literalDepth   int
-	funcDefers     bool
-	deferredCall   *ast.CallExpression
+	literalDepth int
+	funcDefers   bool
+	deferredCall *ast.CallExpression
+	// cursorCall is the query call whose receiver the for-in loop being compiled keeps in cursorOwner.
+	cursorCall  *ast.CallExpression
+	cursorOwner int64
+	// loopOpenings are the calls in that loop's source that may open something for it.
+	loopOpenings []ast.LoopOpening
+	// loopSourceSlot is that loop's variable for what they opened, or -1.
+	loopSourceSlot int64
 	classStack     []int64
 	finalizers     []finalizerContext
 	expectedTypes  []string
@@ -769,6 +777,10 @@ func (c *Compiler) emitConstant(value runtime.Value, line int, column int) {
 }
 
 func (c *Compiler) addConstant(value runtime.Value) int64 {
+	// Reading a stored chunk gives the same form.
+	if n, ok := value.(runtime.Int); ok && n.Value.IsInt64() {
+		value = runtime.SmallInt{Value: n.Value.Int64()}
+	}
 	c.chunk.Constants = append(c.chunk.Constants, value)
 	return int64(len(c.chunk.Constants) - 1)
 }
@@ -1744,9 +1756,9 @@ func negateNumericConstant(value runtime.Value) (runtime.Value, error) {
 	return nil, fmt.Errorf("cannot negate %s constant", value.TypeName())
 }
 
-func (c *Compiler) unknownNameError(name string) error {
+func (c *Compiler) unknownNameError(name string, at token.Token) error {
 	if name != "" && name == c.chunk.DeclaredModule {
 		return fmt.Errorf("module %s cannot refer to itself by name; call its own functions directly", name)
 	}
-	return fmt.Errorf("unknown bytecode name %s", c.program.WrittenNames(name))
+	return locatedError{line: at.Line, column: at.Column, err: fmt.Errorf("unknown name '%s'", c.program.WrittenNames(name))}
 }

@@ -158,6 +158,9 @@ func (a *Analyzer) methodResultType(call *ast.CallExpression, selector *ast.Sele
 	if !ok || result.name == "void" || !a.nameableHere(result) {
 		return typeInfo{}, false
 	}
+	if _, builtin := certainBuiltin(result); builtin && a.missingMethodReports && a.resultOverridden != nil && a.resultOverridden(recv.name, strings.ToLower(selector.Name.Value), result.name) {
+		return typeInfo{}, false
+	}
 	return result, true
 }
 

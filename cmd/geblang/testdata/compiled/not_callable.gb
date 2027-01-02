@@ -1,0 +1,67 @@
+import io;
+import errors;
+import not_callable_base as base;
+from not_callable_base import count;
+
+int made = 0;
+
+func argument(string at): int {
+    made = made + 1;
+    io.println("evaluated ${at}");
+    return made;
+}
+
+func show(string at, any f): void {
+    try {
+        io.println("${at} gives ${f()}");
+    } catch (Error e) {
+        string text = "${at}: ${e.message}";
+        for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+        io.println(text);
+    }
+}
+
+func value(any f): int { return f(argument("value")) + 1; }
+
+func among(any f, int n): list<any> { return [n, "kept", f(argument("among")), n + 1]; }
+
+func inField(dict<string, any> d): any { return d["f"](argument("field")); }
+
+func guarded(any f): string {
+    try {
+        return "ran ${f(argument("guarded"))}";
+    } catch (RuntimeError e) {
+        return "caught ${e.message}";
+    } finally {
+        io.println("finally");
+    }
+}
+
+func exported(int n): int { return n + base.count(argument("exported")); }
+
+func named(int n): int { return n + count(argument("named")); }
+
+func loops(list<any> all): int {
+    int t = 0;
+    for (f in all) {
+        try { t = t + f(1); } catch (Error e) { t = t + 100; }
+    }
+    return t;
+}
+
+func twice(int n): int { return n * 2; }
+
+for (any f in [5, 1.5, true, null, "text", [1], {"a": 1}]) {
+    show("value", func(): any { return value(f); });
+    show("among", func(): any { return among(f, 7); });
+    show("field", func(): any { return inField({"f": f}); });
+    show("guarded", func(): any { return guarded(f); });
+}
+show("value", func(): any { return value(twice); });
+show("among", func(): any { return among(twice, 7); });
+show("field", func(): any { return inField({"f": twice}); });
+show("guarded", func(): any { return guarded(twice); });
+show("exported", func(): any { return exported(1); });
+show("named", func(): any { return named(1); });
+show("doubler", func(): any { return base.Doubler()(argument("doubler")); });
+io.println(loops([twice, 3, twice, "x"]));

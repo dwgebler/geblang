@@ -1,0 +1,33 @@
+module reserved_field_names_donor;
+
+export interface Typed {
+    string type;
+}
+
+export class Event implements Typed {
+    string type = "none";
+    ?string parent = null;
+
+    func label(): string {
+        return this.type + "/" + (this.parent ?? "-");
+    }
+}
+
+export class Plain {
+    string id = "p";
+}
+
+export class Failure extends Error {
+    string type;
+
+    func Failure(string type_) {
+        parent("failed");
+        this.type = type_;
+    }
+}
+
+export func typeOf(any value): any {
+    return value.type;
+}
+
+export let shared = Event();

@@ -1,0 +1,56 @@
+import io;
+import field_defaults_base as base;
+
+func six(): int { return 6; }
+
+class Plain {
+    int n = six() + 1;
+    list<int> items = [1, 2];
+    dict<string, list<int>> groups = {"a": [six()]};
+    func total(): int {
+        int t = this.n;
+        for (i in this.items) { t = t + i; }
+        return t;
+    }
+}
+
+class Kid extends Plain {
+    int extra = six() * 2;
+    func Kid(int n) { parent(); this.extra = this.extra + n; }
+}
+
+class Far extends base.Shape {
+    string tag = "far " + base.word();
+}
+
+class Settings {
+    static int level = six() + 1;
+    static list<int> levels = [Settings.level, 2];
+    int own = Settings.level * 10;
+}
+
+class Failing {
+    int n = base.fails(3);
+}
+
+func makes(int n): int {
+    int t = 0;
+    for (int i = 0; i < n; i++) {
+        t = t + Plain().total() + Kid(i).extra;
+        t = t + Far().area() + Settings().own;
+    }
+    return t;
+}
+
+io.println(makes(1));
+io.println(makes(3));
+io.println("${Plain().groups} ${Far().tag} ${Settings.levels}");
+for (int i = 0; i < 2; i++) {
+    try { Failing(); } catch (ValueError e) { io.println(e.message); }
+}
+Plain p = Plain();
+p.items.push(9);
+io.println(p.total() - Plain().total());
+int after = 0;
+for (int i = 0; i < 20; i++) { after = after + i; }
+io.println(after);

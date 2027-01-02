@@ -404,7 +404,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitConstant(runtime.Type{Name: strings.ToLower(expr.Value)}, expr.Token.Line, expr.Token.Column)
 				return nil
 			}
-			return c.unknownNameError(expr.ParamName())
+			return c.unknownNameError(expr.ParamName(), expr.Token)
 		}
 		if resolved.kind == "local" {
 			c.emitAt(OpGetLocal, expr.Token.Line, expr.Token.Column, resolved.slot)
@@ -599,6 +599,9 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 	case *ast.AssignmentExpression:
 		return c.compileAssignmentExpression(expr)
 	case *ast.CallExpression:
+		if opening, ok := c.takeLoopOpening(expr); ok {
+			return c.compileLoopOpening(opening)
+		}
 		defer c.markBranchLiteralArgs(expr.Arguments)()
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
 			if ident.Value == "parent" {
@@ -1254,6 +1257,11 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 				c.emitImportedMemberCheck(expr, selector.Name.Value)
 			}
 			argsStart := len(c.chunk.Instructions)
+			if c.cursorCall == expr {
+				c.cursorOwner = c.allocateLocal()
+				c.emitAt(OpDup, expr.Token.Line, expr.Token.Column)
+				c.emitAt(OpDefineLocal, expr.Token.Line, expr.Token.Column, c.cursorOwner)
+			}
 			var optionalJump int
 			if selector.Optional {
 				optionalJump = c.emitJump(OpOptionalChain, expr.Token.Line, expr.Token.Column)
@@ -1394,7 +1402,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 						return nil
 					}
 					if !c.namesUnresolvedDeclaration(ident.Value) {
-						return c.unknownNameError(ident.ParamName())
+						return c.unknownNameError(ident.ParamName(), ident.Token)
 					}
 					if !c.namesFunctionDeclaration(ident.Value) {
 						if classIndex, ok := c.classes[strings.ToLower(ident.Value)]; ok && int(classIndex) < len(c.chunk.Classes) && c.chunk.Classes[classIndex].Name == ident.Value {
@@ -1418,7 +1426,7 @@ func (c *Compiler) compileExpressionInner(expr ast.Expression) error {
 			if c.namesImportedType(expr.Object) {
 				c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column, typeOfNamedType)
 			} else {
-				c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column)
+				c.emitAt(OpTypeOf, expr.Token.Line, expr.Token.Column, typeOfMember)
 			}
 			return nil
 		}
@@ -2710,54 +2718,6 @@ func (c *Compiler) compileReflectQualifiedLookup(expr *ast.CallExpression, name 
 	return 3, nil
 }
 
-func (c *Compiler) reflectMethodTarget(expr *ast.CallExpression, static bool) (runtime.DecoratorTarget, bool, error) {
-	label := "reflect.method"
-	if static {
-		label = "reflect.staticMethod"
-	}
-	if len(expr.Arguments) != 2 {
-		return runtime.DecoratorTarget{}, false, fmt.Errorf("%s expects class and method name", label)
-	}
-	classIdent, ok := expr.Arguments[0].Value.(*ast.Identifier)
-	if !ok {
-		return runtime.DecoratorTarget{}, false, nil
-	}
-	if _, ok := c.resolveName(classIdent.Value); ok {
-		return runtime.DecoratorTarget{}, false, nil
-	}
-	methodName, ok := expr.Arguments[1].Value.(*ast.StringLiteral)
-	if !ok {
-		return runtime.DecoratorTarget{}, false, fmt.Errorf("%s method name must be a string literal in bytecode", label)
-	}
-	classKey := strings.ToLower(classIdent.Value)
-	if _, ok := c.reflectClassTarget(classIdent.Value); !ok {
-		return runtime.DecoratorTarget{}, false, nil
-	}
-	methodKey := strings.ToLower(methodName.Value)
-	target := "method"
-	reflectTarget := runtime.DecoratorTarget{}
-	if static {
-		target = "staticMethod"
-		if methods, ok := c.reflectStatics[classKey]; ok {
-			reflectTarget = methods[methodKey]
-		}
-		if reflectTarget.Target == "" {
-			if methods, ok := c.reflectMethods[classKey]; ok {
-				reflectTarget = methods[methodKey]
-			}
-		}
-	} else if methods, ok := c.reflectMethods[classKey]; ok {
-		reflectTarget = methods[methodKey]
-	}
-	if reflectTarget.Target == "" {
-		reflectTarget = runtime.DecoratorTarget{Target: target, Decorators: []runtime.DecoratorMetadata{}}
-	}
-	if err := validateReflectDecorators(reflectTarget.Decorators); err != nil {
-		return runtime.DecoratorTarget{}, false, err
-	}
-	return reflectTarget, true, nil
-}
-
 func validateReflectDecorators(decorators []runtime.DecoratorMetadata) error {
 	for _, decorator := range decorators {
 		for _, value := range decorator.Args {
@@ -2964,7 +2924,7 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 	case *ast.Identifier:
 		resolved, ok := c.resolveName(left.Value)
 		if !ok {
-			return c.unknownNameError(left.Value)
+			return c.unknownNameError(left.Value, left.Token)
 		}
 		if arg, ok := selfListPushAssignment(left.Value, expr.Value); ok {
 			if err := c.compileExpression(arg); err != nil {
@@ -3085,7 +3045,7 @@ func (c *Compiler) compileAssignmentExpression(expr *ast.AssignmentExpression) e
 			c.chunk.Constants = append(c.chunk.Constants, runtime.SmallInt{Value: int64(i)})
 			c.emitAt(OpConstant, expr.Token.Line, expr.Token.Column, idxConst)
 			c.emitAt(OpIndex, expr.Token.Line, expr.Token.Column)
-			if err := c.emitDestructuredStore(ident.Value, expr.Token.Line, expr.Token.Column); err != nil {
+			if err := c.emitDestructuredStore(ident, expr.Token.Line, expr.Token.Column); err != nil {
 				return err
 			}
 		}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/rand"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -1711,7 +1712,7 @@ func (g *fuzzGen) program() string {
 	// declarations cannot collide; the rest of the budget is scalar
 	// expressions and fault statements.
 	var sectionCalls []string
-	switch g.rng.Intn(38) {
+	switch g.rng.Intn(41) {
 	case 0:
 		decls, calls := g.classBlock()
 		b.WriteString(decls)
@@ -1864,6 +1865,18 @@ func (g *fuzzGen) program() string {
 		decls, calls := g.taskRelayBlock()
 		b.WriteString(decls)
 		sectionCalls = calls
+	case 38:
+		decls, calls := g.operatorLoopBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 39:
+		decls, calls := g.retryBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
+	case 40:
+		decls, calls := g.literalMarksBlock()
+		b.WriteString(decls)
+		sectionCalls = calls
 	}
 	stmts := 3 + g.rng.Intn(5)
 	for i := 0; i < stmts; i++ {
@@ -1883,6 +1896,103 @@ func (g *fuzzGen) program() string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+// operatorLoopBlock calls operator methods that print or throw from loops, under handlers that come earlier in the code.
+func (g *fuzzGen) operatorLoopBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	limit := strconv.Itoa(1 + g.rng.Intn(4))
+	rounds := strconv.Itoa(1 + g.rng.Intn(4))
+	check := func(name string) string {
+		return "if (this.n > " + limit + ") { throw ValueError(\"" + name + " ${this.n}\"); } "
+	}
+	arm := pick("return -1;", "throw RuntimeError(\"again ${e.message}\");", "opSeen++; return opSeen;")
+	after := pick("", " finally { opSeen++; }", " finally { io.println(\"finally ${opSeen}\"); }")
+	decls := "int opSeen = 0;\n" +
+		"class OpBox {\n  int n;\n  func OpBox(int n) { this.n = n; }\n" +
+		"  func __add(any o): OpBox { " + check("add") + "return OpBox(this.n + ((o as OpBox).n)); }\n" +
+		"  func __mul(any o): OpBox { " + check("mul") + "return OpBox(this.n * ((o as OpBox).n)); }\n" +
+		"  func __lt(any o): bool { " + check("lt") + "return this.n < ((o as OpBox).n); }\n" +
+		"  func __eq(any o): bool { " + check("eq") + "return this.n == ((o as OpBox).n); }\n" +
+		"  func __neg(): OpBox { " + check("neg") + "return OpBox(0 - this.n); }\n}\n" +
+		"class OpSub extends OpBox {\n  func OpSub(int n) { parent(n); }\n  func __mul(any o): OpBox { opSeen++; return parent.__mul(o); }\n}\n" +
+		"func opGuard(OpBox x): int { try { return opRun(x); } catch (ValueError e) { io.println(\"caught ${e.message}\"); " + arm + " }" + after + " }\n" +
+		"func opOuter(OpBox x): int { try { return opGuard(x); } catch (Error e) { return -9; } }\n" +
+		"io.println(\"once\");\n" +
+		"func opRun(OpBox x): int {\n  OpBox total = OpBox(1);\n  int hits = 0;\n  for (int i = 0; i < " + rounds + "; i++) {\n    opSeen++;\n" +
+		"    io.println(\"at ${opSeen}\");\n"
+	for range 1 + g.rng.Intn(3) {
+		decls += "    " + pick("total = x + total;", "total = x * total;", "if (x < OpBox(i)) { hits++; }", "if (x == OpBox(i)) { hits++; }", "hits += (-x).n;") + "\n"
+	}
+	decls += "  }\n  return total.n + hits;\n}\n"
+	box := func() string { return pick("OpBox(", "OpSub(") + strconv.Itoa(g.rng.Intn(6)) + ")" }
+	list := func() string { return "[" + box() + ", " + box() + ", " + box() + "]" }
+	return decls, []string{
+		"io.println(\"${" + list() + ".map(opOuter)}\");",
+		"for (opx in " + list() + ") { io.println(opOuter(opx)); }",
+		"io.println(" + list() + ".map(opOuter).reduce(func(int a, int b): int { return a + b; }, 0));",
+		"try { io.println(opRun(" + box() + ")); } catch (Error e) { io.println(e.message); }",
+		"io.println(opSeen);",
+	}
+}
+
+// retryBlock throws from many kinds of instruction in loops to earlier handlers, which retry the same loop or run others.
+func (g *fuzzGen) retryBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	fails := strconv.Itoa(1 + g.rng.Intn(3))
+	at := strconv.Itoa(g.rng.Intn(4))
+	onError := pick("", "io.println(\"retry ${e.message}\");", "io.println(rtLater(a, 7, 8));", "rtSeen += [1, 2].map(func(int x): int { return rtLater(x, a, 1); }).length();", "if (a > 1) { return rtLater(a, a, a); }")
+	decls := "import json;\nint rtSeen = 0;\n" +
+		"func rtRows(int a): generator<int> { for (int i = 0; i < 4; i++) { if (a < " + fails + " && i == " + at + ") { throw ValueError(\"row ${a}\"); } yield i; } }\n" +
+		"class RtBox {\n  int n;\n  func RtBox(int n) { this.n = n; }\n" +
+		"  func __bitand(any o): int { if (this.n < " + fails + " && (o as int) == " + at + ") { throw ValueError(\"bits ${this.n}\"); } return this.n; }\n" +
+		"  static func check(int a, int i): int { if (a < " + fails + " && i == " + at + ") { throw ValueError(\"static ${a}\"); } return i; }\n}\n" +
+		"func rtRetry(int first): int { for (int a = first; a < 4; a++) { try { return rtRun(a); } catch (Error e) { " + onError + " } } return -1; }\n" +
+		"func rtRun(int a): int {\n  int n = 0;\n  int m = 1;\n"
+	over := g.rng.Intn(2) == 0
+	if over {
+		decls += "  for (i in rtRows(a)) {\n    n++;\n"
+	} else {
+		decls += "  list<int> out = [];\n  for (int i = 0; i < 4; i++) {\n    n++;\n"
+	}
+	for k := range 1 + g.rng.Intn(3) {
+		decls += "    " + pick("m = m * 3 + RtBox.check(a, i);", fmt.Sprintf("let x%d = RtBox(a) & i; m++;", k),
+			"m += (json.parse(text: a < "+fails+" && i == "+at+" ? \"{\" : \"5\") as int);", "rtSeen++; m += rtSeen % 5;", "m += rtLater(i, a, m % 7);") + "\n"
+	}
+	if !over && g.rng.Intn(2) == 0 {
+		decls += "    any v = a < " + fails + " && i == " + at + " ? \"text\" : i;\n    out.push(v);\n"
+	}
+	decls += "  }\n  return n * 1000 + m;\n}\n" +
+		"func rtLater(int a, int b, int c): int { int t = 0; for (int i = 0; i < 3; i++) { t = t * 2 + a + b + c; } return t; }\n"
+	return decls, []string{
+		"io.println(rtRetry(0));",
+		"io.println(\"${[0, 1, 3].map(rtRetry)}\");",
+		"for (rtFrom in [2, 0]) { io.println(rtRetry(rtFrom)); }",
+		"io.println(rtSeen);",
+	}
+}
+
+// literalMarksBlock mixes calls that have literal arguments with overloaded calls that have none, in loops.
+func (g *fuzzGen) literalMarksBlock() (string, []string) {
+	pick := func(from ...string) string { return from[g.rng.Intn(len(from))] }
+	decls := "class LmPage {\n  int n;\n  func LmPage(int n) { this.n = n; }\n" +
+		"  func size(): int { return this.n; }\n  func size(int unit): int { return this.n * unit; }\n" +
+		"  func rows(): generator<int> { yield this.n; yield 2; }\n  func wide(int a = 3, int b = 4): int { return a * b; }\n" +
+		"  func one(any v): string { return \"any\"; }\n  func one(float v): string { return \"float\"; }\n" +
+		"  func two(int v): string { return \"int\"; }\n  func two(float v): string { return \"float\"; }\n}\n" +
+		"func lmDirect(int a): int { int t = 0; for (int i = 0; i < 2; i++) { t += a; } return t; }\n" +
+		"func lmRun(list<int> xs, any page, LmPage typed, int n): string {\n  string s = \"\";\n  int t = 0;\n  for (int i = 0; i < 4; i++) {\n    bool now = i % 2 == 0;\n"
+	for range 3 + g.rng.Intn(5) {
+		value := pick("0", "1", "n", "now ? 1 : n", "now ? 0 : 1")
+		decls += "    " + pick("t += xs.get("+pick("0", "1")+");", "xs.set(0, "+value+");", "xs.push("+value+");", "t += \"abc\".indexOf(\"c\") + xs["+pick("0", "1")+"];",
+			"s += \"${page.size()} \";", "s += \"${page.size("+value+")} \";", "s += \"${page.wide()} \";", "for (r in page.rows()) { t += r; }",
+			"s += \"${page.one("+value+")} \";", "s += \"${page.two("+value+")} \";", "s += \"${typed.one("+value+")} \";", "t += typed.size();", "t += lmDirect("+value+");") + "\n"
+	}
+	decls += "  }\n  return \"${s}${t} ${xs}\";\n}\n"
+	return decls, []string{
+		"io.println(lmRun([1, 2, 3], LmPage(4), LmPage(5), 9));",
+		"io.println([1, 2].map(func(int x): string { return lmRun([x, x + 1], LmPage(x), LmPage(2), 7); }).join(\"/\"));",
+	}
 }
 
 // writtenTypeBlock calls generic functions, methods and static methods with written types that may convert or refuse the value.
@@ -2037,6 +2147,11 @@ func TestParityFuzz(t *testing.T) {
 			src = g.uncaughtProgram()
 		} else {
 			src = g.program()
+		}
+		if dir := os.Getenv("GEBLANG_FUZZ_SAVE"); dir != "" {
+			if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("fuzz_%d_%d.gb", seed, i)), []byte(src), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		evOut, evErr, vmOut, vmErr, compileErr := fuzzRunBoth(src)
 		if compileErr != nil {

@@ -3,7 +3,7 @@
 This chapter is a map of the protections the language runtime and standard
 library apply, organised by attack. Each entry says what is on by default,
 which option changes it (with a link to the reference section that documents
-the option), and what is left to your program. It describes Geblang 1.58.1.
+the option), and what is left to your program. It describes Geblang 1.59.0.
 
 Nothing here is a sandbox. A Geblang program can read and write any file,
 open any network connection and run any program the operating-system user
@@ -515,9 +515,8 @@ event handlers and unsafe links from untrusted HTML. `{"unsafe": true}` makes
 markup, so never build template source from user input. `encoding.htmlEscape`
 does not check URL schemes; a `javascript:` URL escaped with it still runs
 when clicked. A `template.Engine` directory may contain symbolic links, which
-are followed. A program that calls `encoding.sanitizeHtml` cannot be built
-with the experimental `geblang build --native`. Response headers that limit
-script, such as `Content-Security-Policy`, are your program's job.
+are followed. Response headers that limit script, such as
+`Content-Security-Policy`, are your program's job.
 
 ## Injection
 
@@ -791,9 +790,9 @@ when the program runs.
 binary. `GEBLANG_RESTRICT` can tighten a built binary; nothing can loosen it.
 See [Restricted binaries](13-bundling.md#restricted-binaries).
 
-`geblang serve`, `geblang worker`, `geblang build --serve` and
-`geblang build --native` do not support restricted mode. They stop with an
-error when it is asked for, also by the manifest or the environment.
+`geblang serve`, `geblang worker` and `geblang build --serve` do not support
+restricted mode. They stop with an error when it is asked for, also by the
+manifest or the environment.
 
 **Not covered.** A restricted program can still read the script and modules it
 is made of, print, read its arguments, and see its own source paths through
@@ -898,8 +897,8 @@ was running. With `--jobs` the time limit covers the whole run and each file
 gets the other limits to itself; a file that reaches one is reported as failed,
 the other files still run, and the exit code is that of the limit.
 
-`geblang serve`, `geblang worker`, `geblang check`, `geblang build --serve` and
-`geblang build --native` refuse the flags. `geblang check` accepts limits in
+`geblang serve`, `geblang worker`, `geblang check` and `geblang build --serve`
+refuse the flags. `geblang check` accepts limits in
 the manifest and does not use them, because it does not run the program. The
 debugger prints that it does not apply them.
 

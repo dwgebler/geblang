@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -36,7 +38,9 @@ func runBuild(args []string) {
 	withDocker := false
 	dockerForce := false
 	dockerPort := 0
-	emitNative := false
+	emitNative, nativeCheck, installGo, explain := false, false, false, false
+	target := hostTarget()
+	targetSet := false
 	runtimePath := ""
 	var cliAllowFFI []string
 	cliAllowOnnx := false
@@ -53,6 +57,24 @@ func runBuild(args []string) {
 		switch args[i] {
 		case "--native":
 			emitNative = true
+		case "--check":
+			nativeCheck = true
+		case "--target":
+			if i+1 >= len(args) {
+				fmt.Fprintf(os.Stderr, "geblang build: --target requires a platform: %s\n", strings.Join(nativeTargets, ", "))
+				profiling.Exit(2)
+			}
+			i++
+			parsed, err := parseNativeTarget(args[i])
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
+				profiling.Exit(2)
+			}
+			target, targetSet = parsed, true
+		case "--install-go":
+			installGo = true
+		case "--explain":
+			explain = true
 		case "--runtime":
 			if i+1 >= len(args) {
 				fmt.Fprintln(os.Stderr, "geblang build: --runtime requires a path")
@@ -123,18 +145,34 @@ func runBuild(args []string) {
 		}
 	}
 
+	if (nativeCheck || installGo || explain) && !emitNative {
+		fmt.Fprintln(os.Stderr, "geblang build: --check, --explain and --install-go need --native")
+		profiling.Exit(2)
+	}
+	if targetSet && !emitNative {
+		fmt.Fprintln(os.Stderr, "geblang build: --target needs --native; a bundled build takes the target's geblang through --runtime")
+		profiling.Exit(2)
+	}
+	if nativeCheck || installGo && entry == "" && outPath == "" {
+		profiling.Exit(runNativeCheck(newNativeGo(installGo), os.Stdout, !installGo))
+	}
+
 	docRoot := serve && entry == ""
 	if entry == "" && !docRoot {
 		fmt.Fprintln(os.Stderr, "geblang build: --entry is required")
-		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native [--target <os/arch>] [--install-go] | --native --check | --native --explain] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		profiling.Exit(2)
 	}
-	if outPath == "" {
+	if outPath == "" && !explain {
 		fmt.Fprintln(os.Stderr, "geblang build: --out is required")
-		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
+		fmt.Fprintln(os.Stderr, "usage: geblang build --entry module.name --out <path> [--native [--target <os/arch>] [--install-go] | --native --check | --native --explain] [--runtime <path>] [--allow-ffi <path-or-glob>] [--allow-onnx] [--allow-process-control] [--allow-browser] [--restrict pure [--grant <group>]...] [--max-<limit> <value>]... [--docker [--docker-port N] [--force]] [<package-dir>]")
 		profiling.Exit(2)
 	}
 
+	if emitNative && withDocker && target.os != "linux" {
+		fmt.Fprintf(os.Stderr, "geblang build: --docker needs a Linux program, not %s; add --target linux/%s\n", target, target.arch)
+		profiling.Exit(2)
+	}
 	if emitNative && runtimePath != "" {
 		fmt.Fprintln(os.Stderr, "geblang build: --runtime cannot be combined with --native")
 		profiling.Exit(2)
@@ -151,8 +189,8 @@ func runBuild(args []string) {
 		exitRestrict(err)
 	}
 	policy := launch.Policy
-	if (policy != nil || launch.Limits.Any()) && (serve || emitNative) {
-		exitRestrict(errors.New("build --serve and build --native do not support restricted mode or limits"))
+	if (policy != nil || launch.Limits.Any()) && serve {
+		exitRestrict(errors.New("build --serve does not support restricted mode or limits"))
 	}
 	if policy != nil {
 		if err := native.InstallRestriction(policy); err != nil {
@@ -162,13 +200,10 @@ func runBuild(args []string) {
 
 	resolver := modules.NewImportResolver(absPkgDir, []string{absPkgDir})
 
+	entryName := entry
 	var docRootFiles map[string][]byte
 	var entryPath string
 	if docRoot {
-		if emitNative {
-			fmt.Fprintln(os.Stderr, "geblang build: --serve cannot be combined with --native")
-			profiling.Exit(2)
-		}
 		if real, err := native.RealPath(absPkgDir); err == nil {
 			absPkgDir = real
 		}
@@ -179,6 +214,9 @@ func runBuild(args []string) {
 			profiling.Exit(1)
 		}
 		entry = docRootEntryModule
+	} else if own := resolver.ShadowedSource(entry); own != "" && !serve {
+		// Its own folder in the bundle keeps it apart from the library module of the same name.
+		entryPath, entry = own, bundledEntryFolder+"."+entry
 	} else {
 		entryPath, err = resolver.Resolve(entry)
 	}
@@ -200,10 +238,6 @@ func runBuild(args []string) {
 	}
 	var entrySig entryMainSig
 	if serve && !docRoot {
-		if emitNative {
-			fmt.Fprintln(os.Stderr, "geblang build: --serve cannot be combined with --native")
-			profiling.Exit(2)
-		}
 		if _, err := serveEntryExports(entry, entryProg); err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", strings.TrimPrefix(err.Error(), "geblang serve: "))
 			profiling.Exit(1)
@@ -213,16 +247,11 @@ func runBuild(args []string) {
 			profiling.Exit(1)
 		}
 	} else if !docRoot {
-		entrySig, err = validateEntryMain(entryProg, entry)
+		entrySig, err = validateEntry(entryProg, entryName)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 			profiling.Exit(1)
 		}
-	}
-
-	if emitNative {
-		runBuildNative(entry, outPath, absPkgDir, entrySig)
-		return
 	}
 
 	allModules, err := bundle.WalkProgram(entry, entryPath, resolver, check.IsNativeImport)
@@ -344,7 +373,7 @@ func runBuild(args []string) {
 
 	specs := append([]resourceSpec(nil), extraResources...)
 	resourceRoot := absPkgDir
-	appName := entry
+	appName := entryName
 	appVersion := ""
 	var manifestPerm modules.ManifestPermissions
 	var resourcePaths []string
@@ -421,18 +450,19 @@ func runBuild(args []string) {
 		Extensions:    extensions,
 	}
 
-	exe := runtimePath
-	if exe == "" {
-		self, exeErr := os.Executable()
-		if exeErr != nil {
-			fmt.Fprintf(os.Stderr, "geblang build: get executable: %v\n", exeErr)
+	if explain {
+		if err := explainNative(files, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 			profiling.Exit(1)
 		}
-		exe = self
+		return
 	}
-	exeData, err := os.ReadFile(exe)
+	if emitNative {
+		outPath = target.outputPath(outPath)
+	}
+	exeData, exe, err := buildRuntime(runtimePath, emitNative, target, newNativeGo(installGo), files)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "geblang build: read runtime %s: %v\n", exe, err)
+		fmt.Fprintf(os.Stderr, "geblang build: %v\n", err)
 		profiling.Exit(1)
 	}
 	if policy != nil && !bytes.Contains(exeData, []byte(native.RestrictedModeText)) {
@@ -510,8 +540,49 @@ type entryMainSig struct {
 
 const entryMainExpected = "expected `export func main()` or `export func main(list<string> args)`, optionally returning : int"
 
-// validateEntryMain enforces the shared entry convention on both build paths so
-// the rule and error message are identical; a failure means no binary.
+const bundledEntryFolder = "__entry__"
+
+// validateEntry accepts an entry with a main, or one that runs code of its own, as geblang run does.
+func validateEntry(prog *ast.Program, entry string) (entryMainSig, error) {
+	if exportedMain(prog) != nil {
+		return validateEntryMain(prog, entry)
+	}
+	for _, stmt := range prog.Statements {
+		if fn, ok := stmt.(*ast.FunctionStatement); ok && fn.Name != nil && fn.Name.Value == "main" && !runsCode(prog) {
+			return entryMainSig{}, fmt.Errorf("entry module %q declares main but does not export it, so nothing would run; write `export func main`", entry)
+		}
+	}
+	if runsCode(prog) {
+		// The script sees every argument through sys.args().
+		return entryMainSig{WantsArgs: true}, nil
+	}
+	return validateEntryMain(prog, entry)
+}
+
+// runsCode reports that the file is a script that does something, not a module or a file that only declares things.
+func runsCode(prog *ast.Program) bool {
+	exports, calls := false, false
+	for _, stmt := range prog.Statements {
+		switch stmt := stmt.(type) {
+		case *ast.ModuleStatement:
+			return false
+		case *ast.ImportStatement, *ast.FromImportStatement, *ast.FunctionStatement, *ast.ClassStatement, *ast.InterfaceStatement, *ast.EnumStatement, *ast.TypeAliasStatement:
+		case *ast.ExportStatement:
+			exports = true
+		case *ast.DeclarationStatement, *ast.DestructuringStatement:
+			ast.Inspect(stmt, func(node any) {
+				if _, ok := node.(*ast.CallExpression); ok {
+					calls = true
+				}
+			})
+		default:
+			return true
+		}
+	}
+	return calls && !exports
+}
+
+// validateEntryMain checks the signature of an exported main; a failure means no binary.
 func validateEntryMain(prog *ast.Program, entry string) (entryMainSig, error) {
 	for _, stmt := range prog.Statements {
 		exp, ok := stmt.(*ast.ExportStatement)
@@ -758,9 +829,15 @@ func rebasedBundleChunk(gbc []byte, root string) []byte {
 	return rebased
 }
 
+// bundleDirName differs between engines that hold the same program, because each needs its own bytecode unpacked.
+func bundleDirName(b *bundle.Bundle) string {
+	sum := sha256.Sum256([]byte(b.Hash() + buildIdentity()))
+	return bundleDirPrefix + hex.EncodeToString(sum[:])
+}
+
 func runBundledWithArgs(b *bundle.Bundle, args []string) int {
 	tempRoot := os.TempDir()
-	tempDir, private, err := extractBundleDir(tempRoot, bundleDirPrefix+b.Hash(), func(dir string) error {
+	tempDir, private, err := extractBundleDir(tempRoot, bundleDirName(b), func(dir string) error {
 		return b.ExtractToSeeding(dir, func(stage, sp string, src, gbc []byte, entry bool) {
 			cacheDir := bytecodeCacheDirIn(filepath.Join(stage, cacheDirName))
 			cachePath := moduleCachePath(cacheDir, sp, bytecode.SourceHash(src))

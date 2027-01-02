@@ -78,6 +78,7 @@ check-lang: build
 
 build:
 	GOCACHE=$(GOCACHE) GOTOOLCHAIN=auto $(GO) build -ldflags="$(GO_LDFLAGS)" -o $(BINARY) ./cmd/geblang
+	GOOS= GOARCH= GOCACHE=$(GOCACHE) GOTOOLCHAIN=auto $(GO) run ./cmd/sourcepack $(BINARY)
 
 # Build and install the binary into INSTALL_DIR (defaults to /usr/local/bin).
 # Override with `make build-with-path INSTALL_DIR=~/.local/bin`. Uses sudo

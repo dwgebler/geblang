@@ -10,19 +10,20 @@ import (
 func TestCloneInterfaceCopiesEveryField(t *testing.T) {
 	parent := &Interface{Name: "Base", Module: "m"}
 	iface := &Interface{
-		Env:              NewEnvironment(),
-		DefinitionPath:   "m.gb",
-		DefinitionLine:   7,
-		DefinitionColumn: 3,
-		Name:             "Shape",
-		Doc:              "doc",
-		Module:           "m",
-		TypeParameters:   []string{"T"},
-		Parents:          []*Interface{parent},
-		ParentArguments:  [][]string{{"T"}},
-		Methods:          []*ast.FunctionSignature{{}},
-		Defaults:         []*ast.FunctionStatement{{}},
-		Fields:           []*ast.DeclarationStatement{{}},
+		Env:                  NewEnvironment(),
+		DefinitionPath:       "m.gb",
+		DefinitionLine:       7,
+		DefinitionColumn:     3,
+		Name:                 "Shape",
+		Doc:                  "doc",
+		Module:               "m",
+		TypeParameters:       []string{"T"},
+		Parents:              []*Interface{parent},
+		ParentArguments:      [][]string{{"T"}},
+		ParentArgumentsShown: [][]string{{"T"}},
+		Methods:              []*ast.FunctionSignature{{}},
+		Defaults:             []*ast.FunctionStatement{{}},
+		Fields:               []*ast.DeclarationStatement{{}},
 	}
 	original := reflect.ValueOf(iface).Elem()
 	for i := 0; i < original.NumField(); i++ {

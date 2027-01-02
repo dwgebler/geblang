@@ -1,0 +1,70 @@
+/**
+ * @title Innermost module for the relayed call trace test
+ * @summary Interface defaults, a base class and functions that catch an error and list or rethrow it.
+ */
+module relayed_call_trace_donor;
+import errors;
+
+export func names(Error e): string {
+    return (errors.frames(e).map((any f) => f["function"]) as list<string>).join(" < ");
+}
+
+export func seen(): string {
+    try {
+        throw ValueError("seen");
+    } catch (ValueError e) {
+        return names(e);
+    }
+}
+
+export func fails(): int {
+    throw ValueError("failed");
+}
+
+export func rethrows(): int {
+    try {
+        return fails();
+    } catch (ValueError e) {
+        throw e;
+    }
+}
+
+export func replaces(): int {
+    try {
+        return fails();
+    } catch (ValueError e) {
+        throw RuntimeError("replaced");
+    }
+}
+
+export interface Named {
+    func name(): string;
+
+    func describe(): string {
+        return seen();
+    }
+
+    func describeName(): string {
+        return this.name();
+    }
+
+    func breaks(): int {
+        return rethrows();
+    }
+}
+
+export class Base {
+    string built;
+
+    func Base() {
+        this.built = this.hook();
+    }
+
+    func hook(): string {
+        return "";
+    }
+
+    func report(): string {
+        return this.hook();
+    }
+}

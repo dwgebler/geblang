@@ -1,0 +1,186 @@
+/**
+ * @title HTTP client request bodies
+ * @summary A client, its batch calls and the request builder send strings,
+ * bytes, open files and streams, and send them again in full on a retry or a
+ * 307 redirect.
+ */
+import test;
+import async;
+import http;
+import io;
+import streams;
+
+class Uploader {
+    http.Client client;
+
+    func Uploader(http.Client client) {
+        this.client = client;
+    }
+
+    func send(string url, any body): http.Response {
+        return this.client.request({"method": "POST", "url": url, "body": body});
+    }
+}
+
+class RetryingUploader extends Uploader {
+    func RetryingUploader(http.Client client) {
+        parent(client);
+    }
+
+    func send(string url, any body): http.Response {
+        return this.client
+            .request({
+                "method": "POST",
+                "url": url,
+                "body": body,
+                "retries": 3,
+                "retryBackoffMs": 1,
+            });
+    }
+}
+
+class HttpClientBodiesTest extends test.Test {
+    bytes raw = bytes.fromList([0, 255, 10, 200]);
+    string path = "";
+    string attempts = "";
+    string base = "";
+    any server = null;
+
+    func setUp(): void {
+        this.path = io.tempFile("body");
+        this.attempts = io.tempFile("attempts");
+        io.writeBytes(this.path, this.raw);
+        string log = this.attempts;
+        this.server = http.listen("127.0.0.1:0", func(http.Request req): http.Response {
+            string seen = req.bodyBytes().toHex();
+            if (req.path == "/moved") {
+                return http.response("", 307, {"Location": "/echo"});
+            }
+            if (req.path == "/flaky") {
+                io.appendText(log, "${seen}\n");
+                int count = io.readText(log).split("\n").length() - 1;
+                return http.response(seen, count < 3 ? 503 : 200);
+            }
+            return http.response(seen);
+        });
+        this.base = "http://" + http.serverAddr(this.server);
+    }
+
+    func tearDown(): void {
+        http.close(this.server);
+        io.remove(this.path);
+        io.remove(this.attempts);
+    }
+
+    @test
+    func clientMethodsSendBytesThatAreNotText(): void {
+        let client = http.newClient({"baseUrl": this.base});
+        dict<string, any> spec = {"method": "POST", "url": "/echo", "body": this.raw};
+
+        this.assertEquals("00ff0ac8", client.request(spec).text());
+        this.assertEquals("00ff0ac8", (await client.requestAsync(spec)).text());
+        this.assertEquals("00ff0ac8", client.post("/echo", this.raw).text());
+        this.assertEquals("00ff0ac8", (await client.postAsync("/echo", this.raw)).text());
+        this.assertEquals("00ff0ac8", (await client.fetchAll([spec]))[0].text());
+        this.assertEquals("00ff0ac8", client.fetchStream([spec]).next().text());
+    }
+
+    @test
+    func filesAndStreamsAreSentAndStayOpen(): void {
+        let client = http.newClient({});
+        let file = io.open(this.path, "r");
+        let wrapped = streams.open(this.path);
+        io.seek(file, 1);
+
+        let fromPosition = client.post(this.base + "/echo", file).text();
+        let fromWrapper = client.post(this.base + "/echo", wrapped).text();
+        let fromMemory = client.post(this.base + "/echo", io.memory("hi")).text();
+
+        this.assertEquals("ff0ac8", fromPosition);
+        this.assertEquals("00ff0ac8", fromWrapper);
+        this.assertEquals("6869", fromMemory);
+        this.assertEquals(4, io.tell(file));
+        io.close(file);
+        wrapped.close();
+    }
+
+    @test
+    func emptyBodiesAreAlike(): void {
+        let client = http.newClient({});
+
+        this.assertEquals("", client.post(this.base + "/echo", "").text());
+        this.assertEquals("", client.post(this.base + "/echo", bytes.fromList([])).text());
+    }
+
+    @test
+    func retriesSendTheFileAgainFromWhereItStood(): void {
+        let file = io.open(this.path, "r");
+        io.seek(file, 2);
+
+        let response = RetryingUploader(http.newClient({})).send(this.base + "/flaky", file);
+        io.close(file);
+
+        this.assertEquals(200, response.status());
+        this.assertEquals("0ac8\n0ac8\n0ac8\n", io.readText(this.attempts));
+    }
+
+    @test
+    func redirectsSendTheBodyAgain(): void {
+        let uploader = Uploader(http.newClient({}));
+        let file = io.open(this.path, "r");
+
+        this.assertEquals("00ff0ac8", uploader.send(this.base + "/moved", this.raw).text());
+        this.assertEquals("00ff0ac8", uploader.send(this.base + "/moved", file).text());
+        let builder = http.request(this.base + "/moved").withMethod("POST").withBodyFile(this.path);
+        this.assertEquals("00ff0ac8", builder.send().text());
+        io.close(file);
+    }
+
+    @test
+    func clonedBuildersShareAFileSafely(): void {
+        let file = io.open(this.path, "r");
+        let first = http.request(this.base + "/echo").withMethod("POST").withBody(file);
+        let second = first.withHeader("X-Copy", "1");
+        list<Task<string>> tasks = [];
+        for (int i in 1..8) {
+            let builder = i % 2 == 0 ? first : second;
+            tasks.push(async.run(func(): string { return builder.send().text(); }));
+        }
+
+        for (task in tasks) {
+            this.assertEquals("00ff0ac8", await task);
+        }
+        let batch = await http.fetchAll([first, second]);
+        this.assertEquals("00ff0ac8", batch[0].text());
+        this.assertEquals("00ff0ac8", batch[1].text());
+        io.close(file);
+    }
+
+    @test
+    func otherValuesAreRefused(): void {
+        let client = http.newClient({});
+        string url = this.base + "/echo";
+        any number = 3;
+        any lookalike = {"handle": 3};
+
+        for (any bad in [number, lookalike]) {
+            this.assertThrowsOf(func(): void {
+                client.request({"method": "POST", "url": url, "body": bad});
+            }, "ValueError", "body must be");
+            this.assertThrowsOf(func(): void {
+                client.post(url, bad);
+            }, "ValueError", "body must be");
+            this.assertThrowsOf(func(): void {
+                http.request(url).withBody(bad);
+            }, "ValueError", "argument must be");
+        }
+    }
+
+    @test
+    func theLastBodySetOnABuilderIsSent(): void {
+        let withFile = http.request(this.base + "/echo").withMethod("POST").withBodyFile(this.path);
+
+        this.assertEquals("78", withFile.withBody("x").send().text());
+        this.assertEquals("78", withFile.body("x").send().text());
+    }
+}

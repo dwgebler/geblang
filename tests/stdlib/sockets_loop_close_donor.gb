@@ -1,0 +1,9 @@
+module sockets_loop_close_donor;
+import sockets;
+
+export func firstLineFrom(string host, int port): string {
+    for (line in sockets.dial(host, port)) {
+        return line as string;
+    }
+    return "";
+}

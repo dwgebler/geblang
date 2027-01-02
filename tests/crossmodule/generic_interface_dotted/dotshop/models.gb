@@ -1,0 +1,7 @@
+module dotshop.models;
+
+export class User {
+    string name = "user";
+}
+
+export class Repo<Entity> {}

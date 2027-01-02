@@ -308,15 +308,20 @@ func inheritedInterfaceDefaults(iface *runtime.Interface) []interfaceDefault {
 	return out
 }
 
-// fieldCheckType resolves a field's type where it is written, which for an interface's field is the interface's module.
-func (e *Evaluator) fieldCheckType(member *ast.DeclarationStatement, ifaces []*runtime.Interface, env *runtime.Environment) (*ast.TypeRef, string) {
-	owner := fieldInterface(member, ifaces)
-	if member.Type == nil || owner == nil || owner.Env == nil || owner.Module == e.currentModule {
-		return e.resolveTypeRef(member.Type, env), ""
+// interfaceFieldType is an interface field's type with the clause's type arguments, resolved in the interface's module, which is where it is written, and the text a message shows.
+func (e *Evaluator) interfaceFieldType(field *ast.DeclarationStatement, owner *runtime.Interface, args runtime.InterfaceArguments, env *runtime.Environment) (*ast.TypeRef, string) {
+	if owner.Env != nil {
+		env = owner.Env
 	}
-	resolved := e.resolveTypeRef(member.Type, owner.Env)
-	shown := resolved.String()
-	return qualifyTypeRef(resolved, owner.TypeParameters), shown
+	resolved := e.resolveTypeRef(field.Type, env)
+	check, bound := runtime.BindTypeRef(qualifyTypeRef(resolved, owner.TypeParameters), args.Check)
+	if bound {
+		check = runtime.CanonicalBindingRef(check)
+	} else if owner.Module == e.currentModule {
+		return resolved, ""
+	}
+	shown, _ := runtime.BindTypeRef(resolved, args.Shown)
+	return check, shown.String()
 }
 
 func qualifyTypeRef(ref *ast.TypeRef, typeParams []string) *ast.TypeRef {
@@ -335,18 +340,6 @@ func qualifyTypeRef(ref *ast.TypeRef, typeParams []string) *ast.TypeRef {
 	return &out
 }
 
-func fieldInterface(member *ast.DeclarationStatement, ifaces []*runtime.Interface) *runtime.Interface {
-	for _, iface := range ifaces {
-		if slices.Contains(iface.Fields, member) {
-			return iface
-		}
-		if owner := fieldInterface(member, iface.Parents); owner != nil {
-			return owner
-		}
-	}
-	return nil
-}
-
 func interfaceExtends(iface, ancestor *runtime.Interface) bool {
 	for _, parent := range iface.Parents {
 		if parent == ancestor || interfaceExtends(parent, ancestor) {
@@ -356,8 +349,15 @@ func interfaceExtends(iface, ancestor *runtime.Interface) bool {
 	return false
 }
 
-// mergeInterfaceMembers returns the class members plus inherited interface fields and defaults, leaving the AST untouched.
-func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface) ([]ast.Statement, error) {
+// interfaceFieldTypes is what buildClass records for a field an interface gives.
+type interfaceFieldTypes struct {
+	check *ast.TypeRef
+	shown string
+}
+
+// mergeInterfaceMembers returns the class members plus inherited interface fields and defaults, leaving the AST untouched, and the types of those fields.
+func (e *Evaluator) mergeInterfaceMembers(stmt *ast.ClassStatement, class *runtime.Class, shownArguments [][]string, env *runtime.Environment) ([]ast.Statement, map[*ast.DeclarationStatement]interfaceFieldTypes, error) {
+	ifaces := class.Implements
 	declaredMethods := map[string]bool{}
 	declaredFields := map[string]bool{}
 	for _, member := range stmt.Members {
@@ -371,52 +371,59 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 		}
 	}
 	defaults := defaultSet{}
-	fieldSource := map[string]string{}
-	fieldDecl := map[string]*ast.DeclarationStatement{}
+	fieldSource := map[string]runtime.InterfaceFieldSource{}
 	for _, iface := range ifaces {
 		for _, inherited := range inheritedInterfaceDefaults(iface) {
 			if declaredMethods[strings.ToLower(inherited.method.Name.Value)] {
 				continue
 			}
 			if _, conflict := defaults.add(inherited); conflict != nil {
-				return nil, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, inherited.method.Name.Value, conflict.Name, inherited.owner.Name)
+				return nil, nil, fmt.Errorf("class %s inherits multiple defaults for %s from %s and %s; class must override", stmt.Name.Value, inherited.method.Name.Value, conflict.Name, inherited.owner.Name)
 			}
 		}
 	}
 	var fieldOrder []*ast.DeclarationStatement
-	visited := map[*runtime.Interface]bool{}
-	var collectFields func(*runtime.Interface) error
-	collectFields = func(iface *runtime.Interface) error {
-		if visited[iface] {
+	types := map[*ast.DeclarationStatement]interfaceFieldTypes{}
+	visited := map[string]bool{}
+	entered := map[*runtime.Interface]bool{}
+	var collectFields func(*runtime.Interface, runtime.InterfaceArguments) error
+	collectFields = func(iface *runtime.Interface, args runtime.InterfaceArguments) error {
+		use := iface.Module + "." + iface.Name + "<" + args.Key(iface.TypeParameters)
+		if entered[iface] || visited[use] {
 			return nil
 		}
-		visited[iface] = true
+		visited[use], entered[iface] = true, true
+		defer delete(entered, iface)
 		for _, field := range iface.Fields {
 			key := strings.ToLower(field.Name.Value)
 			if declaredFields[key] {
 				continue
 			}
+			check, shown := e.interfaceFieldType(field, iface, args, env)
+			typ, bound := runtime.BindTypeRef(field.Type, args.Shown)
+			source := runtime.InterfaceFieldSource{Interface: iface.Name, Type: typ.String(), Check: typealias.Qualified(check).String(), Bound: bound}
 			if prev, seen := fieldSource[key]; seen {
-				prevField := fieldDecl[key]
-				if prevField.Type.String() != field.Type.String() {
-					return fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.Name.Value, prev, prevField.Type.String(), iface.Name, field.Type.String())
+				if !prev.Agrees(source) {
+					return fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.Name.Value, prev.Interface, prev.Type, source.Interface, source.Type)
 				}
 				continue
 			}
-			fieldSource[key] = iface.Name
-			fieldDecl[key] = field
-			fieldOrder = append(fieldOrder, field)
+			fieldSource[key] = source
+			typed := *field
+			typed.Type = typ
+			types[&typed] = interfaceFieldTypes{check: check, shown: shown}
+			fieldOrder = append(fieldOrder, &typed)
 		}
-		for _, parent := range iface.Parents {
-			if err := collectFields(parent); err != nil {
+		for i, parent := range iface.Parents {
+			if err := collectFields(parent, args.Bind(parent.TypeParameters, iface.ParentArguments[i], iface.ParentArgumentsShown[i], iface.TypeParameters)); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	for _, iface := range ifaces {
-		if err := collectFields(iface); err != nil {
-			return nil, err
+	for i, iface := range ifaces {
+		if err := collectFields(iface, runtime.InterfaceArguments{}.Bind(iface.TypeParameters, class.ImplementsArguments[i], shownArguments[i], nil)); err != nil {
+			return nil, nil, err
 		}
 	}
 	members := append([]ast.Statement(nil), stmt.Members...)
@@ -428,7 +435,7 @@ func mergeInterfaceMembers(stmt *ast.ClassStatement, ifaces []*runtime.Interface
 			members = append(members, def)
 		}
 	}
-	return members, nil
+	return members, types, nil
 }
 
 // defaultSet holds, per lowercased method name, the overloads one interface supplies.
@@ -494,7 +501,9 @@ func (e *Evaluator) buildInterface(stmt *ast.InterfaceStatement, env *runtime.En
 			return nil, fmt.Errorf("%q is not an interface", parentRef.Name)
 		}
 		iface.Parents = append(iface.Parents, parent)
-		iface.ParentArguments = append(iface.ParentArguments, e.clauseTypeArguments(parentRef, iface.TypeParameters, env))
+		args, shown := e.clauseTypeArguments(parentRef, iface.TypeParameters, env)
+		iface.ParentArguments = append(iface.ParentArguments, args)
+		iface.ParentArgumentsShown = append(iface.ParentArgumentsShown, shown)
 	}
 	return iface, nil
 }
@@ -632,7 +641,8 @@ func (e *Evaluator) buildEnum(stmt *ast.EnumStatement, env *runtime.Environment)
 			return nil, fmt.Errorf("%q is not an interface", ifaceRef.Name)
 		}
 		enum.Implements = append(enum.Implements, iface.Name)
-		enum.ImplementsArguments = append(enum.ImplementsArguments, e.clauseTypeArguments(ifaceRef, nil, env))
+		args, _ := e.clauseTypeArguments(ifaceRef, nil, env)
+		enum.ImplementsArguments = append(enum.ImplementsArguments, args)
 		enumIfaces = append(enumIfaces, iface)
 		if enum.Methods == nil {
 			enum.Methods = map[string][]runtime.Function{}
@@ -858,13 +868,13 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 				return nil, nil, fmt.Errorf("%q is not a class", stmt.Extends.Name)
 			}
 			class.Parent = parent
-			class.ParentArguments = e.clauseTypeArguments(stmt.Extends, class.TypeParameters, env)
+			class.ParentArguments, _ = e.clauseTypeArguments(stmt.Extends, class.TypeParameters, env)
 			if isErrorDerived(class) {
 				e.errorClassParents[class.Name] = parent.Name
 			}
 		}
 	}
-	implementedIfaces := make([]*runtime.Interface, 0, len(stmt.Implements))
+	var shownArguments [][]string
 	for _, ifaceRef := range stmt.Implements {
 		ifaceValue, ok, err := e.resolveLinkedType(ifaceRef, env)
 		if err != nil {
@@ -878,10 +888,11 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 			return nil, nil, fmt.Errorf("%q is not an interface", ifaceRef.Name)
 		}
 		class.Implements = append(class.Implements, iface)
-		class.ImplementsArguments = append(class.ImplementsArguments, e.clauseTypeArguments(ifaceRef, class.TypeParameters, env))
-		implementedIfaces = append(implementedIfaces, iface)
+		args, shown := e.clauseTypeArguments(ifaceRef, class.TypeParameters, env)
+		class.ImplementsArguments = append(class.ImplementsArguments, args)
+		shownArguments = append(shownArguments, shown)
 	}
-	members, err := mergeInterfaceMembers(stmt, implementedIfaces)
+	members, interfaceTypes, err := e.mergeInterfaceMembers(stmt, class, shownArguments, env)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -895,7 +906,7 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 			defaultOwners[method] = iface
 		}
 	}
-	for _, iface := range implementedIfaces {
+	for _, iface := range class.Implements {
 		recordDefaults(iface)
 	}
 	dtorNext := stmt.DestructorNext()
@@ -973,8 +984,11 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 				class.ImmutableFields = append(class.ImmutableFields, member.Name.Value)
 				fieldDecs = withoutImmutableDecoratorEval(member.Decorators)
 			}
-			checkType, shown := e.fieldCheckType(member, implementedIfaces, env)
-			class.Fields = append(class.Fields, runtime.Field{Name: member.Name.Value, Type: member.Type, CheckType: checkType, ShownType: shown, Default: member.Value, DefaultLine: member.Token.Line, Doc: member.Doc, Decorators: fieldDecs})
+			given, fromInterface := interfaceTypes[member]
+			if !fromInterface {
+				given.check = e.resolveTypeRef(member.Type, env)
+			}
+			class.Fields = append(class.Fields, runtime.Field{Name: member.Name.Value, Type: member.Type, CheckType: given.check, ShownType: given.shown, Default: member.Value, DefaultLine: member.Token.Line, Doc: member.Doc, Decorators: fieldDecs, FromInterface: fromInterface})
 		case *ast.FunctionStatement:
 			target := "method"
 			if member.Static {
@@ -1073,33 +1087,34 @@ func (e *Evaluator) buildClass(stmt *ast.ClassStatement, env *runtime.Environmen
 			return nil, nil, err
 		}
 	}
+	class.SettleFields()
 	return class, effects, nil
 }
 
-func (e *Evaluator) clauseTypeArguments(ref *ast.TypeRef, classParams []string, env *runtime.Environment) []string {
+// clauseTypeArguments resolves an extends or implements clause's type arguments: with every name qualified, then as a message in this module shows them.
+func (e *Evaluator) clauseTypeArguments(ref *ast.TypeRef, classParams []string, env *runtime.Environment) (args, shown []string) {
 	written := ref.Arguments
 	if len(written) == 0 {
 		if target := e.resolveTypeRef(ref, env); target != nil && target.Operator == "" {
 			written = target.Arguments
 		}
 	}
-	if len(written) == 0 {
-		return nil
-	}
-	args := make([]string, 0, len(written))
 	for _, arg := range written {
-		resolved := typealias.Expand(arg, func(name string) (string, bool) {
-			for _, param := range classParams {
-				if strings.EqualFold(param, name) {
-					return "", false
+		resolve := func(spell func(*ast.TypeRef) *ast.TypeRef) string {
+			return typealias.Expand(arg, func(name string) (string, bool) {
+				for _, param := range classParams {
+					if strings.EqualFold(param, name) {
+						return "", false
+					}
 				}
-			}
-			ref := typealias.Qualified(e.resolveTypeRef(&ast.TypeRef{Name: name}, env))
-			return ref.String(), ref.String() != name
-		})
-		args = append(args, resolved.String())
+				ref := spell(e.resolveTypeRef(&ast.TypeRef{Name: name}, env))
+				return ref.String(), ref.String() != name
+			}).String()
+		}
+		args = append(args, resolve(typealias.Qualified))
+		shown = append(shown, resolve(func(ref *ast.TypeRef) *ast.TypeRef { return ref }))
 	}
-	return args
+	return args, shown
 }
 
 func (e *Evaluator) resolveTypeValue(ref *ast.TypeRef, env *runtime.Environment) (runtime.Value, bool, error) {
@@ -1169,7 +1184,7 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 				return nil, err
 			}
 		}
-		if err := e.applyAutoParentConstructor(instance, constructor); err != nil {
+		if err := e.applyAutoParentConstructor(instance, class, constructor); err != nil {
 			return nil, err
 		}
 		if _, err := e.applyFunctionWithThis(constructor, args, instance); err != nil {
@@ -1197,9 +1212,7 @@ func (e *Evaluator) instantiateClassWithBindings(class *runtime.Class, args []ru
 	if runtime.FreezesInstances(class) {
 		instance.Frozen = true
 	}
-	for _, f := range class.ImmutableFields {
-		instance.LockField(f)
-	}
+	instance.LockFields(class.SetOnceFields)
 	if class.Destructible() {
 		e.lifetime.Track(instance)
 	}
@@ -1471,9 +1484,7 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 		if runtime.FreezesInstances(class) {
 			instance.Frozen = true
 		}
-		for _, f := range class.ImmutableFields {
-			instance.LockField(f)
-		}
+		instance.LockFields(class.SetOnceFields)
 		if class.Destructible() {
 			e.lifetime.Track(instance)
 		}
@@ -1489,17 +1500,16 @@ func (e *Evaluator) instantiateClassFromCall(class *runtime.Class, call *ast.Cal
 	if runtime.FreezesInstances(class) {
 		instance.Frozen = true
 	}
-	for _, f := range class.ImmutableFields {
-		instance.LockField(f)
-	}
+	instance.LockFields(class.SetOnceFields)
 	if class.Destructible() {
 		e.lifetime.Track(instance)
 	}
 	return instance, nil
 }
 
-func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, constructor runtime.Function) error {
-	if instance == nil || instance.Class == nil || instance.Class.Parent == nil {
+// applyAutoParentConstructor runs the automatic parent constructor of class's constructor on instance.
+func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, class *runtime.Class, constructor runtime.Function) error {
+	if instance == nil || class == nil || class.Parent == nil {
 		return nil
 	}
 	body := constructor.Body
@@ -1526,7 +1536,7 @@ func (e *Evaluator) applyAutoParentConstructor(instance *runtime.Instance, const
 	if constructor.Body != nil {
 		e.currentLine = constructor.Body.Token.Line
 	}
-	parent := instance.Class.Parent
+	parent := class.Parent
 	if len(parent.Constructors) == 0 {
 		return e.constructInherited(instance, parent.Parent)
 	}
@@ -1556,30 +1566,19 @@ func (e *Evaluator) constructInherited(instance *runtime.Instance, class *runtim
 }
 
 func (e *Evaluator) runAncestorConstructor(instance *runtime.Instance, parent *runtime.Class, parentConstructor runtime.Function) error {
-	if err := e.applyAncestorAutoParent(instance, parent, parentConstructor); err != nil {
+	if err := e.applyAutoParentConstructor(instance, parent, parentConstructor); err != nil {
 		return err
 	}
 	if _, err := e.applyFunctionWithThis(bindParentConstructor(parentConstructor, parent, instance), nil, instance); err != nil {
 		return err
 	}
-	for _, f := range parent.ImmutableFields {
-		instance.LockField(f)
-	}
+	lockDeclaredFields(instance, parent)
 	return nil
 }
 
-// applyAncestorAutoParent runs the automatic parent constructor of an ancestor's constructor on behalf of instance.
-func (e *Evaluator) applyAncestorAutoParent(instance *runtime.Instance, ancestor *runtime.Class, constructor runtime.Function) error {
-	if instance.LockedFields == nil {
-		instance.LockedFields = map[string]bool{}
-	}
-	// Share LockedFields with the throwaway so grandparent locks land on the real instance.
-	throwaway := runtime.NewInstance(ancestor, instance.SharedFieldMap())
-	throwaway.LockedFields, throwaway.TypeBindings = instance.LockedFields, instance.BindingsIn(ancestor)
-	if instance.HasTypeScopes() {
-		runtime.ResolveInheritedTypeBindings(throwaway)
-	}
-	return e.applyAutoParentConstructor(throwaway, constructor)
+// lockDeclaredFields locks the set-once fields that class declares, once its constructor has returned.
+func lockDeclaredFields(instance *runtime.Instance, class *runtime.Class) {
+	instance.LockFields(instance.SetOnceIn(class.ImmutableFields, func(c *runtime.Class) bool { return c == class }))
 }
 
 func hasImmutableFieldDecoratorEval(decorators []ast.Decorator) bool {
@@ -1605,7 +1604,7 @@ func withoutImmutableDecoratorEval(decorators []ast.Decorator) []ast.Decorator {
 func (e *Evaluator) applyFieldDecorators(class *runtime.Class, name string, value runtime.Value, env *runtime.Environment) (runtime.Value, error) {
 	for c := class; c != nil; c = c.Parent {
 		for _, field := range c.Fields {
-			if !strings.EqualFold(field.Name, name) {
+			if field.Name != name || field.FromInterface {
 				continue
 			}
 			// Resolve in the declaring class's scope: the assignment may be in another module or shadow the name with a local.
@@ -1698,8 +1697,13 @@ func evaluatedCallArgsFromValues(args []runtime.Value) []evaluatedCallArg {
 }
 
 func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.Class) error {
+	return e.initializeFieldsAt(instance, class, 0)
+}
+
+// initializeFieldsAt sets the fields of the ancestor depth classes above the instance's class, root first.
+func (e *Evaluator) initializeFieldsAt(instance *runtime.Instance, class *runtime.Class, depth int) error {
 	if class.Parent != nil {
-		if err := e.initializeFields(instance, class.Parent); err != nil {
+		if err := e.initializeFieldsAt(instance, class.Parent, depth+1); err != nil {
 			return err
 		}
 	}
@@ -1707,7 +1711,11 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 	for name, typeName := range runtime.DeclaringClassBindings(instance, class) {
 		fieldEnv.DefineTypeBinding(name, typeName)
 	}
+	skipped := instance.Class.SkippedFields
 	for _, field := range class.Fields {
+		if skipped != nil && skipped[runtime.FieldAt{Depth: depth, Name: field.Name}] {
+			continue
+		}
 		value := runtime.Value(runtime.Null{})
 		if field.Default != nil {
 			evaluated, err := e.evalFieldDefault(instance, class, field, fieldEnv)
@@ -1720,8 +1728,10 @@ func (e *Evaluator) initializeFields(instance *runtime.Instance, class *runtime.
 					return err
 				}
 				value = widenFieldValue(instance, field.Name, value)
-				if err := checkFieldWrite(instance, field.Name, value); err != nil {
-					return err
+				if class == instance.Class || !runtime.IsNull(value) {
+					if err := checkFieldWrite(instance, field.Name, value); err != nil {
+						return err
+					}
 				}
 			}
 		}
@@ -1736,6 +1746,10 @@ func (e *Evaluator) evalFieldDefault(instance *runtime.Instance, class *runtime.
 		evaluated, err := e.evalExpressionWithExpectedType(field.Default, env, field.CheckType)
 		if err != nil {
 			return nil, err
+		}
+		// The declaring class accepts this null; an interface on a subclass does not undo that.
+		if class != instance.Class && runtime.IsNull(evaluated) {
+			return evaluated, nil
 		}
 		evaluated = widenFieldValue(instance, field.Name, evaluated)
 		return evaluated, checkFieldWrite(instance, field.Name, evaluated)
@@ -1913,10 +1927,6 @@ func lookupStaticValue(class *runtime.Class, name string) (runtime.Value, bool) 
 
 func classImplementsInterface(class *runtime.Class, name string) bool {
 	return runtime.ClassImplementsInterface(class, name)
-}
-
-func interfaceMatches(iface *runtime.Interface, name string) bool {
-	return runtime.InterfaceMatches(iface, name)
 }
 
 func validateInterfaceImplementation(class *runtime.Class, iface *runtime.Interface) error {

@@ -1,0 +1,94 @@
+import io;
+import json;
+import math;
+
+interface Shape { func area(): float; }
+
+class Square implements Shape {
+    static int made = 0;
+    static float scale = 1.0f;
+    static ?string label = null;
+    list<int> log = [];
+    dict<string, int> counts = {};
+    float side;
+    func Square(float side) { this.side = side; Square.made += 1; }
+    func area(): float { return this.side * this.side * Square.scale; }
+    func note(int n): int { this.log.push(n); this.counts.set("k${n % 3}", n); return this.log.length(); }
+    func has(string key): bool { return this.counts.hasKey(key); }
+}
+
+class Stack {
+    list<int> items = [];
+    func push(int n): Stack { this.items.push(n * 2); return this; }
+    func top(): int { return this.items.last(); }
+}
+
+func kind(any v): string {
+    if (v instanceof int) { return "int"; }
+    if (v instanceof Shape) { return "shape"; }
+    if (v instanceof Stack) { return "stack"; }
+    if (v instanceof string || v instanceof ?float) { return "text or float"; }
+    return "${typeof(v)}";
+}
+
+func pair(any k, any v): dict<any, any> { return {k: v, "n": 1}; }
+
+func adders(int n): list<func(int): int> {
+    list<func(int): int> fs = [];
+    for (int i = 0; i < n; i++) { int step = i * n; fs.push((int x) => { step += x; return step + n; }); }
+    return fs;
+}
+
+func counter(int start): func(): int { return () => { start += 1; return start; }; }
+
+func size(float a, float b): float { return math.sqrt(a * a + b * b); }
+
+func grow(any target, int n): any { target.push(n); return target; }
+
+func text(string s): string { return s.trim().upper().replace("A", "b") + s.substring(0, 2) + "${s.startsWith("a")}"; }
+
+func strings(any v): string { return v as string; }
+
+func upcast(any v): float { Shape s = v as Shape; return s.area(); }
+
+func numbers(any v): list<int> { list<int> ns = v as list<int>; ns.push(1); return ns; }
+
+func declared(any v): int { dict<string, int> d = v; return d.length(); }
+
+func chosen<T>(any v): bool { return v instanceof T; }
+
+func wrongStatic(any v): void { Square.scale = v; }
+
+export func main(): void {
+    Square s = Square(2.0f);
+    for (int i = 0; i < 5; i++) { s.note(i); }
+    io.println("${s.log} ${s.counts} ${s.has("k1")} ${s.has("zz")} ${s.area()}");
+    Square.scale = 2;
+    io.println("${s.area()} ${Square.made} ${Square.label}");
+    Square.label = "big";
+    for (int i = 0; i < 3; i++) { Square(1.0f); }
+    io.println("${Square.made} ${Square.label}");
+    for (v in [1, "a", 1.5f, s, Stack(), null, [1], {"a": 1}, 2.5, true]) { io.println(kind(v)); }
+    io.println("${pair("a", 1)} ${pair(1, [2])} ${pair(1.5, null)}");
+    for (f in adders(3)) { io.println("${f(1)} ${f(2)}"); }
+    let c = counter(5);
+    c();
+    io.println("${c()} ${counter(0)()}");
+    io.println(size(3.0f, 4.0f));
+    io.println("${grow([1], 2)} ${grow(Stack(), 3).top()}");
+    try { grow("text", 1); } catch (Error e) { io.println(e.message); }
+    try { grow(null, 1); } catch (Error e) { io.println(e.message); }
+    io.println(text(" abc "));
+    for (v in [3.5f, 4, "no"]) { try { wrongStatic(v); io.println(Square.scale); } catch (Error e) { io.println(e.message); } }
+    for (v in [1, 1.5, 2.5f, true, null, "s", [1], s]) { try { io.println(strings(v)); } catch (Error e) { io.println(e.message); } }
+    for (v in [s, 3, Stack()]) { try { io.println(upcast(v)); } catch (Error e) { io.println(e.message); } }
+    for (v in [[1, 2], ["a"], 5]) { try { io.println("${numbers(v)}"); } catch (Error e) { io.println(e.message); } }
+    for (v in [{"a": 1}, {"a": "b"}, 5]) { try { io.println(declared(v)); } catch (Error e) { io.println(e.message); } }
+    io.println("${chosen<int>(1)} ${chosen<string>(1)}");
+    try { io.println(pair([1], 1)); } catch (Error e) { io.println(e.message); }
+    list<int> typed = [1, 2];
+    for (v in [3, "x"]) { try { grow(typed, 3); typed.push(v as int); } catch (Error e) { io.println(e.message); } }
+    io.println("${typed} ${json.stringify({"a": [1, 2]})} ${json.parse("[1, 2]")}");
+    try { json.parse("{"); } catch (Error e) { io.println(e.message); }
+}
+main();

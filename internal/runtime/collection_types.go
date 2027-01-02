@@ -4,6 +4,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"unsafe"
 
 	"geblang/internal/ast"
 	"geblang/internal/parser"
@@ -20,6 +21,23 @@ type collectionType struct {
 	fallback bool
 	tagsOnce sync.Once
 	tags     []string
+}
+
+// recentCollectionTypes lets collections of one declared type share its record and element tags.
+var recentCollectionTypes [512]atomic.Pointer[collectionType]
+
+func sharedCollectionType(ref *ast.TypeRef, fallback bool) *collectionType {
+	slot := uintptr(unsafe.Pointer(ref)) >> 4 * 0x9E3779B1 >> 8
+	if fallback {
+		slot++
+	}
+	cached := &recentCollectionTypes[slot%uintptr(len(recentCollectionTypes))]
+	if known := cached.Load(); known != nil && known.ref == ref && known.fallback == fallback {
+		return known
+	}
+	made := &collectionType{ref: ref, fallback: fallback}
+	cached.Store(made)
+	return made
 }
 
 // elementTags is computed on first use; a published ref is never mutated afterwards.
@@ -311,6 +329,12 @@ func MatchCollectionType(value Value, typ *ast.TypeRef, leaf func(Value, *ast.Ty
 	return checkCollectionType(value, typ, leaf, false)
 }
 
+// DeclaredCollectionAccepted reports a value whose recorded type already settles a check against typ.
+func DeclaredCollectionAccepted(value Value, typ *ast.TypeRef) bool {
+	declared := CollectionDeclaredType(value)
+	return declared != nil && collectionTypeShape(typ) && CollectionTypeAccepts(declared, typ)
+}
+
 func checkCollectionType(value Value, typ *ast.TypeRef, leaf func(Value, *ast.TypeRef) bool, bind bool) (bool, bool) {
 	if !collectionTypeShape(typ) {
 		return false, false
@@ -420,11 +444,11 @@ func (c *collectionCheck) publish() bool {
 	}
 	declarations := make([]*collectionType, len(c.pending))
 	for i, binding := range c.pending {
-		declarations[i] = &collectionType{ref: binding.typ}
+		declarations[i] = sharedCollectionType(binding.typ, false)
 	}
 	fallbacks := make([]*collectionType, len(c.fallbacks))
 	for i, binding := range c.fallbacks {
-		fallbacks[i] = &collectionType{ref: binding.typ, fallback: true}
+		fallbacks[i] = sharedCollectionType(binding.typ, true)
 	}
 
 	// Serialize publication without holding a global lock during content scans.

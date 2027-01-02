@@ -20,7 +20,7 @@ import (
 
 const (
 	Magic   = "GEBBC"
-	Version = uint16(164)
+	Version = uint16(168)
 )
 
 // Spread-call per-argument metadata: a named arg carries its name constant index, others use these sentinels.
@@ -70,6 +70,7 @@ const (
 	OpIndex
 	OpSetIndex
 	OpSlice
+	// OpIterInit {}, {ownerSlot} or {-1, sourceSlot}: the receiver in ownerSlot made the query call being looped over; sourceSlot holds what OpLoopSource pushed for this loop.
 	OpIterInit
 	OpIterNext
 	// OpUnpackList {valueSlot, comprehension 0/1, targetSlots...}
@@ -400,6 +401,8 @@ const (
 	OpCheckInterfaceDeclared
 	// OpCallBody {functionIndex, argc} is OpCall entering the undecorated body; it is never compiled, only used by wrapper sequences.
 	OpCallBody
+	// OpLoopSource {ownerSlot, nameIndex, sourceSlot} pushes what the call on the stack top opened for the coming for-in loop, or null; ownerSlot is the call's receiver, or -1 when the name is qualified, and sourceSlot holds what an earlier call of the same loop opened, or -1.
+	OpLoopSource
 )
 
 // Method IDs carried by OpPrimMethod.
@@ -408,6 +411,9 @@ const (
 	primMethodIsEmpty
 	primMethodGet
 	primMethodContains
+	primMethodPush
+	primMethodHasKey
+	primMethodStartsWith
 )
 
 func hotPrimitiveMethodID(name string, argc int) int64 {
@@ -420,6 +426,12 @@ func hotPrimitiveMethodID(name string, argc int) int64 {
 		return primMethodGet
 	case name == "contains" && argc == 1:
 		return primMethodContains
+	case name == "push" && argc == 1:
+		return primMethodPush
+	case name == "hasKey" && argc == 1:
+		return primMethodHasKey
+	case name == "startsWith" && argc == 1:
+		return primMethodStartsWith
 	}
 	return 0
 }
@@ -814,7 +826,8 @@ func Encode(chunk Chunk) ([]byte, error) {
 		}
 	}
 	out = binary.BigEndian.AppendUint32(out, uint32(len(chunk.Instructions)))
-	for _, instruction := range chunk.Instructions {
+	for i := range chunk.Instructions {
+		instruction := chunk.at(i)
 		out = append(out, byte(instruction.Op))
 		discard := byte(0)
 		if instruction.Discard {
@@ -1338,7 +1351,7 @@ func Decode(data []byte) (Chunk, error) {
 		chunk.Constants = append(chunk.Constants, value)
 	}
 	instructionCount := int(reader.u32())
-	chunk.Instructions = make([]Instruction, 0, instructionCount)
+	chunk.Instructions = make([]Instruction, 0, instructionCount+len(wrapperEnd))
 	for i := 0; i < instructionCount; i++ {
 		instruction := Instruction{
 			Op:      Op(reader.u8()),
@@ -1353,6 +1366,7 @@ func Decode(data []byte) (Chunk, error) {
 		}
 		chunk.Instructions = append(chunk.Instructions, instruction)
 	}
+	copy(chunk.Instructions[len(chunk.Instructions):cap(chunk.Instructions)], wrapperEnd[:])
 	functionCount := int(reader.u32())
 	chunk.Functions = make([]FunctionInfo, 0, functionCount)
 	for i := 0; i < functionCount; i++ {

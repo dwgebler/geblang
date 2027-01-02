@@ -63,6 +63,8 @@ type ExponentBudget struct {
 	textUsed  int
 	// DateLayouts are the time layouts an Instant field accepts besides RFC 3339.
 	DateLayouts []string
+	// Arguments holds, by instance, the constructor arguments that no field of the same name need hold.
+	Arguments map[*Instance]map[string]Value
 }
 
 // ChargeText counts text converted into a typed field, which aliases can repeat without repeating it in the document.

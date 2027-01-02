@@ -1,0 +1,22 @@
+module imports_deep;
+
+int visits = 0;
+
+export func step(int n): int { visits = visits + 1; return n + visits; }
+
+export func guard(int n): int {
+    if (n > 90) { throw ValueError("deep ${n}"); }
+    return n * 2;
+}
+
+export func total(): int { return visits; }
+
+export class Counter {
+    int n;
+    func Counter(int n) { this.n = n; }
+    func add(int more): int { this.n = this.n + more; return this.n; }
+    func grow(int more): int { int t = 1; for (int i = 0; i < more; i++) { t = t * 3; } this.n = this.n + 1; return t; }
+    func push(int x): string { return "counter pushed ${x}"; }
+    func half(float f): float { return f / 2.0f; }
+    static func make(int n): Counter { return Counter(n); }
+}

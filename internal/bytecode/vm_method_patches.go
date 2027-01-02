@@ -95,7 +95,9 @@ func (vm *VM) startResolved(instruction Instruction, ip int, index int64, instan
 		if function.Async && !vm.syncMode {
 			result = vm.startDecoratedAsync(decorated, args, instance, index, function.Name)
 		} else {
+			saved := vm.atImplicitCall(instruction.Line)
 			value, err := vm.callDecoratedMethod(index, decorated, args, instance)
+			vm.callSiteLine = saved
 			if err != nil {
 				return vm.propagateDecoratedCallbackError(instruction, ip, err, function.Name)
 			}

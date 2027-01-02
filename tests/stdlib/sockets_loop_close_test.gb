@@ -1,0 +1,79 @@
+/**
+ * @title Leaving a socket loop early
+ * @summary A for-in loop that dials a socket closes the connection with the
+ *          loop; a socket in a variable stays open.
+ */
+import bytes;
+import net;
+import sockets;
+import sockets_loop_close_donor as donor;
+import test;
+
+/** Sends two lines and then only waits for the client to close. */
+async func sendLines(net.ListenerHandle listener): bool {
+    let conn = net.accept(listener);
+    net.setDeadline(conn, 20000);
+    net.write(conn, "one\ntwo\n");
+    bool closed = (net.read(conn, 65536) as bytes).isEmpty();
+    net.close(conn);
+    return closed;
+}
+
+class SocketsLoopCloseTest extends test.Test {
+    net.ListenerHandle listener;
+    string addr;
+    int port;
+
+    func setUp(): void {
+        this.listener = net.listenTcp("127.0.0.1:0");
+        this.addr = net.localAddr(this.listener) as string;
+        this.port = this.addr.split(":")[1] as int;
+    }
+
+    func tearDown(): void {
+        net.close(this.listener);
+    }
+
+    @test
+    func breakClosesTheSocketWhileTheServerIsSilent(): void {
+        let server = sendLines(this.listener);
+        for (line in sockets.dial("127.0.0.1", this.port)) {
+            break;
+        }
+        this.assertTrue(await server);
+    }
+
+    @test
+    func returnClosesTheSocketInAnotherModule(): void {
+        let server = sendLines(this.listener);
+        this.assertEquals("one", donor.firstLineFrom("127.0.0.1", this.port));
+        this.assertTrue(await server);
+    }
+
+    @test
+    func errorClosesTheSocket(): void {
+        let server = sendLines(this.listener);
+        string message = "";
+        try {
+            for (line in sockets.dial("127.0.0.1", this.port).lines()) {
+                throw ValueError(line as string);
+            }
+        } catch (ValueError e) {
+            message = e.message;
+        }
+        this.assertEquals("one", message);
+        this.assertTrue(await server);
+    }
+
+    @test
+    func aSocketInAVariableStaysOpen(): void {
+        let server = sendLines(this.listener);
+        let socket = sockets.dial("127.0.0.1", this.port);
+        for (line in socket) {
+            break;
+        }
+        this.assertEquals("two", socket.readLine());
+        socket.close();
+        this.assertTrue(await server);
+    }
+}

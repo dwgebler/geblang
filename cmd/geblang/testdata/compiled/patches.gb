@@ -1,0 +1,76 @@
+import io;
+import test;
+import patches_base as base;
+
+class Counter {
+    int n = 1;
+    func Counter() {}
+    func next(int step): int {
+        return this.n + step;
+    }
+    func chain(int step): int {
+        return this.next(step) * 2;
+    }
+}
+
+class Fast extends Counter {
+    func Fast() {}
+}
+
+func double(Counter self, int step): int {
+    return step * 100;
+}
+
+/* Everything below the patch runs in the function that installs it. */
+func local(): string {
+    let c = Counter();
+    string before = "${c.next(1)} ${c.chain(1)}";
+    test.patch(Counter, "next", double);
+    string during = "${c.next(1)} ${c.chain(1)} ${Fast().next(2)} ${Fast().chain(2)}";
+    test.restore(Counter, "next");
+    return "${before} / ${during} / ${c.next(1)} ${c.chain(1)}";
+}
+
+io.println(local());
+
+func imported(): string {
+    let g = base.Greeter();
+    let l = base.Loud();
+    string before = "${g.greet("a")} ${g.twice("b")} ${l.twice("c")} ${base.meet(l, "d")}";
+    test.patch(base.Greeter, "greet", (base.Greeter self, string who) => "patched ${who}");
+    string during = "${g.greet("a")} ${g.twice("b")} ${l.twice("c")} ${base.meet(l, "d")} ${base.meet(g, "e")}";
+    test.restore(base.Greeter, "greet");
+    return "${before} / ${during} / ${g.greet("a")} ${base.meet(l, "d")}";
+}
+
+io.println(imported());
+
+/* A helper installs the patch for its caller. */
+func install(): void {
+    test.patch(Counter, "next", double);
+}
+
+func outer(): int {
+    let c = Counter();
+    int sum = c.next(1);
+    install();
+    for (int i = 0; i < 3; i++) {
+        sum = sum + c.next(i) + c.chain(i);
+    }
+    test.restore(Counter, "next");
+    return sum + c.next(1);
+}
+
+io.println(outer());
+
+/* One object only. */
+func single(): string {
+    let a = Counter();
+    let b = Counter();
+    test.patch(a, "next", (Counter self, int step) => -step);
+    string out = "${a.next(5)} ${b.next(5)} ${a.chain(5)} ${b.chain(5)}";
+    test.restore(a, "next");
+    return "${out} ${a.next(5)}";
+}
+
+io.println(single());

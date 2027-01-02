@@ -1,0 +1,13 @@
+module kept_store;
+
+list<string> names = [];
+int writes = 0;
+
+export func remember(string name): void {
+    writes = writes + 1;
+    names.push(name);
+    if (names.length() > 5) { names = []; }
+}
+
+export func count(): string { return "${names.length()}/${writes}"; }
+export func reset(): void { names = []; writes = writes + 100; }

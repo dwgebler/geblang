@@ -69,8 +69,10 @@ geblang test tests/calculator_test.gb
 ```
 
 You can pass files, directories or a mix of both. Directory paths are
-walked recursively for files matching `*_test.gb`. Paths run in the order
-given, and a file reached through two paths runs once:
+walked recursively for files matching `*_test.gb`, skipping `vendor/` and
+hidden directories unless you name them directly: `geblang test vendor/auth`
+runs the tests of an installed package. Paths run in the order given, and a
+file reached through two paths runs once:
 
 ```sh
 geblang test tests/core/ tests/stdlib/web_router_test.gb

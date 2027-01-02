@@ -291,6 +291,22 @@ defer rows.close();
 stmt.close();
 ```
 
+With SQLite, a query that the program runs again with exactly the same SQL text is
+prepared once and reused, outside transactions. Pass changing values as parameters
+to benefit: SQL with the values written into it is a different text each time.
+Changes to the tables are always seen.
+
+With MySQL, a query with parameters outside `prepare` takes two trips to the server: one
+to prepare it and one to run it. `interpolateParams=true` in the connection URL makes it
+one trip; the driver then writes the escaped parameters into the SQL itself:
+
+```gb
+let my = db.connect("mysql://app:secret@127.0.0.1:3306/app?interpolateParams=true");
+```
+
+Columns read from tables have the same types either way. A value made from a parameter
+alone, such as `select :n + 1`, may come back as another number type.
+
 Named placeholders are written as `:name`, where `name` starts with a letter or
 underscore and then contains letters, digits, or underscores. Placeholders inside
 quoted strings or SQL comments are ignored by the binder, following each
@@ -618,8 +634,8 @@ entire transaction. Expiry automatically rolls back the transaction and later
 covers all transaction work and always commit or roll back promptly.
 
 `queryWithTimeout(250, sql, args...)` keeps its deadline through cursor reading.
-Close the returned `Rows` explicitly or exhaust it with `all()`/iteration to
-release resources promptly. Partial reads can fail when the deadline expires.
+Loop over the call directly, close the returned `Rows`, or exhaust it with `all()`
+to release resources promptly. Partial reads can fail when the deadline expires.
 
 `stats()` exposes `waitCount` and `waitDurationMs`: cumulative pool acquisition
 waits and their total duration since pool creation. Compare deltas between
@@ -645,7 +661,8 @@ so it helps to know when each one is returned:
 | `exec`, `execWithTimeout` | When the statement finishes |
 | `queryOne` | Before it returns |
 | `query(...).all()`, or `first()` / `get(i)` / `isEmpty()` on an unstepped cursor | Before it returns |
-| `query(...)` stepped with `next()` or `for-in` | When the cursor is exhausted or closed |
+| `for (row in conn.query(...))` | When the loop ends, early or not (1.59.0) |
+| A cursor kept elsewhere, stepped with `next()` or `for-in` | When the cursor is exhausted or closed |
 | `begin()` | When the transaction commits or rolls back (or its deadline expires) |
 | `prepare()` | Per execution; the statement itself holds no connection between calls |
 
@@ -792,7 +809,7 @@ arrangement is:
   request that cannot get a connection fails quickly with a clear error.
 
 Keep connection hold times short: use `queryOne` for single rows, close
-cursors on early exits, keep transactions to the statements that must be
+cursors kept in variables on early exits, keep transactions to the statements that must be
 atomic, and make network calls (HTTP, mail, message brokers) before the
 transaction starts or after it ends.
 
@@ -855,9 +872,8 @@ stmt.close();
 Rows are streaming cursors: a `next()`/`row()` loop (or a `for-in` loop) holds
 one row at a time regardless of result-set size, so scanning millions of rows
 stays at constant memory on every driver (SQLite, PostgreSQL, MySQL).
-Exhausting a cursor closes the native SQL rows automatically, but
-`defer rows.close()` is still the normal pattern when a function may return
-early.
+Exhausting a cursor closes it. Use `defer rows.close()` for a cursor you keep in
+a variable when the function may return before the last row.
 
 Cursors are iterable directly (1.19.0):
 
@@ -865,6 +881,27 @@ Cursors are iterable directly (1.19.0):
 for (row in conn.query("select id, name from users")) {
     io.println(row["name"]);
 }
+```
+
+A loop written directly over a query call closes the cursor however the loop
+ends: after the last row, or early through `break`, `return` or an error (1.59.0).
+This covers `query` and `queryWithTimeout` called on a `db.Connection`,
+`db.Transaction` or `db.Statement`, with or without `.as(Class)`, and
+comprehensions as well as `for` loops.
+
+Any other cursor stays open when a loop over it ends early, so reading can go on
+after the loop. Close it yourself. That includes a cursor in a variable, field or
+collection, and one returned by your own function or method, or by a method of a
+class that extends `db.Connection`:
+
+```gb
+let rows = conn.query("select id, name from users order by id");
+defer rows.close();
+for (row in rows) {
+    break;
+}
+rows.next();
+io.println(rows.row()["name"]);    # the second user
 ```
 
 The random-access methods (`all()`, `first()`, `get(i)`, `length()`,

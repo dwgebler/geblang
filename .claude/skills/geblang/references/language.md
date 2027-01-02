@@ -111,7 +111,8 @@ u-1 10
   from zero; `d.round(n)` and `d.truncate(n)` return decimals.
 - Casts: `as int`, `as string`, `as decimal`, `as float`, `as bool`. `as` is
   CHECKED: a wrong runtime type throws. Test first with `instanceof`.
-- `typeof(x)` (parentheses required) returns the runtime type name.
+- `typeof(x)` (parentheses required) returns the runtime type name. `x.type` does
+  too, unless the class has a field named `type`.
 
 <!-- doctest:run -->
 ```gb

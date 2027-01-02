@@ -1,0 +1,42 @@
+import io;
+import json;
+
+/* An instruction that throws goes on in a handler that comes earlier in the code, which calls the same or later functions. */
+int attempts = 0;
+
+func open(int attempt): generator<int> { yield 1; yield 2; if (attempt < 2) { throw ValueError("row ${attempt}"); } yield 3; }
+func withRetry(): int { for (int a = 0; a < 3; a++) { try { return countRows(open(a)); } catch (Error e) { io.println("retry ${e.message}"); } } return -1; }
+func withReport(): string { try { return "${countRows(open(0))}"; } catch (Error e) { return report(e.message, 7, 8, 9); } }
+func callbackInHandler(int n): int { try { return countRows(open(0)); } catch (Error e) { return [1, 2, 3].map(func(int x): int { return tripled(x + n); }).reduce(func(int a, int b): int { return a + b; }, 0); } }
+func parseRetry(list<string> texts): int { for (text in texts) { try { return parsed(text); } catch (Error e) { io.println("bad ${text}"); } } return -1; }
+func pushRetry(list<any> values): int { for (v in values) { try { return pushed(v); } catch (Error e) { io.println("refused"); } } return -1; }
+func bitRetry(): int { for (int a = 0; a < 3; a++) { try { return masked(Bits(a)); } catch (Error e) { io.println(e.message); } } return -1; }
+func staticRetry(): int { for (int a = 0; a < 3; a++) { try { return viaStatic(a); } catch (Error e) { io.println(e.message); } } return -1; }
+
+class Bits {
+    int n;
+    func Bits(int n) { this.n = n; }
+    func __bitand(any o): int { attempts++; if (attempts % 4 == 3 && this.n < 2) { throw ValueError("bits ${this.n}"); } return this.n; }
+    static func check(int a, int i): int { if (a < 2 && i == 2) { throw ValueError("static ${a}"); } return i; }
+}
+
+io.println("once");
+
+func countRows(any rows): int { int n = 0; for (row in rows) { n++; } return n; }
+func report(string message, int a, int b, int c): string { int total = 0; for (int i = 0; i < 3; i++) { total = total + a + b + c; } return "${message} ${total}"; }
+func tripled(int x): int { int t = 0; for (int i = 0; i < 3; i++) { t = t + x; } return t; }
+func parsed(string text): int { int n = 0; for (int i = 0; i < 3; i++) { n++; let value = json.parse(text: i == 2 ? text : "1"); } return n; }
+func pushed(any v): int { list<int> out = []; int n = 0; for (int i = 0; i < 3; i++) { n++; if (i == 2) { out.push(v); } else { out.push(i); } } return n * 10 + out.length(); }
+func masked(Bits b): int { int n = 0; for (int i = 0; i < 4; i++) { n++; let x = b & 1; } return n; }
+func viaStatic(int a): int { int n = 0; for (int i = 0; i < 4; i++) { n++; Bits.check(a, i); } return n; }
+
+for (int round = 0; round < 3; round++) {
+    io.println(withRetry());
+    io.println(withReport());
+    io.println([1, 2].map(callbackInHandler));
+    io.println(parseRetry(["{", "[", "5"]));
+    io.println(pushRetry(["x", null, 4]));
+    io.println(bitRetry());
+    io.println(staticRetry());
+    io.println([1, 2].map(func(int x): int { return withRetry() + x; }));
+}

@@ -594,29 +594,6 @@ func parsePackageManifest(path string) (*packageManifest, error) {
 	return manifest, nil
 }
 
-func manifestName(manifest *packageManifest) string {
-	if manifest.Name != "" {
-		return manifest.Name
-	}
-	return manifest.Root
-}
-
-func packageRelativeModuleBases(canonical, packageName string) []string {
-	bases := []string{filepath.Join(strings.Split(canonical, ".")...)}
-	if packageName == "" {
-		return bases
-	}
-	if canonical == packageName {
-		return append(bases, "init")
-	}
-	prefix := packageName + "."
-	if strings.HasPrefix(canonical, prefix) {
-		stripped := strings.TrimPrefix(canonical, prefix)
-		bases = append(bases, filepath.Join(strings.Split(stripped, ".")...))
-	}
-	return bases
-}
-
 func exportedValues(program *ast.Program, env *runtime.Environment) (map[string]runtime.Value, error) {
 	exports := map[string]runtime.Value{}
 	for _, stmt := range program.Statements {

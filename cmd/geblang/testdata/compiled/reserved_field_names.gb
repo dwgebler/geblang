@@ -1,0 +1,34 @@
+import io;
+import json;
+import reflect;
+interface Typed { string type; }
+class Event implements Typed {
+    string id = "";
+    string type = "none";
+    ?string parent = null;
+    func describe(): string { return this.type + "/" + (this.parent ?? "-"); }
+}
+class Charge extends Event {
+    func Charge(string t) { this.type = t; this.parent = "evt_0"; }
+    func up(): string { return "up " + parent.describe(); }
+}
+class Plain { string id = "p"; }
+class Meth { func type(): string { return "m"; } }
+class Magic { func __get(string n): any { return "got " + n; } }
+class Boom extends Error { string type; func Boom() { parent("boom"); this.type = "card_error"; } }
+class Hook { func type; func Hook() { this.type = (int x) => x * 2; } }
+class Box<T> { T type; func Box(T t) { this.type = t; } }
+let e = json.parseAs("{\"id\":\"evt_1\",\"type\":\"charge.succeeded\"}", Event);
+io.println("${e.type} ${e.type.length} ${e.type.startsWith("charge")} ${typeof(e)} ${Event.type} ${json.stringify(e)}");
+let c = Charge("x"); c.type += "y"; any a = c; a.type = a.type + "z"; Typed t = c; Event base = c;
+io.println("${c.type} ${a.type} ${t.type} ${base.type} ${c?.type} ${c.up()} ${typeof(a)} ${Charge.type}");
+io.println("${Plain().type} ${Meth().type} ${Meth().type()} ${Magic().type} ${(5).type} ${"s".type} ${[1].type}");
+any p = Plain(); io.println("${p.type}");
+match (e.type) { case "charge.succeeded" => io.println("matched"); default => io.println("no"); }
+try { throw Boom(); } catch (Boom err) { io.println("${err.type} ${typeof(err)}"); }
+try { throw Boom(); } catch (Error err) { io.println("${err.type}"); }
+io.println((Hook().type)(4)); io.println("${Box<int>(3).type} ${Box("s").type}");
+io.println("${reflect.fields(e)}"); dump(c);
+func gen<T>(T v): string { return "${T.type} ${v.type}"; }
+io.println(gen<Event>(e)); io.println(gen(5));
+string s = e.type; io.println(s);

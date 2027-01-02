@@ -438,6 +438,9 @@ func (l *Loader) LoadModuleIn(canonical string, alias string, caller *bytecode.V
 	return module, nil
 }
 
+// ModuleBundled reports whether a loaded module is the stdlib's own source.
+func (l *Loader) ModuleBundled(module string) bool { return l.program.Bundled(module) }
+
 // importerOf is the module whose code caller runs, or the entry file.
 func (l *Loader) importerOf(caller *bytecode.VM) modules.Importer {
 	if caller == nil {
@@ -891,6 +894,10 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 	if vm == nil {
 		vm = bytecode.NewWorkerVMWithModuleLoader(*chunk, l.stdout, l)
 	}
+	return l.prepareWorker(vm, rec, module, caller, scope)
+}
+
+func (l *Loader) prepareWorker(vm *bytecode.VM, rec *moduleRecord, module string, caller *bytecode.VM, scope *bytecode.IsolationScope) *bytecode.VM {
 	vm.SetModuleName(module)
 	vm.SetModulePaths(l.basePaths)
 	vm.SetStatefulNativeCaller(l.stateful)
@@ -945,11 +952,19 @@ func (l *Loader) checkoutWorker(pool *vmPool, rec *moduleRecord, module string, 
 }
 
 func (l *Loader) releaseModuleVM(pool *vmPool, vm *bytecode.VM, err error) {
-	vm.SetTraceCaller(nil)
 	if pool == nil { // borrowed reuse; the owner release persists + recycles.
+		vm.SetTraceCaller(nil)
 		vm.DecReentryDepth()
 		return
 	}
+	if l.finishWorker(pool, vm, err) {
+		pool.Put(vm)
+	}
+}
+
+// finishWorker ends vm's work for its caller and reports whether it can work for another.
+func (l *Loader) finishWorker(pool *vmPool, vm *bytecode.VM, err error) bool {
+	vm.SetTraceCaller(nil)
 	vm.Retire()
 	vm.EndActivation()
 	// Persist module-global writes even when the call threw: the evaluator mutates its live environment immediately, so a write before a throw must survive (the dirty slots already hold only the pre-throw writes).
@@ -969,13 +984,13 @@ func (l *Loader) releaseModuleVM(pool *vmPool, vm *bytecode.VM, err error) {
 	// ResetForReuse ends the activation itself.
 	if err == nil && vm.Recyclable() {
 		vm.ResetForReuse()
-		pool.Put(vm)
-		return
+		return true
 	}
 	vm.EndActivation()
 	vm.SetReentryActive(false)
 	vm.SetReentryHost(nil)
 	vm.SetProfileParent(nil)
+	return false
 }
 
 // workerLease is the loader side of a worker leased to one calling VM: the per-call globals protocol of checkoutWorker and releaseModuleVM.
@@ -995,12 +1010,30 @@ func (l *Loader) LeaseModuleWorker(module string, caller *bytecode.VM) (*bytecod
 		return nil, nil, false
 	}
 	vm := l.checkoutWorker(pool, rec, module, &rec.chunk, caller, nil)
+	l.idleLease(vm)
+	return vm, &workerLease{loader: l, pool: pool, rec: rec}, true
+}
+
+func (l *Loader) idleLease(vm *bytecode.VM) {
 	vm.SetStatefulNativeCaller(l.stateful)
 	vm.SetReentryActive(false)
 	vm.SetReentryHost(nil)
 	vm.SetProfileParent(nil)
 	vm.ClearForwardThis()
-	return vm, &workerLease{loader: l, pool: pool, rec: rec}, true
+}
+
+func (w *workerLease) KeepLease(worker *bytecode.VM) bool {
+	return w.loader.finishWorker(w.pool, worker, nil)
+}
+
+func (w *workerLease) RenewLease(worker, caller *bytecode.VM) bool {
+	module := worker.ModuleName()
+	if caller.IsolationScope() != nil || caller.OnCallChain(module) {
+		return false
+	}
+	w.loader.prepareWorker(worker, w.rec, module, caller, nil)
+	w.loader.idleLease(worker)
+	return true
 }
 
 func (w *workerLease) BeginLeasedCall(worker *bytecode.VM) {
@@ -1145,7 +1178,7 @@ func (l *Loader) RunModuleTestClass(class runtime.BytecodeClass, tagFilter []str
 		return nil, fmt.Errorf("module %s is not loaded", class.Module)
 	}
 	vm, pool := l.hostedModuleVM(host, class.Module, chunk, caller)
-	result, err := vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
+	result, err := vm.RunTestClassAt(caller, class.Index, tagFilter, methodFilter, nameFilter)
 	l.releaseModuleVM(pool, vm, err)
 	return result, err
 }
@@ -1452,6 +1485,9 @@ func (l *Loader) ImmutableFieldsForModuleClass(module string, className string) 
 	}
 	for i := range chunk.Classes {
 		if chunk.Classes[i].Name == className {
+			if len(chunk.Classes[i].ConstructorIndices) == 0 {
+				return nil
+			}
 			return chunk.Classes[i].ImmutableFields
 		}
 	}

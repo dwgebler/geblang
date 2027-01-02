@@ -134,6 +134,11 @@ func runTestFileVM(prep *preparedTest, format string, allowFFI []string) (testFi
 	if err != nil {
 		return testFileResult{}, vmTestCompileError(err)
 	}
+	if folder := os.Getenv("GEBLANG_SAVE_BYTECODE"); folder != "" {
+		if err := saveBytecode(folder, chunk); err != nil {
+			return testFileResult{}, err
+		}
+	}
 	stateful := evaluator.NewWithArgsAndModulePaths(stdout, nil, basePaths)
 	stateful.AssertionsDisabled = bytecode.AssertionsDisabled
 	defer stateful.Cleanup()
@@ -353,4 +358,13 @@ func validateDivergences(files []string, annotations map[string]string, ledger *
 		}
 	}
 	return nil
+}
+
+// saveBytecode keeps a test file's bytecode, which is not cached, for cmd/gocompile.
+func saveBytecode(folder string, chunk bytecode.Chunk) error {
+	data, err := bytecode.Encode(chunk)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(folder, fmt.Sprintf("%x.gbc", chunk.CodeKey())), data, 0o644)
 }

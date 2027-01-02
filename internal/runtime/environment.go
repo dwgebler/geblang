@@ -407,6 +407,19 @@ func (e *Environment) IsImported(name string) bool {
 	return outer != nil && outer.IsImported(name)
 }
 
+// ImportSource returns the qualified name that the nearest binding of name was imported from, or "".
+func (e *Environment) ImportSource(name string) string {
+	for ; e != nil; e = e.outer {
+		locked := e.readLock()
+		binding, exists := e.lookupLocked(name)
+		e.readUnlock(locked)
+		if exists {
+			return binding.ImportSource
+		}
+	}
+	return ""
+}
+
 // current reads the exporting module's live binding.
 func (v *ImportedVar) current() Value {
 	if v.Env == nil {

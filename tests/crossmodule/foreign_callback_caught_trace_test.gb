@@ -4,7 +4,6 @@
  * module calls catches an error. The caught trace lists the module's frames
  * and every caller in this file, as it does once the error has propagated.
  */
-# @vm-divergence: foreign-callback-caught-trace
 import test;
 import errors;
 import foreign_callback_trace_donor as donor;

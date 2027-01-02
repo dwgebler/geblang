@@ -84,27 +84,3 @@ func (caller *VM) ReentryWorker(module string) *VM {
 	}
 	return nil
 }
-
-// entrySite is the VM and line that re-entered vm, looking past callers that ran no code of their own.
-func (vm *VM) entrySite() (*VM, int) {
-	var buffer [4]usedEntries
-	c := callChain{at: vm, used: buffer[:0]}
-	for c.at != nil && *c.usedOf(c.at) < len(c.at.reentrySaved) {
-		c.nextEntry()
-		if c.at == nil {
-			break
-		}
-		line, native := c.at.callSiteLine, c.at.hofCallLine
-		if used := *c.usedOf(c.at); used > 0 {
-			trace := &c.at.reentrySaved[len(c.at.reentrySaved)-used].trace
-			line, native = trace.callLine, trace.hofLine
-		}
-		if line == 0 {
-			line = native
-		}
-		if line != 0 {
-			return c.at, line
-		}
-	}
-	return vm, 0
-}

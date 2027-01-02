@@ -1,0 +1,46 @@
+import io;
+import async;
+import kept_base;
+import kept_store;
+
+/* Each task is a run of its own, and the next one may use the same workers. */
+func one(int i): string {
+    if (i % 4 == 3) {
+        try {
+            return kept_base.refuse("r${i}");
+        } catch (ValueError e) {
+            return "caught ${e.message} ${kept_store.count()}";
+        }
+    }
+    return kept_base.visit("v${i}");
+}
+
+for (int i in 0..24) {
+    io.println(await async.run(() => one(i)));
+    if (i % 7 == 6) {
+        kept_store.reset();
+        io.println("reset ${kept_store.count()}");
+    }
+}
+
+let failing = async.run(() => kept_base.refuse("alone"));
+try {
+    await failing;
+} catch (ValueError e) {
+    io.println(e.message);
+}
+io.println(await async.run(() => one(40)));
+
+func nested(int n): string {
+    let inner = async.run(() => one(n));
+    return "${await inner} then ${one(n + 1)}";
+}
+for (int i in 0..6) { io.println(await async.run(() => nested(i * 4))); }
+
+io.println(kept_base.each([1, 2, 3], (int n) => kept_base.visit("m${n}")));
+
+list<any> many = [];
+for (int i in 0..40) { many.push(async.run(() => one(i * 4).length() > 0)); }
+int good = 0;
+for (any task in many) { if (await task as bool) { good = good + 1; } }
+io.println("${good} ${kept_store.count().endsWith("/0")}");

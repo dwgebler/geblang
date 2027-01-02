@@ -69,12 +69,6 @@ func (s *cloneState) dictView(source, cloned Dict) Dict {
 	return view
 }
 
-func CloneEnvironment(env *Environment) *Environment {
-	state := newCloneState()
-	state.keepFrozen = true
-	return state.cloneEnvironment(env)
-}
-
 func CloneValue(value Value) Value {
 	out, _ := CloneValueChecked(value)
 	return out
@@ -567,8 +561,11 @@ func (s *cloneState) cloneClass(class *Class) *Class {
 		TypeParameters:        append([]string(nil), class.TypeParameters...),
 		TypeParamConstraints:  cloneTypeParamConstraints(class.TypeParamConstraints),
 		Fields:                append([]Field(nil), class.Fields...),
+		SkippedFields:         class.SkippedFields,
+		SetOnceFields:         class.SetOnceFields,
 		Decorators:            append([]ast.Decorator(nil), class.Decorators...),
 		Declared:              class.Declared,
+		OpensCursors:          class.OpensCursors,
 		Immutable:             class.Immutable,
 		ImmutableFields:       append([]string(nil), class.ImmutableFields...),
 		StaticTypes:           cloneTypeParamConstraints(class.StaticTypes),
@@ -631,6 +628,7 @@ func (s *cloneState) cloneInterface(iface *Interface) *Interface {
 	s.ifaces[iface] = cloned
 	cloned.Env = s.cloneEnvironment(iface.Env)
 	cloned.ParentArguments = append([][]string(nil), iface.ParentArguments...)
+	cloned.ParentArgumentsShown = append([][]string(nil), iface.ParentArgumentsShown...)
 	cloned.Parents = make([]*Interface, len(iface.Parents))
 	for i, parent := range iface.Parents {
 		cloned.Parents[i] = s.cloneInterface(parent)

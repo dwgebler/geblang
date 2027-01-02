@@ -53,7 +53,7 @@ func TestRunReachesAnUnknownNativeMethodThatCheckRejects(t *testing.T) {
 			t.Fatalf("%v: %v, output %q", runtime, err, out)
 		}
 	}
-	for file, want := range map[string]int{"main.gb": 4, "lib.gb": 1} {
+	for file, want := range map[string]int{"main.gb": 5, "lib.gb": 1} {
 		out, err := exec.Command(bin, "check", filepath.Join(dir, file)).CombinedOutput()
 		if err == nil || strings.Count(string(out), "has no method nowhere") != want {
 			t.Fatalf("check %s: %v, output %q", file, err, out)

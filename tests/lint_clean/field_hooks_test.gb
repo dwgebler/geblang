@@ -1,0 +1,51 @@
+/**
+ * @title Fields that geblang check must accept
+ * @summary Hooks, subclasses and inherited fields supply names that a class does not declare itself.
+ */
+import test;
+
+class Settings {
+    dict<string, any> values = {};
+
+    func __get(string name): any {
+        return this.values[name];
+    }
+
+    func __set(string name, any value): void {
+        this.values[name] = value;
+    }
+
+    func rename(): any {
+        this.title = "renamed";
+        return this.title;
+    }
+}
+
+class Shape {
+    string name = "shape";
+}
+
+class Circle extends Shape {
+    int radius = 2;
+
+    func label(): string {
+        return this.name;
+    }
+}
+
+func radiusOf(Shape shape): any {
+    return shape.radius;
+}
+
+class FieldHooksTest extends test.Test {
+    @test
+    func hooksSupplyFields(): void {
+        this.assertEquals("renamed", Settings().rename());
+    }
+
+    @test
+    func subclassAndInheritedFields(): void {
+        this.assertEquals(2, radiusOf(Circle()));
+        this.assertEquals("shape", Circle().label());
+    }
+}

@@ -1,0 +1,108 @@
+import io;
+import async;
+import traces_base as base;
+
+/**
+ * Loops whose calls go deep enough for the VM to move its stack of locals,
+ * in each kind of code that keeps its locals there.
+ */
+func nested(int n): int {
+    try { throw ValueError("x"); } catch (ValueError e) {
+        if (n > 0) { return nested(n - 1) + 1; }
+    }
+    return 0;
+}
+
+func failing(int n): int {
+    nested(n);
+    throw ValueError("after ${n}");
+}
+
+async func direct(int n): int {
+    int t = 1;
+    for (int i = 0; i < n; i++) { t = t + nested(200); }
+    return t;
+}
+
+async func boxed(int n): string {
+    string text = "";
+    list<int> seen = [];
+    for (int i = 0; i < n; i++) {
+        text = text + "${i}:";
+        seen.push(nested(100 * (i + 1)));
+        text = text + "${seen[i]} ";
+    }
+    return text + "${seen}";
+}
+
+async func invoked(any f, int n): int {
+    int t = 1;
+    for (int i = 0; i < n; i++) { t = t + f(200 + i); }
+    return t;
+}
+
+class Deep {
+    int base;
+    func Deep(int n) { this.base = nested(n); }
+    func add(int n): int { return this.base + nested(n); }
+}
+
+async func objects(int n): int {
+    int t = 1;
+    for (int i = 0; i < n; i++) {
+        Deep d = Deep(50 * (i + 1));
+        t = t + d.add(100 * (i + 1));
+    }
+    return t;
+}
+
+async func caught(int n): string {
+    string text = "";
+    int t = 1;
+    for (int i = 0; i < n; i++) {
+        try {
+            t = t + 1;
+            t = t + failing(150 * (i + 1));
+        } catch (ValueError e) {
+            text = text + "${t} ${e.message};";
+        }
+    }
+    return text;
+}
+
+async func uncaught(int n): int {
+    int t = n;
+    t = t + failing(200);
+    return t;
+}
+
+func steps(int n): generator<int> {
+    int t = 1;
+    for (int i = 0; i < n; i++) {
+        t = t + nested(100 * (i + 1));
+        yield t;
+    }
+    yield t + 1;
+}
+
+func imported(int n): generator<int> {
+    int t = 0;
+    for (int i = 0; i < n; i++) {
+        t = t + base.check(0) + nested(150);
+        yield t + i;
+    }
+}
+
+io.println(await direct(1));
+io.println(await direct(3));
+io.println(await boxed(3));
+io.println(await invoked(nested, 3));
+io.println(await invoked(func(int n): int { return nested(n) + 1; }, 2));
+io.println(await objects(3));
+io.println(await caught(2));
+try { await uncaught(5); } catch (ValueError e) { io.println(e.message); }
+for (x in steps(4)) { io.println(x); }
+for (x in imported(3)) { io.println(x); }
+int top = 1;
+for (int i = 0; i < 3; i++) { top = top + nested(300 * (i + 1)); }
+io.println(top);

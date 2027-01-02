@@ -117,19 +117,6 @@ func registerAllBuiltins(r *Registry) {
 	registerProfiler(r)
 }
 
-// PureModuleNames returns the function names registered in a pure module, plus a found flag.
-func PureModuleNames(module string) ([]string, bool) {
-	fns, ok := pureBuiltins[module]
-	if !ok {
-		return nil, false
-	}
-	names := make([]string, 0, len(fns))
-	for name := range fns {
-		names = append(names, name)
-	}
-	return names, true
-}
-
 func dictBool(dict runtime.Dict, key string) bool {
 	value, ok := dictLookup(dict, key)
 	if !ok {

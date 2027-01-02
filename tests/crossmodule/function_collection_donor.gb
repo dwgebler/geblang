@@ -1,0 +1,43 @@
+module function_collection_donor;
+
+list<any> kept = [];
+
+export func run(any c): any {
+    return c["f"](2);
+}
+
+export func named(int times, any c): any {
+    return c["f"](times);
+}
+
+export func first(dict<string, list<any>> c): any {
+    return c["all"][0](5);
+}
+
+export func keep(any c): void {
+    kept.push(c);
+}
+
+export func callKept(): any {
+    return kept[kept.length() - 1]["f"](3);
+}
+
+export func put(dict<string, any> c): void {
+    c["g"] = func(int n): int { return n * 100; };
+}
+
+export class Runner {
+    any c;
+
+    func Runner(any c) {
+        this.c = c;
+    }
+
+    func go(int n): any {
+        return this.c["f"](n);
+    }
+
+    static func once(any c): any {
+        return c["f"](1);
+    }
+}

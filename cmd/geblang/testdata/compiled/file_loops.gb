@@ -1,0 +1,143 @@
+import file;
+import io;
+import path;
+import resources;
+import streams;
+from file import open as openFile;
+
+let dir = path.real(io.tempDir("geb-file-loops-*"));
+let source = path.join(dir, "numbers.txt");
+io.writeText(source, "1\n2\n3\n");
+
+class Keeper {
+    ?file.File kept = null;
+    func open(string name): file.File {
+        let opened = file.open(name);
+        this.kept = opened;
+        return opened;
+    }
+}
+
+func held(): int {
+    int count = 0;
+    if (!io.exists("/proc/self/fd")) {
+        return 0;
+    }
+    for (fd in io.listDir("/proc/self/fd")) {
+        try {
+            if (io.readLink("/proc/self/fd/${fd}") == source) {
+                count++;
+            }
+        } catch (Error e) {
+            continue;
+        }
+    }
+    return count;
+}
+
+func show(string name): void {
+    io.println("${name} ${held()}");
+}
+
+func sum(int stop): int {
+    int total = 0;
+    for (line in file.open(source)) {
+        int n = line as int;
+        if (n == stop) {
+            break;
+        }
+        total = total + n;
+    }
+    return total;
+}
+
+func sumRead(int stop): int {
+    int total = 0;
+    for (line in file.open(source).readLines()) {
+        int n = line as int;
+        if (n == stop) {
+            break;
+        }
+        total = total + n + held();
+    }
+    for (line in io.readLines(io.open(source, "r"))) {
+        total = total + (line as int);
+    }
+    return total;
+}
+
+func first(): int {
+    for (line in openFile(source).lines()) {
+        return line as int;
+    }
+    return 0;
+}
+
+func fail(): void {
+    for (line in streams.open(source)) {
+        throw ValueError("body");
+    }
+}
+
+func nested(): int {
+    int pairs = 0;
+    for (a in resources.withRoot(dir).open("numbers.txt")) {
+        for (b in file.open(source)) {
+            if (a == b) {
+                break;
+            }
+            pairs = pairs + 1;
+        }
+    }
+    return pairs;
+}
+
+func resume(Keeper keeper): string {
+    for (line in keeper.open(source)) {
+        break;
+    }
+    let kept = keeper.kept as file.File;
+    string next = kept.readLine() as string;
+    kept.close();
+    return next;
+}
+
+func count(list<any> lines, int seen): int {
+    return 100 + lines.length() + seen;
+}
+
+func insideArguments(): void {
+    for (line in io.readLines(io.open(source, "r"), count([l for l in file.open(source)], held()))) {
+        show("file in an argument ${line}");
+        break;
+    }
+    for (line in io.readLines(io.open(source, "r"), count([n for n in [1, 2]], held()))) {
+        show("list in an argument ${line}");
+        break;
+    }
+    let lines = func(): list<any> { return [l for l in io.readLines(io.open(source, "r"))]; };
+    for (line in io.readLines(io.open(source, "r"), held() > 0 ? count(lines(), held()) : 0)) {
+        show("closure in an argument ${line}");
+        break;
+    }
+}
+
+insideArguments();
+show("arguments");
+for (i in 1..4) {
+    io.println("${sum(i)} ${sumRead(i)}");
+    show("break");
+}
+io.println(first());
+show("return");
+try {
+    fail();
+} catch (ValueError e) {
+    show(e.message);
+}
+io.println(nested());
+show("nested");
+io.println(resume(Keeper()));
+show("kept");
+io.remove(source);
+io.remove(dir);

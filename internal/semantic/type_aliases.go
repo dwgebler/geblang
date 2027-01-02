@@ -41,3 +41,31 @@ func (a *Analyzer) supertype(ref *ast.TypeRef) (string, []*ast.TypeRef) {
 	}
 	return name, args
 }
+
+// expandAliases replaces the aliases ref names, this file's and imported ones, by their targets.
+func (a *Analyzer) expandAliases(ref *ast.TypeRef) *ast.TypeRef {
+	return typealias.Expand(ref, func(name string) (string, bool) {
+		if alias, ok := a.aliasRefs[strings.ToLower(name)]; ok && alias.Name.Value == name {
+			return alias.Type.String(), true
+		}
+		if a.typeAliasLookup == nil {
+			return "", false
+		}
+		return a.typeAliasLookup(name)
+	})
+}
+
+// namedHere reports that every type ref names is built in or declared in this file, so two of them differ exactly when their names do.
+func (a *Analyzer) namedHere(ref *ast.TypeRef) bool {
+	here := true
+	ast.Walk(a.expandAliases(ref), func(node any) bool {
+		if part, ok := node.(*ast.TypeRef); ok && part != nil && part.Operator == "" && !part.Signature {
+			_, class := a.classes[part.Name]
+			_, iface := a.interfaces[part.Name]
+			_, enum := a.enums[part.Name]
+			here = here && (ast.IsBuiltinTypeName(part.Name) || class || iface || enum || a.typeParamScope[part.Name] > 0)
+		}
+		return true
+	})
+	return here
+}

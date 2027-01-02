@@ -1,0 +1,41 @@
+module overloads_base;
+
+export class Animal {
+    string name;
+    func Animal(string name) { this.name = name; }
+}
+
+export class Dog extends Animal {
+    func Dog(string name) { parent(name); }
+}
+
+int calls = 0;
+
+export func show(int value): string { calls = calls + 1; return "int ${value} ${calls}"; }
+export func show(string value): string { calls = calls + 1; return "string ${value} ${calls}"; }
+export func show(Animal value): string { calls = calls + 1; return "animal ${value.name} ${calls}"; }
+export func show(list<int> value): string { calls = calls + 1; return "list ${value.length()} ${calls}"; }
+export func show(string value, int times = 2): string { calls = calls + 1; return "times ${value} ${times} ${calls}"; }
+
+export func answer(dict<string, any> state, Animal who): string { return "animal ${state.length()} ${who.name}"; }
+export func answer(dict<string, any> state, dict<string, any> who): string { return "dict ${state.length()} ${who.length()}"; }
+
+export func items(list<int> values): string { return "ints ${values.length()}"; }
+export func items(list<string> values): string { return "strings ${values.length()}"; }
+
+export func maybe(?int value): string { return "maybe ${value}"; }
+export func maybe(string value): string { return "text ${value}"; }
+
+export func number(decimal value): string { return "decimal ${value}"; }
+export func number(string value): string { return "text ${value}"; }
+
+export func fails(int value): int {
+    if (value > 2) { throw ValueError("too big: ${value}"); }
+    return value;
+}
+export func fails(string value): int { throw RuntimeError("text: ${value}"); }
+
+export func typed(int value): string { return "int"; }
+export func typed(float value): string { return "float"; }
+export func typed(bool value): string { return "bool"; }
+export func typed(dict<string, int> value): string { return "dict"; }

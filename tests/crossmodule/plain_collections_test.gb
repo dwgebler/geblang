@@ -1,0 +1,70 @@
+/**
+ * @title Passing lists, dicts and objects between modules
+ * @summary An imported function shares the caller's collection, can call a
+ *          function held inside it, and each object keeps its own default
+ *          list and dict.
+ */
+import test;
+import plain_collections_donor as donor;
+
+class PlainCollectionsTest extends test.Test {
+    int calls = 0;
+
+    @test
+    func testImportedFunctionReadsPlainAndCallableItems(): void {
+        this.assertEquals(donor.total([1, 2, 3]), 6);
+        this.assertEquals(donor.total([1, func(): int {
+            this.calls++;
+            return 5;
+        }]), 6);
+        this.assertEquals(donor.total([1, 2, 3]), 6);
+        this.assertEquals(this.calls, 1);
+    }
+
+    @test
+    func testImportedFunctionChangesTheCallersDict(): void {
+        let held = {"a": 1} as dict<string, any>;
+        donor.put(held, "b", 2);
+        donor.put(held, "f", func(): int { return 3; });
+        donor.put(held, "c", 4);
+        this.assertEquals(held.keys(), ["a", "b", "f", "c"]);
+        this.assertEquals((held["f"] as callable)(), 3);
+    }
+
+    @test
+    func testRepeatedCastsStillCheckEachObject(): void {
+        int accepted = 0;
+        int refused = 0;
+        for (any item in [donor.Dog("a"), donor.Animal("b"), donor.Dog("c"), donor.Animal("d"), "text"] as list<any>) {
+            try {
+                let dog = item as donor.Dog;
+                accepted = accepted + dog.name.length();
+            } catch (Error e) {
+                refused++;
+            }
+        }
+        this.assertEquals(accepted, 2);
+        this.assertEquals(refused, 3);
+    }
+
+    @test
+    func testObjectsDoNotShareDefaultCollections(): void {
+        let first = donor.Animal("a").push("x").push("y");
+        let second = donor.Dog("b").push("z");
+        first.seen["k"] = 1;
+        this.assertEquals(first.tags, ["x", "y"]);
+        this.assertEquals(second.tags, ["z"]);
+        this.assertFalse(second.seen.hasKey("k"));
+    }
+
+    @test
+    func testPushChecksTheElementType(): void {
+        let numbers = [] as list<int>;
+        any wrong = "no";
+        numbers.push(1).push(2);
+        this.assertThrows(func(): void {
+            numbers.push(wrong);
+        });
+        this.assertEquals(numbers, [1, 2]);
+    }
+}

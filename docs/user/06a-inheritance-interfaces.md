@@ -483,6 +483,10 @@ assigned.
 
 - Fields pass through extended interfaces as defaults do, within a module or
   across modules, and `reflect.fields` lists them.
+- In a generic interface, the field has the type the class chose, through any
+  interfaces in between: with `interface Keyed<T> { T key; }`, a
+  `class User implements Keyed<string>` has a `string key`. `reflect.fields`
+  reports that type too.
 - A field that the class declares itself replaces the interface's.
 - When several interfaces declare the same field, anywhere in their hierarchies,
   the class has one field, as long as the types match. If they differ, you get a

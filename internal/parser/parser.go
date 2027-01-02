@@ -861,6 +861,7 @@ func (p *Parser) parseClassStatement() ast.Statement {
 			}
 			continue
 		}
+		p.allowReservedFieldName()
 		var member ast.Statement
 		if decorators != nil {
 			member = p.finishDecoratedStatement(decorators, doc)
@@ -869,6 +870,9 @@ func (p *Parser) parseClassStatement() ast.Statement {
 		}
 		if member != nil {
 			stmt.Members = append(stmt.Members, member)
+			if decl, ok := member.(*ast.DeclarationStatement); ok && decl.Name != nil && decl.Name.Value == "type" && strings.HasPrefix(decl.Kind, "static ") {
+				p.errorf(decl.Name.Token, "a static field cannot be named type: %s.type is the class's own type", stmt.Name.Value)
+			}
 			/* Field decorators live on DeclarationStatement.Decorators
 			 * when parsed, but downstream consumers (reflect, the
 			 * VM's class compiler) want a tidy `field name -> decorators`
@@ -882,6 +886,38 @@ func (p *Parser) parseClassStatement() ast.Statement {
 		}
 	}
 	return stmt
+}
+
+// allowReservedFieldName makes the name of a field declaration starting at the current token an identifier when it is a keyword.
+func (p *Parser) allowReservedFieldName() {
+	start := p.position - 2
+	i := start
+	if p.tokens[i].Type == token.Static {
+		i++
+	}
+	constant := p.tokens[i].Type == token.Const || p.tokens[i].Type == token.Let
+	if constant {
+		i++
+	}
+	if !constant || !p.fieldNameAt(i) {
+		// `type NAME = T` is an alias.
+		if p.tokens[start].Type == token.TypeKw {
+			return
+		}
+		next, ok := p.scanType(i)
+		if !ok || !p.fieldNameAt(next) {
+			return
+		}
+		i = next
+	}
+	p.tokens[i].Type = token.Ident
+	if i == start+1 {
+		p.peekToken = p.tokens[i]
+	}
+}
+
+func (p *Parser) fieldNameAt(i int) bool {
+	return i+1 < len(p.tokens) && isIdentifierNameToken(p.tokens[i].Type) && (p.tokens[i+1].Type == token.Semicolon || p.tokens[i+1].Type == token.Assign)
 }
 
 // parseDestructorStatement parses `func ~ClassName() { ... }` from a
@@ -959,6 +995,7 @@ func (p *Parser) parseInterfaceStatement() ast.Statement {
 			continue
 		}
 		if p.canStartFieldDeclaration() {
+			p.allowReservedFieldName()
 			if field := p.parseInterfaceField(); field != nil {
 				stmt.Fields = append(stmt.Fields, field)
 			}
@@ -2641,23 +2678,6 @@ func (p *Parser) parseParameterDecorators() []ast.Decorator {
 	return decorators
 }
 
-func (p *Parser) parseFunctionSignature() *ast.FunctionSignature {
-	sig := &ast.FunctionSignature{Token: p.curToken, Doc: p.curToken.Doc}
-	if !p.expectPeekIdentifierName() {
-		return sig
-	}
-	sig.Name = &ast.Identifier{Token: p.curToken, Value: p.curToken.Literal}
-	sig.Generics = p.parseGenericNames()
-	sig.Parameters = p.parseParameterList()
-	if p.peekTokenIs(token.Colon) {
-		p.nextToken()
-		p.nextToken()
-		sig.ReturnType = p.parseTypeRefFromCurrent()
-	}
-	p.expectPeek(token.Semicolon)
-	return sig
-}
-
 func (p *Parser) parseTypeList() []*ast.TypeRef {
 	types := []*ast.TypeRef{}
 	for {
@@ -3063,6 +3083,7 @@ func isIdentifierNameToken(t token.Type) bool {
 		token.Defer,
 		token.Else,
 		token.ElseIf,
+		token.Enum,
 		token.Extends,
 		token.Export,
 		token.False,
@@ -3281,14 +3302,6 @@ func (p *Parser) expectPeekIdentifierName() bool {
 		return true
 	}
 	p.errorf(p.peekToken, "expected next token to be identifier name, got %s", p.peekToken.Type)
-	return false
-}
-
-func (p *Parser) expectCurrent(t token.Type) bool {
-	if p.curTokenIs(t) {
-		return true
-	}
-	p.errorf(p.curToken, "expected token to be %s, got %s", t, p.curToken.Type)
 	return false
 }
 

@@ -688,7 +688,7 @@ func TestCompileDiagnosticClassifiesVMGapsAsWarnings(t *testing.T) {
 }
 
 func TestCompileDiagnosticClassifiesGenuineErrorsAsErrors(t *testing.T) {
-	bad := errors.New("unknown bytecode name notAThing")
+	bad := errors.New("unknown name 'notAThing'")
 	d, ok := compileDiagnostic("f.gb", bad)
 	if !ok {
 		t.Fatal("expected a diagnostic for a non-nil error")
@@ -877,8 +877,8 @@ func TestCompileDiagnosticTakesPositionFromMessagePrefix(t *testing.T) {
 	if d.Line != 8 || d.Column != 17 || d.Message != "bytecode compiler does not support some.thing yet" {
 		t.Fatalf("vm-unsupported position not taken from the message: %+v", d)
 	}
-	d, _ = compileDiagnostic("f.gb", errors.New("line 3:4: unknown bytecode name x"))
-	if d.Line != 3 || d.Column != 4 || d.Message != "unknown bytecode name x" {
+	d, _ = compileDiagnostic("f.gb", errors.New("line 3:4: unknown name 'x'"))
+	if d.Line != 3 || d.Column != 4 || d.Message != "unknown name 'x'" {
 		t.Fatalf("type error position not taken from the message: %+v", d)
 	}
 }

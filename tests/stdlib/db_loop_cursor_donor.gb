@@ -1,0 +1,30 @@
+module db_loop_cursor_donor;
+import db;
+
+/** Keeps the cursor it returns, so its caller's loop must leave it open. */
+export class KeepingRepo {
+    db.Connection conn;
+    any kept = null;
+
+    func KeepingRepo(db.Connection conn) {
+        this.conn = conn;
+    }
+
+    func query(string sql): any {
+        this.kept = this.conn.query(sql);
+        return this.kept;
+    }
+
+    func firstId(string sql): int {
+        for (row in this.conn.query(sql)) {
+            return row["id"] as int;
+        }
+        return 0;
+    }
+
+    func fail(string sql): void {
+        for (row in this.conn.query(sql)) {
+            throw ValueError("row ${row["id"]}");
+        }
+    }
+}

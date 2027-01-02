@@ -556,7 +556,11 @@ document type declaration that is not referenced is ignored.
   and a repeated child name fills a list-typed `V`. An empty element is an
   empty dict. An `any` or untyped `dict` value with child elements reads as a
   dict, and repeated elements as a list.
+- A field with a union type is filled by the element's shape. Child elements make a dict,
+  class or list, and plain text makes a scalar or an enum.
 - Inherited fields are filled like the class's own.
+- Elements are matched to fields, so each constructor parameter needs a field of the same
+  name.
 
 `xml.stringify(instance)` writes the reverse shape: `<ClassName>` with one
 child element per public field, sorted by name, repeating the element for
@@ -627,7 +631,8 @@ io.println(json.stringify(Point(3, 4)));
 The companion `parseAs(text, ClassRef)` reconstructs an instance.
 It calls a static `__deserialize(dict)` factory on the target
 class when one is defined; otherwise it matches dict keys against
-the constructor's parameter names and calls the constructor
+the constructor's parameter names, builds each argument as its parameter's type
+(a class, an enum or a collection of them) and calls the constructor
 positionally.
 
 ```gb
@@ -665,6 +670,10 @@ Every name in the type resolves in the module that declares the field, so a
 bare, `from`-imported or alias-qualified (`parts.Part`) class from another
 module works as it does in the declaration.
 
+A class that extends a generic one, such as `class Team extends Page<User>`, fills
+the parent's fields by the type argument: a field `list<T> items` becomes a list of
+`User`.
+
 <!-- doctest:run -->
 ```gb
 import io;
@@ -698,6 +707,39 @@ io.println("${reflect.className(g.rows["a"][0])} ${g.colors} ${reflect.className
 ```text
 Leaf [[Color.Green]] Leaf
 ```
+
+A field can have a union type, such as an id or a whole object. A value that
+already has one of the types is kept. Otherwise `parseAs` builds the class, enum
+or collection that the value can become:
+
+<!-- doctest:run -->
+```gb
+import io;
+import json;
+
+class Customer {
+    string id = "";
+}
+
+class Charge {
+    string | Customer customer = "";
+}
+
+let short = json.parseAs("{\"customer\": \"cus_1\"}", Charge);
+let full = json.parseAs("{\"customer\": {\"id\": \"cus_2\"}}", Charge);
+io.println("${typeof(short.customer)} ${typeof(full.customer)}");
+```
+
+```text
+string Customer
+```
+
+A value that could become more than one of them, such as an object for
+`Card | Customer`, throws `TypeError`; define `__deserialize` on the class that
+has the field to choose. An object for `dict<string, any> | Customer` stays a dict.
+
+A constructor parameter of type `any` receives the parsed data of such a field. Give the
+parameter the union type to receive the built value.
 
 Fields typed `any` keep their raw parsed value, and a class with
 `__deserialize` controls its own nested handling. JSON, YAML, and TOML do

@@ -26,6 +26,27 @@ func (a *Analyzer) certainReceiver(expr ast.Expression) (typeInfo, bool) {
 	return certainBuiltin(a.expressionTypeName(expr))
 }
 
+// declaredMethodResult types a call of a method, or a let holding its result, by the built-in type the method declares and no reachable override changes.
+func (a *Analyzer) declaredMethodResult(expr ast.Expression) (typeInfo, bool) {
+	if !a.missingMethodReports {
+		return typeInfo{}, false
+	}
+	return certainBuiltin(a.receiverTypeName(expr))
+}
+
+// constructedHere is the class of a never-reassigned typed variable initialised by constructing exactly its declared class, else nil.
+func (a *Analyzer) constructedHere(stmt *ast.DeclarationStatement, declared typeInfo) *typeInfo {
+	call, ok := stmt.Value.(*ast.CallExpression)
+	if !ok || !a.missingMethodReports || a.reassignedNames[stmt.Name.Value] {
+		return nil
+	}
+	class, ok := a.constructedClass(call)
+	if !ok || class.name != declared.name {
+		return nil
+	}
+	return &class
+}
+
 func (a *Analyzer) certainCallResult(call *ast.CallExpression) (typeInfo, bool) {
 	if class, ok := a.constructedClass(call); ok {
 		return class, true

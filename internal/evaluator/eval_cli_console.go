@@ -2,10 +2,6 @@ package evaluator
 
 import (
 	"bufio"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"crypto/subtle"
 	"encoding/hex"
 	"fmt"
 	"geblang/internal/ast"
@@ -58,54 +54,6 @@ func secretsReadFile(call *ast.CallExpression, args []runtime.Value) (runtime.Va
 		return nil, err
 	}
 	return runtime.String{Value: strings.TrimRight(string(data), "\r\n")}, nil
-}
-
-func constantTimeComparableEqual(left []byte, right []byte) bool {
-	key := []byte("geblang.secrets.constantTimeEqual.v1")
-	leftMAC := hmac.New(sha256.New, key)
-	_, _ = leftMAC.Write(left)
-	rightMAC := hmac.New(sha256.New, key)
-	_, _ = rightMAC.Write(right)
-	digestEqual := subtle.ConstantTimeCompare(leftMAC.Sum(nil), rightMAC.Sum(nil))
-	lengthEqual := constantTimeIntEqual(len(left), len(right))
-	return digestEqual&lengthEqual == 1
-}
-
-func constantTimeIntEqual(left int, right int) int {
-	diff := uint64(left ^ right)
-	diff |= diff >> 32
-	diff |= diff >> 16
-	diff |= diff >> 8
-	diff |= diff >> 4
-	diff |= diff >> 2
-	diff |= diff >> 1
-	return int((diff & 1) ^ 1)
-}
-
-func secureRandomBytes(call *ast.CallExpression, args []runtime.Value) ([]byte, error) {
-	size, err := singleIntValue(call, args)
-	if err != nil {
-		return nil, err
-	}
-	if size < 0 || size > 1<<20 {
-		return nil, fmt.Errorf("%s byte count out of range", call.Callee.String())
-	}
-	data := make([]byte, size)
-	if _, err := rand.Read(data); err != nil {
-		return nil, err
-	}
-	return data, nil
-}
-
-func secretComparableBytes(value runtime.Value) ([]byte, error) {
-	switch value := value.(type) {
-	case runtime.String:
-		return []byte(value.Value), nil
-	case runtime.Bytes:
-		return value.Value, nil
-	default:
-		return nil, fmt.Errorf("secret comparison expects string or bytes")
-	}
 }
 
 const maxSchemaDepth = 512
@@ -1060,15 +1008,6 @@ func ansiColorName(name string, background bool) (string, error) {
 	return strconv.Itoa(base + index), nil
 }
 
-func truthyDictBool(dict runtime.Dict, key string) bool {
-	value, ok := dictField(dict, key)
-	if !ok {
-		return false
-	}
-	boolValue, ok := value.(runtime.Bool)
-	return ok && boolValue.Value
-}
-
 func cliStripANSI(call *ast.CallExpression, args []runtime.Value) (runtime.Value, error) {
 	text, err := singleStringValue(call, args)
 	if err != nil {
@@ -1333,10 +1272,6 @@ func cliTableRows(rows *runtime.List, headers []string) ([][]string, []string, e
 		}
 	}
 	return out, inferred, nil
-}
-
-func renderTable(headers []string, rows [][]string) string {
-	return renderTableWithSeparator(headers, rows, "  ")
 }
 
 func renderTableWithSeparator(headers []string, rows [][]string, separator string) string {

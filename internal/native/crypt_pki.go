@@ -958,12 +958,6 @@ func pkixNameToDict(name pkix.Name) runtime.Value {
 	return runtime.DictFromEntries(entries, nil)
 }
 
-func sha256Sum(input string) []byte {
-	h := sha256.New()
-	h.Write([]byte(input))
-	return h.Sum(nil)
-}
-
 type jwtHeader struct {
 	Alg string `json:"alg"`
 	Kid string `json:"kid,omitempty"`

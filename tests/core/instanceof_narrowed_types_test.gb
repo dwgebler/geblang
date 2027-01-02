@@ -1,0 +1,153 @@
+/**
+ * @title Values narrowed to a collection, generic, nullable or aliased type
+ * @summary After `v instanceof T`, v is accepted wherever a T is: in typed
+ * variables, fields, arguments and returns. The test does not change what the
+ * collection itself accepts afterwards.
+ */
+import test;
+
+class Animal {
+    func say(): string {
+        return "...";
+    }
+}
+
+class Dog extends Animal {
+    func say(): string {
+        return "woof";
+    }
+}
+
+class Box<T> {
+    T value;
+
+    func Box(T value) {
+        this.value = value;
+    }
+}
+
+type Ints = list<int>;
+
+class Reader {
+    list<int> kept = [];
+
+    func row(dict<string, any> x): int {
+        return x.length();
+    }
+
+    func speak(list<Animal> x): string {
+        return x[0].say();
+    }
+
+    func open(Box<int> x): int {
+        return x.value;
+    }
+
+    func keep(any v): void {
+        if (v instanceof Ints) {
+            this.kept = v;
+        }
+    }
+}
+
+class SubReader extends Reader {}
+
+func itemsOf<T>(any v): list<T> {
+    if (!(v instanceof list<T>)) {
+        return [];
+    }
+    return v;
+}
+
+class InstanceofNarrowedTypesTest extends test.Test {
+    @test
+    func dictFitsItsTestedType(): void {
+        any v = {"a": 1};
+        int size = 0;
+        if (v instanceof dict<string, any>) {
+            dict<string, any> w = v;
+            size = Reader().row(w) + SubReader().row(v);
+        }
+        this.assertEquals(2, size);
+    }
+
+    @test
+    func nestedAndClassElements(): void {
+        any nested = {"a": [1, 2]};
+        any dogs = [Dog()];
+        dict<string, list<int>> counts = nested instanceof dict<string, list<int>> ? nested : {};
+        string said = dogs instanceof list<Dog> && !dogs.isEmpty() ? Reader().speak(dogs) : "";
+        this.assertEquals({"a": [1, 2]}, counts);
+        this.assertEquals("woof", said);
+    }
+
+    @test
+    func setAndGenericClass(): void {
+        any numbers = {1, 2};
+        any box = Box<int>(7);
+        set<int> kept = numbers instanceof set<int> ? numbers : {3};
+        int opened = box instanceof Box<int> ? Reader().open(box) : 0;
+        this.assertEquals(2, kept.length());
+        this.assertEquals(7, opened);
+    }
+
+    @test
+    func aliasIntoField(): void {
+        let reader = SubReader();
+        reader.keep([4, 5]);
+        reader.keep("ignored");
+        this.assertEquals([4, 5], reader.kept);
+    }
+
+    @test
+    func nullableTargetThenNullCheck(): void {
+        any v = [1];
+        list<int> out = [];
+        if (v instanceof ?list<int>) {
+            ?list<int> maybe = v;
+            this.assertEquals([1], maybe);
+            if (v != null) {
+                out = v;
+            }
+        }
+        this.assertEquals([1], out);
+    }
+
+    @test
+    func typeParameterElements(): void {
+        this.assertEquals([1], itemsOf<int>([1]));
+        this.assertEquals([], itemsOf<string>([1]));
+    }
+
+    @test
+    func loopCondition(): void {
+        any v = [1];
+        int total = 0;
+        while (v instanceof list<int>) {
+            list<int> w = v;
+            total += w[0];
+            break;
+        }
+        this.assertEquals(1, total);
+    }
+
+    @test
+    func collectionStillTakesOtherElements(): void {
+        any v = [1];
+        if (v instanceof list<int>) {
+            v.push("x");
+            v[0] = "y";
+        }
+        this.assertEquals(["y", "x"], v);
+    }
+
+    @test
+    func arrowParameterTakesTheTestedElementType(): void {
+        any v = [1, 2];
+        if (v instanceof list<int>) {
+            this.assertEquals([2, 4], v.map((n) => n * 2));
+        } else {
+            this.fail("expected list<int>");
+        }
+    }
+}

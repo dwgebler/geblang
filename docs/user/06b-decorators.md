@@ -894,5 +894,3 @@ A decorator that runs receives the type or callable as an ordinary argument.
 - **Sets.** A set literal cannot hold them.
 - **Errors.** Invalid ones raise an error when the metadata is read, including
   through field, parameter, constructor and interface reflection.
-- **Native builds.** `--native` does not support them yet. Use the bundled VM
-  build.

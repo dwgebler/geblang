@@ -180,6 +180,18 @@ func ErrorMember(err *Error, name string) (Value, bool) {
 	return nil, false
 }
 
+// TypeField is the field named type of an object, which `.type` reads in place of the object's type.
+func TypeField(v Value) (Value, bool) {
+	switch v := v.(type) {
+	case *Instance:
+		return v.GetField("type")
+	case Error:
+		field, ok := v.Fields["type"]
+		return field, ok
+	}
+	return nil, false
+}
+
 // SetErrorMessage records the message parent(msg) gives an error-class instance under construction.
 func (v *Instance) SetErrorMessage(message string) {
 	if v.Err == nil {

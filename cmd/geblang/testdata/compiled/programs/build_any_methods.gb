@@ -1,0 +1,17 @@
+import io;
+import json;
+
+export func main(): int {
+    let data = json.parse("{\"name\":\"widget\",\"qty\":12,\"tags\":[\"a\",\"b\",\"c\"]}");
+    io.println(data.length());
+    io.println(data.keys());
+    io.println(data.get("name"));
+    io.println(data.hasKey("qty"));
+    io.println(data["tags"].length());
+    io.println(data["tags"].contains("b"));
+    io.println(data["tags"].join("-"));
+    io.println(data["name"].upper());
+    io.println(data["name"].upper().length());
+    io.println(data.keys()[0]);
+    return 0;
+}

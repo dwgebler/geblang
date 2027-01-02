@@ -514,6 +514,8 @@ func paramOfArg(function *FunctionInfo, offset int, names []string, i int) int {
 	return slices.IndexFunc(params, func(param string) bool { return strings.EqualFold(param, names[i]) })
 }
 
+var scalarTypeNames = map[string]bool{"int": true, "float": true, "decimal": true, "string": true, "bool": true, "bytes": true}
+
 // settledArgs finds the arguments that every overload types alike, and those for which only one written type is more than a scalar.
 func (vm *VM) settledArgs(callee *plannedCallee, argc int) (settled, lone uint16) {
 	for i := 0; i < argc; i++ {

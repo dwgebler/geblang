@@ -93,7 +93,7 @@ func (vm *VM) fillLeanClosureSite(site *leanSite, instruction *Instruction, ip i
 		site.intMask |= 1 << uint(i)
 	}
 	site.entry = int(fn.Entry)
-	if site.entry < len(vm.curMod.Chunk.Instructions) && vm.curMod.Chunk.Instructions[site.entry].Op == OpBindCollectionParams {
+	if site.entry < len(vm.curMod.Chunk.Instructions) && vm.curMod.Chunk.at(site.entry).Op == OpBindCollectionParams {
 		site.entry++
 	}
 	site.literalSafe = literalSafe

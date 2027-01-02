@@ -1,0 +1,118 @@
+/**
+ * @title Inherited field rules
+ * @summary An interface that requires an inherited field keeps its value, and a
+ * set-once field locks when the object is built, with or without a constructor.
+ */
+import clone;
+import db;
+import json;
+import test;
+import inherited_field_rules_donor as donor;
+
+interface Labelled {
+    string kind;
+}
+
+class Base {
+    string kind = "base";
+}
+
+class LocalBoth extends Base implements Labelled {}
+
+class ForeignInterface extends Base implements donor.Kinded {}
+
+class ForeignParent extends donor.Event implements Labelled {}
+
+class ForeignBoth extends donor.Event implements donor.Kinded {}
+
+class Row extends donor.Stored {}
+
+class Given extends donor.Stored {
+    func Given(any id) {
+        this.id = id;
+    }
+}
+
+class Loose extends donor.Numbered {
+    any id = 0;
+
+    func Loose() {
+        this.id = 2;
+    }
+}
+
+class Fixed extends donor.Numbered {}
+
+class InheritedFieldRulesTest extends test.Test {
+    func assertLocked(any record): void {
+        let before = record.id;
+        try {
+            record.id = "changed";
+            this.fail("expected an ImmutableError");
+        } catch (ImmutableError e) {
+            this.assertEquals(before, record.id);
+        }
+    }
+
+    @test
+    func interfaceKeepsTheInheritedValue(): void {
+        this.assertEquals("base", LocalBoth().kind);
+        this.assertEquals("base", ForeignInterface().kind);
+        this.assertEquals("event", ForeignParent().kind);
+        this.assertEquals("event", ForeignBoth().kind);
+    }
+
+    @test
+    func interfaceFieldIsNotRequiredWhenInherited(): void {
+        this.assertEquals("base", (json.parseAs("{}", LocalBoth) as LocalBoth).kind);
+        this.assertEquals("base", (json.parseAs("{}", ForeignInterface) as ForeignInterface).kind);
+    }
+
+    @test
+    func setOnceLocksWithoutAConstructor(): void {
+        this.assertLocked(donor.Record());
+        this.assertLocked(donor.Stored());
+        this.assertLocked(Row());
+        this.assertLocked(clone.deep(Row()));
+    }
+
+    @test
+    func subclassConstructorMaySetAnInheritedField(): void {
+        let given = Given("a");
+
+        this.assertEquals("a", given.id);
+        this.assertLocked(given);
+    }
+
+    @test
+    func otherFieldsStayOpen(): void {
+        let row = Row();
+        row.note = "n";
+
+        this.assertEquals("n", row.note);
+    }
+
+    @test
+    func nearestDeclarationDecides(): void {
+        let loose = Loose();
+        this.assertEquals(2, loose.id);
+        loose.id = 3;
+
+        this.assertEquals(3, loose.id);
+        this.assertLocked(Fixed());
+    }
+
+    @test
+    func mappedObjectsAreFilledThenLocked(): void {
+        let parsed = json.parseAs("{\"id\": 7}", Row) as Row;
+        this.assertEquals(7, parsed.id);
+        this.assertLocked(parsed);
+
+        let connection = db.connect("sqlite", ":memory:");
+        for (row in connection.query("select 7 as id, 'n' as note").as(Row)) {
+            this.assertEquals(7, row.id);
+            this.assertLocked(row);
+        }
+        connection.close();
+    }
+}

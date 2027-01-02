@@ -47,32 +47,25 @@ func (vm *VM) runImplicitParentConstructor(classInfo *ClassInfo, instance *runti
 		if _, err := vm.moduleLoader.CallParentInModule(module, parentClass, parentClass, instance, nil, vm); err != nil {
 			return vm.boundaryError(err, int(line))
 		}
-		for _, f := range vm.moduleLoader.ImmutableFieldsForModuleClass(module, parentClass) {
-			instance.LockField(f)
-		}
+		vm.lockModuleFields(instance, module, parentClass)
 		return nil
 	}
 	parent := &vm.curMod.Chunk.Classes[classInfo.ParentIndex]
 	if len(parent.ConstructorIndices) == 0 {
-		if err := vm.constructAbove(parent, instance, line, true); err != nil {
-			return err
-		}
-	} else {
-		instruction := Instruction{Line: line}
-		functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(parent.Name), parent.ConstructorIndices, nil, 1)
-		if err != nil {
-			return err
-		}
-		if err := vm.checkClassConstraints(instruction, parent, instance.BindingsInClass(vm.moduleName, parent.Name)); err != nil {
-			return err
-		}
-		if err := vm.runConstructorOverload(parent, functionIndex, nil, instance, line); err != nil {
-			return err
-		}
+		return vm.constructAbove(parent, instance, line, true)
 	}
-	for _, f := range parent.ImmutableFields {
-		instance.LockField(f)
+	instruction := Instruction{Line: line}
+	functionIndex, err := vm.selectRuntimeFunction(instruction, plainOverload(parent.Name), parent.ConstructorIndices, nil, 1)
+	if err != nil {
+		return err
 	}
+	if err := vm.checkClassConstraints(instruction, parent, instance.BindingsInClass(vm.moduleName, parent.Name)); err != nil {
+		return err
+	}
+	if err := vm.runConstructorOverload(parent, functionIndex, nil, instance, line); err != nil {
+		return err
+	}
+	instance.LockFields(vm.setOnceOf(parent, instance))
 	return nil
 }
 
@@ -133,9 +126,7 @@ func (vm *VM) constructDecorated(instruction Instruction, ip int, classInfo *Cla
 	if freezes {
 		instance.Frozen = true
 	}
-	for _, f := range classInfo.ImmutableFields {
-		instance.LockField(f)
-	}
+	instance.LockFields(instance.Class.SetOnceFields)
 	vm.push(instance)
 	return ip, nil
 }

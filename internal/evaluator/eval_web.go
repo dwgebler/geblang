@@ -695,10 +695,6 @@ func (e *Evaluator) webApp(value runtime.Value) (*webApp, error) {
 	return app, nil
 }
 
-func matchWebRoute(route webRoute, method string, path string) (runtime.Dict, bool) {
-	return matchWebRouteParts(route, strings.ToUpper(method), splitWebPath(path))
-}
-
 func matchWebRouteParts(route webRoute, method string, pathParts []string) (runtime.Dict, bool) {
 	if route.method != method {
 		return runtime.Dict{}, false

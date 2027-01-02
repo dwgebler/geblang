@@ -166,6 +166,9 @@ func (vm *VM) bindCollection(value runtime.Value, spec vmTypeSpec, params map[st
 }
 
 func (vm *VM) checkCollection(value runtime.Value, ref *ast.TypeRef, params map[string]bool) bool {
+	if runtime.DeclaredCollectionAccepted(value, ref) {
+		return true
+	}
 	matched, handled := runtime.CheckCollectionType(value, ref, func(value runtime.Value, typ *ast.TypeRef) bool {
 		return vm.matchValueToTypeSpec(params, value, vm.typeRefSpec(typ))
 	})
@@ -275,7 +278,10 @@ func (vm *VM) bindCollectionParameters(instruction Instruction) error {
 		return fmt.Errorf("collection function index out of range")
 	}
 	function := &vm.curMod.Chunk.Functions[index]
-	frame := &vm.frames[len(vm.frames)-1]
+	return vm.bindCollections(function, vm.frames[len(vm.frames)-1].typeBindings, func(param int) (runtime.Value, error) { return vm.getLocal(function.ParamSlots[param]) })
+}
+
+func (vm *VM) bindCollections(function *FunctionInfo, bindings map[string]string, argument func(param int) (runtime.Value, error)) error {
 	var boundaries []runtime.CollectionBoundary
 	var raws []string
 	var canonicals []bool
@@ -287,16 +293,19 @@ func (vm *VM) bindCollectionParameters(instruction Instruction) error {
 		if !specHasCollection(spec) {
 			continue
 		}
-		value, err := vm.getLocal(function.ParamSlots[i])
+		value, err := argument(i)
 		if err != nil {
 			return err
 		}
-		if boundary, canonical, ok := vm.collectionBoundary(value, spec, function.matchTypeParams, frame.typeBindings); ok {
+		if boundary, canonical, ok := vm.collectionBoundary(value, spec, function.matchTypeParams, bindings); ok {
 			boundaries = append(boundaries, boundary)
 			raws = append(raws, spec.raw)
 			canonicals = append(canonicals, canonical)
 			anyCanonical = anyCanonical || canonical
 		}
+	}
+	if len(boundaries) == 0 {
+		return nil
 	}
 	if anyCanonical {
 		for i := range boundaries {

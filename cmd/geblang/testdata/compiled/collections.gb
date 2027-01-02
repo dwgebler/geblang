@@ -1,0 +1,104 @@
+import io;
+
+class Steps {
+    int n;
+    func Steps(int n) { this.n = n; }
+    func __iter(): generator<int> { for (int i = 0; i < this.n; i++) { yield i * 10; } }
+}
+
+func counted(int n): generator<int> { for (int i = 0; i < n; i++) { yield i; } }
+
+func total(list<int> xs, dict<string, int> m): int {
+    int t = 0;
+    for (int i = 0; i < xs.length(); i++) { t = t + xs[i]; }
+    for (x in xs) { t += x; }
+    for (k in ["a", "b", "zz"]) { t += m[k] ?? 100; }
+    return t;
+}
+
+func chain(int n): string {
+    string s = "";
+    for (int i in 0..n) { s = s + "${i},"; s += "-"; }
+    return s;
+}
+
+string built = "";
+
+func build(int n): string {
+    string s = "";
+    string kept = "";
+    for (int i = 0; i < n; i++) {
+        s += "ab";
+        if (i % 4 == 1) { kept = s; }
+        if (i == 9) { s = s.upper(); }
+        if (s.length() > 15) { s += "!"; }
+        built += "x";
+        if (i % 5 == 0) { built += built.length() as string; }
+    }
+    return s + "|" + kept;
+}
+
+func again(string s): string { s += "1"; string t = s; s += "2"; func(): string f = () => s + "3"; s += "4"; return "${t} ${s} ${f()}"; }
+
+func closures(int n): int {
+    int c = 0;
+    list<func(): int> fs = [];
+    for (int i = 0; i < n; i++) { fs.push(() => { c = c + i; return c; }); }
+    int t = 0;
+    for (f in fs) { t = t * 3 + f(); }
+    c = c + 1000;
+    return t + c;
+}
+
+func decimals(int n): decimal {
+    decimal d = 0.1;
+    for (int i = 0; i < n; i++) { d = d * 1.5 + i; if (d > 1000.0) { d = d - 999.5; } }
+    return d;
+}
+
+func grid(int n): int {
+    list<list<int>> g = [];
+    for (int i = 0; i < n; i++) {
+        list<int> row = [];
+        for (int j = 0; j < n; j++) { row.push(i * j); }
+        g.push(row);
+    }
+    g[1][1] = 77;
+    int s = 0;
+    for (int i = 0; i < n; i++) { for (int j = 0; j < n; j++) { s += g[i][j]; } }
+    return s;
+}
+
+func words(string text): dict<string, int> {
+    dict<string, int> m = {};
+    for (w in text.split(" ")) { m[w] = (m[w] ?? 0) + 1; }
+    return m;
+}
+
+func walk(): int {
+    int t = 0;
+    for (v in counted(5)) { if (v == 1) { continue; } t += v; }
+    for (v in Steps(4)) { t += v; if (v == 20) { break; } }
+    for (k, v in {"a": 1, "b": 2}) { t += v + k.length(); }
+    return t;
+}
+
+func mixed(any a, any b): any { return a + b; }
+
+export func main(): void {
+    io.println(total([1, 2, 3], {"a": 5, "b": 6}));
+    io.println(chain(6));
+    io.println(build(24));
+    io.println(built);
+    io.println(again("") + again("z"));
+    io.println(closures(4));
+    io.println(decimals(30));
+    io.println(grid(5));
+    io.println("${words("a b a c b a")}");
+    io.println(walk());
+    io.println("${mixed(1, 2)} ${mixed("a", "b")} ${mixed(1.5, 2)} ${mixed(1.5f, 2)}");
+    int base = 7;
+    func inner(int k): int { return k + base; }
+    for (int i = 0; i < 3; i++) { base += i; io.println(inner(i)); }
+}
+main();

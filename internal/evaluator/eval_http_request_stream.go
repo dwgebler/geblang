@@ -133,7 +133,7 @@ func (e *Evaluator) httpRequestStream(call *ast.CallExpression, args []runtime.V
 	if v, found := dictField(options, "body"); found {
 		bodyReader, err = e.httpBodyReader(v, call.Callee.String())
 		if err != nil {
-			return nil, native.OptionValueError("%s", err.Error())
+			return nil, httpBodyOptionError(err)
 		}
 	}
 	req, err := newHTTPRequest(method, url, bodyReader)

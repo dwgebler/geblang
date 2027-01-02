@@ -108,6 +108,13 @@ type Analyzer struct {
 	methodChecks         bool
 	unsetFieldWarnings   bool
 	missingMethodReports bool
+	// missingMemberWarnings adds those on this or a variable that a subclass may fill.
+	missingMemberWarnings bool
+	// unknownField and resultOverridden answer from the class graph; nil disables the checks behind them.
+	unknownField     func(className, member, hook string) (unknown, inSubclass bool)
+	resultOverridden func(className, methodLower, result string) bool
+	// deferredCallee is the method a pipe or partial application names, which is not a field read.
+	deferredCallee ast.Expression
 	// instanceofOperands holds the text of every expression the program tests with instanceof, built on first use.
 	instanceofOperands map[string]bool
 	// callee is the callee of the call being analyzed, so a selector can tell a member read from a method call.
@@ -132,9 +139,7 @@ type Analyzer struct {
 	declaredNames map[string]struct{}
 	// reassignedNames holds every identifier the program writes after declaring it.
 	reassignedNames map[string]bool
-	// exprTypes, when non-nil, turns on best-effort expression-type
-	// recording (the transpiler's type source). Nil in every normal
-	// path, so analysis behaviour and cost are unchanged.
+	// exprTypes, when non-nil, turns on best-effort recording of expression types.
 	exprTypes map[ast.Expression]ExprType
 	// recordCallResults also records expressions typed by local method returns and inherited generic fields.
 	recordCallResults bool
@@ -160,7 +165,7 @@ func (a *Analyzer) SetTypeAliasLookup(lookup typealias.Lookup) {
 	}
 }
 
-// EnableMissingMethodReports reports missing methods on this and on native types that a run leaves until the call is reached.
+// EnableMissingMethodReports reports missing members of certain types that a run leaves until the call is reached.
 func (a *Analyzer) EnableMissingMethodReports() {
 	a.missingMethodReports = true
 }
@@ -250,6 +255,11 @@ func (a *Analyzer) collectEarlierTypes() {
 	}
 }
 
+// EnableMissingMemberWarnings warns of methods and fields missing where a subclass may supply them.
+func (a *Analyzer) EnableMissingMemberWarnings() {
+	a.missingMemberWarnings = true
+}
+
 // SetSourceTypeGraph installs cross-module class, interface and enum resolution for relations and generic arguments.
 func (a *Analyzer) SetSourceTypeGraph(graph *SourceTypeGraph) {
 	a.sourceTypes = graph
@@ -298,6 +308,8 @@ type typeInfo struct {
 	imported bool
 	// importedNative is the module.Name of a native type that binding imports.
 	importedNative string
+	// importedMember is the module.name that an imported binding stands for.
+	importedMember string
 	// declared is the binding's declared type while a narrowing is in effect; writes check against it.
 	declared *typeInfo
 	// untypedLet marks a binding whose type was inferred from a let or const initializer.
@@ -306,10 +318,12 @@ type typeInfo struct {
 	callResult *typeInfo
 	// elements is the collection type whose element types the value of a never-reassigned untyped let or loop variable enforces.
 	elements *typeInfo
-	// certain is the exact run-time type of the value a never-reassigned untyped let holds.
+	// certain is the exact run-time type of the value a never-reassigned untyped let holds, or a typed one constructs.
 	certain *typeInfo
 	// letType is the inferred type an untyped let written through any still checks writes against.
 	letType *typeInfo
+	// observed marks a type an instanceof test proved, whose element types the runtime does not enforce on later writes.
+	observed bool
 	// classValue marks the class itself, as opposed to an instance of it.
 	classValue bool
 	// boundMethod is the method a never-reassigned let holds as a value, so calls through it are checked.
@@ -349,7 +363,7 @@ type interfaceInfo struct {
 
 type interfaceField struct {
 	name string
-	typ  string
+	typ  *ast.TypeRef
 }
 
 type enumInfo struct {
@@ -674,7 +688,7 @@ func (a *Analyzer) collectTypeDeclarations(stmts []ast.Statement) {
 			}
 			for _, field := range stmt.Fields {
 				if field.Name != nil && field.Type != nil {
-					info.fields = append(info.fields, interfaceField{name: field.Name.Value, typ: field.Type.String()})
+					info.fields = append(info.fields, interfaceField{name: field.Name.Value, typ: field.Type})
 				}
 			}
 			a.interfaces[info.name] = info
@@ -1095,6 +1109,9 @@ func (a *Analyzer) analyzeStatement(stmt ast.Statement, fn *ast.FunctionStatemen
 			for _, item := range stmt.Names {
 				if local := item.Local(); local != "" {
 					binding := typeInfo{imported: true}
+					if item.Name != nil {
+						binding.importedMember = strings.Join(stmt.Path, ".") + "." + item.Name.Value
+					}
 					if item.Name != nil && native.IsNativeType(strings.Join(stmt.Path, "."), item.Name.Value) {
 						binding.importedNative = strings.Join(stmt.Path, ".") + "." + item.Name.Value
 					}
@@ -1502,52 +1519,61 @@ func (a *Analyzer) checkNestedFunctionCall(call *ast.CallExpression) {
 
 // checkInterfaceFieldConflicts applies the duplicate-field rule across the class's same-module interface chains.
 func (a *Analyzer) checkInterfaceFieldConflicts(stmt *ast.ClassStatement) {
+	defer a.pushTypeParams(stmt.Generics)()
 	own := map[string]bool{}
 	for _, member := range stmt.Members {
 		if decl, ok := member.(*ast.DeclarationStatement); ok && decl.Name != nil && !strings.HasPrefix(decl.Kind, "static") {
 			own[strings.ToLower(decl.Name.Value)] = true
 		}
 	}
-	type source struct{ iface, typ string }
-	sources := map[string]source{}
+	sources := map[string]runtime.InterfaceFieldSource{}
+	refs := map[string]*ast.TypeRef{}
 	visited := map[string]bool{}
-	var walk func(name string) bool
-	walk = func(name string) bool {
-		for depth := 0; depth < 16; depth++ {
-			alias, ok := a.aliases[strings.ToLower(name)]
-			if !ok || alias.name == "" || alias.name == name {
-				break
-			}
-			name = alias.name
-		}
+	entered := map[string]bool{}
+	var walk func(name string, args []*ast.TypeRef, ownerParams []string, outer runtime.InterfaceArguments) bool
+	walk = func(name string, args []*ast.TypeRef, ownerParams []string, outer runtime.InterfaceArguments) bool {
 		info, ok := a.interfaces[name]
-		if !ok || visited[name] {
+		if !ok || entered[name] {
 			return true
 		}
-		visited[name] = true
+		clause := make([]string, len(args))
+		for i, arg := range args {
+			clause[i] = arg.String()
+		}
+		bound := outer.Bind(info.typeParams, clause, clause, ownerParams)
+		use := name + "<" + bound.Key(info.typeParams)
+		if visited[use] {
+			return true
+		}
+		visited[use], entered[name] = true, true
+		defer delete(entered, name)
 		for _, field := range info.fields {
 			key := strings.ToLower(field.name)
 			if own[key] {
 				continue
 			}
+			typ, changed := runtime.BindTypeRef(field.typ, bound.Check)
+			source := runtime.InterfaceFieldSource{Interface: info.name, Type: typ.String(), Check: a.expandAliases(typ).String(), Bound: changed}
 			if prev, seen := sources[key]; seen {
-				if prev.typ != field.typ {
-					a.errorAt(stmt.Token, "class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.name, prev.iface, prev.typ, info.name, field.typ)
+				certain := !prev.Bound && !changed || a.namedHere(refs[key]) && a.namedHere(typ)
+				if certain && !prev.Agrees(source) {
+					a.errorAt(stmt.Token, "class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", stmt.Name.Value, field.name, prev.Interface, prev.Type, source.Interface, source.Type)
 					return false
 				}
 				continue
 			}
-			sources[key] = source{iface: info.name, typ: field.typ}
+			sources[key], refs[key] = source, typ
 		}
-		for _, parent := range info.parents {
-			if !walk(parent) {
+		for i, parent := range info.parents {
+			if !walk(parent, info.parentArgs[i], info.typeParams, bound) {
 				return false
 			}
 		}
 		return true
 	}
 	for _, iface := range stmt.Implements {
-		if !walk(iface.Name) {
+		name, args := a.supertype(iface)
+		if !walk(name, args, nil, runtime.InterfaceArguments{}) {
 			return
 		}
 	}
@@ -1589,10 +1615,19 @@ func (a *Analyzer) analyzeClassMembers(stmt *ast.ClassStatement) {
 		}
 		method, ok := member.(*ast.FunctionStatement)
 		if !ok {
+			a.refuseClassMember(stmt.Name.Value, member)
 			continue
 		}
 		a.analyzeMethod(stmt.Name.Value, method)
 	}
+}
+
+// refuseClassMember is check-only, so that run keeps reporting the member when the class is defined.
+func (a *Analyzer) refuseClassMember(className string, member ast.Statement) {
+	if !a.methodChecks {
+		return
+	}
+	a.errorAt(statementToken(member), "class %s may contain only fields and methods", className)
 }
 
 // checkFieldInitialiser reports an initialiser that cannot fit its field; check-only, so run keeps reporting it at initialisation.
@@ -1711,6 +1746,7 @@ func (a *Analyzer) analyzeDeclaration(stmt *ast.DeclarationStatement) {
 		declared = a.typeInfoFromRef(stmt.Type)
 		declared.explicit = true
 		declared.tagged = true
+		declared.certain = a.constructedHere(stmt, declared)
 	} else if stmt.Value != nil {
 		declared = a.expressionTypeName(stmt.Value)
 		declared.untypedLet = true
@@ -1967,7 +2003,7 @@ func (a *Analyzer) validateContainerLiteral(declared typeInfo, value ast.Express
 func (a *Analyzer) typeValueReceiver(expr ast.Expression) bool {
 	switch expr := expr.(type) {
 	case *ast.SelectorExpression:
-		return expr.Name != nil && expr.Name.Value == "type" && !expr.Optional
+		return expr.Name != nil && expr.Name.Value == "type" && !expr.Optional && a.lacksTypeField(expr.Object)
 	case *ast.Identifier:
 		if expr.Value == "string" || expr.Value == "bytes" || !runtime.IsBuiltinTypeName(strings.ToLower(expr.Value)) {
 			return false
@@ -2016,7 +2052,9 @@ func (a *Analyzer) checkPrimitiveMethodCall(call *ast.CallExpression) {
 	elementsKnown := recv.known
 	if !recv.known {
 		if recv, ok = a.certainReceiver(selector.Object); !ok {
-			return
+			if recv, ok = a.declaredMethodResult(selector.Object); !ok {
+				return
+			}
 		}
 	}
 	isPrimitive, exists := primitiveMethodLookup(recv.name, selector.Name.Value)
@@ -2147,7 +2185,7 @@ func (a *Analyzer) checkClassMethodCall(call *ast.CallExpression) {
 			// A subclass may declare a method that shadows the field, so this is advisory.
 			if present {
 				a.warningAt(selector.Name.Token, "%s.%s is a field, not a method; call the value it holds with (%s)(...)", receiverType.name, selector.Name.Value, selector.String())
-			} else if a.missingMethodReports {
+			} else if a.missingMemberWarnings {
 				a.warningAt(selector.Name.Token, "%s has no method %s; declare it @abstract if only subclasses define it", receiverType.name, selector.Name.Value)
 			}
 			return
@@ -2654,6 +2692,11 @@ func (a *Analyzer) checkTypedCollectionMethodCall(call *ast.CallExpression) {
 		return
 	}
 	receiverType := a.expressionTypeName(selector.Object)
+	if receiverType.observed {
+		if receiverType, ok = a.taggedCollectionType(selector.Object); !ok {
+			return
+		}
+	}
 	if !receiverType.known || len(receiverType.args) == 0 || receiverType.nullable {
 		return
 	}
@@ -3407,6 +3450,14 @@ func (a *Analyzer) checkConstructorCallBindings(call *ast.CallExpression, ident 
 	a.errorAt(ident.Token, "no matching overload for %s: got (%s), expected (%s)", ident.Value, displayTypeInfos(args), expected)
 }
 
+// withoutObservedElements leaves a tested collection's elements to the callee, whose run-time check may accept them as another type.
+func (t typeInfo) withoutObservedElements() typeInfo {
+	if t.observed && isCollectionTypeName(t.name) {
+		t.args = nil
+	}
+	return t
+}
+
 // validateCallArgs flags collection element-type and generic-argument mismatches the bytecode compiler cannot see, since it compares base types only; base mismatches stay with the compiler to avoid duplicate diagnostics.
 func (a *Analyzer) validateCallArgs(call *ast.CallExpression) {
 	ident, ok := call.Callee.(*ast.Identifier)
@@ -3445,7 +3496,7 @@ func (a *Analyzer) validateCallArgs(call *ast.CallExpression) {
 		if !argType.known {
 			return
 		}
-		args = append(args, argType)
+		args = append(args, argType.withoutObservedElements())
 	}
 	overloads = slices.Clone(overloads)
 	for i := range overloads {
@@ -3657,7 +3708,7 @@ func (a *Analyzer) checkGenericCallInference(call *ast.CallExpression, name stri
 		if arg.Name != nil || arg.Spread {
 			return
 		}
-		args = append(args, a.expressionTypeName(arg.Value))
+		args = append(args, a.expressionTypeName(arg.Value).withoutObservedElements())
 	}
 	// If a unique overload matches by arity AND has type params, run the
 	// inference check on it.
@@ -4329,8 +4380,12 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		a.analyzeExpression(expr.Step)
 	case *ast.PipeExpression:
 		a.analyzeExpression(expr.Left)
+		if call, ok := ast.LowerPipe(expr); ok {
+			a.warnBuiltinCalledInstead(call.Callee)
+		}
 		// The piped value becomes the first argument, so a call on the right is not checked as written.
 		if call, ok := expr.Right.(*ast.CallExpression); ok {
+			a.deferredCallee = call.Callee
 			if !a.isModuleValueRef(call.Callee) {
 				a.analyzeExpression(call.Callee)
 			}
@@ -4338,6 +4393,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 				a.analyzeExpression(arg.Value)
 			}
 		} else if !a.isModuleValueRef(expr.Right) {
+			a.deferredCallee = expr.Right
 			a.analyzeExpression(expr.Right)
 		}
 	case *ast.ListComprehension:
@@ -4354,9 +4410,12 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		if !a.isModuleValueRef(expr.Object) {
 			a.analyzeExpression(expr.Object)
 		}
-		a.checkStaticViaInstance(expr, false)
+		static := a.checkStaticViaInstance(expr, false)
 		if expr != a.callee {
 			a.checkTypeValueMemberRead(expr)
+		}
+		if !static && expr != a.deferredCallee && (expr != a.callee || expr.Parenthesized) {
+			a.checkUnknownField(expr, "__get")
 		}
 	case *ast.IndexExpression:
 		a.analyzeExpression(expr.Left)
@@ -4369,6 +4428,7 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 		if ident, ok := expr.Callee.(*ast.Identifier); ok {
 			a.checkBareCalleeKnown(ident)
 		}
+		a.warnBuiltinCalledInstead(expr.Callee)
 		moduleArgAllowed := callAcceptsModuleArg(expr.Callee)
 		for _, arg := range expr.Arguments {
 			if moduleArgAllowed && a.isModuleValueRef(arg.Value) {
@@ -4418,6 +4478,8 @@ func (a *Analyzer) analyzeExpression(expr ast.Expression) {
 			a.analyzeExpression(element)
 		}
 	case *ast.PartialExpression:
+		a.warnBuiltinCalledInstead(expr.Callee)
+		a.deferredCallee = expr.Callee
 		a.analyzeExpression(expr.Callee)
 		for _, arg := range expr.Arguments {
 			if !arg.Hole {
@@ -4563,6 +4625,60 @@ func (a *Analyzer) checkBareCalleeKnown(ident *ast.Identifier) {
 		}
 	}
 	a.errorAt(ident.Token, "unknown function %q", name)
+}
+
+// warnBuiltinCalledInstead reports a call the author probably meant for their own function: both runtimes run the builtin.
+func (a *Analyzer) warnBuiltinCalledInstead(callee ast.Expression) {
+	ident, ok := callee.(*ast.Identifier)
+	if !ok || ident.Value == "parent" || !slices.Contains(native.BareBuiltins, ident.Value) {
+		return
+	}
+	if name := ident.Value; a.namesOwnFunction(name) {
+		a.warningAt(ident.Token, "%s(...) calls the builtin %s, not the function of that name here; choose another name", name, name)
+	}
+}
+
+func (a *Analyzer) namesOwnFunction(name string) bool {
+	if info, ok := a.lookup(name); ok {
+		if info.imported {
+			return a.importsFunction(info.importedMember, name)
+		}
+		return info.functionDeclaration != nil || info.functionLiteral != nil || info.signature != nil || info.name == "func" || info.name == "callable"
+	}
+	if a.importedNames[name] {
+		return a.importsFunction(a.fromImports[name], name)
+	}
+	if slices.ContainsFunc(a.functions[strings.ToLower(name)], func(fn methodInfo) bool { return fn.name == name }) {
+		return true
+	}
+	// A function body may call a closure that the file declares further down.
+	return slices.ContainsFunc(a.program.Statements, func(stmt ast.Statement) bool {
+		if export, ok := stmt.(*ast.ExportStatement); ok {
+			stmt = export.Statement
+		}
+		decl, ok := stmt.(*ast.DeclarationStatement)
+		if !ok || decl.Name == nil || decl.Name.Value != name {
+			return false
+		}
+		_, closure := decl.Value.(*ast.FunctionLiteral)
+		return closure
+	})
+}
+
+// importsFunction reports whether the from-import of member ("module.name") as local is known to bring in a function.
+func (a *Analyzer) importsFunction(member, local string) bool {
+	if dot := strings.LastIndexByte(member, '.'); dot > 0 {
+		if doc, ok := native.StdlibModuleDoc(member[:dot]); ok {
+			if _, function := doc.Functions[member[dot+1:]]; function {
+				return true
+			}
+		}
+	}
+	if a.moduleFuncSigs == nil {
+		return false
+	}
+	sigs, ok := a.moduleFuncSigs("", local)
+	return ok && len(sigs) > 0
 }
 
 // collectDeclaredNames gathers every name bound by a declaration anywhere in
@@ -4720,7 +4836,9 @@ func (a *Analyzer) analyzeAssignment(expr *ast.AssignmentExpression) {
 		if a.checkStaticViaInstance(selector, true) {
 			return
 		}
-		a.checkMemberAssignment(selector)
+		if !a.checkMemberAssignment(selector) {
+			a.checkUnknownField(selector, "__set")
+		}
 		a.checkFieldAssignment(selector, expr.Value)
 		return
 	}
@@ -5039,30 +5157,32 @@ func (a *Analyzer) checkImportedNameWrite(ident *ast.Identifier) {
 	a.errorAt(ident.Token, "cannot assign to imported name %q", ident.Value)
 }
 
-// checkMemberAssignment flags `obj.name = v` where the resolved class has no such field, matching the runtime unknown-field error.
-func (a *Analyzer) checkMemberAssignment(selector *ast.SelectorExpression) {
+// checkMemberAssignment reports `obj.name = v` where the resolved class has no such field, matching the runtime unknown-field error.
+func (a *Analyzer) checkMemberAssignment(selector *ast.SelectorExpression) bool {
 	if a.classSurface == nil || selector.Name == nil || selector.Optional || isSelfReceiver(selector.Object) {
-		return
+		return false
 	}
 	recv := a.expressionTypeName(selector.Object)
 	if !recv.known || recv.nullable || recv.classValue || namesClassItself(selector.Object, recv.name) {
-		return
+		return false
 	}
 	members, resolvable := a.classSurface(recv.name)
 	if !resolvable {
-		return
+		return false
 	}
 	if _, hasSet := members["__set"]; hasSet {
-		return
+		return false
 	}
 	isMethod, present := members[strings.ToLower(selector.Name.Value)]
 	if !present {
 		a.errorAt(selector.Name.Token, "%s has no field %s", recv.name, selector.Name.Value)
-		return
+		return true
 	}
 	if isMethod && (a.namesNoMethod == nil || !a.namesNoMethod(recv.name, selector.Name.Value)) {
 		a.errorAt(selector.Name.Token, "%s.%s is a method and cannot be assigned; declare a callable field to swap behaviour", recv.name, selector.Name.Value)
+		return true
 	}
+	return false
 }
 
 // checkStaticViaInstance reports a static member reached through a typed instance, which both runtimes reject.
@@ -5279,10 +5399,10 @@ func (a *Analyzer) narrowingsForCondition(expr ast.Expression) (map[string]typeI
 		if ident, ok := infix.Left.(*ast.Identifier); ok {
 			if typeIdent, ok := infix.Right.(*ast.Identifier); ok {
 				narrowed := typeInfo{name: typeIdent.Value, known: true}
-				// typeInfo cannot model an intersection, so narrowing to one leaves the type open.
-				if target := a.typeInfoFromRef(infix.RightType); infix.RightType != nil && !target.known && len(target.union) == 0 {
-					narrowed = typeInfo{}
+				if infix.RightType != nil {
+					narrowed = a.typeInfoFromRef(infix.RightType)
 				}
+				narrowed.observed = true
 				return map[string]typeInfo{ident.Value: narrowed}, nil
 			}
 		}
@@ -5593,6 +5713,9 @@ func (a *Analyzer) expressionTypeName(expr ast.Expression) typeInfo {
 		if expr.Name == nil || a.classFieldType == nil {
 			return typeInfo{}
 		}
+		if expr.Name.Value == "type" && a.namesType(expr.Object) {
+			return typeInfo{}
+		}
 		recv := a.receiverTypeName(expr.Object)
 		if !recv.known || recv.nullable {
 			return typeInfo{}
@@ -5754,7 +5877,7 @@ func (a *Analyzer) primitiveMethodResult(selector *ast.SelectorExpression) typeI
 		case listMethodsKeepingElement[selector.Name.Value]:
 			return recv
 		case selector.Name.Value == "partition" || selector.Name.Value == "chunk":
-			return typeInfo{name: "list", known: true, args: []typeInfo{recv}}
+			return typeInfo{name: "list", known: true, observed: recv.observed, args: []typeInfo{recv}}
 		}
 	}
 	doc, ok := native.PrimitiveMethodDocs(recv.name)[selector.Name.Value]

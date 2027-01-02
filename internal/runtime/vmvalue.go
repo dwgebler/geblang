@@ -49,6 +49,8 @@ var VMValueNull = VMValue{Kind: VMKindNull}
 // into dedicated kinds where possible. Identity is preserved for boxed
 // reference types - the same Value pointer round-trips back out of
 // VMValueToValue.
+//
+// It must stay small enough to inline: reads of fields and elements use it.
 func VMValueFromValue(v Value) VMValue {
 	switch x := v.(type) {
 	case nil:
@@ -67,6 +69,14 @@ func VMValueFromValue(v Value) VMValue {
 	default:
 		return VMValue{Kind: VMKindBoxed, Boxed: v}
 	}
+}
+
+// VMValueOfResult is VMValueFromValue for a value that may be a big integer small enough for the fast paths, as library functions return.
+func VMValueOfResult(v Value) VMValue {
+	if x, ok := v.(Int); ok && x.Value != nil && x.Value.IsInt64() {
+		return VMValue{Kind: VMKindSmallInt, I64: x.Value.Int64()}
+	}
+	return VMValueFromValue(v)
 }
 
 // VMValueToValue converts back to a runtime.Value, materialising the

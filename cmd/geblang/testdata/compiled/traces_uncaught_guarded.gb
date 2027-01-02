@@ -1,0 +1,24 @@
+import io;
+
+int cleaned = 0;
+
+func guarded(int n): int {
+    try {
+        if (n == 0) { throw ValueError("bottom"); }
+        return guarded(n - 1) + 1;
+    } catch (ValueError e) {
+        return forever(n) + 1;
+    } finally {
+        cleaned = cleaned + 1;
+    }
+}
+
+func forever(int n): int { return forever(n + 1) + 1; }
+
+func outer(): int {
+    func local(int n): int { return n > 2 ? guarded(n) : local(n + 1); }
+    return local(0) + 1;
+}
+
+io.println("start");
+outer();

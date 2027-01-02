@@ -1,0 +1,21 @@
+import io;
+import json;
+
+export func main(): int {
+    let data = json.parse("{\"name\":\"widget\",\"qty\":12,\"price\":3.5,\"tags\":[\"a\",\"b\",\"c\"],\"meta\":{\"owner\":\"acme\",\"limits\":[10,20,30]}}");
+    io.println(data["name"]);
+    io.println(data["meta"]["owner"]);
+    io.println(data["tags"][0]);
+    io.println(data["meta"]["limits"][2]);
+    io.println(data["missing"]);
+    io.println((data["name"] as string));
+    io.println((data["qty"] as int) + 100);
+    io.println(data["price"] as float);
+    io.println(data["price"] as int);
+    let tags = data["tags"] as list<any>;
+    io.println(tags.length());
+    for (t in tags) {
+        io.println(t as string);
+    }
+    return 0;
+}

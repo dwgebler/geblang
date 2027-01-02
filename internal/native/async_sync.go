@@ -316,14 +316,3 @@ func singleHandleObject(args []runtime.Value, kind, label string) (runtime.Nativ
 	}
 	return obj, nil
 }
-
-func singleHandle(args []runtime.Value, kind, label string) (int64, error) {
-	if len(args) != 1 {
-		return 0, fmt.Errorf("%s expects (handle)", label)
-	}
-	obj, ok := args[0].(runtime.NativeObject)
-	if !ok || obj.Kind != kind {
-		return 0, fmt.Errorf("%s: argument is not a %s handle", label, kind)
-	}
-	return obj.ID, nil
-}

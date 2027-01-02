@@ -321,9 +321,8 @@ func (vm *VM) fieldMismatchMessage(value runtime.Value, declared, owner, classNa
 func (vm *VM) interfaceFieldMismatchMessage(value runtime.Value, field *fieldTypeCache, className, name string) string {
 	modules := map[string]string{}
 	native.QualifyTypeNames(field.declared, func(qualified string) string {
-		if module, bare := runtime.SplitCanonicalTypeName(qualified); module != "" {
-			modules[strings.ToLower(bare)] = module
-		}
+		module, bare := runtime.SplitCanonicalTypeName(qualified)
+		modules[strings.ToLower(bare)] = module
 		return qualified
 	})
 	suffix := vm.collectionMismatchSuffixStr(value, field.resolved)
@@ -512,8 +511,6 @@ type moduleAliasSource interface {
 	ModuleAliasesFor(module string) map[string]string
 }
 
-var qualifiedTypeName = regexp.MustCompile(`([A-Za-z_][A-Za-z0-9_]*)\.`)
-
 // canonicalTypeQualifiers rewrites import-alias qualifiers in typ to canonical modules, as module declares them.
 func (vm *VM) canonicalTypeQualifiers(typ, module string) string {
 	if !strings.Contains(typ, ".") {
@@ -528,10 +525,12 @@ func (vm *VM) canonicalTypeQualifiers(typ, module string) string {
 	if len(aliases) == 0 {
 		return typ
 	}
-	return qualifiedTypeName.ReplaceAllStringFunc(typ, func(match string) string {
-		if canonical, ok := aliases[strings.TrimSuffix(match, ".")]; ok {
-			return canonical + "."
+	return native.QualifyTypeNames(typ, func(name string) string {
+		if dot := strings.LastIndexByte(name, '.'); dot > 0 {
+			if canonical, ok := aliases[name[:dot]]; ok {
+				return canonical + name[dot:]
+			}
 		}
-		return match
+		return name
 	})
 }

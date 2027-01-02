@@ -3,7 +3,6 @@ package evaluator
 import (
 	"bufio"
 	"bytes"
-	"database/sql"
 	"geblang/internal/ast"
 	"geblang/internal/runtime"
 	"os"
@@ -21,7 +20,7 @@ type handleStore struct {
 	ownersMu             sync.Mutex
 	owners               map[int64]*Evaluator
 	dbMu                 sync.Mutex
-	dbs                  map[int64]*sql.DB
+	dbs                  map[int64]*dbPool
 	dbDrivers            map[int64]string
 	dbPinned             map[int64]bool
 	txs                  map[int64]*dbTxHandle
@@ -49,6 +48,7 @@ type handleStore struct {
 	webApps              map[int64]*webApp
 	wsMu                 sync.Mutex
 	websockets           map[int64]*wsHandle
+	shutWebsockets       map[int64]bool // closed by the program's shutdown, before their handlers closed them
 	netMu                sync.Mutex
 	netHandles           map[int64]*netHandle
 	netServerMu          sync.Mutex

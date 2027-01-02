@@ -350,6 +350,14 @@ type VM struct {
 	pendingReturn returnSite
 	// returnFitsCache holds what returnFits worked out for each direct call.
 	returnFitsCache map[*int64]returnFits
+
+	// Fields above keep the cache lines that calls use together.
+	// stopIP is where dispatchLoop ran off the end of its code, which a view ending after one instruction makes the next position.
+	stopIP int
+	// native is nil except in native builds and the stepwise test mode.
+	native *nativeState
+	// callerTrace, set only on a stand-in for suspended code, is the whole trace above this run.
+	callerTrace *callerTrace
 }
 
 // scopedHandlerLoader runs a cross-module isolated handler with an explicit native caller for its request scope.
@@ -368,6 +376,8 @@ type ModuleLoader interface {
 	CallModuleClosure(closure runtime.BytecodeClosure, args []runtime.Value, caller *VM) (runtime.Value, error)
 	// CallModuleHandlerIsolated runs a cross-module server handler (function or closure) on its home module's VM with per-request isolation, the same isolation a same-module handler gets, so handler state is not shared across requests.
 	CallModuleHandlerIsolated(fn runtime.Value, module string, args []runtime.Value, caller *VM) (runtime.Value, error)
+	// ModuleBundled reports whether a loaded module is the stdlib's own source.
+	ModuleBundled(module string) bool
 	// ConstructModuleClass constructs class in its home chunk. typeArgs
 	// carries the call site's positional explicit `<TypeArgs>` (nil when
 	// none); the home VM zips them against the class's type parameters.
@@ -428,9 +438,7 @@ type ModuleLoader interface {
 	CallModuleOverloadedSpread(module string, indices []int64, name string, args []runtime.Value, names []string, fromSpread []bool, caller *VM) (runtime.Value, error)
 	// CallParentInModuleNamed is CallParentInModule with named-argument metadata, bound against the parent's signature in its home chunk; fromSpread marks names a dict spread gave, nil for a call without one.
 	CallParentInModuleNamed(module string, className string, methodName string, instance *runtime.Instance, args []runtime.Value, names []string, fromSpread []bool, caller *VM) (runtime.Value, error)
-	// ImmutableFieldsForModuleClass returns the set-once `@immutable`
-	// field names declared on a class in another module, so a subclass
-	// can lock them after its cross-module parent constructor runs.
+	// ImmutableFieldsForModuleClass returns the set-once fields that the constructor of another module's class locks; none without a constructor.
 	ImmutableFieldsForModuleClass(module string, className string) []string
 	// FindClassByName looks up a class by its bare (unqualified) name
 	// across every loaded module. Returns nil when nothing matches.
@@ -618,6 +626,8 @@ type iteratorValue struct {
 	// already implements __next/__done). next() calls
 	// userIterDone()/userIterNext() per step.
 	userIter *runtime.Instance
+	// ownsCursor is set when only this loop holds the cursor behind userIter, or what its source opened.
+	ownsCursor bool
 }
 
 func (v *iteratorValue) TypeName() string { return "iterator" }
@@ -842,7 +852,7 @@ func (vm *VM) callForeignDunder(instance *runtime.Instance, name string, args []
 		if vm.moduleLoader == nil {
 			return nil, false, nil
 		}
-		result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, name, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
+		result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, name, instance, vm.moduleCallArgs(args), vm)
 		return result, true, bridgedError(err)
 	}
 	classInfo, ok := vm.classInfo(instance.Class.Name)
@@ -1005,8 +1015,10 @@ func (vm *VM) runSettled() (err error) {
 
 func (vm *VM) Run() (err error) {
 	vm.enterRun()
-	if adopter, ok := vm.moduleLoader.(entryChunkAdopter); ok && vm.moduleName == "" {
-		adopter.AdoptEntryChunk(vm.chunk)
+	if vm.moduleName == "" {
+		if adopter, ok := vm.moduleLoader.(entryChunkAdopter); ok {
+			adopter.AdoptEntryChunk(vm.chunk)
+		}
 	}
 	if !vm.runSuppressCleanup {
 		// Mirror the evaluator's behaviour: after a script finishes
@@ -1022,24 +1034,37 @@ func (vm *VM) Run() (err error) {
 			}
 		}
 	}
-	inlineExitDepth := vm.runInlineExitDepth
 	oldInDispatch := vm.inDispatchLoop
 	vm.inDispatchLoop = true
-	defer func() {
-		vm.inDispatchLoop = oldInDispatch
-		if !oldInDispatch && len(vm.leases) > 0 {
-			vm.releaseLeases()
-		}
-	}()
-	// Hoist instructions so the dispatch loop reads from a stable pointer.
+	defer vm.leaveDispatch(oldInDispatch)
+	return vm.runToEnd()
+}
+
+func (vm *VM) leaveDispatch(nested bool) {
+	vm.inDispatchLoop = nested
+	if nested {
+		return
+	}
+	if vm.native != nil && vm.native.family != nil {
+		vm.leaveFamily()
+	}
+	if len(vm.leases) > 0 {
+		vm.releaseLeases()
+	}
+}
+
+// runToEnd runs the dispatch loop, entering it again at the handler of each fault that one catches.
+func (vm *VM) runToEnd() error {
+	inlineExitDepth := vm.runInlineExitDepth
 	instructions := vm.curMod.Chunk.Instructions
-	// A runtime fault returned by the dispatch loop is routed to the
-	// nearest active try/catch (parity with the evaluator); fatal and
-	// unhandled faults terminate. On a catch, the loop re-enters at the
-	// handler IP via runEntryIP.
 	for {
-		loopErr := vm.dispatchLoop(instructions, inlineExitDepth)
-		if loopErr == nil {
+		var loopErr error
+		if stepEverything {
+			loopErr = vm.dispatch(instructions, inlineExitDepth)
+		} else {
+			loopErr = vm.dispatchLoop(instructions, inlineExitDepth)
+		}
+		if loopErr == nil || loopErr == errRunEnded {
 			return nil
 		}
 		if loopErr == errWrapperEntry {
@@ -1050,34 +1075,43 @@ func (vm *VM) Run() (err error) {
 			}
 			loopErr = err
 		}
-		var exit ExitError
-		if errors.As(loopErr, &exit) {
-			var caught bool
-			var cleanupIP int
-			if loopErr, caught, cleanupIP = vm.unwindForExit(exit); cleanupIP >= 0 {
-				vm.runEntryIP = cleanupIP
-				continue
-			}
-			if !caught {
-				return loopErr
-			}
-		}
-		resumeIP, fatal, routeErr := vm.routeRuntimeFault(loopErr)
-		if routeErr != nil {
-			return routeErr
-		}
-		if fatal {
-			return loopErr
+		resumeIP, err := vm.resumeAfter(loopErr)
+		if err != nil {
+			return err
 		}
 		vm.runEntryIP = resumeIP
 	}
+}
+
+// resumeAfter returns where this run goes on after an error or exit, or the error that ends it.
+func (vm *VM) resumeAfter(loopErr error) (int, error) {
+	var exit ExitError
+	if errors.As(loopErr, &exit) {
+		var caught bool
+		var cleanupIP int
+		if loopErr, caught, cleanupIP = vm.unwindForExit(exit); cleanupIP >= 0 {
+			return cleanupIP, nil
+		}
+		if !caught {
+			return 0, loopErr
+		}
+	}
+	resumeIP, fatal, routeErr := vm.routeRuntimeFault(loopErr)
+	if routeErr != nil {
+		return 0, routeErr
+	}
+	if fatal {
+		return 0, loopErr
+	}
+	return resumeIP, nil
 }
 
 // dispatchLoop runs bytecode from runEntryIP to completion or to the
 // first returned fault. Run() wraps it so a fault can be routed to a
 // try/catch instead of terminating the VM.
 func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) error {
-	for ip := vm.runEntryIP; ip < len(instructions); ip++ {
+	ip := vm.runEntryIP
+	for ; ip < len(instructions); ip++ {
 		instruction := &instructions[ip]
 		switch instruction.Op {
 		case OpNoop:
@@ -1932,7 +1966,9 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err != nil {
 				return vm.runtimeError(*instruction, "%s", err.Error())
 			}
+			vm.callSiteLine = int(instruction.Line)
 			result, err := vm.contains(needle, container)
+			vm.callSiteLine = 0
 			if err != nil {
 				return vm.callPropagate(*instruction, err)
 			}
@@ -1951,6 +1987,8 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			if err := vm.iterInit(*instruction); err != nil {
 				return err
 			}
+		case OpLoopSource:
+			vm.openLoopSource(*instruction)
 		case OpCheckIterable:
 			if err := vm.checkIterable(*instruction); err != nil {
 				return err
@@ -2082,6 +2120,12 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 						vm.push(runtime.Type{Name: v.TypeName()})
 					}
 				default:
+					if len(instruction.Operands) > 0 {
+						if field, ok := runtime.TypeField(value); ok {
+							vm.push(field)
+							break
+						}
+					}
 					vm.push(runtime.Type{Name: value.TypeName()})
 				}
 			}
@@ -2193,13 +2237,17 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			}
 			ip = nextIP
 		case OpWithEnter:
+			vm.callSiteLine = int(instruction.Line)
 			nextIP, err := vm.withEnter(*instruction, ip)
+			vm.callSiteLine = 0
 			if err != nil {
 				return err
 			}
 			ip = nextIP
 		case OpWithExit:
+			vm.callSiteLine = int(instruction.Line)
 			nextIP, err := vm.withExit(*instruction, ip)
+			vm.callSiteLine = 0
 			if err != nil {
 				return err
 			}
@@ -3116,6 +3164,7 @@ func (vm *VM) dispatchLoop(instructions []Instruction, inlineExitDepth int) erro
 			ip = nextIP
 		}
 	}
+	vm.stopIP = ip
 	return nil
 }
 
@@ -3375,7 +3424,7 @@ func (vm *VM) equal(instruction Instruction, ip int) (int, error) {
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			saved := vm.atImplicitCall(instruction.Line)
-			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, "__eq", instance, vm.wrapStatefulNativeArgs("", "", []runtime.Value{right}), vm)
+			result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, "__eq", instance, vm.moduleCallArgs([]runtime.Value{right}), vm)
 			vm.callSiteLine = saved
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -3802,7 +3851,8 @@ func (vm *VM) loadImport(canonical, alias string) (*runtime.Module, error) {
 // OnImportsLoaded calls done once the leading import statements of vm's chunk have all run on vm.
 func (vm *VM) OnImportsLoaded(done func()) {
 	pending := 0
-	for _, instruction := range vm.chunk.Instructions {
+	for i := range vm.chunk.Instructions {
+		instruction := vm.chunk.at(i)
 		if instruction.Op != OpImportModule && instruction.Op != OpImportFrom {
 			break
 		}
@@ -3839,9 +3889,10 @@ func (vm *VM) throw(instruction Instruction, ip int) (int, error) {
 		return 0, vm.runtimeError(instruction, "throw expects Error, got %s", value.TypeName())
 	}
 	if errValue.HasStackTrace() && !errValue.TraceSealed() {
-		frames, top, linked, _ := vm.snapshotTrace()
+		// A linked trace without a top-level line ends at a task or generator body, whose receiver continues it.
+		frames, top, _, _ := vm.snapshotTrace()
 		body := vm.traceBody()
-		errValue.SealOnRethrow(body, linked || top != 0 || (len(frames) == 0 && body == 0 && vm.traceHost == nil))
+		errValue.SealOnRethrow(body, top != 0 || (len(frames) == 0 && body == 0 && vm.traceHost == nil))
 	}
 	errValue = vm.withErrorStackTrace(errValue, int(instruction.Line))
 	vm.pendingThrow = &errValue
@@ -3896,6 +3947,7 @@ func (vm *VM) fatalError(instruction Instruction, format string, args ...any) er
 func (vm *VM) routeRuntimeFault(loopErr error) (resumeIP int, fatal bool, routeErr error) {
 	value, isFatal := vm.faultToRuntimeError(loopErr)
 	if isFatal {
+		vm.releaseLoopCursors()
 		return 0, true, nil
 	}
 	vm.unwindLine = int32(value.ErrorLine)
@@ -4076,6 +4128,7 @@ func (vm *VM) rethrow(instruction Instruction, ip int) (int, error) {
 func (vm *VM) jumpToExceptionHandler(instruction Instruction, ip int) (int, error) {
 	if !vm.pendingExit && vm.pendingThrow.IsFatal() {
 		// A FatalError skips every catch, finally, with cleanup and deferred call.
+		vm.releaseLoopCursors()
 		return 0, vm.uncaughtThrowError(instruction, *vm.pendingThrow)
 	}
 	if len(vm.exceptionHandlers) <= vm.runHandlerBaseline {
@@ -4924,7 +4977,7 @@ func (vm *VM) callBinaryOperatorMethod(instruction Instruction, ip int, left run
 			return 0, true, vm.runtimeError(instruction, "bytecode module loader is not configured")
 		}
 		saved := vm.atImplicitCall(instruction.Line)
-		result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, methodName, instance, vm.wrapStatefulNativeArgs("", "", []runtime.Value{right}), vm)
+		result, err := vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, methodName, instance, vm.moduleCallArgs([]runtime.Value{right}), vm)
 		vm.callSiteLine = saved
 		if err != nil {
 			nextIP, perr := vm.propagateModuleError(instruction, ip, err)
@@ -5588,16 +5641,53 @@ func (vm *VM) iterInit(instruction Instruction) error {
 	if err != nil {
 		return err
 	}
-	if iter.generator != nil {
-		vm.openGenerators = append(vm.openGenerators, openGenerator{gen: iter.generator, depth: len(vm.defers), handlers: len(vm.exceptionHandlers), frames: len(vm.frames)})
+	var cursor runtime.LoopCursor
+	if len(instruction.Operands) == 1 {
+		cursor = vm.claimCursor(iter, instruction.Operands[0])
+	} else if len(instruction.Operands) == 2 && vm.claimLoopSource(iter, instruction.Operands[1]) {
+		vm.push(iter)
+		return nil
+	}
+	if iter.generator != nil || cursor != nil {
+		vm.openGenerators = append(vm.openGenerators, openGenerator{iter: iter, gen: iter.generator, cursor: cursor, depth: len(vm.defers), handlers: len(vm.exceptionHandlers), frames: len(vm.frames)})
 	}
 	vm.push(iter)
 	return nil
 }
 
-// openGenerator is a generator a for-in loop is walking; unwinding out of the loop closes it like the evaluator does.
+// claimCursor gives the loop its cursor when the query call's receiver was a native connection, transaction or statement.
+func (vm *VM) claimCursor(iter *iteratorValue, ownerSlot int64) runtime.LoopCursor {
+	if iter.userIter == nil {
+		return nil
+	}
+	value, err := vm.getLocal(ownerSlot)
+	if err != nil {
+		return nil
+	}
+	owner, ok := value.(*runtime.Instance)
+	if !ok || owner.Class == nil || !owner.Class.OpensCursors {
+		return nil
+	}
+	cursor := runtime.LoopCursorOf(iter.userIter)
+	iter.ownsCursor = cursor != nil
+	return cursor
+}
+
+// releaseLoopCursors closes the open loops' cursors when a FatalError leaves them without running any program code.
+func (vm *VM) releaseLoopCursors() {
+	for i := range vm.openGenerators {
+		if cursor := vm.openGenerators[i].cursor; cursor != nil {
+			cursor.ReleaseCursor()
+		}
+	}
+}
+
+// openGenerator is a generator or owned cursor a for-in loop is walking; unwinding out of the loop closes it like the evaluator does.
 type openGenerator struct {
+	// iter is nil until the loop starts.
+	iter     *iteratorValue
 	gen      *runtime.Generator
+	cursor   runtime.LoopCursor
 	depth    int
 	handlers int
 	frames   int
@@ -5616,9 +5706,12 @@ func (vm *VM) closeOpenGenerators(depth, handlers int, line int32) error {
 		}
 		vm.openGenerators[len(vm.openGenerators)-1] = openGenerator{}
 		vm.openGenerators = vm.openGenerators[:len(vm.openGenerators)-1]
-		if err := top.gen.CloseFor(vm); err != nil {
-			result = vm.closeFault(err, top.frames, line)
+		if top.gen != nil {
+			if err := top.gen.CloseFor(vm); err != nil {
+				result = vm.closeFault(err, top.frames, line)
+			}
 		}
+		vm.releaseCursor(top.cursor)
 	}
 	return result
 }
@@ -6014,16 +6107,24 @@ func (vm *VM) iterClose(instruction Instruction) error {
 		return vm.callPropagate(instruction, err)
 	}
 	iter, ok := value.(*iteratorValue)
-	if !ok || iter.generator == nil {
+	if !ok || iter.generator == nil && !iter.ownsCursor {
 		return nil
 	}
+	var cursor runtime.LoopCursor
 	for i := len(vm.openGenerators) - 1; i >= 0; i-- {
-		if vm.openGenerators[i].gen == iter.generator {
+		if vm.openGenerators[i].iter == iter {
+			cursor = vm.openGenerators[i].cursor
 			vm.openGenerators = slices.Delete(vm.openGenerators, i, i+1)
 			break
 		}
 	}
-	if err := iter.generator.CloseFor(vm); err != nil {
+	if iter.generator == nil {
+		vm.releaseCursor(cursor)
+		return nil
+	}
+	err = iter.generator.CloseFor(vm)
+	vm.releaseCursor(cursor)
+	if err != nil {
 		if code, ok := runtime.SysExitCode(err); ok {
 			return ExitError{Code: code}
 		}
@@ -6463,7 +6564,11 @@ var errUserIterPlaceholder = errors.New("user iterator must be advanced via VM")
 
 func (iter *rangeIterator) next() (runtime.Value, bool) {
 	if iter.small {
-		return iter.nextSmall()
+		i, ok := iter.advance()
+		if !ok {
+			return nil, false
+		}
+		return runtime.SmallInt{Value: i}, true
 	}
 	if !rangeContains(iter.current, iter.end, iter.step, iter.exclusive) {
 		return nil, false
@@ -6473,11 +6578,11 @@ func (iter *rangeIterator) next() (runtime.Value, bool) {
 	return value, true
 }
 
-// nextSmall is next for a range whose bounds fit in int64. It stops instead
+// advance is next for a range whose bounds fit in int64. It stops instead
 // of wrapping if the next value would overflow.
-func (iter *rangeIterator) nextSmall() (runtime.Value, bool) {
+func (iter *rangeIterator) advance() (int64, bool) {
 	if iter.done {
-		return nil, false
+		return 0, false
 	}
 	cur, end, step := iter.cur, iter.endSmall, iter.stepSmall
 	var inRange bool
@@ -6493,7 +6598,7 @@ func (iter *rangeIterator) nextSmall() (runtime.Value, bool) {
 	}
 	if !inRange {
 		iter.done = true
-		return nil, false
+		return 0, false
 	}
 	next := cur + step
 	if (step > 0 && next < cur) || (step < 0 && next > cur) {
@@ -6501,7 +6606,7 @@ func (iter *rangeIterator) nextSmall() (runtime.Value, bool) {
 	} else {
 		iter.cur = next
 	}
-	return runtime.SmallInt{Value: cur}, true
+	return cur, true
 }
 
 func rangeContains(current *big.Int, end *big.Int, step *big.Int, exclusive bool) bool {
@@ -6663,6 +6768,9 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 	}
 	if len(thrown.TraceFrames) > 0 && vm.inlineFault == &thrown.TraceFrames[0] {
 		vm.inlineFault = nil
+		if vm.runsCompiled() && tracedWhole(&thrown) {
+			return thrown
+		}
 		caller := len(thrown.TraceFrames) - vm.contractFrameCount(len(vm.frames))
 		if caller == 0 && thrown.ErrorLine == 0 {
 			thrown.ErrorLine = boundaryLine
@@ -6673,7 +6781,7 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 		}
 		return thrown
 	}
-	outer, outerTop, linked, outerSource := vm.snapshotTrace()
+	outer, outerTop, linked, outerSource := vm.snapshotCallers()
 	thrown.CallerLinked = linked
 	if len(outer) > 0 {
 		if len(thrown.TraceFrames) > 0 {
@@ -6681,9 +6789,12 @@ func (vm *VM) mergeBoundaryFrames(thrown runtime.Error, boundaryLine int) runtim
 			if boundaryLine != 0 {
 				outer[0].CallLine = boundaryLine
 			}
-		} else if thrown.ErrorLine == 0 {
-			// Raised entering a frameless run: the boundary call is where it failed.
-			thrown.ErrorLine = boundaryLine
+		} else {
+			outer[0].CallLine = 0
+			if thrown.ErrorLine == 0 {
+				// Raised entering a frameless run: the boundary call is where it failed.
+				thrown.ErrorLine = boundaryLine
+			}
 		}
 		thrown.AppendOuterFrames(outer)
 		thrown.TopLevelLine, thrown.TopLevelSource = outerTop, outerSource
@@ -6804,7 +6915,7 @@ func (vm *VM) registerDefer(instruction *Instruction, entry int) error {
 	if base < 0 {
 		return vm.fatalError(*instruction, "stack underflow")
 	}
-	if err := vm.checkSpreadOperands(*instruction, vm.curMod.Chunk.Instructions[entry], vm.stack[base:]); err != nil {
+	if err := vm.checkSpreadOperands(*instruction, *vm.curMod.Chunk.at(entry), vm.stack[base:]); err != nil {
 		return err
 	}
 	action := deferredAction{entry: entry, literalArgs: vm.pendingLiteralArgs, callTypeArgs: vm.pendingCallTypeArgs, typeBindings: vm.pendingTypeBindings}
@@ -6995,6 +7106,9 @@ func (vm *VM) lowerConstantName(index int64, original string) string {
 func cloneContainerDefault(v runtime.Value) runtime.Value {
 	switch val := v.(type) {
 	case runtime.Dict:
+		if val.Len() == 0 {
+			return runtime.NewDict()
+		}
 		cloned := make(map[string]runtime.DictEntry, val.Len())
 		order := make([]string, 0, val.Len())
 		val.ForEachEntry(func(k string, entry runtime.DictEntry) bool {
@@ -7162,7 +7276,7 @@ func indexInt(value runtime.Value) (int, error) {
 // Hot opcode handlers that already produce VMValue should call pushVM
 // directly to skip the conversion.
 func (vm *VM) push(value runtime.Value) {
-	vm.stack = append(vm.stack, runtime.VMValueFromValue(value))
+	vm.stack = append(vm.stack, runtime.VMValueOfResult(value))
 	if len(vm.stack) > vm.stackHigh {
 		vm.stackHigh = len(vm.stack)
 	}
@@ -7723,19 +7837,28 @@ func (vm *VM) dropInlineRunFrames(baseline int) {
 	}
 }
 
-// Converts outermost-first frame snapshot to innermost-first contract frames; frame i pairs its CallLine with frame i+1's callLine.
-func (vm *VM) snapshotContractFrames() (frames []runtime.StackFrame, topLevelLine int) {
-	frames, topLevelLine, _, _ = vm.snapshotTrace()
-	return frames, topLevelLine
-}
-
 // snapshotTrace continues the snapshot through the caller VMs of a cross-module or wrapper run; linked reports that it did, top locates topLevelLine.
 func (vm *VM) snapshotTrace() (frames []runtime.StackFrame, topLevelLine int, linked bool, top runtime.FrameSource) {
-	frames, topLevelLine = vm.ownContractFrames()
-	if vm.traceHost == nil {
+	frames, topLevelLine, linked, top = vm.snapshotCallers()
+	if linked && len(frames) > 0 {
+		// The innermost frame made no call; a line there would fold it into its recursive callers.
+		frames[0].CallLine = 0
+	}
+	return frames, topLevelLine, linked, top
+}
+
+// snapshotCallers is snapshotTrace for frames that go below another trace: from a run without frames, the first keeps the line of its call.
+func (vm *VM) snapshotCallers() (frames []runtime.StackFrame, topLevelLine int, linked bool, top runtime.FrameSource) {
+	alone := vm.traceHost == nil && vm.pendingTraceHost == nil && len(vm.reentrySaved) == 0
+	var code *codeTrace
+	if compiledPrograms != nil && (!alone || vm.runsCompiled()) {
+		code = readCodeTrace()
+	}
+	frames, topLevelLine = vm.liveActivation().contractFrames(code)
+	if alone {
 		return frames, topLevelLine, false, vm.traceSource()
 	}
-	return vm.linkedSnapshot(frames, topLevelLine)
+	return vm.linkedSnapshot(frames, topLevelLine, code)
 }
 
 // decoratedSpan marks the innermost end frames of a trace that one decorated call produced.
@@ -7744,35 +7867,149 @@ type decoratedSpan struct {
 	name string
 }
 
+// activation is one run on a VM: a module worker entered again while it runs has one per entry.
+type activation struct {
+	vm *VM
+	// frames is how many of vm's frames existed when this activation was suspended.
+	frames int
+	// entries is how many re-entries of vm this activation is within.
+	entries int
+	traceState
+}
+
+func (vm *VM) liveActivation() activation {
+	return activation{vm: vm, frames: len(vm.frames), entries: len(vm.reentrySaved), traceState: traceState{baseline: vm.traceFrameBaseline, host: vm.traceHost, pending: vm.pendingTraceHost, hostLine: vm.traceHostLine, hofLine: vm.hofCallLine, callLine: vm.callSiteLine, decorated: vm.traceHostDecorated}}
+}
+
+// traceWalk follows suspended runs outwards, counting the entries it has passed on each re-entered VM.
+type traceWalk struct {
+	at     activation
+	passed callChain
+	code   *codeTrace // nil unless compiled code is running
+}
+
+// relays reports a worker that runs no code of its own: it only passes an inherited call on to another module.
+func (a *activation) relays() bool {
+	return a.frames <= a.baseline && a.line() == 0
+}
+
+// caller moves to the run that started the current one, past any relays, and returns the line it did so from, or 0 when that is unknown.
+func (w *traceWalk) caller() int {
+	from := w.at
+	line := w.step()
+	for line == 0 && w.at != from && w.at.relays() {
+		from = w.at
+		line = w.step()
+	}
+	return line
+}
+
+func (w *traceWalk) step() int {
+	cur := w.at
+	if cur.host == nil && cur.pending != nil && cur.relays() {
+		w.at = w.suspended(cur.pending)
+		return w.at.line()
+	}
+	if cur.host != nil {
+		if cur.host == cur.vm {
+			return 0
+		}
+		w.at = w.suspended(cur.host)
+		if w.code.called() {
+			return w.code.callLine()
+		}
+		return cur.hostLine
+	}
+	entries := cur.vm.reentrySaved
+	passed := w.passed.usedOf(cur.vm)
+	if *passed >= len(entries) {
+		return 0
+	}
+	*passed++
+	entry := &entries[len(entries)-*passed]
+	if entry.caller == nil {
+		return 0
+	}
+	w.at = w.suspended(entry.caller)
+	if w.code.called() {
+		return w.code.callLine()
+	}
+	return w.at.line()
+}
+
+func (a *activation) line() int {
+	if a.callLine != 0 {
+		return a.callLine
+	}
+	return a.hofLine
+}
+
+// suspended is vm as the run being left found it, before any entry already passed.
+func (w *traceWalk) suspended(vm *VM) activation {
+	passed := *w.passed.usedOf(vm)
+	if passed == 0 {
+		return vm.liveActivation()
+	}
+	entries := vm.reentrySaved
+	frames := vm.traceFrameBaseline
+	if passed > 1 {
+		frames = entries[len(entries)-passed+1].trace.baseline
+	}
+	return activation{vm: vm, frames: frames, entries: len(entries) - passed, traceState: entries[len(entries)-passed].trace}
+}
+
+// runsDetachedBody reports that vm's first frame is the outermost call of a task or generator body, directly or on the wrapper that the body's worker starts.
+func (vm *VM) runsDetachedBody() bool {
+	if vm.detachedID != 0 {
+		return true
+	}
+	starter := vm.wrapperHost
+	return starter != nil && starter.detachedID != 0 && len(starter.frames) == 0
+}
+
+// runsDetachedBody is the VM's, or true of a run in another module that a body's worker starts.
+func (a *activation) runsDetachedBody() bool {
+	return a.vm.runsDetachedBody() || a.host != nil && a.host.detachedID != 0 && len(a.host.frames) == 0
+}
+
 // linkedSnapshot appends each suspended host's frames; any broken link leaves only this VM's own frames for the boundary merge to finish.
-func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.StackFrame, int, bool, runtime.FrameSource) {
+func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int, code *codeTrace) ([]runtime.StackFrame, int, bool, runtime.FrameSource) {
 	frames, top, topSource := append([]runtime.StackFrame(nil), own...), ownTop, vm.traceSource()
 	var spans []decoratedSpan
-	for cur, hops := vm, 0; ; hops++ {
-		host := cur.traceHost
-		if host == nil || host == cur || cur.traceHostLine == 0 || hops > maxTraceHops {
-			// A root inside a nested run hides its outer frames, so only an unnested root completes the chain.
-			if cur == vm || !cur.traceRoot || cur.traceFrameBaseline != 0 || top == 0 {
+	walk := traceWalk{at: vm.liveActivation(), code: code}
+	for hops := 0; ; hops++ {
+		cur := walk.at
+		line := 0
+		if hops <= maxTraceHops {
+			line = walk.caller()
+		}
+		if line == 0 {
+			// A task's outermost call has no line; any other root inside a nested run hides its outer frames, so only an unnested one completes the chain.
+			if hops == 0 || cur.baseline != 0 || !cur.runsDetachedBody() && (!cur.vm.traceRoot || top == 0) {
 				return own, ownTop, false, vm.traceSource()
 			}
 			break
 		}
-		if cur.traceHostDecorated != "" {
-			spans = append(spans, decoratedSpan{end: len(frames), name: cur.traceHostDecorated})
+		if cur.decorated != "" {
+			spans = append(spans, decoratedSpan{end: len(frames), name: cur.decorated})
 		}
-		outer, outerTop := host.ownContractFrames()
-		topSource = host.traceSource()
+		host := walk.at
+		if outer := host.vm.callerTrace; outer != nil {
+			frames, top, topSource = append(frames, outer.frames...), outer.topLine, outer.topSource
+			break
+		}
+		outer, outerTop := host.contractFrames(code)
+		topSource = host.vm.traceSource()
 		if len(outer) == 0 {
-			top = cur.traceHostLine
-		} else {
-			outer[0].CallLine = cur.traceHostLine
-			// A frame entered without a call site (destructor, implicit dunder) leaves the chain for the boundary merge to finish.
-			if slices.ContainsFunc(outer, func(f runtime.StackFrame) bool { return f.CallLine == 0 }) {
-				return own, ownTop, false, vm.traceSource()
-			}
-			frames, top = append(frames, outer...), outerTop
+			top = line
+			continue
 		}
-		cur = host
+		outer[0].CallLine = line
+		// A frame entered without a call site (destructor, implicit dunder) leaves the chain for the boundary merge to finish.
+		if slices.ContainsFunc(outer, func(f runtime.StackFrame) bool { return f.CallLine == 0 }) {
+			return own, ownTop, false, vm.traceSource()
+		}
+		frames, top = append(frames, outer...), outerTop
 	}
 	for _, span := range spans {
 		restampDecoratedTrace(frames[:span.end], span.name)
@@ -7780,14 +8017,22 @@ func (vm *VM) linkedSnapshot(own []runtime.StackFrame, ownTop int) ([]runtime.St
 	return frames, top, true, topSource
 }
 
-const maxTraceHops = 256
+// maxTraceHops is above what the call depth limit allows; giving up sooner repeats the walk at every boundary the error crosses.
+const maxTraceHops = 1 << 17
 
-func (vm *VM) ownContractFrames() (frames []runtime.StackFrame, topLevelLine int) {
-	return vm.contractFramesBelow(len(vm.frames))
+func (a activation) contractFrames(code *codeTrace) (frames []runtime.StackFrame, topLevelLine int) {
+	if code != nil {
+		return code.frames(a)
+	}
+	return a.vm.contractFramesBetween(a.baseline, a.frames)
 }
 
 // contractFrameCount is len(contractFramesBelow(n)) without building the frames.
 func (vm *VM) contractFrameCount(n int) int {
+	if vm.runsCompiled() {
+		frames, _ := vm.contractFramesBelow(n)
+		return len(frames)
+	}
 	count := 0
 	for i := max(vm.traceFrameBaseline, 0); i < n; i++ {
 		if vm.frames[i].functionName == inlineFrameName {
@@ -7814,12 +8059,18 @@ func (vm *VM) traceSource() runtime.FrameSource {
 	return runtime.FrameSource{Module: vm.chunk.DeclaredModule, File: file, Entry: true}
 }
 
+// contractFramesBelow is this run's frames; those below traceFrameBaseline belong to the caller's run on a shared worker.
 func (vm *VM) contractFramesBelow(n int) (frames []runtime.StackFrame, topLevelLine int) {
-	// A synchronous re-entry on a shared worker starts this run's frames at traceFrameBaseline; frames below it belong to the caller's run and must not leak into this run's trace.
-	base := vm.traceFrameBaseline
-	if base < 0 {
-		base = 0
+	if !vm.runsCompiled() {
+		return vm.contractFramesBetween(vm.traceFrameBaseline, n)
 	}
+	run := vm.liveActivation()
+	run.frames = n
+	return run.contractFrames(readCodeTrace())
+}
+
+func (vm *VM) contractFramesBetween(base, n int) (frames []runtime.StackFrame, topLevelLine int) {
+	base = max(base, 0)
 	if n <= base {
 		return nil, 0
 	}
@@ -7995,6 +8246,16 @@ func bridgedError(err error) error {
 	return bridgedCallError{inner: err}
 }
 
+// leaveDetachedBody lets a trace that is complete within a task or generator body continue into the code that receives its error.
+func leaveDetachedBody(err error) error {
+	fault, ok := boundaryFaultToError(err)
+	if !ok || !fault.CallerLinked || fault.TopLevelLine != 0 {
+		return err
+	}
+	fault.CallerLinked = false
+	return bridgedError(vmThrownError{err: fault})
+}
+
 func (vm *VM) withBridgedCallerFrames(err error, thrown runtime.Error, callLine int) runtime.Error {
 	var bridged bridgedCallError
 	if !errors.As(err, &bridged) || len(thrown.TraceFrames) == 0 || thrown.CallerLinked || thrown.TraceSealed() {
@@ -8072,15 +8333,4 @@ func (vm *VM) loadInterface(instruction Instruction) error {
 	}
 	vm.push(vm.buildRuntimeInterface(name, map[string]bool{}))
 	return nil
-}
-
-func (spec vmTypeSpec) elementTags(n int) []string {
-	if len(spec.argTags) >= n {
-		return spec.argTags[:n:n]
-	}
-	tags := make([]string, n)
-	for i := range tags {
-		tags[i] = elementSpecTag(spec.args[i])
-	}
-	return tags
 }

@@ -2,7 +2,6 @@ package ffi
 
 import (
 	"fmt"
-	"math"
 	"unsafe"
 )
 
@@ -69,10 +68,4 @@ func BytesView(ptr uintptr, length int) ([]byte, error) {
 		return nil, fmt.Errorf("ffi.bytesView: NULL pointer with length %d", length)
 	}
 	return unsafe.Slice((*byte)(ForeignPointer(ptr)), length), nil
-}
-
-// Float64FromBits exists so test code can compare exact bit
-// patterns. Trivially exported for symmetry with math.Float64bits.
-func Float64FromBits(bits uint64) float64 {
-	return math.Float64frombits(bits)
 }

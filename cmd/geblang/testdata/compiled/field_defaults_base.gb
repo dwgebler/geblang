@@ -1,0 +1,13 @@
+module field_defaults_base;
+
+export func word(): string { return "away"; }
+
+export func fails(int n): int { throw ValueError("no default ${n}"); }
+
+func side(): int { return 4; }
+
+export class Shape {
+    int width = side();
+    list<int> sizes = [side(), side() + 1];
+    func area(): int { return this.width * this.sizes[1]; }
+}

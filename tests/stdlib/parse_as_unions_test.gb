@@ -1,0 +1,284 @@
+/**
+ * @title parseAs builds the matching member of a union
+ * @summary A value that already has one of the types of a union is kept;
+ *          otherwise the only class, enum or collection it can become is
+ *          built, and a value that could become several is an error.
+ */
+import test;
+import json;
+import toml;
+import xml;
+import yaml;
+import datetime as dt;
+import parse_as_unions_donor as donor;
+
+enum Status: string {
+    Paid = "paid",
+    Open = "open"
+}
+
+enum Level: int {
+    Low = 1,
+    High = 2
+}
+
+class Card {
+    string brand = "";
+}
+
+class Box<T> {
+    ?T item = null;
+}
+
+class Made {
+    string | donor.Customer owner;
+
+    func Made(string | donor.Customer owner) {
+        this.owner = owner;
+    }
+}
+
+class Many {
+    list<string | donor.Customer> items = [];
+    dict<string, int | donor.Customer> byKey = {};
+    list<donor.Customer> | string listOrText = "";
+    list<donor.Customer> | list<string> lists = [];
+    (string | Card)[] cards = [];
+    set<string> | int tags = 0;
+    dict<string, any> | Card plain = {};
+    Status | int status = 0;
+    Level | string level = "";
+    Status | string text = "";
+    Box<donor.Customer> | string box = "";
+}
+
+class Overlap {
+    donor.CustomerRef | donor.Customer repeated = "";
+    list<?donor.CustomerRef> | Status refs = [];
+    dict<string, ?donor.CustomerRef> | Status named = {};
+    float | donor.Customer rate = 0.0f;
+    list<decimal> | donor.Customer amounts = [];
+    decimal | donor.Customer price = 0.0;
+    dict<int, string> | donor.Customer keyed = {};
+    dt.Instant | donor.Customer when = dt.fromUnixMillis(0);
+}
+
+class XmlCharge {
+    ?donor.CustomerRef   customer = null;
+    int | donor.Customer count = 0;
+    list<donor.Customer> | string people = "";
+    Status | int status = 0;
+}
+
+class Tag {
+    string num = "";
+}
+
+class XmlLists {
+    list<donor.Customer> | Tag who = Tag();
+    dict<string, string> | donor.Customer mixed = {};
+    list<int> | Status ints = [];
+    ?list<string> | Status texts = null;
+    list | string loose = "";
+    list<string> | list<int> | string several = "";
+}
+
+class Payment {
+    Card | donor.Customer source = Card();
+}
+
+class SubCharge extends donor.Charge {}
+
+func many(string body): any {
+    return json.parseAs(body, Many);
+}
+
+class ParseAsUnionsTest extends test.Test {
+    @test
+    func testFieldHoldsTheStringTheObjectOrNull(): void {
+        for (any target in [donor.Charge, SubCharge] as list<any>) {
+            any text = json.parseAs("{\"customer\":\"cus_1\"}", target);
+            any object = json.parseAs("{\"customer\":{\"id\":\"cus_2\",\"email\":\"e\"}}", target);
+            any none = json.parseAs("{\"customer\":null}", target);
+            this.assertEquals("cus_1", text.customer);
+            this.assertTrue(object.customer instanceof donor.Customer);
+            this.assertEquals("cus_2 e", "${object.customer.id} ${object.customer.email}");
+            this.assertNull(none.customer);
+        }
+    }
+
+    @test
+    func testConstructorReceivesTheObject(): void {
+        let made = json.parseAs("{\"owner\":{\"id\":\"cus_3\"}}", Made);
+        this.assertTrue(made.owner instanceof donor.Customer);
+    }
+
+    @test
+    func testInsideListsAndDicts(): void {
+        any r = many(
+            "{\"items\":[\"a\",{\"id\":\"b\"}],\"byKey\":{\"n\":1,\"c\":{\"id\":\"d\"}},\"cards\":[{\"brand\":\"visa\"},\"x\"]}"
+        );
+        this.assertEquals(
+            "a b 1 d visa x",
+            "${r.items[0]} ${r.items[1].id} ${r.byKey["n"]} ${r.byKey["c"].id} ${r.cards[0].brand} ${r.cards[1]}"
+        );
+    }
+
+    @test
+    func testCollectionsAreChosenByWhatTheyHold(): void {
+        any r = many(
+            "{\"listOrText\":[{\"id\":\"a\"}],\"lists\":[{\"id\":\"b\"}],\"tags\":[\"x\",\"x\"],\"box\":{\"item\":{\"id\":\"c\"}}}"
+        );
+        this.assertEquals(
+            "a b 1 c",
+            "${r.listOrText[0].id} ${r.lists[0].id} ${r.tags.length} ${r.box.item.id}"
+        );
+        this.assertEquals(["s"], many("{\"lists\":[\"s\"]}").lists);
+    }
+
+    @test
+    func testValueThatAlreadyFitsIsKept(): void {
+        any r = many("{\"plain\":{\"brand\":\"visa\"},\"text\":\"paid\",\"status\":3}");
+        this.assertEquals(
+            "dict string int",
+            "${typeof(r.plain)} ${typeof(r.text)} ${typeof(r.status)}"
+        );
+    }
+
+    @test
+    func testEnumsAreBuiltFromTheirValues(): void {
+        any r = many("{\"status\":\"paid\",\"level\":2}");
+        this.assertTrue(r.status == Status.Paid && r.level == Level.High);
+        try {
+            many("{\"status\":\"unknown\"}");
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertContains(e.message, "Status | int field Many.status");
+        }
+    }
+
+    @test
+    func testSeveralPossibleClassesAreAnError(): void {
+        try {
+            json.parseAs("{\"source\":{\"id\":\"x\"}}", Payment);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertEquals(
+                "deserialize Payment: field \"source\" could be Card or donor.Customer; define __deserialize to choose",
+                e.message
+            );
+        }
+    }
+
+    @test
+    func testMissingFieldsInsideTheObjectAreReported(): void {
+        try {
+            json.parseAs("{\"customer\":{\"email\":\"e\"}}", donor.Charge);
+            this.fail("expected a MissingFieldError");
+        } catch (MissingFieldError e) {
+            this.assertEquals("Customer.id is required (at customer.id)", e.message);
+        }
+    }
+
+    @test
+    func testYamlAndToml(): void {
+        any fromYaml = yaml.parseAs("customer:\n  id: cus_4\n", donor.Charge);
+        any fromToml = toml.parseAs("[customer]\nid = \"cus_5\"\n", donor.Charge);
+        this.assertEquals("cus_4 cus_5", "${fromYaml.customer.id} ${fromToml.customer.id}");
+    }
+
+    @test
+    func testNullsInsideCollectionsAreKept(): void {
+        any r = json.parseAs(
+            "{\"refs\":[null,{\"id\":\"a\"}],\"named\":{\"x\":null,\"y\":{\"id\":\"b\"}}}",
+            Overlap
+        );
+        this.assertNull(r.refs[0]);
+        this.assertNull(r.named["x"]);
+        this.assertEquals("a b", "${r.refs[1].id} ${r.named["y"].id}");
+    }
+
+    @test
+    func testClassNamedTwiceIsOneChoice(): void {
+        any r = json.parseAs("{\"repeated\":{\"id\":\"a\"}}", Overlap);
+        this.assertEquals("a", r.repeated.id);
+    }
+
+    @test
+    func testDataIsConvertedToTheOnlyTypeItCanHave(): void {
+        any r = json.parseAs(
+            "{\"rate\":1.5,\"amounts\":[1,2],\"price\":\"2.5\",\"keyed\":{\"id\":\"a\"},\"when\":\"2026-01-02T03:04:05Z\"}",
+            Overlap
+        );
+        this.assertTrue(r.rate == 1.5f && r.amounts == [1.0, 2.0] && r.price == 2.5);
+        this.assertEquals("a", r.keyed.id);
+        this.assertTrue(r.when instanceof dt.Instant);
+    }
+
+    @test
+    func testXmlElementsDecideByTheirShape(): void {
+        any text = xml.parseAs(
+            "<c><customer>a</customer><count>1</count><people>t</people><status>paid</status></c>",
+            XmlCharge
+        );
+        any nested = xml.parseAs(
+            "<c><customer><id>b</id></customer><count><id>c</id></count><people><id>d</id></people><people><id>e</id></people><status>4</status></c>",
+            XmlCharge
+        );
+        any attribute = xml.parseAs("<c><customer id=\"f\"/></c>", XmlCharge);
+        any empty = xml.parseAs("<c><customer/></c>", XmlCharge);
+        this.assertEquals("a 1 t", "${text.customer} ${text.count} ${text.people}");
+        this.assertTrue(text.status == Status.Paid);
+        this.assertEquals(
+            "b c d e 4 f",
+            "${nested.customer.id} ${nested.count.id} ${nested.people[0].id} ${nested.people[1].id} ${nested.status} ${attribute.customer.id}"
+        );
+        this.assertNull(empty.customer);
+    }
+
+    func xmlError(string body): string {
+        try {
+            xml.parseAs(body, XmlLists);
+        } catch (TypeError e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func testXmlListsOfOneItem(): void {
+        any one = xml.parseAs("<c><ints>5</ints><texts>a</texts></c>", XmlLists);
+        any word = xml.parseAs("<c><ints>paid</ints><texts>open</texts></c>", XmlLists);
+        any many = xml.parseAs(
+            "<c><who><id>a</id></who><who><id>b</id></who><loose>x</loose><loose>y</loose></c>",
+            XmlLists
+        );
+        this.assertEquals([5], one.ints);
+        this.assertEquals(["a"], one.texts);
+        this.assertTrue(word.ints == Status.Paid && word.texts == Status.Open);
+        this.assertEquals("b", many.who[1].id);
+        this.assertEquals(["x", "y"], many.loose);
+    }
+
+    @test
+    func testXmlThatCouldBeSeveralTypesIsAnError(): void {
+        this.assertEquals(
+            "xml.parseAs: field who could be Tag or list<donor.Customer>",
+            this.xmlError("<c><who><id>a</id></who></c>").replace("parse_as_unions_donor", "donor")
+        );
+        this.assertEquals(
+            "xml.parseAs: field several could be list<string> or list<int>",
+            this.xmlError("<c><several>1</several><several>2</several></c>")
+        );
+    }
+
+    @test
+    func testXmlAttributes(): void {
+        any r = xml.parseAs("<c><mixed id=\"a\"/></c>", XmlLists);
+        any counted = xml.parseAs("<c count=\"5\" status=\"paid\" customer=\"x\"/>", XmlCharge);
+        this.assertEquals("a", r.mixed["id"]);
+        this.assertTrue(
+            counted.count == 5 && counted.status == Status.Paid && counted.customer == "x"
+        );
+    }
+}

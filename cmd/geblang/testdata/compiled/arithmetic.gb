@@ -1,0 +1,59 @@
+import io;
+import async; import errors;
+func fib(int n): int {
+    if (n < 2) { return n; }
+    return fib(n - 1) + fib(n - 2);
+}
+func sumTo(int n): float {
+    int t = 0;
+    float f = 1.0f;
+    for (int i = 0; i < n; i++) {
+        if (i % 3 == 0 && i > 5) { t += i; } else { t = t - 1; }
+        f = f * 1.5f + 2.0f;
+        int q = t // 7;
+        t = q > 3 ? t : t + 1;
+    }
+    while (t > 10) { t = t * 2 % 9; }
+    return f;
+}
+func fact(int n): int { if (n <= 1) { return 1; } return n * fact(n - 1); }
+func depth(int n): int { return 1 + depth(n + 1); }
+func down(int n): int { if (n == 0) { return 10 // n; } return down(n - 1) + 1; }
+func tail(int n, int acc): int { if (n == 0) { return acc; } return tail(n - 1, acc + n); }
+func check(int n): int { if (n > 3) { throw Error("big ${n}"); } return n * 2; }
+func half(int n): float { return n / 2.0f; }
+int counter = 0;
+func bump(int k): int { counter = counter + k; return counter; }
+func loopBump(int n): int { int s = 0; for (int i = 0; i < n; i++) { s += bump(i); counter += 1; } return s; }
+func overflow(int a): int { int x = a; for (int i = 0; i < 70; i++) { x = x * 3 + 1; } return x; }
+func caught(int n): int {
+    int seen = 0;
+    try { for (int i = 0; i < n; i++) { seen = i; int z = 100 // (5 - i); } } catch (Error e) { io.println(e.message); }
+    return seen;
+}
+func gen(int n): generator<int> { for (int i = 0; i < n; i++) { int t = 0; for (int j = 0; j <= i; j++) { t += j; } yield t; } }
+async func work(int n): int { int t = 0; for (int i = 0; i < n; i++) { t += i * i; } return t; }
+int total = 0;
+for (int i = 0; i < 100; i++) { total = total + i; }
+io.println(total);
+io.println(fib(20));
+io.println(sumTo(50));
+io.println(fact(30));
+try { io.println(down(4)); } catch (Error e) { io.println(e.message); for (fr in errors.frames(e)) { io.println(fr); } }
+io.println(tail(100, 0));
+try { io.println(check(2) + check(5)); } catch (Error e) { for (fr in errors.frames(e)) { io.println(fr); } }
+io.println(half(3));
+io.println(loopBump(40)); io.println(counter);
+io.println(overflow(7));
+io.println(caught(9));
+for (v in gen(6)) { io.print("${v} "); }
+io.println(async.await(work(1000)));
+let fns = [];
+for (int i = 0; i < 5; i++) { let c = i * 2; fns.push(func(int x): int { int t = 0; for (int k = 0; k < x; k++) { t += c; c = c + 1; } return t; }); }
+for (f in fns) { io.print("${f(10)},"); }
+float nan = 0.0f / 0.0f;
+io.println(nan <= 1.0f); io.println(nan == nan); io.println(-7 % 3); io.println(-7 // 2); io.println(7 // -2); io.println(1 << 70); io.println(-8 >> 1);
+io.println(2.0f ** 0.5f); io.println(5 > 4.5f);
+func bad(any x): int { int t = 0; for (int i = 0; i < 10; i++) { t = t + x; } return t; }
+io.println(bad(3)); io.println(bad(2 ** 70));
+io.println(down(200000));

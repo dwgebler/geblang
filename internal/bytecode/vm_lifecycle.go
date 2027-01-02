@@ -867,6 +867,7 @@ func (root *VM) beginStep() {
 
 // endStep takes root off its stepper's call chain; nothing may run on root until its next step.
 func (root *VM) endStep() {
+	root.endFamilyStep()
 	root.linkStep(nil)
 	root.generatorOwner, root.stepCallers = nil, nil
 	root.stepOuter, root.stepOuterKnown = nil, false
@@ -920,6 +921,9 @@ func (vm *VM) syncGeneratorGlobalsOut(root *VM) {
 		if vm != root {
 			vm.releaseGlobals()
 		}
+	}
+	if vm != root {
+		vm.endFamilyStep()
 	}
 	root.endStep()
 }
@@ -1564,9 +1568,8 @@ func (vm *VM) SetHoldsLoadLock(held bool) { vm.holdsLoadLock = held }
 func (vm *VM) SetModuleName(name string) {
 	if vm.moduleName != name {
 		vm.moduleName, vm.moduleID = name, ModuleNumber(name)
-		vm.planSites, vm.recentPlans = nil, nil
+		vm.guardSites, vm.planSites, vm.recentPlans = nil, nil, nil
 	}
-	vm.guardSites = nil
 }
 
 func (vm *VM) ModuleName() string {

@@ -16,7 +16,7 @@ func DefaultMismatch(message string, declared *ast.TypeRef, typeParams map[strin
 	return message + " as its default value"
 }
 
-var typeNamePattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_]*`)
+var typeNamePattern = regexp.MustCompile(`[A-Za-z_][A-Za-z0-9_.]*`)
 
 // DeclaringClassBindings threads extends-clause arguments up from the instance to resolve an ancestor's bindings.
 func DeclaringClassBindings(instance *Instance, declaring *Class) map[string]string {
@@ -34,6 +34,18 @@ func DeclaringClassBindings(instance *Instance, declaring *Class) map[string]str
 		bindings = current.parentBindings(bindings)
 	}
 	return bindings
+}
+
+// AncestorBindings is what the type parameters of declaring stand for in class, given those of class itself.
+func AncestorBindings(class, declaring *Class, bindings map[string]string) map[string]string {
+	bound := bindings
+	for current := class; current != nil && current.Parent != nil && current != declaring; current = current.Parent {
+		// A parent named without type arguments keeps what its subclass has for a parameter of the same name.
+		if len(current.ParentArguments) > 0 {
+			bound = current.parentBindings(bound)
+		}
+	}
+	return bound
 }
 
 // parentBindings is what c's extends clause binds the type parameters of its parent to, given those of c itself.
@@ -104,7 +116,7 @@ func substituteParams(arg string, params []string, bindings map[string]string) (
 		}
 		return lookupBinding(bindings, arg)
 	}
-	ok := true
+	ok, regroup := true, false
 	out := typeNamePattern.ReplaceAllStringFunc(arg, func(name string) string {
 		if !isTypeParameter(params, name) {
 			return name
@@ -114,8 +126,19 @@ func substituteParams(arg string, params []string, bindings map[string]string) (
 			ok = false
 			return name
 		}
+		regroup = regroup || strings.ContainsAny(bound, "?|&(")
 		return bound
 	})
+	if ok && regroup && strings.ContainsAny(arg, "?|&[") {
+		own := make(map[string]string, len(params))
+		for _, param := range params {
+			own[param], _ = lookupBinding(bindings, param)
+		}
+		// Text cannot nest these: `?T` bound to `?int` is `?int`, not `??int`.
+		if grouped, changed := BindTypeName(arg, own); changed {
+			return grouped, true
+		}
+	}
 	return out, ok
 }
 

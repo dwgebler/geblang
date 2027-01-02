@@ -832,7 +832,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				vm.applyPendingLiterals(overloaded.Name, overloaded.Indices, args, 0, nil)
 			} else if vm.moduleLoader != nil {
 				vm.literalHandoff = literalArgs
-				result, err := vm.moduleLoader.CallModuleOverloaded(overloaded.Module, overloaded.Indices, overloaded.Name, vm.wrapStatefulNativeArgs("", "", args), vm)
+				result, err := vm.moduleLoader.CallModuleOverloaded(overloaded.Module, overloaded.Indices, overloaded.Name, vm.moduleCallArgs(args), vm)
 				vm.literalHandoff = nil
 				if err != nil {
 					return vm.propagateModuleError(instruction, ip, err)
@@ -872,7 +872,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			callArgs := vm.wrapOwnedCallArgs(args)
+			callArgs := vm.moduleCallArgs(args)
 			if literalArgs != nil && len(args) > 0 && &callArgs[0] == &args[0] {
 				// Literal typing rewrites arguments in place; the __call fallback below needs the originals.
 				callArgs = append([]runtime.Value(nil), args...)
@@ -1232,7 +1232,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return ip, nil
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleFunction(function, vm.wrapOwnedCallArgs(args), vm)
+			result, err := vm.moduleLoader.CallModuleFunction(function, vm.moduleCallArgs(args), vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1262,7 +1262,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleOverloaded(overloaded.Module, overloaded.Indices, module.Name+"."+nameValue.Value, vm.wrapStatefulNativeArgs("", "", args), vm)
+			result, err := vm.moduleLoader.CallModuleOverloaded(overloaded.Module, overloaded.Indices, module.Name+"."+nameValue.Value, vm.moduleCallArgs(args), vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1275,7 +1275,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.ConstructModuleClass(class, vm.wrapOwnedCallArgs(args), callTypeArgs, vm)
+			result, err := vm.moduleLoader.ConstructModuleClass(class, vm.moduleCallArgs(args), callTypeArgs, vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1347,7 +1347,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 			 * looks at both directions. */
 			if class.Module != vm.moduleName && vm.moduleLoader != nil {
 				vm.literalHandoff = literalArgs
-				result, err := vm.moduleLoader.ConstructModuleClass(class, vm.wrapStatefulNativeArgs("", "", args), callTypeArgs, vm)
+				result, err := vm.moduleLoader.ConstructModuleClass(class, vm.moduleCallArgs(args), callTypeArgs, vm)
 				vm.literalHandoff = nil
 				if err != nil {
 					return vm.propagateModuleError(instruction, ip, err)
@@ -1371,7 +1371,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleStaticMethod(class, nameValue.Value, vm.wrapStatefulNativeArgs("", "", args), vm)
+			result, err := vm.moduleLoader.CallModuleStaticMethod(class, nameValue.Value, vm.moduleCallArgs(args), vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1432,7 +1432,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 				return 0, vm.runtimeError(instruction, "bytecode module loader is not configured")
 			}
 			vm.literalHandoff = literalArgs
-			result, err := vm.moduleLoader.CallModuleClosure(closure, vm.wrapStatefulNativeArgs("", "", args), vm)
+			result, err := vm.moduleLoader.CallModuleClosure(closure, vm.moduleCallArgs(args), vm)
 			vm.literalHandoff = nil
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
@@ -1539,7 +1539,7 @@ func (vm *VM) primMethod(instruction *Instruction, ip int) (int, error) {
 	ops := instruction.Operands
 	argc := int(ops[1])
 	if recv := len(vm.stack) - 1 - argc; recv >= 0 && len(vm.pendingCallTypeArgs) == 0 && vm.stack[recv].Kind == runtime.VMKindBoxed {
-		if result, ok := primMethodFast(ops[2], vm.stack[recv].Boxed, vm.stack[recv+1:]); ok {
+		if result, ok := vm.primMethodFast(ops[2], vm.stack[recv].Boxed, vm.stack[recv+1:]); ok {
 			vm.pendingLiteralArgs = nil
 			vm.truncateStack(recv)
 			vm.pushVM(result)
@@ -1571,7 +1571,7 @@ func (vm *VM) primMethodSlot(instruction *Instruction, ip int, global bool) (int
 		return 0, vm.fatalError(*instruction, "stack underflow")
 	}
 	if receiver.Kind == runtime.VMKindBoxed && len(vm.pendingCallTypeArgs) == 0 {
-		if result, ok := primMethodFast(ops[3], receiver.Boxed, vm.stack[base:]); ok {
+		if result, ok := vm.primMethodFast(ops[3], receiver.Boxed, vm.stack[base:]); ok {
 			vm.pendingLiteralArgs = nil
 			vm.truncateStack(base)
 			vm.pushVM(result)
@@ -1586,7 +1586,7 @@ func (vm *VM) primMethodSlot(instruction *Instruction, ip int, global bool) (int
 }
 
 // primMethodFast handles only the cases whose result it can produce exactly; anything else (missing key, negative index, other types) reports false so the general method call decides.
-func primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (runtime.VMValue, bool) {
+func (vm *VM) primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (runtime.VMValue, bool) {
 	switch id {
 	case primMethodLength, primMethodIsEmpty:
 		n := -1
@@ -1618,12 +1618,12 @@ func primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (r
 		case runtime.Dict:
 			if key, ok := vmStringArg(args[0]); ok {
 				if entry, found := r.GetStringEntry(key); found {
-					return runtime.VMValueFromValue(entry.Value), true
+					return runtime.VMValueOfResult(entry.Value), true
 				}
 			}
 		case *runtime.List:
 			if args[0].Kind == runtime.VMKindSmallInt && args[0].I64 >= 0 && !runtime.AsyncActive() && args[0].I64 < int64(len(r.Elements)) {
-				return runtime.VMValueFromValue(r.Elements[args[0].I64]), true
+				return runtime.VMValueOfResult(r.Elements[args[0].I64]), true
 			}
 		}
 	case primMethodContains:
@@ -1637,6 +1637,23 @@ func primMethodFast(id int64, receiver runtime.Value, args []runtime.VMValue) (r
 			return runtime.VMValueBool(found), true
 		case runtime.String:
 			return runtime.VMValueBool(strings.Contains(r.Value, key)), true
+		}
+	case primMethodHasKey:
+		if dict, ok := receiver.(runtime.Dict); ok {
+			if key, ok := vmStringArg(args[0]); ok {
+				_, found := dict.GetStringEntry(key)
+				return runtime.VMValueBool(found), true
+			}
+		}
+	case primMethodStartsWith:
+		if text, ok := receiver.(runtime.String); ok {
+			if prefix, ok := vmStringArg(args[0]); ok {
+				return runtime.VMValueBool(strings.HasPrefix(text.Value, prefix)), true
+			}
+		}
+	case primMethodPush:
+		if list, ok := receiver.(*runtime.List); ok && vm.pushAccepted(list, args[0]) {
+			return runtime.VMValue{Kind: runtime.VMKindBoxed, Boxed: list}, true
 		}
 	}
 	return runtime.VMValue{}, false
@@ -1878,7 +1895,7 @@ func (vm *VM) dispatchCrossModuleNamedFunction(instruction Instruction, ip int, 
 		vm.push(vm.startAsyncCallable(fn, ordered))
 		return ip, nil
 	}
-	result, cerr := vm.moduleLoader.CallModuleFunction(fn, vm.wrapStatefulNativeArgs("", "", ordered), vm)
+	result, cerr := vm.moduleLoader.CallModuleFunction(fn, vm.moduleCallArgs(ordered), vm)
 	if cerr != nil {
 		return vm.propagateModuleError(instruction, ip, cerr)
 	}
@@ -1888,7 +1905,7 @@ func (vm *VM) dispatchCrossModuleNamedFunction(instruction Instruction, ip int, 
 
 // dispatchCrossModuleNamedConstruct constructs a class exported from another module, selecting the constructor overload and ordering named args in the class's home chunk.
 func (vm *VM) dispatchCrossModuleNamedConstruct(instruction Instruction, ip int, class runtime.BytecodeClass, args []runtime.Value, names []string, typeArgs []string) (int, error) {
-	result, err := vm.moduleLoader.ConstructModuleClassNamed(class, vm.wrapStatefulNativeArgs("", "", args), names, typeArgs, vm)
+	result, err := vm.moduleLoader.ConstructModuleClassNamed(class, vm.moduleCallArgs(args), names, typeArgs, vm)
 	if err != nil {
 		return vm.propagateModuleError(instruction, ip, err)
 	}
@@ -2041,7 +2058,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			if oerr != nil {
 				return 0, vm.runtimeError(instruction, "%s", oerr.Error())
 			}
-			result, err := vm.moduleLoader.CallModuleClosure(closure, vm.wrapStatefulNativeArgs("", "", ordered), vm)
+			result, err := vm.moduleLoader.CallModuleClosure(closure, vm.moduleCallArgs(ordered), vm)
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
 			}
@@ -2091,7 +2108,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			oldTypeArgs := vm.typeArgHandoff
 			vm.typeArgHandoff = callTypeArgs
 			defer func() { vm.typeArgHandoff = oldTypeArgs }()
-			result, err := vm.moduleLoader.CallModuleOverloadedNamed(overloaded.Module, overloaded.Indices, module.Name+"."+methodName, vm.wrapStatefulNativeArgs("", "", args), names, vm)
+			result, err := vm.moduleLoader.CallModuleOverloadedNamed(overloaded.Module, overloaded.Indices, module.Name+"."+methodName, vm.moduleCallArgs(args), names, vm)
 			if err != nil {
 				return vm.propagateModuleError(instruction, ip, err)
 			}
@@ -2124,7 +2141,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 		var result runtime.Value
 		var err error
 		if class.Module != vm.moduleName && vm.moduleLoader != nil {
-			result, err = vm.moduleLoader.CallModuleStaticMethodNamed(class, methodName, vm.wrapStatefulNativeArgs("", "", args), names, vm)
+			result, err = vm.moduleLoader.CallModuleStaticMethodNamed(class, methodName, vm.moduleCallArgs(args), names, vm)
 		} else if len(callTypeArgs) > 0 {
 			result, err = vm.CallStaticMethodTyped(class.Index, methodName, args, names, callTypeArgs)
 		} else {
@@ -2380,4 +2397,30 @@ func (vm *VM) callOverloadedNamed(set runtime.OverloadedFunction, args []runtime
 	vm.literalHandoff = nil
 	vm.typeNamedLiterals(set.Indices, 0, args, names, literals, nil)
 	return vm.CallOverloadedFastNamed(set.Indices, set.Name, args, names, vm, typeArgs)
+}
+
+// pushAccepted appends value when the list takes it; otherwise it changes nothing, and the general call raises the error.
+func (vm *VM) pushAccepted(list *runtime.List, value runtime.VMValue) bool {
+	if list.Frozen {
+		return false
+	}
+	boxed := value.ToValue()
+	if tags := runtime.CollectionElementTypes(list); len(tags) > 0 && !(len(tags) == 1 && plainElement(tags[0], value)) && !vm.collectionWriteMatches(list, 0, boxed) {
+		return false
+	}
+	locked := vm.lockProgramWrite()
+	list.Append(boxed)
+	runtime.UnlockProgramWrite(locked)
+	return true
+}
+
+func plainElement(tag string, value runtime.VMValue) bool {
+	switch tag {
+	case "int":
+		return value.Kind == runtime.VMKindSmallInt
+	case "string":
+		_, ok := vmStringArg(value)
+		return ok
+	}
+	return false
 }

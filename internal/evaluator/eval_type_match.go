@@ -1233,10 +1233,6 @@ func descriptiveTypeName(value runtime.Value) string {
 	return runtime.CallableTypeName(value, nil)
 }
 
-func valueMatchesFunctionTypeRef(fn runtime.Function, value runtime.Value, typ *ast.TypeRef) bool {
-	return matchValueToTypeRef(functionTypeParameterSetOrNil(fn), value, typ)
-}
-
 // matchValueToTypeRef is the recursive implementation of collection element type checking.
 // typeParams is the pre-computed generic type parameter set (nil for non-generic contexts); a nil
 // map is safe - Go map lookups on nil maps return the zero value.
@@ -1400,17 +1396,6 @@ func collectionMismatchSuffix(value runtime.Value, typ *ast.TypeRef) string {
 		}
 	}
 	return ""
-}
-
-func typeRefUsesFunctionTypeParameter(fn runtime.Function, typ *ast.TypeRef) bool {
-	if typ == nil {
-		return false
-	}
-	params := functionTypeParameterSetOrNil(fn)
-	if params == nil {
-		return false
-	}
-	return runtime.TypeRefUsesTypeParameter(typ, params)
 }
 
 func functionTypeParameterSet(fn runtime.Function) map[string]bool {

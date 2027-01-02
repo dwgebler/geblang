@@ -666,6 +666,9 @@ func vmValueMatchesSimpleType(value runtime.Value, target string) bool {
 // vmSplitTopLevelUnion splits a union on depth-0 `|`, preserving `|`
 // inside nested generic angle brackets.
 func vmSplitTopLevelUnion(typeName string) ([]string, bool) {
+	if strings.IndexByte(typeName, '|') < 0 {
+		return nil, false
+	}
 	arms := runtime.SplitTypeString(typeName, '|')
 	if len(arms) < 2 {
 		return nil, false
@@ -837,7 +840,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 	if err != nil {
 		return 0, vm.callPropagate(instruction, err)
 	}
-	if resolved.bindFirst && vm.castCollectionBound(value, resolved) {
+	if resolved.matched != nil && resolved.acceptsSameClass(value) || resolved.bindFirst && vm.castCollectionBound(value, resolved) {
 		vm.push(value)
 		return ip, nil
 	}
@@ -866,6 +869,7 @@ func (vm *VM) cast(instruction Instruction, ip int) (int, error) {
 		if !vm.bindCollection(converted, spec, nil, nil) {
 			return vm.throwTyped(instruction, ip, "TypeError", "cannot bind collection cast")
 		}
+		resolved.noteAccepted(value, converted)
 		vm.push(converted)
 		return ip, nil
 	}
@@ -977,6 +981,25 @@ type castTarget struct {
 	bindFirst bool
 	// canonical marks a target holding a type argument, whose names belong to the caller's file and are only matched in full.
 	canonical bool
+	// matched is the class of the last object accepted as it is, which decides the cast for its other instances.
+	matched *runtime.Class
+}
+
+// acceptsSameClass reports an object whose class alone has already settled this cast.
+func (t *castTarget) acceptsSameClass(value runtime.Value) bool {
+	instance, ok := value.(*runtime.Instance)
+	return ok && t.matched != nil && instance.Class == t.matched && len(instance.ExtraTypeNames) == 0
+}
+
+// noteAccepted records the class of an object the cast returned unchanged, when no type argument took part.
+func (t *castTarget) noteAccepted(value, converted runtime.Value) {
+	instance, ok := value.(*runtime.Instance)
+	if !ok || len(t.spec.args) > 0 || t.castRef == nil || t.castRef.Operator != "" || t.castRef.ListAlias || len(t.castRef.Arguments) > 0 || len(instance.ExtraTypeNames) > 0 {
+		return
+	}
+	if same, ok := converted.(*runtime.Instance); ok && same == instance {
+		t.matched = instance.Class
+	}
 }
 
 type castSite struct {
@@ -1064,7 +1087,10 @@ func (vm *VM) castCollectionBound(value runtime.Value, resolved *castTarget) boo
 	default:
 		return false
 	}
-	if value.TypeName() != resolved.spec.baseLower || runtime.CollectionDeclaredType(value) != nil || !vm.runtimeValueMatchesTypeSpec(value, resolved.spec) {
+	if runtime.CollectionDeclaredType(value) != nil {
+		return value.TypeName() == resolved.spec.baseLower && runtime.DeclaredCollectionAccepted(value, vm.collectionTypeRef(resolved.spec.raw))
+	}
+	if value.TypeName() != resolved.spec.baseLower || !vm.runtimeValueMatchesTypeSpec(value, resolved.spec) {
 		return false
 	}
 	matched, handled := runtime.CheckCollectionType(value, vm.collectionTypeRef(resolved.spec.raw), func(value runtime.Value, typ *ast.TypeRef) bool {
@@ -1450,20 +1476,7 @@ func splitTypeArgs(s string) []string {
 	return runtime.SplitTypeString(s, ',')
 }
 
-// matchValueToTypeStr is the internal recursive implementation of VM type checking.
-// typeParams is the pre-computed set of generic type parameter names (nil for non-generic contexts;
-// a nil map is safe - Go map lookups on nil maps return the zero value).
-func (vm *VM) matchValueToTypeStr(typeParams map[string]bool, value runtime.Value, typ string) bool {
-	spec := vm.typeSpec(typ)
-	return vm.matchValueToTypeSpec(typeParams, value, spec)
-}
-
-// matchValueToTypeStrWith is matchValueToTypeStr extended with an
-// inheritedBindings map. When a type-parameter name in the spec is not
-// declared by the function being entered but IS bound by the caller's
-// outer generic frame, the binding's concrete type is substituted and
-// re-checked. Used by the closure call path so that lambdas and
-// named-generic-function references resolve T correctly.
+// matchValueToTypeStrWith reports whether value fits typ; inherited binds type parameters of the caller's generic frame, and both maps may be nil.
 func (vm *VM) matchValueToTypeStrWith(typeParams map[string]bool, inherited map[string]string, value runtime.Value, typ string) bool {
 	spec := vm.typeSpec(typ)
 	return vm.matchValueToTypeSpecWith(typeParams, inherited, value, spec)
@@ -2028,11 +2041,6 @@ func (vm *VM) collectionMismatchSuffixStr(value runtime.Value, typ string) strin
 		}
 	}
 	return ""
-}
-
-func (vm *VM) runtimeValueMatchesFunctionType(function FunctionInfo, value runtime.Value, typ string) bool {
-	typeParams := function.matchTypeParams
-	return vm.matchValueToTypeStr(typeParams, value, typ)
 }
 
 func (vm *VM) runtimeValueMatchesTypeSpec(value runtime.Value, spec vmTypeSpec) bool {
@@ -2678,10 +2686,6 @@ func (vm *VM) takeNamedLiterals(indices []int64, paramOffset int, args []runtime
 	if literals != nil {
 		vm.typeNamedLiterals(indices, paramOffset, args, names, literals, types)
 	}
-}
-
-func namedArgParamType(function FunctionInfo, names []string, argIndex int) string {
-	return namedArgParamTypeAt(function, names, argIndex, 1)
 }
 
 func namedArgParamTypeAt(function FunctionInfo, names []string, argIndex int, paramOffset int) string {

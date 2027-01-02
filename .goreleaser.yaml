@@ -26,6 +26,9 @@ project_name: geblang
 before:
   hooks:
     - "sh -c 'mkdir -p build && cd .claude/skills && rm -f ../../build/geblang-claude-skill.zip && zip -qr ../../build/geblang-claude-skill.zip geblang'"
+    # Each binary carries Geblang's Go source, which `geblang build --native` compiles.
+    - go build -o build/sourcepack ./cmd/sourcepack
+    - build/sourcepack -o build/native-source.zip
 
 builds:
   - id: geblang
@@ -44,6 +47,9 @@ builds:
     ldflags:
       - -s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.Date}} -X main.builtBy=goreleaser
       - -funcalign=64
+    hooks:
+      post:
+        - build/sourcepack -archive build/native-source.zip "{{ .Path }}"
     mod_timestamp: "{{ .CommitTimestamp }}"
 
 archives:

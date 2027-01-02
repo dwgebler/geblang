@@ -1,0 +1,16 @@
+import io;
+import json;
+
+export func main(): int {
+    let data = json.parse("{\"count\":1,\"items\":[10,20,30],\"obj\":{\"k\":false}}");
+    data["count"] = 5;
+    data["new"] = "x";
+    data["items"][0] = 99;
+    data["obj"]["k"] = true;
+    io.println(json.stringify(data));
+    io.println(data["count"]);
+    io.println(data["new"]);
+    io.println(data["items"][0]);
+    io.println(data["obj"]["k"]);
+    return 0;
+}

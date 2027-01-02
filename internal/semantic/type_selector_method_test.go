@@ -23,12 +23,14 @@ io.println(string.compare("a", "b"));
 io.println(int.type);
 io.println("${v.type}");
 io.println(v?.type);
+int n = 1;
+n.type.toString();
 `
 	want := []string{
-		"3:8: Type has no method toString",
 		"4:16: Type has no method name",
 		"5:5: Type has no method toString",
 		"6:6: Type has no method of",
+		"18:8: Type has no method toString",
 	}
 
 	// Act

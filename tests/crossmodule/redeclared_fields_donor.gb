@@ -1,0 +1,42 @@
+module redeclared_fields_donor;
+
+list<string> ran = [];
+
+export func computed(string name): any {
+    ran.push(name);
+    return name;
+}
+
+export func seen(any value): any {
+    ran.push("seen ${value}");
+    return value;
+}
+
+export func takeRan(): list<string> {
+    let out = ran.copy();
+    ran.clear();
+    return out;
+}
+
+export class Event {
+    any kind = computed("Event.kind");
+    any detail = null;
+    any tags = ["event"];
+
+    func rename(any kind): void {
+        this.kind = kind;
+    }
+}
+
+export class Charge extends Event {
+    string kind = "charge";
+}
+
+export class Through extends Event {
+    int extra = 1;
+}
+
+export class Watched {
+    @seen
+    any kind = 1;
+}

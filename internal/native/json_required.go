@@ -1,6 +1,8 @@
 package native
 
 import (
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,13 +16,14 @@ type missingField struct {
 }
 
 // missingRequiredFields walks a parseAs result beside its source JSON for non-nullable, default-less fields the JSON omitted.
-func missingRequiredFields(result runtime.Value, source runtime.Value, path string, missing []missingField) []missingField {
+func missingRequiredFields(result runtime.Value, source runtime.Value, path string, arguments map[*runtime.Instance]map[string]runtime.Value, missing []missingField) []missingField {
 	switch r := result.(type) {
 	case *runtime.Instance:
 		dict, ok := source.(runtime.Dict)
 		if !ok || r.Class == nil || runtime.IsBuiltinClass(r.Class) {
 			return missing
 		}
+		given := arguments[r]
 		seen := map[string]bool{}
 		for c := r.Class; c != nil; c = c.Parent {
 			for _, field := range c.Fields {
@@ -36,8 +39,18 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 					}
 					continue
 				}
+				if given != nil && given[field.Name] != nil {
+					continue
+				}
 				if value, ok := r.GetField(field.Name); ok {
-					missing = missingRequiredFields(value, entry.Value, fieldPath, missing)
+					missing = missingRequiredFields(value, entry.Value, fieldPath, arguments, missing)
+				}
+			}
+		}
+		if given != nil {
+			for _, name := range slices.Sorted(maps.Keys(given)) {
+				if entry, present := LookupDictEntry(dict, runtime.String{Value: name}); present {
+					missing = missingRequiredFields(given[name], entry.Value, joinFieldPath(path, name), arguments, missing)
 				}
 			}
 		}
@@ -47,7 +60,7 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 			return missing
 		}
 		for i, element := range r.Elements {
-			missing = missingRequiredFields(element, src.Elements[i], path+"["+strconv.Itoa(i)+"]", missing)
+			missing = missingRequiredFields(element, src.Elements[i], path+"["+strconv.Itoa(i)+"]", arguments, missing)
 		}
 	case runtime.Dict:
 		src, ok := source.(runtime.Dict)
@@ -57,7 +70,7 @@ func missingRequiredFields(result runtime.Value, source runtime.Value, path stri
 		r.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
 			if srcEntry, found := LookupDictEntry(src, entry.Key); found {
 				key, _ := entry.Key.(runtime.String)
-				missing = missingRequiredFields(entry.Value, srcEntry.Value, joinFieldPath(path, key.Value), missing)
+				missing = missingRequiredFields(entry.Value, srcEntry.Value, joinFieldPath(path, key.Value), arguments, missing)
 			}
 			return true
 		})

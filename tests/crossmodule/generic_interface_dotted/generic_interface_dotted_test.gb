@@ -1,0 +1,76 @@
+/**
+ * @title Type arguments from a module in a folder
+ * @summary A class of a module such as shop.models, imported without an alias,
+ * is the same type wherever an interface's field or a clause names it.
+ */
+import dotshop.contracts;
+import dotshop.models;
+import dotshop.other;
+import test;
+from dotshop.models import User;
+
+interface HasUser {
+    User key;
+}
+
+interface Shown<T> {
+    func show(T value): string {
+        return "shown";
+    }
+}
+
+interface Local<T> {
+    T key;
+}
+
+class One implements contracts.Keyed<models.User> {}
+
+class Many implements contracts.Keyed<list<models.User>> {}
+
+class Owner implements contracts.Owned {}
+
+class Both implements Local<models.User>, HasUser {}
+
+class Entity {}
+
+class Mixed<A> extends models.Repo<int> implements Shown<list<A | Entity>> {}
+
+class GenericInterfaceDottedTest extends test.Test {
+    func accepts(any target, any value): bool {
+        try {
+            target.key = value;
+            return true;
+        } catch (TypeError e) {
+            return false;
+        }
+    }
+
+    @test
+    func fieldTakesOnlyTheNamedClass(): void {
+        this.assertTrue(this.accepts(One(), models.User()));
+        this.assertFalse(this.accepts(One(), other.User()));
+    }
+
+    @test
+    func listFieldTakesOnlyTheNamedClass(): void {
+        this.assertTrue(this.accepts(Many(), [models.User()]));
+        this.assertFalse(this.accepts(Many(), [other.User()]));
+        this.assertTrue(this.accepts(Owner(), [models.User()]));
+        this.assertFalse(this.accepts(Owner(), [other.User()]));
+    }
+
+    @test
+    func twoSpellingsOfAnImportedClassAgree(): void {
+        this.assertTrue(this.accepts(Both(), User()));
+        this.assertFalse(this.accepts(Both(), other.User()));
+    }
+
+    @test
+    func argumentKeepsAClassNamedAsAnAncestorsParameter(): void {
+        any mixed = Mixed<int | string>();
+
+        this.assertEquals("shown", mixed.show([Entity(), 1, "a"]));
+        this.assertTrue(mixed instanceof Shown<list<int | string | Entity>>);
+        this.assertFalse(mixed instanceof Shown<list<int | string>>);
+    }
+}

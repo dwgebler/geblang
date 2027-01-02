@@ -51,7 +51,7 @@ func (e *Evaluator) dbOpen(call *ast.CallExpression, args []runtime.Value) (runt
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.dbs)[hid] = db
+	ensureMap(&e.dbs)[hid] = newDBPool(db, driverName)
 	ensureMap(&e.dbDrivers)[hid] = driverName
 	if pinned {
 		ensureMap(&e.dbPinned)[hid] = true
@@ -96,7 +96,7 @@ func (e *Evaluator) dbExec(call *ast.CallExpression, args []runtime.Value) (runt
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	ev := dbCaptureStart("exec", args[1], args[2:])
@@ -129,7 +129,7 @@ func (e *Evaluator) dbExecStandard(call *ast.CallExpression, args []runtime.Valu
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	ev := dbCaptureStart("exec", args[1], args[2:])
@@ -162,7 +162,7 @@ func (e *Evaluator) dbQuery(call *ast.CallExpression, args []runtime.Value) (run
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	ev := dbCaptureStart("query", args[1], args[2:])
@@ -190,7 +190,7 @@ func (e *Evaluator) dbQueryRows(call *ast.CallExpression, args []runtime.Value) 
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	ev := dbCaptureStart("query", args[1], args[2:])
@@ -251,7 +251,7 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 		}
 	}
 	if cancel == nil {
-		if err := e.dbPoolCheck(call, db); err != nil {
+		if err := e.dbPoolCheck(call, db.DB); err != nil {
 			return nil, err
 		}
 	}
@@ -266,7 +266,7 @@ func (e *Evaluator) dbBegin(call *ast.CallExpression, args []runtime.Value) (run
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.txs)[hid] = &dbTxHandle{tx: tx, driver: driver, cancel: cancel, ctx: ctx, db: db, owner: owner}
+	ensureMap(&e.txs)[hid] = &dbTxHandle{tx: tx, driver: driver, cancel: cancel, ctx: ctx, db: db.DB, owner: owner}
 	return native.DBTransactionHandle.Value(hid), nil
 }
 
@@ -420,7 +420,7 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	stmt, err := db.Prepare(preparedQuery)
@@ -430,7 +430,7 @@ func (e *Evaluator) dbPrepare(call *ast.CallExpression, args []runtime.Value) (r
 	e.dbMu.Lock()
 	defer e.dbMu.Unlock()
 	hid := e.newHandleIDFor(e.callOwner(call))
-	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db, stmt: stmt, driver: driver, paramNames: paramNames, sql: query.Value}
+	ensureMap(&e.stmts)[hid] = &dbStmtHandle{db: db.DB, stmt: stmt, driver: driver, paramNames: paramNames, sql: query.Value}
 	return native.DBStatementHandle.Value(hid), nil
 }
 
@@ -699,7 +699,7 @@ func (e *Evaluator) dbOptimize(call *ast.CallExpression, args []runtime.Value) (
 	if err != nil {
 		return nil, err
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	if _, err := db.Exec("PRAGMA optimize"); err != nil {
@@ -752,7 +752,7 @@ func (e *Evaluator) dbMigrate(call *ast.CallExpression, args []runtime.Value) (r
 	if !ok {
 		return nil, fmt.Errorf("%s migrations must be list<dict>", call.Callee.String())
 	}
-	if err := e.dbPoolCheck(call, db); err != nil {
+	if err := e.dbPoolCheck(call, db.DB); err != nil {
 		return nil, err
 	}
 	tx, err := db.Begin()
@@ -968,7 +968,7 @@ func (e *Evaluator) dbClose(call *ast.CallExpression, args []runtime.Value) (run
 	return runtime.Null{}, db.Close()
 }
 
-func (e *Evaluator) dbHandle(value runtime.Value) (*sql.DB, error) {
+func (e *Evaluator) dbHandle(value runtime.Value) (*dbPool, error) {
 	handle, err := dbHandleID(value, native.DBConnectionHandle)
 	if err != nil {
 		return nil, err

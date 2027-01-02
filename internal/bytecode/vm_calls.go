@@ -306,7 +306,7 @@ func (worker *VM) runTaskBody(parent *VM, task *runtime.Task, body func() (runti
 		if started {
 			runtime.ReturnTaskSlot()
 		}
-		task.Complete(result, bridgedError(runtime.AsyncExitError(err)))
+		task.Complete(result, bridgedError(runtime.AsyncExitError(leaveDetachedBody(err))))
 	}
 	if parent.claimTaskBody() {
 		finish(body())
@@ -399,7 +399,7 @@ func (callVM *VM) startGenerator(pipe *runtime.GeneratorPipe, body func() (runti
 		callVM.suspend(callVM.consumerTargets())
 		callVM.storeGeneratorGlobals()
 		callVM.endStep()
-		pipe.Finish(err)
+		pipe.Finish(leaveDetachedBody(err))
 	}()
 }
 
@@ -435,18 +435,21 @@ type forwardState struct {
 type traceState struct {
 	baseline  int
 	host      *VM
+	pending   *VM
 	hostLine  int
 	hostOwned bool
 	body      uint64
 	hofLine   int
+	decorated string
 	callLine  int
 }
 
 // beginEntryTrace hides the suspended run from the entry about to start, as on a fresh worker; an entry vm makes itself keeps the line it is called from.
 func (vm *VM) beginEntryTrace(caller *VM, saved *traceState) {
-	*saved = traceState{baseline: vm.traceFrameBaseline, host: vm.traceHost, hostLine: vm.traceHostLine, hostOwned: vm.traceHostOwned, body: vm.runBody, hofLine: vm.hofCallLine, callLine: vm.callSiteLine}
+	*saved = traceState{baseline: vm.traceFrameBaseline, host: vm.traceHost, pending: vm.pendingTraceHost, hostLine: vm.traceHostLine, hostOwned: vm.traceHostOwned, body: vm.runBody, hofLine: vm.hofCallLine, callLine: vm.callSiteLine, decorated: vm.traceHostDecorated}
+	vm.setDecoratedRun(caller.takeDecoratedCall())
 	vm.traceFrameBaseline = len(vm.frames)
-	vm.traceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = nil, 0, false, 0
+	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = nil, nil, 0, false, 0
 	if caller != vm {
 		vm.hofCallLine, vm.callSiteLine = 0, 0
 	}
@@ -455,8 +458,9 @@ func (vm *VM) beginEntryTrace(caller *VM, saved *traceState) {
 func (vm *VM) endEntryTrace(saved *traceState) {
 	vm.inlineFault = nil
 	vm.traceFrameBaseline = saved.baseline
-	vm.traceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = saved.host, saved.hostLine, saved.hostOwned, saved.body
+	vm.traceHost, vm.pendingTraceHost, vm.traceHostLine, vm.traceHostOwned, vm.runBody = saved.host, saved.pending, saved.hostLine, saved.hostOwned, saved.body
 	vm.hofCallLine, vm.callSiteLine = saved.hofLine, saved.callLine
+	vm.setDecoratedRun(saved.decorated)
 }
 
 // receiverOwner names the decorated method whose original body a forwarded receiver belongs to.
@@ -800,7 +804,7 @@ func (vm *VM) finishFrameEntry(function *FunctionInfo, collectionParamsBound boo
 		vm.mergePendingTypeBindings()
 	}
 	entry := int(function.Entry)
-	if collectionParamsBound && entry < len(vm.curMod.Chunk.Instructions) && vm.curMod.Chunk.Instructions[entry].Op == OpBindCollectionParams {
+	if collectionParamsBound && entry < len(vm.curMod.Chunk.Instructions) && vm.curMod.Chunk.at(entry).Op == OpBindCollectionParams {
 		entry++
 	}
 	return entry - 1, nil
@@ -2222,15 +2226,30 @@ func (vm *VM) wrapStatefulNativeArgs(module, function string, args []runtime.Val
 	return wrapped
 }
 
-// wrapOwnedCallArgs is wrapStatefulNativeArgs for a slice the caller allocated for this call alone, reused as-is when no element needs a bridge.
-func (vm *VM) wrapOwnedCallArgs(args []runtime.Value) []runtime.Value {
-	for _, arg := range args {
-		switch arg.(type) {
-		case runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, *runtime.List, runtime.Dict:
-			return vm.wrapStatefulNativeArgs("", "", args)
+// moduleCallArgs wraps the functions among the arguments of a call into another module; collections go as they are, like an object's fields.
+func (vm *VM) moduleCallArgs(args []runtime.Value) []runtime.Value {
+	for i, arg := range args {
+		if !wrapsAsArgument(arg) {
+			continue
 		}
+		wrapped := slices.Clone(args)
+		var seen visitedContainers
+		for j := i; j < len(wrapped); j++ {
+			if wrapsAsArgument(wrapped[j]) {
+				wrapped[j] = vm.wrapStatefulNativeValue(wrapped[j], false, &seen)
+			}
+		}
+		return wrapped
 	}
 	return args
+}
+
+func wrapsAsArgument(value runtime.Value) bool {
+	switch value.(type) {
+	case *runtime.List, runtime.Dict:
+		return false
+	}
+	return needsBridging(value)
 }
 
 // isolatedHandlerArg gives the position of the handler a server entry call runs isolated, once per request, connection or signal; -1 when the call is no such entry or its options share the handler.
@@ -2385,6 +2404,18 @@ func (vm *VM) hostedCallback(fn runtime.Function) runtime.Function {
 		fn, _ = vm.builtinCallable(fn)
 	}
 	return fn
+}
+
+// bridgeInline is how many nested values of a dict are looked at without allocating.
+const bridgeInline = 8
+
+// needsBridging reports a value bridgeStatefulNativeValue may rewrite or look inside.
+func needsBridging(value runtime.Value) bool {
+	switch value.(type) {
+	case runtime.Function, runtime.BytecodeFunction, runtime.BytecodeClosure, runtime.OverloadedFunction, runtime.DecoratorTarget, *runtime.List, runtime.Dict:
+		return true
+	}
+	return false
 }
 
 func (vm *VM) bridgeStatefulNativeValue(value runtime.Value, isolated bool, seen *visitedContainers) runtime.Value {
@@ -2575,6 +2606,9 @@ func (vm *VM) bridgeStatefulNativeValue(value runtime.Value, isolated bool, seen
 		if !seen.first(id) {
 			return value
 		}
+		if !callable.AnyItem(needsBridging) {
+			return value
+		}
 		// Share the list (reference semantics like the evaluator); bridge nested closures in place.
 		for i, element := range callable.Items() {
 			switch element := element.(type) {
@@ -2603,7 +2637,11 @@ func (vm *VM) bridgeStatefulNativeValue(value runtime.Value, isolated bool, seen
 		// Share the dict; bridge nested closures in place so callee mutations stay visible.
 		var rewriteKeys []string
 		var rewriteVals []runtime.Value
-		callable.RangeEntries(func(key string, entry runtime.DictEntry) bool {
+		var keyBuf [bridgeInline]string
+		var entryBuf [bridgeInline]runtime.DictEntry
+		keys, entries := callable.SelectEntries(keyBuf[:0], entryBuf[:0], needsBridging)
+		for i, key := range keys {
+			entry := entries[i]
 			switch element := entry.Value.(type) {
 			case runtime.Function:
 				if _, ok := vm.builtinCallable(element); ok {
@@ -2616,8 +2654,7 @@ func (vm *VM) bridgeStatefulNativeValue(value runtime.Value, isolated bool, seen
 			case *runtime.List, runtime.Dict:
 				vm.wrapStatefulNativeValue(entry.Value, false, seen)
 			}
-			return true
-		})
+		}
 		if len(rewriteKeys) == 0 {
 			return value
 		}
@@ -2912,24 +2949,6 @@ func (vm *VM) reorderCallableNamedArgs(instruction Instruction, callee runtime.V
 	return vm.orderRuntimeArguments(instruction, &function, args, names, offset)
 }
 
-// readArgNames decodes the trailing name-index operands carried by
-// a named call. Each entry is a constant-pool index pointing to
-// a String holding the argument name, or -1 for a positional arg.
-func (vm *VM) readArgNames(instruction Instruction, nameOperands []int64) ([]string, error) {
-	names := make([]string, len(nameOperands))
-	for i, idx := range nameOperands {
-		if idx < 0 {
-			continue
-		}
-		name, err := vm.constantStringAt(instruction, idx, "argument name constant must be string")
-		if err != nil {
-			return nil, err
-		}
-		names[i] = name
-	}
-	return names, nil
-}
-
 // callBytecodeInline invokes a bytecode function on the current VM without
 // rebuilding the chunk. Used as the fast path for callCallable when the
 // target is a BytecodeFunction or no-upvalue BytecodeClosure in the same
@@ -2975,23 +2994,41 @@ func (vm *VM) runInline(function *FunctionInfo, stackArgs []runtime.VMValue, lab
 	baseline := len(vm.frames)
 	// The enclosing primitive HOF's call-site line stamps this callback frame so the caller frame's trace line is the HOF call site; reset it for the body so an inner inline call does not inherit it.
 	hofLine := vm.hofCallLine
+	if compiledPrograms != nil && label == "" {
+		switch compiled, outcome := vm.callCompiled(function, hofLine, stackArgs); outcome {
+		case entryReturned:
+			return compiled.ToValue(), nil
+		case entryFailed:
+			err := vm.native.takeError()
+			vm.noteInlineFault(err)
+			return nil, err
+		}
+	}
 	// Isolate the handler/defer baselines so an uncaught callback throw unwinds out to the native HOF (which aborts), not into an enclosing try; enterDirectRun also drops the callback's leftover frames. traceFrameBaseline stays unset: an inline callback's caller chain belongs in its trace.
 	saved := vm.enterDirectRun()
 	vm.hofCallLine = 0
 	defer vm.exitInlineCallback(&saved, hofLine)
-	nextIP, err := vm.startFunctionVMValue(Instruction{Line: int32(hofLine)}, 0, function, stackArgs, nil)
-	if err != nil {
+	var nextIP int
+	var err error
+	if nextIP, err = vm.startFunctionVMValue(Instruction{Line: int32(hofLine)}, 0, function, stackArgs, nil); err != nil {
 		vm.noteInlineFault(err)
 		return nil, err
 	}
 	if label != "" && len(vm.frames) > baseline {
-		vm.frames[len(vm.frames)-1].functionName = label
+		vm.frames[baseline].functionName = label
 	}
 	// startFunctionVMValue returns Entry-1 to compensate for the dispatch loop's ip++; we enter fresh, so step to the actual entry.
 	vm.runEntryIP = nextIP + 1
 	vm.runInlineExitDepth = baseline
 	vm.runSuppressCleanup = true
-	if err := vm.Run(); err != nil {
+	if vm.inDispatchLoop {
+		// The run around this call has done what Run prepares.
+		vm.enterRun()
+		err = vm.runToEnd()
+	} else {
+		err = vm.Run()
+	}
+	if err != nil {
 		vm.noteInlineFault(err)
 		return nil, err
 	}
@@ -3035,7 +3072,7 @@ func (vm *VM) callCallableSlowHosted(fn runtime.Value, args []runtime.Value, ree
 // callOnHost runs a built-in's callback on vm, the VM that called the built-in, so both see the same module variables.
 func (vm *VM) callOnHost(fn runtime.Value, args []runtime.Value) (runtime.Value, error) {
 	constants, wrapper := invokeWrapper(fn, args)
-	return vm.runWrapperHosted(constants, wrapper, false, vm, nil, traceLink{})
+	return vm.runWrapperHosted(constants, wrapper, false, vm, nil, vm.wrapperLink())
 }
 
 // CallIsolatedHandler runs a server-handler callback with per-request isolation.
@@ -3422,7 +3459,7 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			if f.Raw {
 				caller = vm.rawReceiverCaller(reentryHost, f)
 			}
-			res, err := vm.moduleLoader.CallModuleFunction(f, vm.wrapStatefulNativeArgs("", "", args), caller)
+			res, err := vm.moduleLoader.CallModuleFunction(f, vm.moduleCallArgs(args), caller)
 			return res, vm.stitchHostedError(reentryHost, err)
 		}
 		if f.ParameterOnly {
@@ -3459,7 +3496,7 @@ func (vm *VM) callCallableModeHostedSync(fn runtime.Value, args []runtime.Value,
 			if vm.moduleLoader == nil {
 				return nil, fmt.Errorf("bytecode module loader is not configured")
 			}
-			res, err := vm.moduleLoader.CallModuleClosure(f, vm.wrapStatefulNativeArgs("", "", args), vm.receiverCaller(reentryHost))
+			res, err := vm.moduleLoader.CallModuleClosure(f, vm.moduleCallArgs(args), vm.receiverCaller(reentryHost))
 			return res, vm.stitchHostedError(reentryHost, err)
 		}
 		if allowInline && f.TypeBindings == nil && !vm.requiresCallSitePolymorphism && int(f.FunctionIndex) >= 0 && int(f.FunctionIndex) < len(vm.curMod.Chunk.Functions) {
@@ -3658,6 +3695,7 @@ type directRun struct {
 	traceHost                               *VM
 	traceHostLine                           int
 	traceHostOwned, suppressCleanup         bool
+	decorated                               string
 	handlerBaseline, deferBaseline          int
 	entryHandlers, entryDefers, entryFrames int
 }
@@ -3666,7 +3704,7 @@ type directRun struct {
 func (vm *VM) enterDirectRun() directRun {
 	saved := directRun{
 		entryIP: vm.runEntryIP, exitDepth: vm.runInlineExitDepth, traceBaseline: vm.traceFrameBaseline,
-		traceHost: vm.traceHost, traceHostLine: vm.traceHostLine, traceHostOwned: vm.traceHostOwned, suppressCleanup: vm.runSuppressCleanup,
+		traceHost: vm.traceHost, traceHostLine: vm.traceHostLine, traceHostOwned: vm.traceHostOwned, suppressCleanup: vm.runSuppressCleanup, decorated: vm.traceHostDecorated,
 		handlerBaseline: vm.runHandlerBaseline, deferBaseline: vm.runDeferBaseline,
 		entryHandlers: len(vm.exceptionHandlers), entryDefers: len(vm.defers), entryFrames: len(vm.frames),
 	}
@@ -3690,6 +3728,7 @@ func (vm *VM) exitDirectRun(saved *directRun) {
 	vm.runInlineExitDepth = saved.exitDepth
 	vm.traceFrameBaseline = saved.traceBaseline
 	vm.restoreTraceHost(saved.traceHost, saved.traceHostLine, saved.traceHostOwned)
+	vm.setDecoratedRun(saved.decorated)
 	vm.runHandlerBaseline = saved.handlerBaseline
 	vm.runDeferBaseline = saved.deferBaseline
 	vm.dropInlineRunFrames(saved.entryFrames)
@@ -3708,10 +3747,16 @@ func (vm *VM) SetTraceCaller(caller *VM) {
 	} else {
 		vm.setCallDepth(callDepthState{})
 	}
-	if caller == vm || caller != nil && int(caller.wrapperDepth.Load())+caller.linkedChildren > 0 {
+	if caller == vm || caller != nil && int(caller.wrapperDepth.Load())+caller.linkedChildren > 0 && !caller.callsItself() {
 		caller = nil
 	}
 	vm.pendingTraceHost = caller
+}
+
+// callsItself reports that a loader call naming vm comes from vm and not from a run suspended on it.
+func (vm *VM) callsItself() bool {
+	at := vm.liveActivation()
+	return at.relays() || vm.inCompiledCode()
 }
 
 func (vm *VM) MarkTraceRoot() { vm.traceRoot = true }
@@ -3727,6 +3772,7 @@ func (vm *VM) setTraceHost(host *VM) {
 	vm.runBody = 0
 	if host != nil {
 		vm.traceHostLine = host.callSiteLine
+		vm.setDecoratedRun(host.takeDecoratedCall())
 		host.linkedChildren++
 		vm.runBody = host.traceBody()
 	}
@@ -3755,32 +3801,39 @@ type traceLink struct {
 // wrapperLink must only run on this VM's own goroutine; a frameless VM links through the caller that entered it.
 func (vm *VM) wrapperLink() traceLink {
 	link := vm.peekWrapperLink()
-	link.decorated, vm.decoratedCall = vm.decoratedCall, ""
+	link.decorated = vm.takeDecoratedCall()
 	link.sameGoroutine = true
 	return link
 }
 
-func (vm *VM) peekWrapperLink() traceLink {
-	host, line := vm, vm.callSiteLine
-	if line == 0 {
-		line = vm.hofCallLine
+// takeDecoratedCall names the decorated call that the run about to start is the wrapper of, if any.
+func (vm *VM) takeDecoratedCall() string {
+	if vm == nil || vm.decoratedCall == "" {
+		return ""
 	}
-	if line == 0 && len(vm.frames) <= vm.traceFrameBaseline {
-		if pending := vm.pendingTraceHost; pending != nil {
-			host, line = pending, pending.callSiteLine
-			if line == 0 {
-				host, line = pending.entrySite()
-			}
-		} else if vm.traceHost != nil {
-			line = vm.traceHostLine
-		} else {
-			host, line = vm.entrySite()
-		}
+	name := vm.decoratedCall
+	vm.decoratedCall = ""
+	return name
+}
+
+func (vm *VM) setDecoratedRun(name string) {
+	if name != "" || vm.traceHostDecorated != "" {
+		vm.traceHostDecorated = name
+	}
+}
+
+func (vm *VM) peekWrapperLink() traceLink {
+	at := vm.liveActivation()
+	line := at.line()
+	if at.relays() && !vm.inCompiledCode() {
+		var buffer [4]usedEntries
+		walk := traceWalk{at: at, passed: callChain{used: buffer[:0]}}
+		line = walk.caller()
 	}
 	if line == 0 {
 		return traceLink{}
 	}
-	return traceLink{host: host, line: line}
+	return traceLink{host: vm, line: line}
 }
 
 func (vm *VM) linkIf(linked bool) traceLink {
@@ -3921,7 +3974,7 @@ func (vm *VM) runUndecorated(index int64, args []runtime.Value, bindings map[str
 }
 
 func (vm *VM) CallFunctionRaw(index int64, args []runtime.Value) (runtime.Value, error) {
-	return vm.callFunctionRawHosted(index, args, nil, traceLink{sameGoroutine: true})
+	return vm.callFunctionRawHosted(index, args, nil, vm.wrapperLink())
 }
 
 func (vm *VM) callFunctionRawHosted(index int64, args []runtime.Value, reentryHost *VM, link traceLink) (runtime.Value, error) {
@@ -3999,12 +4052,12 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 	}
 	inherited := runtime.InheritedFields(vm.RuntimeClassValue(class.Index))
 	infos := vm.boundFieldTypeInfos(class, typeArgs)
-	hydrated, herr := native.HydrateNestedClassFields(class.Name, infos, dict, vm.resolveConversionType, vm.deserializeIntoClass, budget)
-	if herr != nil {
-		return nil, herr
-	}
-	dict = hydrated
 	if len(classInfo.ConstructorIndices) == 0 {
+		var err error
+		dict, err = native.HydrateNestedClassFields(class.Name, infos, dict, vm.resolveConversionType, vm.deserializeIntoClass, budget)
+		if err != nil {
+			return nil, err
+		}
 		v, err := vm.ConstructClassWithTypeArgs(class.Index, nil, typeArgs)
 		if err != nil {
 			return nil, err
@@ -4013,7 +4066,11 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 		if !ok {
 			return v, nil
 		}
+		boundTypes := native.BoundTypes(infos)
 		set := func(name, declared string) error {
+			if bound, ok := boundTypes[name]; ok {
+				declared = bound
+			}
 			entry, hit := dict.GetEntry(native.DictKey(runtime.String{Value: name}))
 			if !hit {
 				return nil
@@ -4057,15 +4114,27 @@ func (vm *VM) DeserializeIntoChunkClass(class runtime.BytecodeClass, value runti
 	if ctorIndex < 0 || int(ctorIndex) >= len(vm.chunk.Functions) {
 		return nil, fmt.Errorf("deserialize %s: constructor index out of range", class.Name)
 	}
-	args, err := vm.deserializeConstructorArgs(class.Name, vm.chunk.Functions[ctorIndex], dict, budget)
+	data := &native.ConstructorData{ClassName: class.Name, Fields: infos, Resolve: vm.resolveConversionType, Deserialize: vm.deserializeIntoClass, Budget: budget}
+	args, err := vm.deserializeConstructorArgs(data, class, &vm.chunk.Functions[ctorIndex], dict, classTypeArgBindings(classInfo.TypeParameters, typeArgs))
 	if err != nil {
 		return nil, err
 	}
-	return vm.ConstructClassWithTypeArgs(class.Index, args, typeArgs)
+	return data.Constructed(vm.ConstructClassWithTypeArgs(class.Index, args, typeArgs))
 }
 
 // deserializeConstructorArgs binds dict keys to constructor parameters by declared name, filling defaults and spreading a variadic list.
-func (vm *VM) deserializeConstructorArgs(className string, ctor FunctionInfo, dict runtime.Dict, budget *runtime.ExponentBudget) ([]runtime.Value, error) {
+func (vm *VM) deserializeConstructorArgs(data *native.ConstructorData, class runtime.BytecodeClass, ctor *FunctionInfo, dict runtime.Dict, bindings map[string]string) ([]runtime.Value, error) {
+	err := data.Rest(dict, func(name string) bool {
+		for i := ctor.receiverOffset(); i < len(ctor.ParamNames); i++ {
+			if ctor.displayParamName(i) == name {
+				return true
+			}
+		}
+		return false
+	})
+	if err != nil {
+		return nil, err
+	}
 	args := make([]runtime.Value, 0, len(ctor.ParamNames))
 	for i := ctor.receiverOffset(); i < len(ctor.ParamNames); i++ {
 		paramName := ctor.displayParamName(i)
@@ -4075,16 +4144,35 @@ func (vm *VM) deserializeConstructorArgs(className string, ctor FunctionInfo, di
 		}
 		variadic := ctor.Variadic && i == len(ctor.ParamNames)-1
 		entry, ok := native.LookupDictEntry(dict, runtime.String{Value: paramName})
+		if ok && !variadic && len(bindings) == 0 {
+			if value, done, err := data.Direct(paramName, paramType, entry.Value); err != nil {
+				return nil, err
+			} else if done {
+				args = append(args, value)
+				continue
+			}
+		}
 		if ok {
+			target := native.ClassFieldInfo{Name: paramName, Type: paramType, Declaring: class}
+			if len(bindings) > 0 {
+				target = native.BindFieldTypes([]native.ClassFieldInfo{target}, bindings, vm.castTypeRef)[0]
+			}
+			accepts := func(value runtime.Value) bool {
+				if paramType == "" {
+					return true
+				}
+				_, fits := vm.paramMismatchMessage(ctor, i, value, ctor.matchTypeParams, bindings)
+				return fits
+			}
 			if variadic {
-				spread, err := native.DeserializeVariadicArgs(className, paramName, paramType, entry.Value, budget)
+				spread, err := data.VariadicArguments(target, entry.Value, accepts)
 				if err != nil {
 					return nil, err
 				}
 				args = append(args, spread...)
 				continue
 			}
-			converted, err := native.ConvertParsedNumbers(entry.Value, paramType, budget)
+			converted, err := data.Argument(target, entry.Value, accepts)
 			if err != nil {
 				return nil, err
 			}
@@ -4098,7 +4186,7 @@ func (vm *VM) deserializeConstructorArgs(className string, ctor FunctionInfo, di
 			args = append(args, cloneContainerDefault(vm.chunk.Constants[ctor.DefaultConstants[i]]))
 			continue
 		}
-		return nil, fmt.Errorf("deserialize %s: missing field %q", className, paramName)
+		return nil, fmt.Errorf("deserialize %s: missing field %q", data.ClassName, paramName)
 	}
 	return args, nil
 }
@@ -4352,6 +4440,9 @@ func (vm *VM) executeConstructDirect(index int64, args []runtime.Value, typeArgs
 	host := vm.takeTraceHost()
 	saved := vm.enterWorkerRun()
 	defer vm.exitDirectRun(&saved)
+	// Field defaults and an inherited constructor run before this class has a frame.
+	vm.traceFrameBaseline = baseline
+	vm.setTraceHost(host)
 	vm.stageTypeArgsAsBindings(index, typeArgs)
 	nextIP, err := vm.constructClassWithArgs(Instruction{}, 0, index, args, false)
 	if err != nil {
@@ -4360,8 +4451,6 @@ func (vm *VM) executeConstructDirect(index int64, args []runtime.Value, typeArgs
 	if len(vm.frames) > baseline {
 		vm.runEntryIP = nextIP + 1
 		vm.runInlineExitDepth = baseline
-		vm.traceFrameBaseline = baseline
-		vm.setTraceHost(host)
 		if err := vm.Run(); err != nil {
 			return nil, err
 		}
@@ -4374,6 +4463,10 @@ func (vm *VM) executeConstructDirect(index int64, args []runtime.Value, typeArgs
 }
 
 func (vm *VM) ConstructClass(index int64, args []runtime.Value) (runtime.Value, error) {
+	return vm.constructClassLinked(index, args, traceLink{sameGoroutine: true})
+}
+
+func (vm *VM) constructClassLinked(index int64, args []runtime.Value, link traceLink) (runtime.Value, error) {
 	if index < 0 || int(index) >= len(vm.chunk.Classes) {
 		return nil, fmt.Errorf("class index out of range")
 	}
@@ -4383,7 +4476,7 @@ func (vm *VM) ConstructClass(index int64, args []runtime.Value) (runtime.Value, 
 	}
 	wrapper = append(wrapper, Instruction{Op: OpConstructClass, Operands: vm.constructOperands(index, len(args))})
 	wrapper = append(wrapper, Instruction{Op: OpReturn})
-	return vm.runWrapper(args, wrapper, traceLink{sameGoroutine: true})
+	return vm.runWrapper(args, wrapper, link)
 }
 
 // CallMethodAs invokes `name` on `instance` using the supplied
@@ -5755,7 +5848,7 @@ func bindCallableBindings(value runtime.Value, bindings map[string]string) runti
 
 // CallFunctionBound preserves invocation-specific bindings through wrapper and async entry.
 func (vm *VM) CallFunctionBound(index int64, args []runtime.Value, bindings map[string]string, raw bool) (runtime.Value, error) {
-	return vm.callFunctionBoundHosted(index, args, bindings, raw, nil, traceLink{sameGoroutine: true})
+	return vm.callFunctionBoundHosted(index, args, bindings, raw, nil, vm.wrapperLink())
 }
 
 func (vm *VM) callFunctionBoundHosted(index int64, args []runtime.Value, bindings map[string]string, raw bool, reentryHost *VM, link traceLink) (runtime.Value, error) {

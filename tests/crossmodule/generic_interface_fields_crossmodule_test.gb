@@ -1,0 +1,136 @@
+/**
+ * @title Fields of generic interfaces
+ * @summary A field that a generic interface asks for has the type the class gives
+ * the interface, directly, through other interfaces and across modules.
+ */
+import db;
+import json;
+import reflect;
+import test;
+import generic_interface_fields_donor as donor;
+
+interface Keyed<T> {
+    T key;
+}
+
+interface Pair<K, V> {
+    K first;
+    V second;
+}
+
+interface Maybe<A> extends Keyed<?A> {}
+
+class Named implements Keyed<string> {
+    func Named(string key) {
+        this.key = key;
+    }
+}
+
+class NamedChild extends Named {
+    func NamedChild(string key) {
+        parent(key);
+    }
+}
+
+class Box<V> implements Keyed<V> {}
+
+class Swapped<K, V> implements Pair<V, K> {}
+
+class Optional implements Maybe<int> {}
+
+class Imported implements donor.TextKeyed {}
+
+class Tagged implements donor.Tagged {}
+
+class Mine implements donor.Listed<Named> {}
+
+class NamedHolder extends donor.Holder<Named> {}
+
+class Base {
+    string key = "base";
+}
+
+class Filled extends Base implements donor.Keyed<string> {}
+
+class GenericInterfaceFieldsTest extends test.Test {
+    func assertRefused(any target, any value, string message): void {
+        let refused = "";
+        try {
+            target.key = value;
+        } catch (TypeError e) {
+            refused = e.message;
+        }
+        this.assertEquals(message, refused);
+    }
+
+    @test
+    func fieldHasTheTypeArgument(): void {
+        this.assertEquals("a", Named("a").key);
+        this.assertEquals("a", NamedChild("a").key);
+        this.assertRefused(Named("a"), 1, "cannot assign int to string field Named.key");
+        this.assertRefused(NamedChild("a"), 1, "cannot assign int to string field NamedChild.key");
+    }
+
+    @test
+    func classParametersMayHaveOtherNames(): void {
+        let box = Box<string>();
+        box.key = "a";
+        let swapped = Swapped<int, string>();
+        swapped.first = "a";
+        swapped.second = 1;
+
+        this.assertEquals("a", box.key);
+        this.assertEquals("a1", "${swapped.first}${swapped.second}");
+        this.assertRefused(box, 1, "cannot assign int to V (string) field Box.key");
+    }
+
+    @test
+    func argumentPassesThroughInterfaces(): void {
+        let optional = Optional();
+        optional.key = 1;
+        optional.key = null;
+
+        this.assertNull(optional.key);
+        this.assertRefused(optional, "a", "cannot assign string to ?int field Optional.key");
+    }
+
+    @test
+    func importedInterfacesUseTheArgument(): void {
+        let tagged = Tagged();
+        tagged.key = donor.Tag();
+        let mine = Mine();
+        mine.key = [Named("a")];
+        let holder = NamedHolder();
+        holder.key = Named("b");
+
+        this.assertEquals("tag", tagged.key.name);
+        this.assertEquals("a", mine.key[0].key);
+        this.assertEquals("b", holder.key.key);
+        this.assertRefused(Imported(), 1, "cannot assign int to string field Imported.key");
+        this.assertRefused(tagged, 1, "cannot assign int to Tag field Tagged.key");
+    }
+
+    @test
+    func inheritedFieldKeepsItsValue(): void {
+        this.assertEquals("base", Filled().key);
+        this.assertRefused(Filled(), 1, "cannot assign int to string field Filled.key");
+    }
+
+    @test
+    func mappedObjectsUseTheArgument(): void {
+        let parsed = json.parseAs("{\"key\": {\"name\": \"t\"}}", Tagged) as Tagged;
+        this.assertEquals("t", parsed.key.name);
+
+        let connection = db.connect("sqlite", ":memory:");
+        for (row in connection.query("select 'k' as key").as(Imported)) {
+            this.assertEquals("k", row.key);
+        }
+        connection.close();
+    }
+
+    @test
+    func reflectionReportsTheArgument(): void {
+        this.assertEquals("string", reflect.fields(Named)[0]["type"]);
+        this.assertEquals("list<Named>", reflect.fields(Mine)[0]["type"]);
+    }
+}

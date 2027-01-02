@@ -1,0 +1,18 @@
+import io;
+import bytes;
+import url;
+import csv;
+
+export func main(): int {
+    let b = bytes.fromString("Geblang");
+    io.println(b.toHex());
+    io.println(b.slice(0, 3).toString());
+    io.println(url.encode("a b&c=d"));
+    let parts = url.parse("https://example.com:8443/p?q=1#frag");
+    io.println(parts.get("host"));
+    let rows = csv.parse("name,note\nwidget,\"a, b\"");
+    io.println(rows.length());
+    io.println(rows[1][1]);
+    io.print(csv.stringify(rows));
+    return 0;
+}

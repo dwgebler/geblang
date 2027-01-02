@@ -311,6 +311,21 @@ When only subclasses define the method, declare it
 [`@abstract`](06b-decorators.md#abstract) on the class, or write
 `(this as any).step()`. The arguments of a method that does exist are validated.
 
+Reading or writing a field that the class does not declare is reported in the same
+way:
+
+```sh
+$ geblang check app.gb
+app.gb:4:35: warning[semantic]: A has no field warned; declare it in the class if only subclasses define it
+app.gb:7:14: error[semantic]: A has no field wrong
+```
+
+It is an error when the value is certainly of that class, such as `let a = A();`, and
+for enum and built-in values. It is a warning on `this`, and on a parameter or any
+other variable that could hold a subclass. Nothing is reported when a subclass that
+the file can reach declares the field, or when the class has a `__get` method (`__set`
+for a write). The program still starts, and throws when it reaches the line.
+
 Calls on an object that a function returned are checked too. When every
 `return` in the function constructs the declared class, as in
 `func make(): Box { return Box(); }`, both the method name and the arguments are
@@ -365,6 +380,8 @@ is never reassigned, when its type is certain:
   `datetime.nowInstant().toIso()`;
 - a built-in type a function or static method declares to return, or a method
   called on an object created in place, such as `Tag().text().toUpper()`;
+- a built-in type a method declares to return, such as `this.totals().size()`, unless a
+  subclass that the file can reach returns something else;
 - a class instance from a function whose every `return` calls that class's
   constructor directly, such as `pathlib.of("a.txt").nope()`.
 
@@ -498,7 +515,7 @@ the checked file and in the project modules it imports, although the program
 runs until it reaches it. Inside a `try` body that has a `catch` it is not
 reported, so a program can look for an optional module that way.
 An error inside an imported module (a parse error, an inheritance cycle, a
-wrong-kind `extends`) is reported at its own file and line, once even when
+wrong-kind `extends`, a method that does not exist) is reported at its own file and line, once even when
 several checked files import that module, and makes `check` exit non-zero.
 An imported module's own imports resolve as they do when the program runs:
 from the module's directory, then the importing file's search paths, so a
@@ -528,8 +545,8 @@ The language server reports the same parse failures in the importing file, at
 the import that reaches the broken module, worded as the runtime error a lazy
 import raises (`parse module NAME: FILE:LINE:COL: MESSAGE`).
 
-`--no-lint` disables warning rules while keeping parse, semantic, import, and
-module-layout validation. JSON output includes `severity`, `rule`, `file`,
+`--no-lint` hides the warnings of the lint rules and keeps every error: parse,
+semantic, import and module layout. JSON output includes `severity`, `rule`, `file`,
 `line`, `column`, and `message` fields so tools can route errors and warnings
 separately.
 
@@ -643,6 +660,12 @@ io.println(dir([1, 2, 3]));   # ["all", "any", "append", ...]
 io.println(dump({"a": 1}));   # dict{string("a"): int(1)}
 io.println(dump([1, "x"]));   # list[int(1), string("x")]
 ```
+
+A call of `typeof`, `range`, `zrange`, `assert`, `dir` or `dump` always runs the builtin,
+even where your program has a function, closure or imported function with that name.
+`geblang check` warns about such a call. Choose another name, or import the function with
+`as`. Methods and members of a module, such as `chart.range(3)` or `shapes.dump(s)`, are
+not affected. The name `embed` is reserved: declaring or importing it is an error.
 
 `dir()` with no argument lists the names in the current scope and is available
 only in the REPL/evaluator.

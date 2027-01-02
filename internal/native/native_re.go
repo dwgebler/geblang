@@ -87,12 +87,6 @@ func init() {
 	regexCache.Store(&empty)
 }
 
-// CompileCachedRegex exposes the package-internal regex cache to other
-// packages that want the same compile-once behaviour.
-func CompileCachedRegex(pattern string) (*regexp.Regexp, error) {
-	return compileCachedRegex(pattern)
-}
-
 func compileCachedRegex(pattern string) (*regexp.Regexp, error) {
 	if last := regexLastHit.Load(); last != nil && last.pattern == pattern {
 		return last.re, nil

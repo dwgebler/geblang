@@ -54,12 +54,7 @@ func New(input string) *Lexer {
 	return l
 }
 
-// NewAt lexes input as if it began on the given line, for source embedded in a larger file.
-func NewAt(input string, line int) *Lexer {
-	return NewAtColumn(input, line, 1)
-}
-
-// NewAtColumn is NewAt with the first line starting at column, so embedded tokens keep their source columns.
+// NewAtColumn lexes input that starts at line and column of a larger source, so its tokens keep their positions there.
 func NewAtColumn(input string, line, column int) *Lexer {
 	l := &Lexer{input: input, line: line, column: column - 1}
 	l.readChar()

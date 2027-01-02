@@ -1,0 +1,79 @@
+import io;
+import async;
+import stepped_base as base;
+
+func shape(int n): int {
+    return base.square(n) + 1;
+}
+
+func jobs(int count): generator<int> {
+    for (int i in 1..count) {
+        yield shape(i);
+    }
+}
+
+/* One task takes the first value, and another the next while the first is inside the module the generator calls. */
+let shared = jobs(6);
+io.println(shared.next());
+io.println(base.count());
+io.println(base.during(3, (int n) => await async.run(() => shared.next())));
+io.println(base.count());
+io.println(shared.next());
+io.println(await async.run(() => base.during(4, (int n) => shared.next())));
+io.println(base.count());
+
+/* A generator that calls the module of the function that steps it. */
+let inner = jobs(3);
+io.println(inner.next());
+io.println(base.during(5, (int n) => inner.next()));
+io.println(base.during(5, (int n) => inner.next()));
+
+/* The task that took the first value has ended. */
+let left = jobs(4);
+io.println(await async.run(() => left.next()));
+io.println(await async.run(() => left.next()));
+int rest = 0;
+for (int n in left) {
+    rest = rest + n;
+}
+io.println(rest);
+
+/* Several tasks take values while they call the module themselves. */
+func worker(generator<int> from): int {
+    int sum = 0;
+    for (int n in from) {
+        sum = sum + n;
+        for (int i = 0; i < 20; i++) {
+            sum = sum + base.square(30) - 900;
+        }
+    }
+    return sum;
+}
+
+let many = jobs(200);
+list<any> tasks = [];
+for (int i = 0; i < 6; i++) {
+    tasks.push(async.run(() => worker(many)));
+}
+int total = 0;
+for (any task in tasks) {
+    total = total + (await task as int);
+}
+io.println(total);
+
+/* The task that takes the first value has used the module before, and goes on using it while another takes the rest. */
+func lead(generator<int> from, int turns): int {
+    int sum = base.square(2) + (from.next() as int);
+    let rest = async.run(() => worker(from));
+    for (int i = 0; i < turns; i++) { sum = sum + base.square(30) - 900; }
+    return sum + (await rest as int);
+}
+io.println(lead(jobs(300), 3000));
+
+func handOver(generator<int> from): string {
+    int start = base.square(2) + (from.next() as int);
+    return "${start} ${base.during(6, (int n) => await async.run(() => from.next()))}";
+}
+base.clear();
+io.println(handOver(jobs(3)));
+io.println(base.count());

@@ -1,0 +1,15 @@
+import io;
+
+export func main(): int {
+    io.println("0xFF".isInt());
+    io.println("3.5".isInt());
+    io.println("3.5".isDecimal());
+    io.println("abc".isDecimal());
+    io.println("42".isNumeric());
+    io.println((3.0f).isInt());
+    float zero = 0.0f;
+    io.println((zero / zero).isInt());
+    io.println((7.0).isInt());
+    io.println((7.5).isInt());
+    return 0;
+}

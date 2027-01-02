@@ -1,0 +1,92 @@
+import async;
+import errors;
+import io;
+import traces_base as base;
+
+func show(string at, Error e): void {
+    string text = "${at}: ${e.message}";
+    for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+    io.println(text);
+}
+
+func here(string at): void {
+    try { throw ValueError("seen from ${at}"); } catch (ValueError e) { show(at, e); }
+}
+
+func fails(int n): int {
+    here("fails");
+    return base.check(n) + 1;
+}
+
+func down(int n): int {
+    if (n == 0) { return fails(5); }
+    return down(n - 1) + 1;
+}
+
+async func work(int n): int {
+    here("work");
+    int t = down(n);
+    return t;
+}
+
+async func outer(int n): int {
+    int t = await work(n);
+    return t + 1;
+}
+
+func waits(int n): int {
+    return await work(n) + 1;
+}
+
+func numbers(int n): generator<int> {
+    here("numbers");
+    yield base.check(0);
+    yield down(0) + n;
+}
+
+func small(int n): generator<int> {
+    here("small");
+    yield base.check(1) + n;
+    here("small again");
+    yield base.check(n);
+}
+
+func counts(int n): generator<int> {
+    for (int i = 0; i < n; i++) {
+        here("numbers");
+        yield base.check(i) + i;
+    }
+}
+
+func total(int n): int {
+    int t = 0;
+    for (x in counts(n)) { t += x; }
+    return t;
+}
+
+func drains(int n): int {
+    int t = 0;
+    for (x in small(n)) { t += x; }
+    for (x in numbers(n)) { t += x; }
+    return t;
+}
+
+func picks(int n): int {
+    return [1, n].map(func(int x): int { return drains(x) + waits(x); })[0];
+}
+
+func attempt(string at, any f): void {
+    try {
+        io.println("${at} gives ${f()}");
+    } catch (Error e) {
+        show(at, e);
+    }
+}
+
+attempt("waits", func(): int { return waits(3); });
+attempt("outer", func(): int { return await outer(2); });
+attempt("drains", func(): int { return drains(1); });
+attempt("drains", func(): int { return drains(4); });
+attempt("picks", func(): int { return picks(3); });
+attempt("total", func(): int { return total(2); });
+attempt("total", func(): int { return total(4); });

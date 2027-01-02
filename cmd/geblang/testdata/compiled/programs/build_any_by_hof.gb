@@ -1,0 +1,11 @@
+import io;
+import json;
+
+export func main(): int {
+    let rows = json.parse("[{\"team\":\"a\",\"score\":3},{\"team\":\"b\",\"score\":1},{\"team\":\"a\",\"score\":2}]");
+    io.println(rows.groupBy(func(any r): any { return (r as dict<string, any>)["team"]; }));
+    io.println(rows.maxBy(func(any r): any { return (r as dict<string, any>)["score"]; }));
+    io.println(rows.sumBy(func(any r): any { return (r as dict<string, any>)["score"] as float; }));
+    io.println(rows.sortBy(func(any r): any { return (r as dict<string, any>)["score"]; }));
+    return 0;
+}

@@ -191,9 +191,7 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 		if freezes {
 			instance.Frozen = true
 		}
-		for _, f := range classInfo.ImmutableFields {
-			instance.LockField(f)
-		}
+		instance.LockFields(class.SetOnceFields)
 		if plan.destructible {
 			vm.lifetime.Track(instance)
 		}
@@ -242,8 +240,8 @@ func (vm *VM) constructClassBuffered(instruction Instruction, ip int, classIndex
 	if freezes && len(vm.frames) > 0 {
 		vm.frames[len(vm.frames)-1].isImmutableClass = true
 	}
-	if len(classInfo.ImmutableFields) > 0 && len(vm.frames) > 0 {
-		vm.frames[len(vm.frames)-1].immutableFieldsToLock = classInfo.ImmutableFields
+	if len(class.SetOnceFields) > 0 && len(vm.frames) > 0 {
+		vm.frames[len(vm.frames)-1].immutableFieldsToLock = class.SetOnceFields
 		vm.frames[len(vm.frames)-1].lockInstance = instance
 	}
 	// Mark the frame so OpReturn registers the constructed instance
@@ -286,7 +284,7 @@ func (vm *VM) constructDecoratedClass(instruction Instruction, ip int, replaceme
 func (vm *VM) runtimeFieldsForClass(classInfo *ClassInfo) []runtime.Field {
 	fields := make([]runtime.Field, 0, len(classInfo.FieldNames))
 	for i, name := range classInfo.FieldNames {
-		field := runtime.Field{Name: name}
+		field := runtime.Field{Name: name, FromInterface: int64(i) >= classInfo.OwnFieldCount}
 		if i < len(classInfo.FieldDefaults) && classInfo.FieldDefaults[i] >= 0 && classInfo.FieldDefaults[i] < int64(vm.constantsLen()) {
 			field.DefaultValue = vm.constantValue(classInfo.FieldDefaults[i])
 		}
@@ -305,7 +303,7 @@ func (vm *VM) runtimeFieldsForClass(classInfo *ClassInfo) []runtime.Field {
 	}
 	extras, _ := vm.foreignInterfaceFields(classInfo)
 	for _, extra := range extras {
-		fields = append(fields, runtime.Field{Name: extra.name, TypeName: extra.check, ShownType: extra.shown})
+		fields = append(fields, runtime.Field{Name: extra.name, TypeName: extra.check, ShownType: extra.shown, FromInterface: true})
 	}
 	return fields
 }
@@ -864,9 +862,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 			if err != nil {
 				return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 			}
-			for _, f := range vm.moduleLoader.ImmutableFieldsForModuleClass(module, parentClass) {
-				instance.LockField(f)
-			}
+			vm.lockModuleFields(instance, module, parentClass)
 			vm.push(runtime.Null{})
 			return ip, nil
 		}
@@ -893,9 +889,6 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		}
 		if given {
 			instance.SetErrorMessage(message.Value)
-		}
-		for _, f := range parent.ImmutableFields {
-			instance.LockField(f)
 		}
 		vm.push(runtime.Null{})
 		return ip, nil
@@ -941,9 +934,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		if err := vm.runDecoratedConstructor(parent, functionIndex, decorated, args, instance, instruction.Line); err != nil {
 			return vm.propagateDecoratedCallbackError(instruction, ip, err, vm.curMod.Chunk.Functions[functionIndex].Name)
 		}
-		for _, f := range parent.ImmutableFields {
-			instance.LockField(f)
-		}
+		instance.LockFields(vm.setOnceOf(parent, instance))
 		vm.push(runtime.Null{})
 		return ip, nil
 	}
@@ -956,7 +947,7 @@ func (vm *VM) callParentConstructor(instruction Instruction, ip int) (int, error
 		nextIP, err = vm.startPrevalidatedFunction(instruction, ip, &vm.curMod.Chunk.Functions[functionIndex], callBuf, runtime.Null{})
 	}
 	if err == nil && len(parent.ImmutableFields) > 0 && len(vm.frames) > 0 {
-		vm.frames[len(vm.frames)-1].immutableFieldsToLock = parent.ImmutableFields
+		vm.frames[len(vm.frames)-1].immutableFieldsToLock = vm.setOnceOf(parent, instance)
 		vm.frames[len(vm.frames)-1].lockInstance = instance
 	}
 	return nextIP, err
@@ -1222,9 +1213,7 @@ func (vm *VM) callParentNamed(instruction Instruction, ip int) (int, error) {
 		return 0, vm.callPropagate(instruction, vm.boundaryError(err, int(instruction.Line)))
 	}
 	if constructor {
-		for _, f := range vm.moduleLoader.ImmutableFieldsForModuleClass(module, parentClass) {
-			instance.LockField(f)
-		}
+		vm.lockModuleFields(instance, module, parentClass)
 		result = runtime.Null{}
 	}
 	vm.push(result)
@@ -1603,7 +1592,7 @@ func (vm *VM) callForeignMagic(instruction Instruction, ip int, instance *runtim
 			vm.pendingReturn = vm.returnSiteOf(instruction)
 			defer func() { vm.pendingReturn = returnSite{} }()
 		}
-		value, err = vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, vm.wrapStatefulNativeArgs("", "", args), vm)
+		value, err = vm.moduleLoader.CallModuleMethod(instance.Class.Module, instance.Class.Name, method, instance, vm.moduleCallArgs(args), vm)
 	}
 	vm.callSiteLine = saved
 	if err != nil {
@@ -2276,18 +2265,17 @@ func (vm *VM) interfaceFields(classModule string, classInfo *ClassInfo) ([]extra
 			injected[strings.ToLower(name)] = true
 		}
 	}
-	type fieldSource struct{ iface, typ string }
-	sources := map[string]fieldSource{}
+	sources := map[string]runtime.InterfaceFieldSource{}
 	order := map[string]int{}
 	visited := map[string]bool{}
+	entered := map[string]bool{}
 	var extras []extraField
-	var walk func(module, name string, local bool) error
-	walk = func(module, name string, local bool) error {
+	var walk func(module, name string, local bool, bind func(params []string) runtime.InterfaceArguments) error
+	walk = func(module, name string, local bool, bind func(params []string) runtime.InterfaceArguments) error {
 		key := strings.ToLower(module + "." + name)
-		if visited[key] {
+		if entered[key] {
 			return nil
 		}
-		visited[key] = true
 		var info InterfaceInfo
 		var found bool
 		if local && module == vm.moduleName {
@@ -2298,6 +2286,13 @@ func (vm *VM) interfaceFields(classModule string, classInfo *ClassInfo) ([]extra
 		if !found {
 			return nil
 		}
+		args := bind(info.TypeParameters)
+		use := key + "<" + args.Key(info.TypeParameters)
+		if visited[use] {
+			return nil
+		}
+		visited[use], entered[key] = true, true
+		defer delete(entered, key)
 		for i, field := range info.Fields {
 			lower := strings.ToLower(field)
 			if own[lower] {
@@ -2307,38 +2302,54 @@ func (vm *VM) interfaceFields(classModule string, classInfo *ClassInfo) ([]extra
 			if i < len(info.FieldTypes) {
 				typ = info.FieldTypes[i]
 			}
+			typ, bound := runtime.BindTypeName(typ, args.Shown)
+			check, shown := vm.interfaceFieldType(module, info, i, typ)
+			check, _ = runtime.BindTypeName(check, args.Check)
+			shown, _ = runtime.BindTypeName(shown, args.Shown)
+			source := runtime.InterfaceFieldSource{Interface: info.Name, Type: typ, Check: check, Bound: bound}
 			if prev, seen := sources[lower]; seen {
-				if prev.typ != typ {
-					return fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", classInfo.Name, field, prev.iface, prev.typ, info.Name, typ)
+				if !prev.Agrees(source) {
+					return fmt.Errorf("class %s inherits field %s from %s (%s) and %s (%s) with conflicting types", classInfo.Name, field, prev.Interface, prev.Type, source.Interface, source.Type)
 				}
 				continue
 			}
 			order[lower] = len(sources)
-			sources[lower] = fieldSource{iface: info.Name, typ: typ}
+			sources[lower] = source
 			if !local && !injected[lower] {
-				check, shown := vm.interfaceFieldType(module, info, i, typ)
 				extras = append(extras, extraField{name: field, typ: typ, check: check, shown: shown})
 			}
 		}
-		for _, parent := range info.Parents {
-			if parentModule, parentName, ok := splitQualifiedClassName(parent); ok {
-				if err := walk(parentModule, parentName, false); err != nil {
-					return err
+		for i, parent := range info.Parents {
+			bindParent := func(params []string) runtime.InterfaceArguments {
+				if len(params) == 0 {
+					return runtime.InterfaceArguments{}
 				}
-			} else if err := walk(module, parent, local); err != nil {
+				check, shown := vm.clauseArguments(module, info.ParentArguments, i, info.TypeParameters)
+				return args.Bind(params, check, shown, info.TypeParameters)
+			}
+			parentModule, parentName, qualified := splitQualifiedClassName(parent)
+			if !qualified {
+				parentModule, parentName = module, parent
+			}
+			if err := walk(parentModule, parentName, local && !qualified, bindParent); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
-	for _, ref := range classInfo.Implements {
-		var err error
-		if module, name, ok := splitQualifiedClassName(ref); ok {
-			err = walk(module, name, false)
-		} else {
-			err = walk(classModule, ref, true)
+	for i, ref := range classInfo.Implements {
+		bind := func(params []string) runtime.InterfaceArguments {
+			if len(params) == 0 {
+				return runtime.InterfaceArguments{}
+			}
+			check, shown := vm.clauseArguments(classModule, classInfo.ImplementsArguments, i, classInfo.TypeParameters)
+			return runtime.InterfaceArguments{}.Bind(params, check, shown, nil)
 		}
-		if err != nil {
+		module, name, qualified := splitQualifiedClassName(ref)
+		if !qualified {
+			module, name = classModule, ref
+		}
+		if err := walk(module, name, !qualified, bind); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -2989,7 +3000,7 @@ func (vm *VM) buildRuntimeClassValue(classIndex int64) *runtime.Class {
 			implementsArgs[i] = vm.canonicalClauseArguments(args, classInfo.TypeParameters)
 		}
 	}
-	return &runtime.Class{
+	class := &runtime.Class{
 		Declared:            true,
 		Name:                classInfo.Name,
 		Module:              vm.moduleName,
@@ -3003,8 +3014,11 @@ func (vm *VM) buildRuntimeClassValue(classIndex int64) *runtime.Class {
 		Implements:          vm.runtimeInterfacesForClass(&*classInfo),
 		ImplementsArguments: implementsArgs,
 		Fields:              vm.runtimeFieldsForClass(&*classInfo),
+		ImmutableFields:     classInfo.ImmutableFields,
 		TypeNamed:           typeNamer(vm.curMod.Chunk, classIndex),
 	}
+	class.SettleFields()
+	return class
 }
 
 func (vm *VM) canonicalClauseArguments(args []string, classParams []string) []string {

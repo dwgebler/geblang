@@ -1,0 +1,87 @@
+/**
+ * @title Leaving a redis subscription loop early
+ * @summary A for-in loop that subscribes ends the subscription with the loop,
+ *          and closes a connection it made; what the program keeps stays open.
+ */
+import bytes;
+import net;
+import redis;
+import redis_loop_close_donor as donor;
+import test;
+
+const CONFIRMED = "*3\r\n$9\r\nsubscribe\r\n$1\r\nx\r\n:1\r\n*3\r\n$7\r\nmessage\r\n$1\r\nx\r\n$2\r\nhi\r\n";
+const ENDED = "*3\r\n$11\r\nunsubscribe\r\n$1\r\nx\r\n:0\r\n";
+
+/** Answers each read with the next reply, then returns what it read once the client closes. */
+async func serveOne(net.ListenerHandle listener, list<string> replies): string {
+    let conn = net.accept(listener);
+    net.setDeadline(conn, 20000);
+    string seen = "";
+    for (reply in replies) {
+        seen = seen + (net.read(conn, 65536) as bytes).toString();
+        net.write(conn, reply);
+    }
+    while (!(net.read(conn, 65536) as bytes).isEmpty()) {}
+    net.close(conn);
+    return seen;
+}
+
+class RedisLoopCloseTest extends test.Test {
+    net.ListenerHandle listener;
+    string addr;
+
+    func setUp(): void {
+        this.listener = net.listenTcp("127.0.0.1:0");
+        this.addr = net.localAddr(this.listener) as string;
+    }
+
+    func tearDown(): void {
+        net.close(this.listener);
+    }
+
+    @test
+    func breakClosesTheRedisConnectionTheLoopMade(): void {
+        let server = serveOne(this.listener, [CONFIRMED]);
+        for (message in redis.connect(this.addr).subscribe("x")) {
+            this.assertEquals("hi", message["message"]);
+            break;
+        }
+        this.assertContains(await server, "SUBSCRIBE");
+    }
+
+    @test
+    func breakEndsTheSubscriptionOfAKeptClient(): void {
+        let server = serveOne(this.listener, [
+            CONFIRMED,
+            ENDED,
+            "+PONG\r\n",
+            CONFIRMED,
+            ENDED,
+            "+PONG\r\n",
+        ]);
+        let client = redis.connect(this.addr);
+        for (message in client.subscribe("x")) {
+            break;
+        }
+        this.assertTrue(client.ping());
+        this.assertEquals("hi", donor.firstMessage(client, "x"));
+        this.assertTrue(client.ping());
+        client.close();
+        await server;
+    }
+
+    @test
+    func aSubscriptionInAVariableStaysOpen(): void {
+        let server = serveOne(this.listener, [CONFIRMED, ENDED]);
+        let client = redis.connect(this.addr);
+        let subscription = client.subscribe("x");
+        for (message in subscription) {
+            break;
+        }
+        this.assertFalse(subscription.isClosed());
+        this.assertEquals(1, subscription.count());
+        subscription.close();
+        client.close();
+        await server;
+    }
+}

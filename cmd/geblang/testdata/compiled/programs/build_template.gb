@@ -1,0 +1,11 @@
+import io;
+import template;
+
+export func main(): int {
+    io.println(template.renderString("Hi {{.name}}!", {"name": "<b>x</b>"}));
+    io.println(template.renderString("{{range .xs}}[{{.}}]{{end}}", {"xs": ["a", "b"]}));
+    let t = template.Template("n={{.n}} on={{.on}}", "g");
+    io.println(t.name());
+    io.println(t.render({"n": 7, "on": true}));
+    return 0;
+}

@@ -219,15 +219,18 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, native.OptionValueError("Client.post url must be string")
 		}
-		body, ok := args[1].(runtime.String)
-		if !ok {
+		if _, ok := httpBodySource(args[1]); !ok {
 			return nil, native.OptionValueError("Client.post body must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
 			return nil, err
 		}
-		req, err := h.newRequest(http.MethodPost, urlStr.Value, strings.NewReader(body.Value))
+		body, err := e.httpBodyReader(args[1], "Client.post")
+		if err != nil {
+			return nil, err
+		}
+		req, err := h.newRequest(http.MethodPost, urlStr.Value, body)
 		if err != nil {
 			return nil, err
 		}
@@ -264,7 +267,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		req, err := h.newRequest(method, urlStr, strings.NewReader(body))
+		bodyReader, err := e.httpBodyReader(body, "Client.request")
+		if err != nil {
+			return nil, httpBodyOptionError(err)
+		}
+		req, err := h.newRequest(method, urlStr, bodyReader)
 		if err != nil {
 			return nil, err
 		}
@@ -425,7 +432,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if h != nil {
 			resolvedURL = h.resolve(urlStr)
 		}
-		req, err := newHTTPRequest(method, resolvedURL, strings.NewReader(body))
+		bodyReader, err := e.httpBodyReader(body, label)
+		if err != nil {
+			return nil, resolvedURL, httpBodyOptionError(err)
+		}
+		req, err := newHTTPRequest(method, resolvedURL, bodyReader)
 		if err != nil {
 			return nil, resolvedURL, err
 		}
@@ -471,15 +482,18 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if !ok {
 			return nil, native.OptionValueError("Client.postAsync url must be string")
 		}
-		body, ok := args[1].(runtime.String)
-		if !ok {
+		if _, ok := httpBodySource(args[1]); !ok {
 			return nil, native.OptionValueError("Client.postAsync body must be string")
 		}
 		h, err := getClientHandle(this)
 		if err != nil {
 			return nil, err
 		}
-		req, err := h.newRequest(http.MethodPost, urlStr.Value, strings.NewReader(body.Value))
+		body, err := e.httpBodyReader(args[1], "Client.postAsync")
+		if err != nil {
+			return nil, err
+		}
+		req, err := h.newRequest(http.MethodPost, urlStr.Value, body)
 		if err != nil {
 			return nil, err
 		}
@@ -604,18 +618,20 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return runtime.Bool{Value: sh.read >= sh.total}, nil
 	}}}
 
-	buildClientStreamRequest := func(h *httpClientHandle, el runtime.Value) (*http.Request, error) {
-		switch v := el.(type) {
-		case runtime.Dict:
-			req, _, err := buildRequestFromSpec(h, v, "Client.fetchStream request spec")
-			return req, err
-		case *runtime.Instance:
-			if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
-				req, _, err := httpRequestFromBuilder(v)
-				return req, err
+	clientPrepare := func(h *httpClientHandle, label string) httpPrepare {
+		return func(el runtime.Value) (*http.Request, *http.Client, error) {
+			switch v := el.(type) {
+			case runtime.Dict:
+				req, _, err := buildRequestFromSpec(h, v, label+" request spec")
+				return req, h.requestClient(), err
+			case *runtime.Instance:
+				if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
+					req, _, err := e.httpRequestFromBuilder(v)
+					return req, h.requestClient(), err
+				}
 			}
+			return nil, nil, native.OptionValueError("request must be a dict spec or a request Builder")
 		}
-		return nil, native.OptionValueError("request must be a dict spec or a request Builder")
 	}
 
 	spawnFetchStream := func(h *httpClientHandle, specs []runtime.Value) (*runtime.Instance, error) {
@@ -625,11 +641,11 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		id := e.newHandleID()
 		ensureMap(&e.httpFetchStreams)[id] = sh
 		e.httpFetchStreamMu.Unlock()
-		for i, specVal := range specs {
+		for i, request := range httpBatchRequests(specs, clientPrepare(h, "Client.fetchStream")) {
 			runtime.AsyncEnter()
-			go func(idx int, sv runtime.Value) {
+			go func(idx int) {
 				defer runtime.AsyncLeave()
-				req, reqErr := buildClientStreamRequest(h, sv)
+				req, client, reqErr := request()
 				resolvedURL := ""
 				if req != nil {
 					resolvedURL = req.URL.String()
@@ -638,19 +654,13 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 					ch <- httpStreamResult(httpErrorResult(reqErr), idx, resolvedURL)
 					return
 				}
-				var result runtime.Value
-				var doErr error
-				if h != nil {
-					result, doErr = h.do(h.requestClient(), req)
-				} else {
-					result, doErr = doHTTPRequest(defaultHTTPClient, req)
-				}
+				result, doErr := h.do(client, req)
 				if doErr != nil {
 					ch <- httpStreamResult(httpErrorResult(doErr), idx, resolvedURL)
 					return
 				}
 				ch <- httpStreamResult(result, idx, resolvedURL)
-			}(i, specVal)
+			}(i)
 		}
 		return runtime.NewInstance(fetchStreamClass, map[string]runtime.Value{"handle": native.HTTPFetchStreamHandle.Value(id)}), nil
 	}
@@ -674,20 +684,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if err != nil {
 			return nil, err
 		}
-		prepare := func(el runtime.Value) (*http.Request, *http.Client, error) {
-			switch v := el.(type) {
-			case runtime.Dict:
-				req, _, reqErr := buildRequestFromSpec(h, v, "Client.fetchAll request spec")
-				return req, h.requestClient(), reqErr
-			case *runtime.Instance:
-				if v.Class != nil && strings.EqualFold(v.Class.Name, "Builder") {
-					req, _, reqErr := httpRequestFromBuilder(v)
-					return req, h.requestClient(), reqErr
-				}
-			}
-			return nil, nil, native.OptionValueError("request must be a dict spec or a request Builder")
-		}
-		return httpRunBatch(list.Items(), limit, prepare), nil
+		return httpRunBatch(list.Items(), limit, clientPrepare(h, "Client.fetchAll")), nil
 	}}}
 	clientClass.Methods["fetchstream"] = []runtime.Function{{Name: "fetchStream", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
@@ -753,11 +750,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("Builder.body expects one argument")
 		}
-		b, ok := args[0].(runtime.String)
-		if !ok {
-			return nil, native.OptionValueError("Builder.body argument must be string")
+		if err := e.setBuilderBody(this, args[0], "Builder.body"); err != nil {
+			return nil, err
 		}
-		this.SetField("_body", b)
 		return this, nil
 	}}}
 	builderClass.Methods["timeout"] = []runtime.Function{{Name: "timeout", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -774,7 +769,7 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		return this, nil
 	}}}
 	builderClass.Methods["send"] = []runtime.Function{{Name: "send", Native: func(this *runtime.Instance, _ []runtime.Value) (runtime.Value, error) {
-		req, client, err := httpRequestFromBuilder(this)
+		req, client, err := e.httpRequestFromBuilder(this)
 		if err != nil {
 			return nil, err
 		}
@@ -882,13 +877,10 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 		if len(args) != 1 {
 			return nil, fmt.Errorf("Builder.withBody expects one argument")
 		}
-		b, ok := args[0].(runtime.String)
-		if !ok {
-			return nil, native.OptionValueError("Builder.withBody argument must be string")
-		}
 		next := cloneBuilder(this)
-		next.SetField("_body", b)
-		next.DeleteField("_bodyFile")
+		if err := e.setBuilderBody(next, args[0], "Builder.withBody"); err != nil {
+			return nil, err
+		}
 		return next, nil
 	}}}
 	builderClass.Methods["withbodyfile"] = []runtime.Function{{Name: "withBodyFile", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
@@ -913,8 +905,9 @@ func (e *Evaluator) httpClientObjectClasses() []*runtime.Class {
 			return nil, err
 		}
 		next := cloneBuilder(this)
-		next.SetField("_body", runtime.String{Value: encoded})
-		next.DeleteField("_bodyFile")
+		if err := e.setBuilderBody(next, runtime.String{Value: encoded}, "Builder.withJson"); err != nil {
+			return nil, err
+		}
 		setBuilderHeader(next, "Content-Type", "application/json")
 		return next, nil
 	})}

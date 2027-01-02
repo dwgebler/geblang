@@ -1,0 +1,56 @@
+import io;
+import errors;
+import imports_base;
+import imports_deep;
+from imports_base import plus, risky;
+
+class Square extends imports_base.Shape {
+    func Square() { parent("square"); }
+    func size(): int { return 4; }
+    func both(int n): int { return this.scale(n) + this.fail(n); }
+}
+
+func twice(int n): int { return imports_base.plus(n, n); }
+func chain(int n): int { return twice(imports_base.viaDeep(n)) + plus(n, 2); }
+func danger(int n): int { int before = n * 2; int r = imports_base.risky(n); return before + r; }
+func outer(int n): int { return danger(n) + 1; }
+func large(int n): int { return imports_base.power(n) + 1; }
+func useCounter(imports_deep.Counter c, int n): int { return c.add(n) + c.grow(2); }
+func pushed(any target, int n): string { return "${target.push(n)}"; }
+func literal(): float { return imports_base.wide(2) + imports_deep.Counter(1).half(3); }
+func frames(Error e): string {
+    string text = e.message;
+    for (f in errors.frames(e)) { text += " ${f["function"]}:${f["line"]}"; }
+    return text;
+}
+
+int total = 0;
+for (int i = 0; i < 300; i++) { total = total + chain(i) + twice(i); }
+io.println("${total} ${imports_base.calls} ${imports_deep.total()}");
+
+for (n in [3, 91, 5, 99]) {
+    try { io.println(outer(n)); } catch (ValueError e) { io.println(frames(e)); }
+    try { io.println(risky(n)); } catch (Error e) { io.println(frames(e)); }
+}
+io.println(imports_base.calls);
+
+/* Results past 64 bits stop compiled code in the middle of the other module's loop. */
+for (n in [39, 40, 41, 60]) { io.println(large(n)); }
+io.println(imports_base.calls);
+
+let c = imports_deep.Counter(5);
+for (int i = 0; i < 5; i++) { total = total + useCounter(c, i) + imports_base.bump(c, i); }
+io.println("${total} ${c.n} ${c.grow(45)} ${c.n}");
+io.println("${pushed(c, 1)} ${pushed([1], 2)} ${literal()}");
+io.println("${imports_base.maybe(null)} ${imports_base.maybe(4)} ${imports_base.sum([1, 2, 3])}");
+io.println("${imports_base.apply(twice, 4)} ${imports_base.apply((int n) => n * total, 2)}");
+try { io.println(pushed(null, 1)); } catch (Error e) { io.println(frames(e)); }
+
+let square = Square();
+for (int i = 5; i < 9; i++) { try { io.println("${square.both(i)} ${square.scale(i)}"); } catch (Error e) { io.println(frames(e)); } }
+list<int> mapped = [1, 2, 3].map(chain);
+io.println("${mapped} ${[1, 91].map((int n) => n).length()}");
+try { [3, 95].map(outer); } catch (Error e) { io.println(frames(e)); }
+
+func down(int n): int { if (n == 0) { return imports_base.risky(93); } return down(n - 1) + 1; }
+try { down(5); } catch (Error e) { io.println(frames(e)); }

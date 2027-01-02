@@ -1,0 +1,351 @@
+/**
+ * @title Reserved words as field names
+ * @summary Every reserved word can name a field of a class or interface. A
+ *          field named type is what .type reads; without one .type is the
+ *          type of the value, as typeof always is.
+ */
+import test;
+import json;
+import reflect;
+
+class Words {
+    string as = "as";
+    string async = "async";
+    string await = "await";
+    string bool = "bool";
+    string break = "break";
+    string by = "by";
+    string case = "case";
+    string catch = "catch";
+    string class = "class";
+    string const = "const";
+    string continue = "continue";
+    string default = "default";
+    string defer = "defer";
+    string else = "else";
+    string elseif = "elseif";
+    string enum = "enum";
+    string extends = "extends";
+    string export = "export";
+    string false = "false";
+    string finally = "finally";
+    string for = "for";
+    string func = "func";
+    string if = "if";
+    string implements = "implements";
+    string import = "import";
+    string in = "in";
+    string init = "init";
+    string instanceof = "instanceof";
+    string interface = "interface";
+    string is = "is";
+    string let = "let";
+    string match = "match";
+    string module = "module";
+    string not = "not";
+    string null = "null";
+    string parent = "parent";
+    string return = "return";
+    string static = "static";
+    string this = "this";
+    string throw = "throw";
+    string type = "type";
+    string true = "true";
+    string try = "try";
+    string while = "while";
+    string with = "with";
+    string del = "del";
+    string xor = "xor";
+    string yield = "yield";
+}
+
+class FixedWords {
+    const class = "c";
+    const string type = "t";
+    func func;
+    any enum;
+}
+
+interface Typed {
+    string type;
+    ?string parent;
+}
+
+class Event implements Typed {
+    string id = "";
+    string type = "none";
+    ?string parent = null;
+
+    func describe(): string {
+        return this.type + "/" + (this.parent ?? "-");
+    }
+}
+
+class Charge extends Event {
+    func Charge() {
+        this.type = "charge";
+        this.parent = "evt_0";
+    }
+    func describe(): string {
+        return "sub " + parent.describe();
+    }
+}
+
+class Plain {}
+
+class WithMethod {
+    func type(): string {
+        return "called";
+    }
+}
+
+class Dynamic {
+    func __get(string name): any {
+        return "got " + name;
+    }
+}
+
+class Holder<T> {
+    T type;
+    func Holder(T value) {
+        this.type = value;
+    }
+}
+
+class Callback {
+    func type;
+    func Callback() {
+        this.type = (int x) => x * 2;
+    }
+}
+
+func describeBoth<T>(T value): string {
+    return "${T.type} ${value.type} ${typeof(value)}";
+}
+
+class ReservedFieldNamesTest extends test.Test {
+    @test
+    func testEveryReservedWordIsAField(): void {
+        let words = Words();
+        words.as += "!";
+        words.async += "!";
+        words.await += "!";
+        words.bool += "!";
+        words.break += "!";
+        words.by += "!";
+        words.case += "!";
+        words.catch += "!";
+        words.class += "!";
+        words.const += "!";
+        words.continue += "!";
+        words.default += "!";
+        words.defer += "!";
+        words.else += "!";
+        words.elseif += "!";
+        words.enum += "!";
+        words.extends += "!";
+        words.export += "!";
+        words.false += "!";
+        words.finally += "!";
+        words.for += "!";
+        words.func += "!";
+        words.if += "!";
+        words.implements += "!";
+        words.import += "!";
+        words.in += "!";
+        words.init += "!";
+        words.instanceof += "!";
+        words.interface += "!";
+        words.is += "!";
+        words.let += "!";
+        words.match += "!";
+        words.module += "!";
+        words.not += "!";
+        words.null += "!";
+        words.parent += "!";
+        words.return += "!";
+        words.static += "!";
+        words.this += "!";
+        words.throw += "!";
+        words.type += "!";
+        words.true += "!";
+        words.try += "!";
+        words.while += "!";
+        words.with += "!";
+        words.del += "!";
+        words.xor += "!";
+        words.yield += "!";
+        this.assertEquals(
+            [
+                "as!",
+                "async!",
+                "await!",
+                "bool!",
+                "break!",
+                "by!",
+                "case!",
+                "catch!",
+                "class!",
+                "const!",
+                "continue!",
+                "default!",
+                "defer!",
+                "else!",
+                "elseif!",
+                "enum!",
+                "extends!",
+                "export!",
+                "false!",
+                "finally!",
+                "for!",
+                "func!",
+                "if!",
+                "implements!",
+                "import!",
+                "in!",
+                "init!",
+                "instanceof!",
+                "interface!",
+                "is!",
+                "let!",
+                "match!",
+                "module!",
+                "not!",
+                "null!",
+                "parent!",
+                "return!",
+                "static!",
+                "this!",
+                "throw!",
+                "type!",
+                "true!",
+                "try!",
+                "while!",
+                "with!",
+                "del!",
+                "xor!",
+                "yield!",
+            ],
+            [
+                words.as,
+                words.async,
+                words.await,
+                words.bool,
+                words.break,
+                words.by,
+                words.case,
+                words.catch,
+                words.class,
+                words.const,
+                words.continue,
+                words.default,
+                words.defer,
+                words.else,
+                words.elseif,
+                words.enum,
+                words.extends,
+                words.export,
+                words.false,
+                words.finally,
+                words.for,
+                words.func,
+                words.if,
+                words.implements,
+                words.import,
+                words.in,
+                words.init,
+                words.instanceof,
+                words.interface,
+                words.is,
+                words.let,
+                words.match,
+                words.module,
+                words.not,
+                words.null,
+                words.parent,
+                words.return,
+                words.static,
+                words.this,
+                words.throw,
+                words.type,
+                words.true,
+                words.try,
+                words.while,
+                words.with,
+                words.del,
+                words.xor,
+                words.yield,
+            ]
+        );
+        this.assertEquals(48, reflect.fields(words).length);
+    }
+
+    @test
+    func testOtherDeclarationForms(): void {
+        let fixed = FixedWords();
+        fixed.func = (int x) => x + 1;
+        fixed.enum = [1];
+        this.assertEquals(
+            "c t 3 1",
+            "${fixed.class} ${fixed.type} ${(fixed.func)(2)} ${fixed.enum.length}"
+        );
+    }
+
+    @test
+    func testTypeFieldComesFirst(): void {
+        let event = Event();
+        any loose = event;
+        Typed typed = event;
+        event.type = "charge.succeeded";
+        this.assertEquals(
+            ["charge.succeeded", "charge.succeeded", "charge.succeeded", "charge.succeeded"],
+            [event.type, event?.type, loose.type, typed.type]
+        );
+        this.assertTrue(event.type.startsWith("charge"));
+        let matched = match (event.type) {
+            case "charge.succeeded" => true;
+            default => false;
+        };
+        this.assertTrue(matched);
+    }
+
+    @test
+    func testInheritedFieldAndParentCalls(): void {
+        let charge = Charge();
+        this.assertEquals("sub charge/evt_0", charge.describe());
+        this.assertEquals("charge evt_0", "${charge.type} ${charge.parent}");
+    }
+
+    @test
+    func testWithoutTheFieldTypeIsTheTypeOfTheValue(): void {
+        any plain = Plain();
+        this.assertEquals(
+            "Plain Plain WithMethod Dynamic int list",
+            "${Plain().type} ${plain.type} ${WithMethod().type} ${Dynamic().type} ${(1).type} ${[1].type}"
+        );
+        this.assertEquals("called", WithMethod().type());
+    }
+
+    @test
+    func testClassesAndTypeofAlwaysGiveTheType(): void {
+        this.assertEquals("Event Charge Charge", "${Event.type} ${Charge.type} ${typeof(Charge())}");
+        this.assertEquals("Event none Event", describeBoth<Event>(Event()));
+        this.assertEquals("int int int", describeBoth<int>(1));
+    }
+
+    @test
+    func testGenericAndCallableFields(): void {
+        this.assertEquals(3, Holder<int>(3).type);
+        this.assertEquals(8, (Callback().type)(4));
+    }
+
+    @test
+    func testJsonRoundTrip(): void {
+        let event = json.parseAs("{\"id\":\"evt_1\",\"type\":\"paid\",\"parent\":\"evt_0\"}", Event);
+        this.assertEquals("paid/evt_0", event.describe());
+        this.assertEquals(
+            "{\"id\":\"evt_1\",\"parent\":\"evt_0\",\"type\":\"paid\"}",
+            json.stringify(event)
+        );
+    }
+}

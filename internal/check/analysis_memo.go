@@ -16,6 +16,7 @@ type analysisKey struct {
 	searchKey  string
 	natives    uintptr
 	lint       bool
+	runErrors  bool
 	crossCheck bool
 	// importCheck marks importedModuleErrors' filtered result rather than the full analysis.
 	importCheck bool
@@ -53,6 +54,7 @@ func newAnalysisKey(file string, source []byte, opts Options) analysisKey {
 		searchKey:  resolverKey(opts.Resolver),
 		natives:    reflect.ValueOf(opts.NativeSymbols).Pointer(),
 		lint:       opts.Lint,
+		runErrors:  opts.RunErrors,
 		crossCheck: opts.CrossModule,
 	}
 }

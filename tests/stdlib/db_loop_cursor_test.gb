@@ -1,0 +1,133 @@
+/**
+ * @title Leaving a query loop early
+ * @summary A for-in loop over a query call closes its cursor however the loop
+ *          ends; a cursor the program keeps stays open and can be read on.
+ */
+import db;
+import db_loop_cursor_donor as donor;
+import test;
+
+const TWO_ROWS = "select 1 as id union select 2";
+
+class IdRow {
+    int id;
+}
+
+class DbLoopCursorTest extends test.Test {
+    db.Connection conn;
+
+    func setUp(): void {
+        this.conn = db.Connection({
+            "driver": "sqlite",
+            "dsn": "file:loop_cursor_suite?mode=memory&cache=shared",
+            "maxOpenConns": 20,
+        });
+    }
+
+    func tearDown(): void {
+        this.conn.close();
+    }
+
+    func busy(): int {
+        return this.conn.stats()["inUse"] as int;
+    }
+
+    func ids(): generator<int> {
+        for (row in this.conn.query(TWO_ROWS)) {
+            yield row["id"] as int;
+        }
+    }
+
+    @test
+    func breakClosesTheCursor(): void {
+        for (i in 1..3) {
+            for (row in this.conn.query(TWO_ROWS)) {
+                break;
+            }
+            this.assertEquals(0, this.busy());
+        }
+        for (row in this.conn.query(TWO_ROWS).as(IdRow)) {
+            this.assertEquals(1, row.id);
+            break;
+        }
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func errorClosesTheCursorAndIsKept(): void {
+        let message = "";
+        try {
+            for (row in this.conn.query(TWO_ROWS)) {
+                throw ValueError("row ${row["id"]}");
+            }
+        } catch (ValueError e) {
+            message = e.message;
+        }
+        this.assertEquals("row 1", message);
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func closedGeneratorClosesTheCursor(): void {
+        for (id in this.ids()) {
+            break;
+        }
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func transactionsAndStatementsCloseTheCursor(): void {
+        let statement = this.conn.prepare(TWO_ROWS);
+        for (i in 1..3) {
+            for (row in statement.query()) {
+                this.assertEquals(1, row["id"]);
+                break;
+            }
+        }
+        this.assertEquals(0, this.busy());
+        statement.close();
+
+        let tx = this.conn.begin();
+        for (row in tx.query(TWO_ROWS)) {
+            break;
+        }
+        this.assertEquals(2, tx.query(TWO_ROWS).length());
+        tx.commit();
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func keptCursorStaysOpen(): void {
+        let rows = this.conn.query(TWO_ROWS);
+        for (row in rows) {
+            break;
+        }
+        this.assertTrue(rows.next());
+        this.assertEquals(2, rows.row()["id"]);
+        rows.close();
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func importedClassReturnsAndFails(): void {
+        let repo = donor.KeepingRepo(this.conn);
+        this.assertEquals(1, repo.firstId(TWO_ROWS));
+        this.assertEquals(0, this.busy());
+        this.assertThrows(func(): void {
+            repo.fail(TWO_ROWS);
+        });
+        this.assertEquals(0, this.busy());
+    }
+
+    @test
+    func cursorKeptByAnImportedClassStaysOpen(): void {
+        let repo = donor.KeepingRepo(this.conn);
+        for (row in repo.query(TWO_ROWS)) {
+            break;
+        }
+        this.assertTrue(repo.kept.next());
+        this.assertEquals(2, repo.kept.row()["id"]);
+        repo.kept.close();
+        this.assertEquals(0, this.busy());
+    }
+}

@@ -877,6 +877,50 @@ func (v Dict) OrderedKeys() []string {
 // snapshotInline covers typical dicts so a locked visit copies onto the stack.
 const snapshotInline = 16
 
+// FindEntry returns an entry match accepts; match runs under the store lock, so it must only inspect the entry.
+func (v Dict) FindEntry(match func(DictEntry) bool) (DictEntry, bool) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	var found DictEntry
+	ok := false
+	v.forEachEntry(func(_ string, e DictEntry) bool {
+		if match(e) {
+			found, ok = e, true
+		}
+		return !ok
+	})
+	return found, ok
+}
+
+// EntriesCopy returns a shallow copy of the entries with room for spare more.
+func (v Dict) EntriesCopy(spare int) map[string]DictEntry {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	entries := make(map[string]DictEntry, v.length()+spare)
+	v.rangeEntries(func(k string, e DictEntry) bool {
+		entries[k] = e
+		return true
+	})
+	return entries
+}
+
+// SelectEntries appends the entries whose value keep accepts; keep runs under the store lock, so it must only inspect the value.
+func (v Dict) SelectEntries(keys []string, entries []DictEntry, keep func(Value) bool) ([]string, []DictEntry) {
+	if mu := v.lockStore(); mu != nil {
+		defer mu.Unlock()
+	}
+	v.rangeEntries(func(k string, e DictEntry) bool {
+		if keep(e.Value) {
+			keys = append(keys, k)
+			entries = append(entries, e)
+		}
+		return true
+	})
+	return keys, entries
+}
+
 // snapshot copies entries under the lock so callbacks may touch the dict without deadlocking.
 func (v Dict) snapshot(keys []string, entries []DictEntry, ordered bool) ([]string, []DictEntry) {
 	collect := func(k string, e DictEntry) bool {
@@ -2169,7 +2213,9 @@ type Field struct {
 	CheckType *ast.TypeRef
 	// ShownType is the type as a message names it, when the checked type had to be qualified.
 	ShownType string
-	Default   ast.Expression
+	// FromInterface marks a field the class has only because an interface requires it.
+	FromInterface bool
+	Default       ast.Expression
 	// DefaultValue preserves VM literal defaults across module boundaries.
 	DefaultValue Value
 	// DefaultFunc computes a VM non-literal default in the declaring module.
@@ -2210,11 +2256,15 @@ type Class struct {
 	ImplementsArguments [][]string
 	Decorators          []ast.Decorator
 	Fields              []Field
-	Methods             map[string][]Function
-	StaticMethods       map[string][]Function
-	MethodMetadata      map[string][]FunctionMetadata
-	StaticMetadata      map[string][]FunctionMetadata
-	StaticValues        map[string]Value
+	// SkippedFields holds the fields, by depth, whose starting value another class of the chain supplies; nil when there are none.
+	SkippedFields map[FieldAt]bool
+	// SetOnceFields names every set-once field of an instance, inherited ones included.
+	SetOnceFields  []string
+	Methods        map[string][]Function
+	StaticMethods  map[string][]Function
+	MethodMetadata map[string][]FunctionMetadata
+	StaticMetadata map[string][]FunctionMetadata
+	StaticValues   map[string]Value
 	// StaticTypes holds the alias-resolved declared type of each typed static field.
 	StaticTypes map[string]*ast.TypeRef
 	// StaticFieldDecorators holds each static field's decorators; callable ones are write barriers.
@@ -2233,6 +2283,8 @@ type Class struct {
 	Immutable             bool
 	// Declared marks a class built from a Geblang class declaration; runtime-provided classes leave it false.
 	Declared bool
+	// OpensCursors marks a native class whose methods open a LoopCursor that only their caller holds.
+	OpensCursors bool
 	// ImmutableFields names the fields declared `@immutable` on this class
 	// (not inherited); set-once, locked when this class's constructor completes.
 	ImmutableFields []string
@@ -2334,9 +2386,11 @@ type Interface struct {
 	Parents          []*Interface
 	// ParentArguments parallels Parents with each extends clause's type arguments.
 	ParentArguments [][]string
-	Methods         []*ast.FunctionSignature
-	Defaults        []*ast.FunctionStatement
-	Fields          []*ast.DeclarationStatement
+	// ParentArgumentsShown is ParentArguments as messages in the declaring module name them.
+	ParentArgumentsShown [][]string
+	Methods              []*ast.FunctionSignature
+	Defaults             []*ast.FunctionStatement
+	Fields               []*ast.DeclarationStatement
 }
 
 func (v *Interface) TypeName() string { return "interface" }

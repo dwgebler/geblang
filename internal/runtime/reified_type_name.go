@@ -13,6 +13,19 @@ func DisplayTypeText(text string) string {
 	return strings.ReplaceAll(text, entryQualifier+".", "")
 }
 
+// EntryTypeName marks the bare name of a type argument, which the entry script wrote, for use in another module's types.
+func EntryTypeName(name string) string {
+	if strings.Contains(name, ".") || languageTypeNames[name] || IsBuiltinErrorClass(name) {
+		return name
+	}
+	return entryQualifier + "." + name
+}
+
+// CutEntryTypeName is the inverse of EntryTypeName.
+func CutEntryTypeName(name string) (bare string, entry bool) {
+	return strings.CutPrefix(name, entryQualifier+".")
+}
+
 // QualifiedTypeName is the canonical spelling of a type's identity.
 func QualifiedTypeName(module, name string) string {
 	if module == BuiltinModule {

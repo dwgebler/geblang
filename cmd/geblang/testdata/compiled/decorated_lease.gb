@@ -1,0 +1,34 @@
+import io;
+import decorated_lease_base as base;
+
+func wrap(any f): any { return () => f(); }
+
+class Decorated {
+    @wrap
+    func run(): string { return base.seen("run"); }
+
+    @wrap
+    static func make(): string { return base.seen("make"); }
+
+    @base.wrap
+    func far(): string { return base.seen("far"); }
+}
+
+class Kid extends Decorated {}
+
+@wrap
+func plain(): string { return base.seen("plain"); }
+
+class Text {
+    func __string(): string { return base.seen("text"); }
+}
+
+io.println(Decorated().run());
+io.println(Decorated.make());
+io.println(Decorated().far());
+io.println(Kid().run());
+io.println(plain());
+io.println("${Text()}");
+io.println(base.Deco().run());
+io.println(base.Deco.make());
+io.println([1, 2].map(func(int n): string { return Decorated().run() + "${n}"; }));

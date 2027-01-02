@@ -1,0 +1,32 @@
+module parse_as_generic_parent_donor;
+
+/** Shares its name with a class of the test, which must not be mixed up with this one. */
+export class Leaf {
+    string text = "donor";
+}
+
+export enum Shade {
+    Dark,
+    Light
+}
+
+export class Box<T> {
+    T item;
+    list<T> many = [];
+    ?T maybe = null;
+}
+
+export class Pair<A, B> extends Box<B> {
+    A first;
+}
+
+export class Built<T> {
+    T item;
+    func Built(T item) {
+        this.item = item;
+    }
+}
+
+export class Task {
+    string text = "donor";
+}

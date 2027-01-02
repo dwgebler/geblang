@@ -1,0 +1,16 @@
+import io;
+import json;
+
+export func main(): int {
+    let data = json.parse("{\"nums\":[1,2,3,4,5,6]}");
+    io.println(data["nums"].map(func(any n): any { return (n as int) * 2; }));
+    io.println(data["nums"].filter(func(any n): bool { return (n as int) % 2 == 0; }));
+    io.println(data["nums"].reduce(func(any acc, any n): any { return (acc as int) + (n as int); }, 0));
+    io.println(data["nums"].find(func(any n): bool { return (n as int) > 4; }));
+    io.println(data["nums"].any(func(any n): bool { return (n as int) > 5; }));
+    io.println(data["nums"].all(func(any n): bool { return (n as int) > 0; }));
+    io.println(data["nums"].flatMap(func(any n): any { return [n, (n as int) * 10]; }));
+    io.println(data["nums"].map(func(any n): any { return (n as int) + 1; }).filter(func(any n): bool { return (n as int) % 2 == 0; }));
+    io.println(data["nums"].map(func(any n): any { return (n as int) * (n as int); }).length());
+    return 0;
+}

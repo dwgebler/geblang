@@ -37,6 +37,8 @@ type ClassFieldInfo struct {
 	Name      string
 	Type      string
 	Declaring runtime.Value
+	// Bound marks a type that had type parameters replaced; names from the entry script then carry its qualifier.
+	Bound bool
 }
 
 // TypeResolver resolves a type name as written in the declaring class's module to a class or an enum.
@@ -1059,12 +1061,7 @@ func decimalsAsText(value any) any {
 	return value
 }
 
-// ValueToTOML converts a runtime.Value to a plain Go value suitable for TOML encoding.
-func ValueToTOML(value runtime.Value) (any, error) {
-	return ValueToTOMLCtx(ConversionContext{}, value)
-}
-
-// ValueToTOMLCtx is ValueToTOML with the backend's serialize context for instance __serialize dispatch.
+// ValueToTOMLCtx converts value for the TOML encoder; ctx calls __serialize on instances.
 func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	ctx, err := GuardNesting(ctx, value, "toml")
 	if err != nil {
@@ -1131,12 +1128,7 @@ func ValueToTOMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	}
 }
 
-// ValueToYAML converts a runtime.Value to a plain Go value suitable for YAML encoding.
-func ValueToYAML(value runtime.Value) (any, error) {
-	return ValueToYAMLCtx(ConversionContext{}, value)
-}
-
-// ValueToYAMLCtx is ValueToYAML with the backend's serialize context for instance __serialize dispatch.
+// ValueToYAMLCtx converts value for the YAML encoder; ctx calls __serialize on instances.
 func ValueToYAMLCtx(ctx ConversionContext, value runtime.Value) (any, error) {
 	ctx, err := GuardNesting(ctx, value, "yaml")
 	if err != nil {

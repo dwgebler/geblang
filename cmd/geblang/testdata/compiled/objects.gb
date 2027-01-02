@@ -1,0 +1,132 @@
+import io;
+import shapes_base as base;
+
+class Mid extends base.Formatter {
+    func format(bool b): string { return "bool:${b}"; }
+}
+
+class Deep extends Mid {
+    func format(float f): string { return "float:${f}"; }
+    func half(float f): float { return f / 2.0f; }
+}
+
+class Animal {
+    string name;
+    int legs = 4;
+    list<int> log = [];
+    func Animal(string name) { this.name = name; }
+    func speak(): string { return this.name + "?"; }
+    func walk(int n): int {
+        for (int i = 0; i < n; i++) { this.log.push(i * this.legs); }
+        return this.log.length();
+    }
+}
+
+class Dog extends Animal {
+    int tricks;
+    func Dog(string name, int tricks) { parent(name); this.tricks = tricks; }
+    func speak(): string { return this.name + " woof " + (this.tricks as string); }
+}
+
+class Cat extends Animal {
+    func Cat(string name) {
+        parent(name + "cat");
+        if (name == "bad") { throw ValueError("no " + name); }
+    }
+    func speak(): string { return parent.speak() + "meow"; }
+}
+
+class Plain { int a = 1; dict<string, int> d = {"x": 1}; }
+
+@immutable
+class Frozen {
+    int a;
+    func Frozen(int a) { this.a = a; }
+    func plus(int n): Frozen { return Frozen(this.a + n); }
+}
+
+class Once {
+    @immutable int a;
+    int b;
+    func Once(int a) { this.a = a; this.b = this.a + 1; }
+    func change(): void { this.a = 9; }
+}
+
+class Gone {
+    string name;
+    func Gone(string name) { this.name = name; }
+    func ~Gone() { io.println("gone ${this.name}"); }
+}
+
+class Node {
+    int value;
+    ?Node next = null;
+    func Node(int value, ?Node next) { this.value = value; this.next = next; }
+    func sum(): int {
+        int s = 0;
+        ?Node at = this;
+        while (at != null) { s = s + at.value; at = at.next; }
+        return s;
+    }
+}
+
+class Over {
+    func f(int a): string { return "int"; }
+    func f(string a): string { return "string"; }
+    func g(int a = 3): int { return a; }
+    func scale(float f, decimal d): string { return "${f} ${d}"; }
+}
+
+class Calc {
+    static int count = 0;
+    static func add(int a, int b): int { Calc.count = Calc.count + 1; return a + b; }
+}
+
+func describe(list<Animal> all): string {
+    string out = "";
+    for (a in all) { out = out + a.speak() + ";"; }
+    return out;
+}
+
+func fields(Animal a, int n): int {
+    for (int i = 0; i < n; i++) { a.legs += i; a.legs = a.legs - 1; }
+    return a.legs;
+}
+
+export func main(): void {
+    Deep deep = Deep();
+    for (int i = 0; i < 3; i++) {
+        io.println("${deep.format(false)} ${deep.format(7)} ${deep.format(1.5f)} ${deep.twice(i)} ${deep.half(3.0f)}");
+    }
+    for (int i = 0; i < 3; i++) { io.println(describe([Animal("a"), Dog("rex", i), Cat("tom")])); }
+    Dog dog = Dog("x", 1);
+    io.println("${dog.walk(5)} ${dog.walk(2)} ${dog.log} ${Dog("y", 2).log.length()}");
+    io.println(fields(dog, 20));
+    for (int i = 0; i < 4; i++) {
+        try { io.println(Cat(i == 2 ? "bad" : "good").name); } catch (ValueError e) { io.println(e.message); }
+    }
+    for (int i = 0; i < 3; i++) {
+        Plain p = Plain();
+        p.a += i;
+        p.d["y"] = i;
+        io.println("${p.a} ${p.d}");
+        Frozen f = Frozen(i).plus(2);
+        try { f.a = 3; } catch (Error e) { io.println(e.message); }
+        Once o = Once(i);
+        try { o.change(); } catch (Error e) { io.println(e.message); }
+        io.println("${f.a} ${o.a} ${o.b}");
+        Gone g = Gone("g${i}");
+        del g;
+    }
+    ?Node n = null;
+    for (int i = 0; i < 10; i++) { n = Node(i, n); }
+    io.println(n.sum());
+    Over over = Over();
+    for (int i = 0; i < 3; i++) {
+        io.println("${over.f(1)} ${over.f("a")} ${over.g()} ${over.g(i)} ${over.scale(2, 3)} ${Calc.add(i, 2)}");
+    }
+    io.println(Calc.count);
+    base.Box<int> box = base.Box<int>(4);
+    for (int i = 0; i < 3; i++) { io.println(box.get() + i); }
+}
+main();

@@ -22,6 +22,15 @@ func sbLookup(arg runtime.Value, label string) (*strings.Builder, error) {
 	return cell.b, nil
 }
 
+// doublingLimit is the size up to which a builder doubles; a larger one grows in smaller steps to save memory.
+const doublingLimit = 1 << 18
+
+func growFor(b *strings.Builder, added int) {
+	if used := b.Len(); b.Cap()-used < added && used < doublingLimit {
+		b.Grow(max(added, used, 64))
+	}
+}
+
 func registerStringBuilder(r *Registry) {
 	r.Register("strbuilder", "new", func(args []runtime.Value) (runtime.Value, error) {
 		var initial string
@@ -54,6 +63,7 @@ func registerStringBuilder(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("strbuilder.append value must be string")
 		}
+		growFor(b, len(s.Value))
 		b.WriteString(s.Value)
 		return args[0], nil
 	})
@@ -69,6 +79,7 @@ func registerStringBuilder(r *Registry) {
 		if !ok {
 			return nil, fmt.Errorf("strbuilder.appendLine value must be string")
 		}
+		growFor(b, len(s.Value)+1)
 		b.WriteString(s.Value)
 		b.WriteByte('\n')
 		return args[0], nil

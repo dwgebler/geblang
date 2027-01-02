@@ -1,0 +1,255 @@
+/**
+ * @title parseAs builds constructor arguments by parameter type
+ * @summary A constructor parameter receives the class, enum or collection its
+ *          type names, whatever the class's fields are called. A field of the
+ *          same name decides when the parameter accepts what it gives.
+ */
+import test;
+import json;
+import yaml;
+import parse_as_unions_donor as donor;
+
+enum Status: string {
+    Paid = "paid"
+}
+
+class Order {
+    donor.Customer _owner;
+    list<donor.Customer> _others;
+    Status _status;
+    decimal _total;
+    string _note;
+
+    func Order(donor.Customer owner, list<donor.Customer> others, Status status, decimal total = 1.5, string note = "none") {
+        this._owner = owner;
+        this._others = others;
+        this._status = status;
+        this._total = total;
+        this._note = note;
+    }
+
+    func text(): string {
+        return "${this._owner.id} ${this._others[0].id} ${this._status == Status.Paid} ${this._total} ${this._note}";
+    }
+}
+
+class SpecialOrder extends Order {
+    func SpecialOrder(donor.Customer buyer, list<donor.Customer> others) {
+        parent(buyer, others, Status.Paid);
+    }
+}
+
+class Reference {
+    any _to;
+
+    func Reference(donor.CustomerRef to) {
+        this._to = to;
+    }
+
+    func to(): any {
+        return this._to;
+    }
+}
+
+class Raw {
+    donor.Customer owner;
+
+    func Raw(dict<string, any> owner) {
+        this.owner = donor.Customer();
+        this.owner.id = "raw " + (owner["id"] as string);
+    }
+}
+
+class Loose {
+    donor.Customer owner;
+
+    func Loose(any owner) {
+        this.owner = owner as donor.Customer;
+    }
+}
+
+class Email {
+    string text = "";
+
+    static func __deserialize(any data): Email {
+        throw ValueError("invalid email");
+    }
+}
+
+class Contact {
+    ?Email email = null;
+    ?Status status = null;
+
+    func Contact(any email = null, any status = null) {
+        if (email instanceof Email) {
+            this.email = email as Email;
+        }
+    }
+}
+
+class Partial {
+    ?Email email = null;
+    Status status = Status.Paid;
+
+    func Partial() {}
+}
+
+class OwnEmail {
+    ?Email email = null;
+    int keys;
+
+    func OwnEmail(dict<string, any> email) {
+        this.keys = email.length();
+    }
+}
+
+class ByHand {
+    donor.CustomerRef customer;
+    list<donor.CustomerRef> others = [];
+
+    func ByHand(any customer) {
+        this.customer = customer instanceof dict ? "hand " + (customer["key"] as string) : "other";
+    }
+}
+
+class Crowd {
+    list<donor.Customer> _all;
+
+    func Crowd(donor.Customer ... all) {
+        this._all = all;
+    }
+
+    func text(): string {
+        return "${this._all.length} ${this._all[1].id}";
+    }
+}
+
+class Holder<T> {
+    T _held;
+
+    func Holder(T value) {
+        this._held = value;
+    }
+
+    func held(): T {
+        return this._held;
+    }
+}
+
+class Nested {
+    Holder<donor.Customer> box;
+}
+
+class ParseAsConstructorTypesTest extends test.Test {
+    @test
+    func testFieldsMayHaveOtherNames(): void {
+        let body = "{\"owner\":{\"id\":\"a\"},\"others\":[{\"id\":\"b\"}],\"status\":\"paid\"}";
+        this.assertEquals("a b true 1.5 none", (json.parseAs(body, Order) as Order).text());
+    }
+
+    @test
+    func testSubclassConstructor(): void {
+        let made = yaml.parseAs("buyer:\n  id: a\nothers:\n  - id: b\n", SpecialOrder) as SpecialOrder;
+        this.assertEquals("a b true 1.5 none", made.text());
+    }
+
+    @test
+    func testUnionParameter(): void {
+        let text = json.parseAs("{\"to\":\"a\"}", Reference) as Reference;
+        let object = json.parseAs("{\"to\":{\"id\":\"b\"}}", Reference) as Reference;
+        this.assertEquals("a", text.to());
+        this.assertTrue(object.to() instanceof donor.Customer);
+    }
+
+    @test
+    func testParameterWantingTheDataGetsTheData(): void {
+        any made = json.parseAs("{\"owner\":{\"id\":\"a\"}}", Raw);
+        this.assertEquals("raw a", made.owner.id);
+    }
+
+    @test
+    func testFieldDecidesForAnUntypedParameter(): void {
+        any made = json.parseAs("{\"owner\":{\"id\":\"a\"}}", Loose);
+        this.assertEquals("a", made.owner.id);
+    }
+
+    @test
+    func testVariadicParameter(): void {
+        let made = json.parseAs("{\"all\":[{\"id\":\"a\"},{\"id\":\"b\"}]}", Crowd) as Crowd;
+        this.assertEquals("2 b", made.text());
+    }
+
+    @test
+    func testGenericParameter(): void {
+        any made = json.parseAs("{\"box\":{\"value\":{\"id\":\"a\"}}}", Nested);
+        this.assertTrue(made.box.held() instanceof donor.Customer);
+    }
+
+    @test
+    func testMissingFieldsAreFoundInEveryParameter(): void {
+        let body = "{\"owner\":{},\"others\":[{\"id\":\"b\"},{}],\"status\":\"paid\"}";
+        try {
+            json.parseAs(body, Order);
+            this.fail("expected a MissingFieldError");
+        } catch (MissingFieldError e) {
+            this.assertEquals(["others[1].id", "owner.id"], e.fields);
+        }
+        try {
+            json.parseAs("{\"all\":[{\"id\":\"a\"},{}]}", Crowd);
+            this.fail("expected a MissingFieldError");
+        } catch (MissingFieldError e) {
+            this.assertEquals(["all[1].id"], e.fields);
+        }
+        this.assertNotNull(json.parseAs(body, Order, {"allowMissingFields": true}));
+    }
+
+    @test
+    func testErrorsNameTheParameter(): void {
+        try {
+            json.parseAs("{\"owner\":{},\"others\":[],\"status\":\"paid\"}", Order);
+            this.fail("expected a MissingFieldError");
+        } catch (MissingFieldError e) {
+            this.assertEquals("Customer.id is required (at owner.id)", e.message);
+        }
+        try {
+            json.parseAs("{\"owner\":5,\"others\":[],\"status\":\"paid\"}", Order);
+            this.fail("expected a TypeError");
+        } catch (TypeError e) {
+            this.assertContains(e.message, "for parameter 'owner', got int");
+        }
+    }
+
+    func refused(string body, any target): string {
+        try {
+            json.parseAs(body, target);
+        } catch (Error e) {
+            return e.message;
+        }
+        return "accepted";
+    }
+
+    @test
+    func testRefusalByTheFieldsTypeStands(): void {
+        for (any target in [Contact, Partial] as list<any>) {
+            this.assertEquals("invalid email", this.refused("{\"email\":{}}", target));
+            this.assertContains(
+                this.refused("{\"status\":\"bogus\"}", target),
+                "Status has no case for \"bogus\""
+            );
+        }
+    }
+
+    @test
+    func testParameterThatCannotHoldTheFieldsTypeGetsTheData(): void {
+        any made = json.parseAs("{\"email\":{\"a\":1}}", OwnEmail);
+        this.assertEquals(1, made.keys);
+    }
+
+    @test
+    func testUntypedParameterGetsTheDataOfAUnionField(): void {
+        any made = json.parseAs("{\"customer\":{\"key\":\"a\"},\"others\":[{\"key\":1}]}", ByHand, {
+            "allowMissingFields": true,
+        });
+        this.assertEquals("hand a", made.customer);
+    }
+}

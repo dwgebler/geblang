@@ -1,0 +1,52 @@
+/**
+ * @title Response bodies of any type
+ * @summary http.response sends bytes unchanged and any other value as its text.
+ */
+import http;
+import io;
+import test;
+
+func reply(http.Request request): http.Response {
+    bytes raw = bytes.fromList([0, 255, 10]);
+    if (request.path == "/number") {
+        return http.response(5, 201);
+    }
+    return http.response(raw, 200, {"X-Kind": "raw"});
+}
+
+class HttpResponseBytesTest extends test.Test {
+    @test
+    func bytesArriveUnchanged(): void {
+        let server = http.listen("127.0.0.1:0", reply);
+        let answer = http.get("http://" + http.serverAddr(server) + "/raw");
+        http.close(server);
+
+        this.assertEquals([0, 255, 10], answer.bytes().toList());
+        this.assertEquals("raw", answer.header("X-Kind"));
+    }
+
+    @test
+    func numberIsSentAsText(): void {
+        let server = http.listen("127.0.0.1:0", reply);
+        let answer = http.get("http://" + http.serverAddr(server) + "/number");
+        http.close(server);
+
+        this.assertEquals(201, answer.status());
+        this.assertEquals("5", answer.text());
+    }
+
+    @test
+    func builtResponseReadsBackAsItIsSent(): void {
+        bytes raw = bytes.fromString("{\"a\": 1}");
+        let buffer = io.buffer();
+        io.write(buffer, "held");
+
+        this.assertEquals("{\"a\": 1}", http.response(raw).text());
+        this.assertEquals(1, http.response(raw).json()["a"]);
+        this.assertEquals(raw, http.response("x").withBody(raw).bytes());
+        this.assertEquals("5", http.response(5).text());
+        this.assertEquals("[1, 2]", http.response("x").withBody([1, 2]).text());
+        this.assertEquals("", http.response("x").withBody(null).text());
+        this.assertEquals("held", http.response(buffer).text());
+    }
+}

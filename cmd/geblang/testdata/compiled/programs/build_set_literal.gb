@@ -1,0 +1,7 @@
+import io;
+
+export func main(): int {
+    let s = {1, 2, 3};
+    io.println(s.length());
+    return 0;
+}

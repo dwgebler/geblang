@@ -45,6 +45,10 @@ Returns a `Socket` with:
   `__iter` so `streams.copy(sock, dst)` and `for (line in sock)`
   work directly.
 
+A loop written as `for (line in sockets.dial(host, port))`, with or without `.lines()`, closes
+the connection however it ends, also with `break`, `return` or an error. A `Socket` in a
+variable stays open after a loop over it until you close it.
+
 ## Server side
 
 ```gb

@@ -1,6 +1,7 @@
 package bytecode
 
 import (
+	"slices"
 	"strings"
 
 	"geblang/internal/runtime"
@@ -19,6 +20,7 @@ type constructPlan struct {
 	shape          *runtime.FieldShape
 	segments       []fieldSegment
 	foreignRoot    *ClassInfo
+	skipped        map[runtime.FieldAt]bool
 	ctor           int64
 	ctorKinds      []vmTypeKind
 	ctorMin        int
@@ -106,6 +108,9 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 	if !extendsError {
 		plan.shape = vm.planFieldShape(plan)
 	}
+	if len(chain) > 1 || plan.foreignRoot != nil {
+		vm.planSkippedFields(plan, classIndex)
+	}
 	if len(classInfo.ConstructorIndices) == 1 {
 		vm.planSingleConstructor(plan, classInfo.ConstructorIndices[0])
 	}
@@ -113,6 +118,25 @@ func (vm *VM) buildConstructPlan(classIndex int64) (*constructPlan, bool) {
 		vm.planOverwrittenDefaults(plan)
 	}
 	return plan, settled
+}
+
+// planSkippedFields drops the steps of fields whose starting value another class supplies.
+func (vm *VM) planSkippedFields(plan *constructPlan, classIndex int64) {
+	class := plan.class
+	if class == nil {
+		class = vm.RuntimeClassValue(classIndex)
+	}
+	plan.skipped = class.SkippedFields
+	if plan.skipped == nil {
+		return
+	}
+	for s := range plan.segments {
+		segment := &plan.segments[s]
+		depth := len(plan.segments) - 1 - s
+		segment.steps = slices.DeleteFunc(segment.steps, func(step fieldStep) bool {
+			return plan.skipped[runtime.FieldAt{Depth: depth, Name: step.name}]
+		})
+	}
 }
 
 // planFieldShape lays out the declared and interface fields in construction order.
@@ -166,12 +190,12 @@ func ctorPrefixAssignments(chunk *Chunk, fn *FunctionInfo) map[string]bool {
 	}
 	code := chunk.Instructions
 	ip := int(fn.Entry)
-	if ip < len(code) && code[ip].Op == OpBindCollectionParams {
+	if ip < len(code) && chunk.at(ip).Op == OpBindCollectionParams {
 		ip++
 	}
 	var assigned map[string]bool
 	for ip+3 < len(code) {
-		this, value, set, pop := code[ip], code[ip+1], code[ip+2], code[ip+3]
+		this, value, set, pop := chunk.at(ip), chunk.at(ip+1), chunk.at(ip+2), chunk.at(ip+3)
 		if this.Op != OpGetLocal || len(this.Operands) != 1 || this.Operands[0] != fn.ParamSlots[0] || set.Op != OpSetField || len(set.Operands) == 0 || pop.Op != OpPop {
 			break
 		}
@@ -265,7 +289,7 @@ func (vm *VM) planAbstractness(plan *constructPlan, classInfo *ClassInfo) (strin
 func (vm *VM) initializeFields(instruction Instruction, instance *runtime.Instance, plan *constructPlan) error {
 	if plan.foreignRoot != nil {
 		if parent := vm.runtimeClassForParent(plan.foreignRoot); parent != nil {
-			if err := vm.initializeForeignFieldDefaults(instance, parent, instruction.Line); err != nil {
+			if err := vm.initializeForeignFieldDefaults(instance, parent, len(plan.segments), plan.skipped, instruction.Line); err != nil {
 				return err
 			}
 		}

@@ -65,6 +65,8 @@ func (d Diagnostic) String() string {
 type Options struct {
 	// Lint runs the optional lint rules (unused-import, unreachable).
 	Lint bool
+	// RunErrors reports certain errors that a run leaves until the line is reached; Lint includes them.
+	RunErrors bool
 	// Resolver, when non-nil, is the module resolver used for import
 	// checks. When nil, callers should leave imports unchecked or build
 	// a default resolver via NewDefaultResolver.
@@ -168,6 +170,9 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 	}
 	if opts.Lint {
 		analyzer.EnableUnsetFieldWarnings()
+		analyzer.EnableMissingMemberWarnings()
+	}
+	if opts.Lint || opts.RunErrors {
 		analyzer.EnableMissingMethodReports()
 	}
 	if opts.CrossModule {
@@ -178,6 +183,8 @@ func NewAnalyzer(program *ast.Program, opts Options) *semantic.Analyzer {
 			restore()
 			analyzer.SetClassSurfaceResolver(graph.surface)
 			analyzer.SetNamesNoMethodResolver(graph.namesNoMethod)
+			analyzer.SetUnknownFieldResolver(graph.unknownField)
+			analyzer.SetResultOverrideResolver(graph.resultOverridden)
 			analyzer.SetEnumTypeResolver(graph.isEnum)
 			analyzer.SetClassMethodSignatureResolver(graph.methodSignatures)
 			analyzer.SetStaticMethodSignatureResolver(graph.staticMethodSignatures)
@@ -580,7 +587,7 @@ func restatesDiagnostic(diags []Diagnostic, d Diagnostic, source string) bool {
 		if existing.Severity != SeverityError {
 			continue
 		}
-		if existing.Message == message {
+		if existing.Message == message || d.Rule == "vm-unsupported" && existing.Line == line && existing.Column == column {
 			return true
 		}
 		if line > 0 && existing.Line > 0 && restatesCallMismatch(existing.Message, message) && sameStatement(source, existing.Line, existing.Column, line, column) {

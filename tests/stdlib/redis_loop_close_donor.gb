@@ -1,0 +1,9 @@
+module redis_loop_close_donor;
+import redis;
+
+export func firstMessage(redis.Client client, string channel): string {
+    for (message in client.subscribe(channel)) {
+        return message["message"] as string;
+    }
+    return "";
+}

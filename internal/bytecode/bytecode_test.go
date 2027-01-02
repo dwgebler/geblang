@@ -220,6 +220,8 @@ type fakeModuleLoader struct {
 	module *runtime.Module
 }
 
+func (fakeModuleLoader) ModuleBundled(string) bool { return false }
+
 func (l fakeModuleLoader) LoadModule(canonical string, alias string) (*runtime.Module, error) {
 	return l.module, nil
 }

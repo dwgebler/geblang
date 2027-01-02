@@ -67,6 +67,7 @@ func (c *Compiler) compileFieldDefaultFunction(classIndex int64, className strin
 	c.chunk.Functions[index].Name = className
 	skip := c.emitJump(OpJump, line, column)
 	c.chunk.Functions[index].Entry = int64(len(c.chunk.Instructions))
+	c.chunk.Functions[index].ParameterEntry = c.chunk.Functions[index].Entry
 	c.chunk.Functions[index].DefLine = int64(line)
 	c.chunk.Functions[index].DefColumn = int64(column)
 	c.pushScope()

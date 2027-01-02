@@ -514,7 +514,7 @@ func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatemen
 				c.emitLocalDeclaration(name.Value, "any", nil, stmt.Token.Line, stmt.Token.Column)
 			}
 		} else {
-			if err := c.emitDestructuredStore(name.Value, stmt.Token.Line, stmt.Token.Column); err != nil {
+			if err := c.emitDestructuredStore(name, stmt.Token.Line, stmt.Token.Column); err != nil {
 				return err
 			}
 		}
@@ -523,10 +523,10 @@ func (c *Compiler) compileDestructuringStatement(stmt *ast.DestructuringStatemen
 }
 
 // emitDestructuredStore writes the value on top of the stack to an existing binding, leaving the stack as before it was pushed.
-func (c *Compiler) emitDestructuredStore(name string, line, column int) error {
-	resolved, ok := c.resolveName(name)
+func (c *Compiler) emitDestructuredStore(name *ast.Identifier, line, column int) error {
+	resolved, ok := c.resolveName(name.Value)
 	if !ok {
-		return c.unknownNameError(name)
+		return c.unknownNameError(name.Value, name.Token)
 	}
 	c.emitTypedVariableCheck(resolved.declared, nil, line, column)
 	if resolved.kind == "local" {
@@ -648,10 +648,21 @@ func (c *Compiler) compileForInStatement(stmt *ast.ForStatement) error {
 		}
 		c.emitAt(OpForRangeIter, stmt.Token.Line, stmt.Token.Column, exclusive)
 	} else {
+		outerCall, outerOwner, outerOpenings, outerSource := c.cursorCall, c.cursorOwner, c.loopOpenings, c.loopSourceSlot
+		c.cursorCall, c.cursorOwner = ast.CursorCall(stmt.Iterable), -1
+		c.loopOpenings = ast.LoopOpenings(stmt.Iterable, c.importedCallee)
+		c.loopSourceSlot = -1
 		if err := c.compileExpression(stmt.Iterable); err != nil {
 			return err
 		}
-		c.emitAt(OpIterInit, stmt.Token.Line, stmt.Token.Column)
+		if c.loopSourceSlot >= 0 {
+			c.emitAt(OpIterInit, stmt.Token.Line, stmt.Token.Column, -1, c.loopSourceSlot)
+		} else if c.cursorOwner >= 0 {
+			c.emitAt(OpIterInit, stmt.Token.Line, stmt.Token.Column, c.cursorOwner)
+		} else {
+			c.emitAt(OpIterInit, stmt.Token.Line, stmt.Token.Column)
+		}
+		c.cursorCall, c.cursorOwner, c.loopOpenings, c.loopSourceSlot = outerCall, outerOwner, outerOpenings, outerSource
 	}
 	iterSlot := c.allocateLocal()
 	c.emitAt(OpDefineLocal, stmt.Token.Line, stmt.Token.Column, iterSlot)

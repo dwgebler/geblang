@@ -228,8 +228,7 @@ does not raise.
 them: `"parseHTTPResponse2xx".words()` is `["parse", "HTTP", "Response2xx"]`.
 Letters are Unicode-aware here, so `"caf\u{e9}Bar".words()` is `["caf\u{e9}",
 "Bar"]`. `slugify()` removes accents (`"Cr\u{e8}me Br\u{fb}l\u{e9}e"` becomes
-`"creme-brulee"`) and drops characters with no ASCII form. `slugify()` is not
-available in `--native` builds.
+`"creme-brulee"`) and drops characters with no ASCII form.
 
 `center` repeats `pad` like `padStart` and returns a longer string unchanged.
 `wrap` wraps each existing line separately, keeps blank lines as `""`, and

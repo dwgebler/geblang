@@ -178,7 +178,7 @@ func (w *ImportedModules) checkImported(key string) {
 		return
 	}
 	opts := w.optionsFor(key, file)
-	opts.Lint = false
+	opts.Lint, opts.RunErrors = false, opts.Lint || opts.RunErrors
 	program, diags := Source(file, string(source), opts)
 	for _, d := range diags {
 		if d.Severity == SeverityError {

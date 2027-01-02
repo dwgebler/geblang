@@ -30,7 +30,7 @@ func normalizeTestError(err error, topLevelLine int) error {
 		return runtime.TestExitError{Code: exit.Code}
 	}
 	if fault, ok := boundaryFaultToError(err); ok {
-		if fault.TopLevelLine == 0 {
+		if fault.TopLevelLine == 0 && !fault.CallerLinked {
 			fault.TopLevelLine = topLevelLine
 		}
 		return cleanTestError{err: fault}
@@ -271,21 +271,50 @@ func (vm *VM) invalidateNativeCache() {
 }
 
 // RunTestClass runs all @test-decorated methods on a bytecode class and returns their outcome.
-func (vm *VM) RunTestClass(class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
-	if class.Module != vm.moduleName && vm.moduleLoader != nil {
-		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, nameFilter, vm)
+func (vm *VM) RunTestClass(host any, class runtime.BytecodeClass, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
+	caller, ok := host.(*VM)
+	if !ok {
+		caller = vm
 	}
-	return vm.RunTestClassAt(class.Index, tagFilter, methodFilter, nameFilter)
+	// The main program may be running on vm while a task calls test.run, which then needs a worker of its own.
+	if (class.Module != vm.moduleName || caller.traceBody() != 0) && vm.moduleLoader != nil {
+		// The class's module may be the one calling, which is then entered again from this line.
+		line := caller.callSiteLine
+		caller.callSiteLine = caller.nativeCallLine
+		defer func() { caller.callSiteLine = line }()
+		return vm.moduleLoader.RunModuleTestClass(class, tagFilter, methodFilter, nameFilter, caller)
+	}
+	return vm.RunTestClassAt(caller, class.Index, tagFilter, methodFilter, nameFilter)
 }
 
-func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
+// callerTrace is the trace of suspended code, captured because the VM that ran it may be running something else.
+type callerTrace struct {
+	frames    []runtime.StackFrame
+	topLine   int
+	topSource runtime.FrameSource
+}
+
+// standIn is a VM that runs nothing and continues traces and the call depth from vm's current native call.
+func (vm *VM) standIn() *VM {
+	frames, topLine, _, topSource := vm.snapshotTrace()
+	if len(frames) > 0 {
+		frames[0].CallLine = vm.nativeCallLine
+	} else {
+		topLine, topSource = vm.nativeCallLine, vm.traceSource()
+	}
+	standIn := &VM{callSiteLine: vm.nativeCallLine, runBody: vm.traceBody(), callerTrace: &callerTrace{frames: frames, topLine: topLine, topSource: topSource}}
+	standIn.continueCallDepth(vm)
+	return standIn
+}
+
+func (vm *VM) RunTestClassAt(caller *VM, classIndex int64, tagFilter []string, methodFilter []string, nameFilter []string) (*native.TestRun, error) {
 	if classIndex < 0 || int(classIndex) >= len(vm.chunk.Classes) {
 		return nil, fmt.Errorf("class index out of range")
 	}
 	classInfo := vm.chunk.Classes[classIndex]
 
-	// The runner is entered from the test.run native, whose call-site line is the top-level frame's line for every failure trace it produces.
-	topLevelLine := vm.nativeCallLine
+	// Every trace and call depth of the run continues from the code that called test.run.
+	outer, topLevelLine := caller.standIn(), caller.nativeCallLine
 
 	tagSet := map[string]bool{}
 	for _, t := range tagFilter {
@@ -388,8 +417,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 
 	// Enter test methods directly on this VM (not a runWrapper callVM) so they observe normal top-level state: async functions used as values wrap in a Task (the wrapper VM forces syncMode), and test.mock patches on this VM's registry are visible to the body.
 	call := func(this *runtime.Instance, name string, args []runtime.Value, names []string) (runtime.Value, error) {
-		vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
-		defer func() { vm.directEntryLine, vm.callSiteLine = 0, 0 }()
+		defer vm.enterFrom(outer)()
 		if len(names) > 0 {
 			return runtime.SettleTasks(vm.CallMethodFastNamed(this, name, args, names))
 		}
@@ -410,7 +438,7 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 	}
 	return native.RunTestMethods(classInfo.Name, methods, native.TestDriver{
 		Construct: func() (*runtime.Instance, error) {
-			value, err := vm.ConstructClass(classIndex, nil)
+			value, err := vm.constructClassLinked(classIndex, nil, traceLink{host: outer, line: topLevelLine, sameGoroutine: true})
 			instance, ok := value.(*runtime.Instance)
 			if err == nil && !ok {
 				err = fmt.Errorf("ConstructClass did not return an instance")
@@ -435,9 +463,8 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 			if vm.memberOverloadCount(vm.moduleName, classInfo.Name, name, true) == 0 {
 				return nil, false, nil
 			}
-			vm.directEntryLine, vm.callSiteLine = topLevelLine, topLevelLine
-			defer func() { vm.directEntryLine, vm.callSiteLine = 0, 0 }()
-			rows, err := runtime.SettleTasks(vm.CallStaticMethod(classIndex, name, nil))
+			defer vm.enterFrom(outer)()
+			rows, err := runtime.SettleTasks(vm.CallStaticMethodFast(classIndex, name, nil))
 			return rows, true, err
 		},
 		Skipped: func(err error) (string, bool) {
@@ -457,6 +484,22 @@ func (vm *VM) RunTestClassAt(classIndex int64, tagFilter []string, methodFilter 
 		},
 		Isolate: vm.isolateTestPatches,
 	}), nil
+}
+
+// enterFrom makes the next calls that native code makes on vm continue from caller.
+func (vm *VM) enterFrom(caller *VM) (leave func()) {
+	line, entryLine, pending, depth := vm.callSiteLine, vm.directEntryLine, vm.pendingTraceHost, vm.savedCallDepth()
+	vm.callSiteLine, vm.directEntryLine, vm.pendingTraceHost = 0, caller.callSiteLine, caller
+	vm.continueCallDepth(caller)
+	// Runs that vm suspended before caller's call are not part of the next one.
+	children, wrappers := vm.linkedChildren, vm.wrapperDepth.Swap(0)
+	vm.linkedChildren = 0
+	return func() {
+		vm.linkedChildren = children
+		vm.wrapperDepth.Store(wrappers)
+		vm.callSiteLine, vm.directEntryLine, vm.pendingTraceHost = line, entryLine, pending
+		vm.setCallDepth(depth)
+	}
 }
 
 // isolateTestPatches keeps the mocks and patches of one test, on this VM and on the bridge evaluator, from reaching the next.

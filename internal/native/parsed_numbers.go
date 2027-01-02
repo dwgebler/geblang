@@ -19,8 +19,7 @@ func ConvertParsedNumbers(value runtime.Value, declared string, budget *runtime.
 	case "int", "float", "decimal":
 		return convertParsedNumber(value, declared, budget)
 	}
-	// The declared name may carry an import alias (dt.Instant), which cannot be resolved here.
-	if declared == "Instant" || strings.HasSuffix(declared, ".Instant") {
+	if isInstantName(declared) {
 		if text, ok := value.(runtime.String); ok {
 			return convertParsedInstant(text, budget)
 		}
@@ -55,6 +54,9 @@ func ConvertParsedNumbers(value runtime.Value, declared string, budget *runtime.
 	}
 	return value, nil
 }
+
+// isInstantName accepts any qualifier, because an import alias (dt.Instant) cannot be resolved here.
+func isInstantName(t string) bool { return t == "Instant" || strings.HasSuffix(t, ".Instant") }
 
 func convertParsedInstant(text runtime.String, budget *runtime.ExponentBudget) (runtime.Value, error) {
 	if err := budget.ChargeText(text.Value); err != nil {

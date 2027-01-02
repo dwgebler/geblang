@@ -1,0 +1,106 @@
+/**
+ * @title Running the same SQL many times
+ * @summary Repeated queries always use the SQL and arguments they were given,
+ *          and see changes to the tables.
+ */
+import async;
+import db;
+import test;
+
+class DbRepeatedSqlTest extends test.Test {
+    func open(): db.Connection {
+        let conn = db.Connection("sqlite", ":memory:");
+        conn.exec("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)");
+        for (int i = 1; i <= 5; i++) {
+            conn.exec("INSERT INTO items VALUES (?, ?)", i, "item ${i}");
+        }
+        return conn;
+    }
+
+    func names(db.Connection conn, string sql): list<any> {
+        let found = [] as list<any>;
+        for (row in conn.query(sql)) {
+            found.push(row["name"]);
+        }
+        return found;
+    }
+
+    @test
+    func repeatedSqlUsesItsOwnArguments(): void {
+        let conn = this.open();
+        for (int i = 0; i < 10; i++) {
+            int id = i % 5 + 1;
+            for (row in conn.query("SELECT name FROM items WHERE id = ?", id)) {
+                this.assertEquals(row["name"], "item ${id}");
+            }
+        }
+        conn.close();
+    }
+
+    @test
+    func sqlBuiltFromValuesIsNeverMixedUp(): void {
+        let conn = this.open();
+        for (int i = 0; i < 20; i++) {
+            int id = i % 5 + 1;
+            this.assertEquals(this.names(conn, "SELECT name FROM items WHERE id = ${id}"), [
+                "item ${id}",
+            ]);
+        }
+        conn.close();
+    }
+
+    @test
+    func repeatedSqlSeesTableChanges(): void {
+        let conn = this.open();
+        string sql = "SELECT * FROM items WHERE id = 1";
+        for (int i = 0; i < 3; i++) {
+            for (row in conn.query(sql)) {
+                this.assertEquals((row as dict<string, any>).keys(), ["id", "name"]);
+            }
+        }
+        conn.exec("ALTER TABLE items ADD COLUMN size INTEGER DEFAULT 4");
+        for (int i = 0; i < 3; i++) {
+            for (row in conn.query(sql)) {
+                this.assertEquals(row["size"], 4);
+            }
+        }
+        conn.exec("DROP TABLE items");
+        this.assertThrows(func(): void {
+            conn.query(sql);
+        });
+        conn.close();
+    }
+
+    @test
+    func repeatedWritesReportEachResult(): void {
+        let conn = this.open();
+        for (int i = 6; i < 12; i++) {
+            let result = conn.exec("INSERT INTO items VALUES (?, ?)", i, "more");
+            this.assertEquals(result["rowsAffected"], 1);
+            this.assertEquals(result["lastInsertId"], i);
+        }
+        this.assertEquals(this.names(conn, "SELECT count(*) AS name FROM items"), [11]);
+        conn.close();
+    }
+
+    @test
+    func tasksRunningTheSameSqlGetTheirOwnRows(): void {
+        let conn = this.open();
+        let tasks = [] as list<any>;
+        for (int i = 0; i < 40; i++) {
+            int id = i % 5 + 1;
+            tasks.push(async.run(func(): any {
+                let found = [id] as list<any>;
+                for (row in conn.query("SELECT name FROM items WHERE id = ?", id)) {
+                    found.push(row["name"]);
+                }
+                return found;
+            }));
+        }
+        for (task in tasks) {
+            let pair = (await task) as list<any>;
+            this.assertEquals(pair, [pair[0], "item ${pair[0]}"]);
+        }
+        conn.close();
+    }
+}

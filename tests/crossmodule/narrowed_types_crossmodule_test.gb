@@ -1,0 +1,48 @@
+/**
+ * @title Values narrowed to an imported type
+ * @summary After `v instanceof T`, where T names an imported class, generic
+ * class or alias, v is accepted wherever a T is, in this module and the other.
+ */
+import test;
+import narrowed_types_donor as donor;
+from narrowed_types_donor import Crate, Gear, Part;
+
+class NarrowedTypesCrossModuleTest extends test.Test {
+    @test
+    func listOfImportedClass(): void {
+        any v = [Gear()];
+        if (!(v instanceof list<donor.Gear>)) {
+            this.fail("expected a list of gears");
+            return;
+        }
+        list<Gear> gears = v;
+        list<Part> parts = v;
+        this.assertEquals("gear", gears[0].name);
+        this.assertEquals(1, parts.length());
+        this.assertEquals("gear", donor.Reader().first(v));
+    }
+
+    @test
+    func importedGenericClass(): void {
+        any v = donor.Crate<int>(4);
+        int opened = v instanceof Crate<int> ? donor.Reader().open(v) : 0;
+        this.assertEquals(4, opened);
+    }
+
+    @test
+    func importedAlias(): void {
+        any v = {"a": 1, "b": "x"};
+        int size = 0;
+        if (v instanceof donor.Row) {
+            dict<string, any> row = v;
+            size = donor.Reader().size(row) + donor.Reader().size(v);
+        }
+        this.assertEquals(4, size);
+    }
+
+    @test
+    func narrowedInsideTheOtherModule(): void {
+        this.assertEquals({"k": 1}, donor.asRow({"k": 1}));
+        this.assertEquals({}, donor.asRow([1]));
+    }
+}

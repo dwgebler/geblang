@@ -77,7 +77,8 @@ language (the string-cast hook is `__string`, not `toString`).
 14. **Catch clauses need a type**: `catch (Error e)`. `Error` is the base;
     malformed `json`/`yaml`/`toml`/`xml`/`csv` input throws `ParseError`.
 15. **`type` is a keyword** (`type UserId = string;`) and cannot name a
-    variable. There is no `do`/`while` loop and no `public`/`private`: module
+    variable or parameter. Any reserved word can name a field: `event.type` is
+    the field if the class has one, else the type (`typeof(x)` always). There is no `do`/`while` loop and no `public`/`private`: module
     `export` is the visibility boundary.
 16. **Decimals print short** (`12.5`, `1.0`); floats print in shortest form
     (`1.0f` prints `1`). For fixed places use `d.format(2)` (rounds half away
@@ -1111,7 +1112,7 @@ Manual: [reflection](17-reflection.md)
 ## geblang test and the test framework
 
 ```sh
-geblang test <file-or-dir>...                  # finds *_test.gb recursively, runs on the VM
+geblang test <file-or-dir>...                  # finds *_test.gb recursively (not in vendor/), runs on the VM
 geblang test --runtime evaluator <path>        # same suite on the evaluator
 geblang test --jobs 4 <path>                   # up to 4 files at once, each in its own process
 geblang test --tag integration <path>          # only @tag("integration") methods (repeatable)
@@ -1239,7 +1240,7 @@ source as `*_test.gb`.
 geblang build --entry app.main --out build/app [<package-dir>]
 geblang build --entry app.main --out build/app --docker --docker-port 8080
 geblang build --entry app.main --out build/app --resource templates/
-geblang build --entry app.main --out build/app --native     # experimental
+geblang build --entry app.main --out build/app --native     # compiled to machine code; needs Go
 ```
 
 - `--entry` is a MODULE name, not a file path. That module must
@@ -1251,10 +1252,10 @@ geblang build --entry app.main --out build/app --native     # experimental
 - A `main` that takes `args` receives every argument, `--help` and
   `--version` included. The runtime only answers `--geblang-help`,
   `--geblang-version` and `--geblang-notices` as the first argument.
-- `--docker` writes a Dockerfile beside the binary. `--native` transpiles to a
-  native Go binary for a subset of the language and fails the build, with a
-  diagnostic, on anything it cannot compile; use the plain build for the full
-  language.
+- `--docker` writes a Dockerfile beside the binary. `--native` compiles
+  the program's functions to machine code through Go and behaves the same as the plain
+  build, for every program. It helps the program's own code, not the time spent in
+  libraries or waiting. It needs Go: `geblang build --native --check` says whether the computer is ready.
 - Grant capabilities with `--allow-ffi <glob>`, `--allow-onnx`,
   `--allow-process-control`, `--allow-browser`, or the manifest's
   `permissions:`, which applies only to scripts inside the project's module

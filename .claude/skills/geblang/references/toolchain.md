@@ -67,7 +67,7 @@ method-chain breaks; break a long chain yourself and `fmt` keeps it.
 ## geblang test and the test framework
 
 ```sh
-geblang test <file-or-dir>...                  # finds *_test.gb recursively, runs on the VM
+geblang test <file-or-dir>...                  # finds *_test.gb recursively (not in vendor/), runs on the VM
 geblang test --runtime evaluator <path>        # same suite on the evaluator
 geblang test --jobs 4 <path>                   # up to 4 files at once, each in its own process
 geblang test --tag integration <path>          # only @tag("integration") methods (repeatable)
@@ -195,7 +195,7 @@ are named `<package>.tests.<path>` (`tests/support/db.gb` is
 geblang build --entry app.main --out build/app [<package-dir>]
 geblang build --entry app.main --out build/app --docker --docker-port 8080
 geblang build --entry app.main --out build/app --resource templates/
-geblang build --entry app.main --out build/app --native     # experimental
+geblang build --entry app.main --out build/app --native     # compiled to machine code; needs Go
 ```
 
 - `--entry` is a MODULE name, not a file path. That module must
@@ -207,10 +207,12 @@ geblang build --entry app.main --out build/app --native     # experimental
 - A `main` that takes `args` receives every argument, `--help` and
   `--version` included. The runtime only answers `--geblang-help`,
   `--geblang-version` and `--geblang-notices` as the first argument.
-- `--docker` writes a Dockerfile beside the binary. `--native` transpiles to a
-  native Go binary for a subset of the language and fails the build, with a
-  diagnostic, on anything it cannot compile; use the plain build for the full
-  language.
+- `--docker` writes a Dockerfile beside the binary. `--native` works for
+  every program: it compiles the program's functions to machine code and keeps
+  the runtime beside them. It needs Go and offers to install it (`--install-go`
+  without a terminal; `--native --check` tests the setup). It speeds up the
+  program's own code, not libraries or waiting on I/O. `--native --explain`
+  lists what stays on the VM; `--native --target windows/amd64` cross-builds.
 - Grant capabilities with `--allow-ffi <glob>`, `--allow-onnx`,
   `--allow-process-control`, `--allow-browser`, or the manifest's
   `permissions:`.

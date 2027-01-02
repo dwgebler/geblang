@@ -546,7 +546,7 @@ function setupTestController(controller: vscode.TestController): void {
 }
 
 async function discoverTestFiles(controller: vscode.TestController): Promise<void> {
-    const files = await vscode.workspace.findFiles('**/*_test.gb', '**/node_modules/**');
+    const files = await vscode.workspace.findFiles('**/*_test.gb', '**/{node_modules,vendor,.*}/**');
     for (const uri of files) {
         await indexTestFile(controller, uri);
     }

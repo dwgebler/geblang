@@ -1,0 +1,12 @@
+import traces_mid as mid;
+
+func down(int n): int {
+    if (n == 0) { return mid.again(3); }
+    return down(n - 1);
+}
+
+func twice(int n): int {
+    return down(n) + down(n);
+}
+
+twice(5);

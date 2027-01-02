@@ -37,7 +37,7 @@ docker run --rm -it dwgebler/geblang repl
 docker run --rm -v "$PWD":/app dwgebler/geblang test tests/
 
 # Pin a specific release instead of latest:
-docker run --rm -v "$PWD":/app dwgebler/geblang:1.58.1 hello.gb
+docker run --rm -v "$PWD":/app dwgebler/geblang:1.59.0 hello.gb
 ```
 
 The entrypoint is `geblang`, so anything after the image name is passed straight
@@ -528,7 +528,8 @@ the size limit, both in bytes (`--json` for the same as JSON). The limit is
 `GEBLANG_CACHE_LIMIT_MB` to change it, or to `off` for no limit; see
 [Bytecode cache](16-deployment.md#bytecode-cache).
 
-`doctor` reports version, working directory, Go toolchain lookup, package
+`doctor` reports version, working directory, Go toolchain lookup, whether
+[native builds](13-bundling.md#setting-up-go) can run, package
 manifest discovery, cache status, and the capabilities the manifest's
 `permissions:` block grants a script in the working directory. When the
 manifest is not honoured there it prints `permissions: ignored: <reason>`, and

@@ -7,6 +7,7 @@ import (
 	goruntime "runtime"
 	"weak"
 
+	"geblang/internal/ast"
 	"geblang/internal/native"
 	"geblang/internal/runtime"
 )
@@ -204,11 +205,12 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 	})}
 
 	transactionClass := &runtime.Class{
-		Name:    "Transaction",
-		Module:  "db",
-		Fields:  []runtime.Field{{Name: "handle"}, {Name: "_connection"}},
-		Methods: map[string][]runtime.Function{},
-		Env:     env.MarkShared(),
+		Name:         "Transaction",
+		Module:       "db",
+		OpensCursors: true,
+		Fields:       []runtime.Field{{Name: "handle"}, {Name: "_connection"}},
+		Methods:      map[string][]runtime.Function{},
+		Env:          env.MarkShared(),
 	}
 	transactionClass.Methods["exec"] = []runtime.Function{callerMethod("exec", func(caller any, this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return e.dbTxExecStandard(syntheticCallFrom(caller, "db.Transaction.exec"), append([]runtime.Value{this.Field("handle")}, args...))
@@ -238,11 +240,12 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 	})}
 
 	statementClass := &runtime.Class{
-		Name:    "Statement",
-		Module:  "db",
-		Fields:  []runtime.Field{{Name: "handle"}},
-		Methods: map[string][]runtime.Function{},
-		Env:     env.MarkShared(),
+		Name:         "Statement",
+		Module:       "db",
+		OpensCursors: true,
+		Fields:       []runtime.Field{{Name: "handle"}},
+		Methods:      map[string][]runtime.Function{},
+		Env:          env.MarkShared(),
 	}
 	statementClass.Methods["exec"] = []runtime.Function{callerMethod("exec", func(caller any, this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 		return e.dbStmtExecStandard(syntheticCallFrom(caller, "db.Statement.exec"), append([]runtime.Value{this.Field("handle")}, args...))
@@ -266,10 +269,11 @@ func (e *Evaluator) dbObjectClasses(env *runtime.Environment) []*runtime.Class {
 	})}
 
 	connectionClass := &runtime.Class{
-		Name:    "Connection",
-		Module:  "db",
-		Fields:  []runtime.Field{{Name: "handle"}},
-		Methods: map[string][]runtime.Function{},
+		Name:         "Connection",
+		Module:       "db",
+		OpensCursors: true,
+		Fields:       []runtime.Field{{Name: "handle"}},
+		Methods:      map[string][]runtime.Function{},
 		Constructors: []runtime.Function{{Name: "Connection", Native: func(this *runtime.Instance, args []runtime.Value) (runtime.Value, error) {
 			handle, err := e.dbOpen(syntheticCall("db.Connection"), args)
 			if err != nil {
@@ -406,8 +410,12 @@ func (e *Evaluator) dbRowsClose(instance *runtime.Instance) (runtime.Value, erro
 	if err != nil {
 		return nil, err
 	}
+	return runtime.Null{}, rows.close()
+}
+
+func (rows *dbRowsHandle) close() error {
 	if rows.closed {
-		return runtime.Null{}, nil
+		return nil
 	}
 	rows.closed = true
 	if rows.cancel != nil {
@@ -416,7 +424,34 @@ func (e *Evaluator) dbRowsClose(instance *runtime.Instance) (runtime.Value, erro
 	rows.exhausted = true
 	rows.owner.forgetDBRows(rows.id)
 	rows.capture.SetRows(rows.fetched)
-	return runtime.Null{}, rows.rows.Close()
+	return rows.rows.Close()
+}
+
+// ReleaseCursor closes the rows at the end of the loop that opened them; the loop no longer wants them, so a driver error is dropped.
+func (rows *dbRowsHandle) ReleaseCursor() { _ = rows.close() }
+
+func (view *dbMappedRows) ReleaseCursor() { view.handle.ReleaseCursor() }
+
+// noteCursorCall records the call that opened a cursor.
+func (e *Evaluator) noteCursorCall(value runtime.Value, call *ast.CallExpression) {
+	if instance, ok := value.(*runtime.Instance); ok && runtime.LoopCursorOf(instance) != nil {
+		if rows, err := e.dbRowsHandle(instance); err == nil {
+			rows.openedBy = call
+		}
+	}
+}
+
+// loopCursor returns the cursor of a loop whose source is the call that opened it; nil when something else may hold it.
+func (e *Evaluator) loopCursor(iterable ast.Expression, iter *runtime.Instance) runtime.LoopCursor {
+	call := ast.CursorCall(iterable)
+	if call == nil {
+		return nil
+	}
+	rows, err := e.dbRowsHandle(iter)
+	if err != nil || rows.openedBy != call {
+		return nil
+	}
+	return rows
 }
 
 func (e *Evaluator) dbRowsNext(instance *runtime.Instance) (runtime.Value, error) {
