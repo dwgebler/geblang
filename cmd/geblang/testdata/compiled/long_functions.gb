@@ -1,0 +1,102 @@
+import io;
+
+/** Never leaves compiled code: every local is a float. */
+func blend(float a, float b, float c, float d): float {
+    float e = a * b + c;
+    float f = b * c + d;
+    float g = c * d + a;
+    float h = d * a + b;
+    float i = e * f + g;
+    float j = f * g + h;
+    float k = g * h + e;
+    float l = h * e + f;
+    return e + f + g + h + i + j + k + l;
+}
+
+/** An addition overflows while operands that read other locals wait. */
+func overflow(int a, int b, any label): list<any> {
+    int c = a + 1;
+    int d = b + 2;
+    int e = c * 3;
+    int f = d - c;
+    any mark = label;
+    list<any> out = [mark, c, d, a + b, e, f];
+    mark = "after";
+    c = c + d;
+    out.push(c + (d * (a + b)) + e);
+    out.push("${mark} ${c} ${d} ${e} ${f} ${label}");
+    return out;
+}
+
+/** An error inside try keeps the values that the handler and finally read. */
+func guarded(list<any> values, int start): string {
+    int total = start;
+    int seen = 0;
+    any last = null;
+    string note = "none";
+    float scale = 1.5f;
+    try {
+        for (value in values) {
+            last = value;
+            seen = seen + 1;
+            scale = scale * 2.0f;
+            total = total + (value as int);
+        }
+        note = "complete";
+    } catch (Error error) {
+        note = "stopped at ${last}";
+        total = total * 10;
+    } finally {
+        seen = seen + 100;
+    }
+    return "${note} ${total} ${seen} ${scale} ${last}";
+}
+
+/** A closure shares a captured local with the long function around it. */
+func counted(int n, any name): string {
+    int count = n;
+    int other = n * 2;
+    string text = "";
+    any held = name;
+    func(): int next = func(): int {
+        count = count + 1;
+        return count;
+    };
+    for (let i = 0; i < 3; i++) {
+        other = other + next();
+        text = text + "${i}:${count}:${other} ";
+        held = [held, i];
+    }
+    return "${text}${held} ${count} ${other}";
+}
+
+/** One slot changes type between the exits that hand it over. */
+func changing(any start, int steps): string {
+    any value = start;
+    int doubled = 1;
+    float half = 1.0f;
+    string log = "";
+    for (let i = 0; i < steps; i++) {
+        doubled = doubled * 1000003;
+        half = half / 2.0f;
+        if (i % 2 == 0) {
+            value = doubled;
+        } else {
+            value = "${value}/${half}";
+        }
+        log = log + "${value};";
+    }
+    return "${log} ${doubled} ${half}";
+}
+
+int big = 9223372036854775800;
+for (let round = 0; round < 3; round++) {
+    io.println(blend(1.5f, 2.0f, 0.25f, 3.0f + (round as float)));
+    io.println("${overflow(round, 5, "small")}");
+    io.println("${overflow(big, 5 + round, [1, "x"])}");
+    io.println(guarded([1, 2, 3], round));
+    io.println(guarded([1, "two", 3], big));
+    io.println(guarded([big, big, big], round));
+    io.println(counted(round, "n"));
+    io.println(changing(null, 2 + round * 3));
+}

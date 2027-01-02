@@ -15,14 +15,33 @@ var stackFramePattern = sync.OnceValue(func() *regexp.Regexp {
 })
 
 // UnknownMethodError is the canonical unknown-method text on both backends.
-type unknownMethodError struct{ typeName, method string }
+type unknownMethodError struct {
+	typeName, method string
+	text             string // when set, the whole message
+}
 
 func (e unknownMethodError) Error() string {
+	if e.text != "" {
+		return e.text
+	}
 	return fmt.Sprintf("unknown method %s.%s", e.typeName, e.method)
 }
 
 func UnknownMethodError(typeName, method string) error {
 	return unknownMethodError{typeName: typeName, method: method}
+}
+
+// UnknownMethodOn names a class of a built-in module, which its type name alone does not; some are functions that make a value.
+func UnknownMethodOn(receiver runtime.Value, method string) error {
+	switch value := receiver.(type) {
+	case runtime.Function:
+		if _, name, _ := strings.Cut(value.NativeKey, "."); name != "" && 'A' <= name[0] && name[0] <= 'Z' {
+			return unknownMethodError{text: value.NativeKey + " has no method " + method}
+		}
+	case *runtime.Class:
+		return unknownMethodError{text: "unknown static method " + value.Name + "." + method}
+	}
+	return UnknownMethodError(receiver.TypeName(), method)
 }
 
 func IsUnknownMethod(err error) bool {

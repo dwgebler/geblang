@@ -804,7 +804,7 @@ func (vm *VM) dispatchGeneralCall(instruction Instruction, ip int, callTypeArgs 
 	switch function := receiver.(type) {
 	case runtime.Function:
 		if nameValue.Value != "__invoke" {
-			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", nameValue.Value).Error())
+			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodOn(receiver, nameValue.Value).Error())
 		}
 		if literalArgs != nil && function.NativeTyped != nil {
 			return vm.callNativeTypedWithLiterals(instruction, ip, &function, args, literalArgs)
@@ -1952,7 +1952,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	}
 	if methodName != "__invoke" && native.HasNames(names) && native.UnknownPrimitiveMethod(receiver, methodName) {
 		vm.pendingCallTypeArgs = nil
-		return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError(receiver.TypeName(), methodName).Error())
+		return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodOn(receiver, methodName).Error())
 	}
 	callTypeArgs := vm.pendingCallTypeArgs
 	vm.pendingCallTypeArgs = nil
@@ -2005,7 +2005,7 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 	switch receiver.(type) {
 	case runtime.Function, runtime.OverloadedFunction:
 		if methodName != "__invoke" {
-			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodError("func", methodName).Error())
+			return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodOn(receiver, methodName).Error())
 		}
 	}
 
@@ -2224,6 +2224,9 @@ func (vm *VM) dispatchNamedCall(instruction Instruction, ip int, receiver runtim
 			vm.push(result)
 			return ip, nil
 		}
+	}
+	if class, ok := receiver.(*runtime.Class); ok && methodName != "__invoke" && !runtime.IsBuiltinErrorClassValue(class) && len(class.StaticMethods[strings.ToLower(methodName)]) == 0 {
+		return 0, vm.runtimeError(instruction, "%s", native.UnknownMethodOn(receiver, methodName).Error())
 	}
 	return 0, vm.runtimeError(instruction, "%s", runtime.NamedArgsUnsupported)
 }

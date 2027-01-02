@@ -5501,7 +5501,7 @@ func (e *Evaluator) evalValueMethodCall(receiver runtime.Value, name string, cal
 		if _, err := e.evalDetailedCallArguments(call, env); err != nil {
 			return nil, err
 		}
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	}
 	if !bound {
 		args, err = e.evalCallArguments(call, env)

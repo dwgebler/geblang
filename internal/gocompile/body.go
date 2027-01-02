@@ -15,6 +15,8 @@ type body struct {
 	*unit
 	program *program
 	direct  bool
+	inArray bool              // a direct function's slots are one array, which every exit can pass on without copying each slot
+	deepest int               // the most operands an exit adds to that array
 	only    func(ip int) bool // when set, the positions worth compiling
 	entries []int
 
@@ -33,6 +35,7 @@ type body struct {
 	out       *strings.Builder
 	exitCode  []string
 	exits     map[string]string
+	finishes  map[string]string // the label of each way to hand over to the VM
 	handovers map[string]*handover
 	calls     bool
 	slows     int
@@ -41,9 +44,18 @@ type body struct {
 	failure   error
 }
 
+// arrayFrom is the size, in slots times instructions, from which a direct function keeps its slots in one array; code that tests everything uses both forms.
+func arrayFrom() int {
+	if Everywhere {
+		return 60
+	}
+	return 500
+}
+
 func newBody(p *program, u *unit, direct bool) *body {
 	b := &body{unit: u, program: p, direct: direct, written: map[int]bool{}, leaders: map[int]bool{}, headers: map[int]bool{},
 		guess: map[int]kind{}, globalGuess: map[int]kind{}}
+	b.inArray = direct && u.locals*len(u.reach) >= arrayFrom()
 	for _, ip := range u.reach {
 		instruction := &u.chunk.Instructions[ip]
 		if _, write := globalOperands(instruction); write >= 0 {
@@ -77,7 +89,7 @@ func (b *body) compile(name string) (string, error) {
 	b.learn()
 	b.analyse()
 	b.emitting = true
-	b.exits = map[string]string{}
+	b.exits, b.finishes = map[string]string{}, map[string]string{}
 	b.handovers = map[string]*handover{}
 	b.out = &strings.Builder{}
 	b.seed()
@@ -185,7 +197,7 @@ func (b *body) startState(ip int) *state {
 			note(b.seen, slot, k)
 			switch {
 			case b.direct && b.captured.has(slot):
-				b.line("v%d = %s", slot, k.box(localVar(slot, k)))
+				b.line("%s = %s", b.local(slot), k.box(localVar(slot, k)))
 			case b.direct:
 				s.locals[slot] = k
 			}
@@ -401,35 +413,21 @@ func (b *body) exit(ip int, s *state, how int) string {
 			b.line("return %s, false", result.zero())
 			return label
 		}
-		helper := "CompiledFinish"
-		if how == unwind {
-			helper = "CompiledAfter"
+		b.line("at = %d", ip)
+		// Operands first: one may still read a slot that the next lines store to.
+		for i, o := range s.stack {
+			b.line("%s = %s", b.carried(i), o.kind.box(o.expr))
 		}
-		tries := "nil"
-		if len(s.tries) > 0 {
-			tries = fmt.Sprintf("%#v", s.tries)
-		}
-		var values strings.Builder
-		for slot, k := range s.locals {
-			value := b.local(slot)
-			if k.typed() {
-				value = k.box(localVar(slot, k))
+		if b.inArray {
+			for slot, k := range s.locals {
+				if k.typed() {
+					b.line("%s = %s", b.local(slot), k.box(localVar(slot, k)))
+				}
 			}
-			values.WriteString(", " + value)
+			b.line("an = %d", b.unit.locals+len(s.stack))
+			b.deepest = max(b.deepest, len(s.stack))
 		}
-		for _, o := range s.stack {
-			values.WriteString(", " + o.kind.box(o.expr))
-		}
-		call := fmt.Sprintf("vm.%s(bytecode.CompiledAt{Fn: %d, IP: %d, Locals: %d, Handlers: %s}, d%s)", helper, b.fn, ip, b.unit.locals, tries, values.String())
-		switch result {
-		case intKind:
-			call = "vm.CompiledInt(" + call + ")"
-		case float:
-			call = "vm.CompiledFloat(" + call + ")"
-		case boolean:
-			call = "vm.CompiledBool(" + call + ")"
-		}
-		b.line("return %s", call)
+		b.line("goto %s", b.finish(s, how))
 		return label
 	}
 	for slot, k := range s.locals {
@@ -448,6 +446,57 @@ func (b *body) exit(ip int, s *state, how int) string {
 	return label
 }
 
+// finish is the code that hands a direct function over to the VM; one copy serves every exit with the same variables, or each exit would add a store of all of them.
+func (b *body) finish(s *state, how int) string {
+	helper := "CompiledFinish"
+	if how == unwind {
+		helper = "CompiledAfter"
+	}
+	tries := "nil"
+	if len(s.tries) > 0 {
+		tries = fmt.Sprintf("%#v", s.tries)
+	}
+	var values strings.Builder
+	if b.inArray {
+		values.WriteString(", F[:an]...")
+	} else {
+		for slot, k := range s.locals {
+			value := b.local(slot)
+			if k.typed() {
+				value = k.box(localVar(slot, k))
+			}
+			values.WriteString(", " + value)
+		}
+		for i := range s.stack {
+			values.WriteString(", " + b.carried(i))
+		}
+	}
+	call := fmt.Sprintf("vm.%s(bytecode.CompiledAt{Fn: %d, IP: at, Locals: %d, Handlers: %s}, d%s)", helper, b.fn, b.unit.locals, tries, values.String())
+	switch b.program.direct[b.fn].result {
+	case intKind:
+		call = "vm.CompiledInt(" + call + ")"
+	case float:
+		call = "vm.CompiledFloat(" + call + ")"
+	case boolean:
+		call = "vm.CompiledBool(" + call + ")"
+	}
+	label := b.finishes[call]
+	if label == "" {
+		label = fmt.Sprintf("T%d", len(b.finishes))
+		b.finishes[call] = label
+		b.exitCode = append(b.exitCode, label+":\nreturn "+call+"\n")
+	}
+	return label
+}
+
+// carried is where an exit leaves operand i for the code it shares.
+func (b *body) carried(i int) string {
+	if b.inArray {
+		return b.local(b.unit.locals + i)
+	}
+	return fmt.Sprintf("e%dv", i)
+}
+
 func (k kind) zero() string {
 	switch k {
 	case intKind, float:
@@ -460,6 +509,9 @@ func (k kind) zero() string {
 
 // local is the slot itself, as the VM would read it.
 func (b *body) local(slot int) string {
+	if b.inArray {
+		return fmt.Sprintf("F[%d]", slot)
+	}
 	if b.direct {
 		return fmt.Sprintf("v%d", slot)
 	}
@@ -586,11 +638,11 @@ func (b *body) worthwhile(ip int) bool {
 // isVariable reports a name that generated code uses for a variable it does not declare itself.
 func isVariable(name string) bool {
 	switch name {
-	case "ti", "tf", "tb", "tv", "xi", "yi", "ok", "nx", "bp", "at", "vn":
+	case "ti", "tf", "tb", "tv", "xi", "yi", "ok", "nx", "bp", "at", "an", "vn":
 		return true
 	}
 	last := len(name) - 1
-	return isNumbered(name, "vd") || last > 1 && strings.Contains("ifbv", name[last:]) && isNumbered(name[:last], "lsug")
+	return isNumbered(name, "vd") || last > 1 && strings.Contains("ifbv", name[last:]) && isNumbered(name[:last], "lsuge")
 }
 
 func variableType(name string) string {
@@ -672,6 +724,14 @@ func (b *body) assemble(name string) string {
 	for _, v := range sorted {
 		fmt.Fprintf(&out, "var %s %s\n_ = %s\n", v, variableType(v), v)
 	}
+	if b.inArray {
+		fmt.Fprintf(&out, "var F [%d]runtime.VMValue\n_ = F\n", b.unit.locals+b.deepest)
+		for slot, k := range b.program.direct[b.fn].params {
+			if !k.typed() {
+				fmt.Fprintf(&out, "F[%d] = v%d\n", slot, slot)
+			}
+		}
+	}
 	decline := "return bytecode.CompiledDeclined"
 	if b.direct {
 		decline = "panic(\"globals are missing\")"
@@ -694,7 +754,7 @@ func (b *body) assemble(name string) string {
 		out.WriteString("switch entry {\n")
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
-		if label, isLabel := strings.CutSuffix(line, ":"); isLabel && isNumbered(label, "LXYZDV") && !used[label] {
+		if label, isLabel := strings.CutSuffix(line, ":"); isLabel && isNumbered(label, "LXYZDVT") && !used[label] {
 			continue
 		}
 		out.WriteString(line)

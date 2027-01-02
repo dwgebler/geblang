@@ -65,7 +65,7 @@ func (vm *VM) primitiveMethodAt(ip int, receiver runtime.Value, name string, arg
 func (vm *VM) builtinPrimitiveMethod(receiver runtime.Value, name string, args []runtime.Value) (runtime.Value, error) {
 	// The cases below are shared across types and check arity first, so reject a foreign name up front.
 	if typeName := receiver.TypeName(); !native.IsPrimitiveMethod(typeName, name) && (native.IsPrimitiveType(typeName) || isConversionMethod(name) || isTypeValue(receiver)) {
-		return nil, native.UnknownMethodError(typeName, name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	}
 	return vm.checkedPrimitiveMethod(receiver, name, args)
 }
@@ -93,7 +93,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if text, ok := receiver.(runtime.String); ok {
 			return native.StringNumberOrNull(text.Value, name, args)
 		}
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	case "toInt", "toDecimal", "toFloat", "toBool":
 		if name == "toInt" {
 			if text, ok := receiver.(runtime.String); ok && len(args) >= 1 {
@@ -124,7 +124,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		if text, ok := receiver.(runtime.String); ok {
 			return native.StringByteLength(text, args)
 		}
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	case "length":
 		if len(args) != 0 {
 			return nil, fmt.Errorf("%s.length expects no arguments", receiver.TypeName())
@@ -247,7 +247,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 	case "padStart", "padEnd":
 		value, ok := receiver.(runtime.String)
 		if !ok {
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 		return native.StringPadMethod(name, value.Value, args)
 	case "chars":
@@ -431,7 +431,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		}
 		value, ok := receiver.(runtime.String)
 		if !ok {
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 		affix, ok := args[0].(runtime.String)
 		if !ok {
@@ -677,7 +677,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 			copy(out, value.Value[start:end])
 			return runtime.Bytes{Value: out}, nil
 		default:
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 	case "lastIndexOf":
 		value, ok := receiver.(runtime.String)
@@ -1076,7 +1076,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		}
 		value, ok := receiver.(runtime.Dict)
 		if !ok {
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 		items := make([]runtime.Value, 0, value.Len())
 		value.ForEachEntry(func(_ string, entry runtime.DictEntry) bool {
@@ -1239,7 +1239,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 	case "shift", "takeFirst", "takeLast", "takeAt":
 		list, ok := receiver.(*runtime.List)
 		if !ok {
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 		if name == "shift" {
 			return native.ListShift(list, args)
@@ -1387,7 +1387,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		case runtime.Decimal:
 			return runtime.Bool{Value: v.Value.IsInt()}, nil
 		}
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	case "round":
 		return native.NumericRoundMethod(receiver, args, native.RoundHalfAwayZero, receiver.TypeName()+".round")
 	case "floor":
@@ -1412,7 +1412,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		}
 		bi, ok := native.IntValueToBigInt(receiver)
 		if !ok {
-			return nil, native.UnknownMethodError(receiver.TypeName(), name)
+			return nil, native.UnknownMethodOn(receiver, name)
 		}
 		even := bi.Bit(0) == 0
 		if name == "isOdd" {
@@ -1496,7 +1496,7 @@ func (vm *VM) checkedPrimitiveMethod(receiver runtime.Value, name string, args [
 		}
 		return runtime.String{Value: base64.RawURLEncoding.EncodeToString(value.Value)}, nil
 	default:
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	}
 }
 

@@ -1,0 +1,49 @@
+/**
+ * @title Unknown methods of built-in classes
+ * @summary A call to a static method that a built-in class does
+ * not have names the class in its error.
+ */
+import datetime;
+import http;
+import test;
+
+class BuiltinClassUnknownMethodTest extends test.Test {
+    func failure(callable attempt): string {
+        try {
+            attempt();
+        } catch (RuntimeError error) {
+            return error.message;
+        }
+        return "no error";
+    }
+
+    @test
+    func theClassIsNamed(): void {
+        any instant = datetime.Instant;
+        any response = http.Response;
+        list<any> args = [5];
+        string want = "datetime.Instant has no method fromUnix";
+
+        this.assertEquals(want, this.failure(func(): void {
+            instant.fromUnix(5);
+        }));
+        this.assertEquals(want, this.failure(func(): void {
+            instant.fromUnix(...args);
+        }));
+        this.assertEquals(want, this.failure(func(): void {
+            instant.fromUnix(seconds: 5);
+        }));
+        this.assertEquals(
+            "unknown static method Response.make",
+            this.failure(func(): void {
+                response.make(5);
+            })
+        );
+        this.assertEquals(
+            "unknown static method Response.make",
+            this.failure(func(): void {
+                response.make(status: 5);
+            })
+        );
+    }
+}

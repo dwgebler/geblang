@@ -100,7 +100,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		if text, ok := receiver.(runtime.String); ok {
 			return native.StringNumberOrNull(text.Value, name, args)
 		}
-		return nil, native.UnknownMethodError(receiver.TypeName(), name)
+		return nil, native.UnknownMethodOn(receiver, name)
 	}
 	if target, ok := primitiveConversionTarget(name); ok && native.IsPrimitiveType(receiver.TypeName()) {
 		if target == "int" {
@@ -2600,7 +2600,7 @@ func (e *Evaluator) evalMethodCall(receiver runtime.Value, name string, args []r
 		}
 		return castValue(receiver, "string")
 	}
-	return nil, native.UnknownMethodError(receiver.TypeName(), name)
+	return nil, native.UnknownMethodOn(receiver, name)
 }
 
 // lockProgramWrite keeps request copies out around an in-place write made outside an isolated request.

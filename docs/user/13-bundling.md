@@ -893,10 +893,14 @@ stays the same.
 Types help. `int`, `float` and `bool` variables that have a declared type become plain
 machine values, while a value of type `any` is checked at each use.
 
-A native program is a larger file than a normal build. It also takes some more memory,
-because more machine code is loaded: up to 60 MB more at the busiest moment in our web
-applications. Start-up time is about the same. Measure with your own program before
-you choose.
+A native program is often a larger file than a normal build, because it holds machine code
+for your functions and for the library code you import. The file grows with the amount of
+code: about 50 MB for a small program and 100 MB for a small web application. A large web
+application was 194 MB, against 134 MB for its normal build.
+
+It also takes some more memory, because more machine code is loaded: up to 60 MB more at
+the busiest moment in our web applications. Start-up time is about the same. Measure with
+your own program before you choose.
 
 ### What still runs on the VM
 
